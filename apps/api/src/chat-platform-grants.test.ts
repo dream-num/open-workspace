@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
+import { routes } from "@open-workspace/core/api";
+import { toolName } from "@open-workspace/core/capability";
+import type { DelegatedPlatformMention } from "@open-workspace/core/chat-platform-grants";
+import { chatPlatformCapabilities as installs, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
+import { accountsServer, type Headers } from "./testing.ts";
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: AGP-AT-03 and AGP-AT-09 bind two speakers' consent and replies to their signed deliveries`, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    const invitations = new Map<string, string>();
+    const fixture: ServerModule = {
+      manifest: { id: "platformgrantfixture", version: "1.0.0", platform: 1, testing: true, requires: [CHAT_PLATFORMS] },
+      start(_context, services) {
+        const platform = services.get(CHAT_PLATFORMS).get("test-chat")!;
+        const connect = platform.connect;
+        t.mock.method(platform, "connect", (bot?: string) => {
+          const connector = connect(bot);
+          return { ...connector, private(target, speaker, text) {
+            const token = /#\/platform-link\/([\w-]{43})$/.exec(text)?.[1];
+            assert.ok(token, "a private invitation contains a one-use address");
+            invitations.set(speaker.user, token);
+            return connector.private(target, speaker, text);
+          } } satisfies typeof connector;
+        });
+        return {};
+      },
+    };
+    const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed", WORKSPACE_URL: "https://workspace.example.test",
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, fixture]);
+    if (pg) t.after(() => pg.stop());
+    const ada = await api.person("ada", "owner"), grace = await api.person("grace", "member");
+    await api.organization("second", "Second");
+    const other = await api.person("other", "owner", "second");
+    const made = await api.capability(installs.create.id, { platform: "test-chat", installation: mention.team_id, appName: "Team bot" }, ada);
+    assert.equal(made.status, 200);
+    const local: string = made.body.installation.id;
+    const enabled = await api.capability(installs.update.id, { id: local, signingSecret: testSecret, botToken: "fixture-token" }, ada);
+    assert.equal(enabled.body.state, "active");
+    const extra: AuthorizationDetail = { type: "open_workspace_grant", actions: ["read"], resource: { kind: "organization.organization", id: "default" } };
+    const store = api.database.platformGrants;
+    await store.setDetails(local, [extra]);
+    const deliver = async (user: string, delivery: string) => {
+      const raw = JSON.stringify({ ...mention, event_id: delivery, event: { ...mention.event, user } });
+      const signature = signed(raw, String(Math.floor(Date.now() / 1000)));
+      const response = await api.call("POST", new URL(made.body.requestUrl).pathname, raw, { ...signature.headers as Headers, "content-type": "application/json" });
+      assert.equal(response.status, 200);
+    };
+    const handovers = async () => (await api.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 100 }))
+      .map(event => { assert.equal(event.subject, local); return event.data as DelegatedPlatformMention; });
+    const preview = (token: string, who: Headers) => api.call("POST", routes.platformLinkRequest, { token }, who);
+    const confirm = (token: string, tag: string, selected: { index: number; duration: string }[], who: Headers) =>
+      api.call("POST", routes.platformLinkConfirm, { token, selected }, { ...who, "if-match": tag });
+    const reply = [{ index: 0, duration: "P7D" }];
+    await deliver("A", "invite-a");
+    await deliver("G", "invite-g");
+    const a = invitations.get("A")!, g = invitations.get("G")!;
+    assert.ok(a && g && a !== g);
+    assert.deepEqual(await handovers(), []);
+    assert.equal((await preview(a, other)).status, 410);
+    const shown = await preview(a, ada);
+    assert.equal(shown.status, 200);
+    assert.equal(shown.body.items[1].resourceName, shown.body.organization.name);
+    assert.deepEqual(shown.body.items.map((item: { detail: AuthorizationDetail }) => item.detail), [
+      { type: "open_workspace_grant", actions: ["reply"], resource: { kind: "identity.app", id: local } }, extra]);
+    const tag = String(shown.headers.etag);
+    assert.equal((await confirm(a, tag, [], ada)).status, 400);
+    assert.equal((await confirm(a, tag, [{ index: 0, duration: "until_revoked" }], ada)).status, 403);
+    assert.equal((await confirm(a, tag, [{ index: 3, duration: "P1D" }], ada)).status, 400);
+    await store.setDetails(local, []);
+    assert.equal((await confirm(a, tag, reply, ada)).status, 412);
+    await store.setDetails(local, [extra]);
+    assert.equal((await confirm(a, tag, [...reply, { index: 1, duration: "P1D" }], ada)).status, 204);
+    assert.equal((await confirm(g, String((await preview(g, grace)).headers.etag), reply, grace)).status, 204);
+    await deliver("A", "a-task");
+    await deliver("G", "g-task");
+    const events = await handovers();
+    assert.equal(events.length, 2);
+    for (const [user, account, delivery] of [["A", "ada", "a-task"], ["G", "grace", "g-task"]]) {
+      const event = events.find(e => e.deliveryId === delivery)!;
+      const grant = await api.database.apps.grantOf("default", account, local);
+      assert.ok(grant);
+      assert.deepEqual(event, { deliveryId: delivery, installation: mention.team_id, speaker: { platform: "test-chat", user, workspace: mention.team_id },
+        account, conversation: mention.event.channel, delegation: { client: local, name: "Team bot", grant: grant.id } });
+    }
+    assert.notEqual(events[0].delegation.grant, events[1].delegation.grant);
+    const graceApp = await api.app("Team bot", grace, "read write", undefined, local);
+    const adaApp = await api.app("Team bot", ada, "read write", undefined, local);
+    async function invoke(channel: "HTTP" | "MCP", id: string, input: object, who: Headers) {
+      if (channel === "HTTP") {
+        const response = await api.capability(id, input, who);
+        return response.status === 200 ? { value: response.body } : { error: response.body };
+      }
+      const { body } = await api.mcp("tools/call", { name: toolName(id), arguments: input }, who);
+      assert.ok(body.result);
+      return body.result.isError ? { error: body.result.structuredContent } : { value: JSON.parse(body.result.content[0].text) };
+    }
+    for (const who of [ada, grace]) assert.equal((await api.capability("copilot.policy.update",
+      { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, who)).status, 200);
+    assert.equal((await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "ask", expectedVersion: 0 }, ada)).status, 200);
+    const byPolicy = await invoke("HTTP", "identity.platform.mention.reply",
+      { installationId: local, deliveryId: "g-task", text: "Fixture answer" }, graceApp.headers);
+    assert.equal(byPolicy.error?.detail?.resolution, "approve_yourself");
+    assert.match(byPolicy.error.message, /copilot.agentExternalActions/);
+    const configured = await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "allowed", expectedVersion: 1 }, ada);
+    assert.equal(configured.status, 200);
+    for (const channel of ["HTTP", "MCP"] as const) await t.test(channel + " enforces the speaker's selected items and delivery", async () => {
+      assert.deepEqual((await invoke(channel, "identity.app.grant.list", { app: local }, other)).value, []);
+      const denied = await invoke(channel, "organization.organization.get", {}, graceApp.headers);
+      assert.equal(denied.error?.detail?.resolution, "approve_yourself", denied.error?.message);
+      const allowed = await invoke(channel, "organization.organization.get", {}, adaApp.headers);
+      assert.equal(allowed.value?.id, "default", allowed.error?.message);
+      const answer = { installationId: local, deliveryId: "g-task", text: "Fixture answer" };
+      const cross = await invoke(channel, "identity.platform.mention.reply", answer, adaApp.headers);
+      assert.equal(cross.error?.code, "forbidden", cross.error?.message);
+      const own = await invoke(channel, "identity.platform.mention.reply", answer, graceApp.headers);
+      assert.ok(own.value?.task, own.error?.message);
+      const task = await api.database.work.tasks.get(own.value.task);
+      assert.equal(task?.grantId, events.find(e => e.account === "grace")!.delegation.grant);
+      const { request } = task?.input as { request: { body: string } };
+      assert.deepEqual(JSON.parse(request.body), { conversation: mention.event.channel, thread: mention.event.ts, text: answer.text });
+    });
+
+    const items = async (who: Headers): Promise<GrantItem[]> => (await invoke("MCP", "identity.app.grant.list", { app: local }, who)).value;
+    const adaItems = await items(ada), graceItems = await items(grace);
+    assert.equal(graceItems.length, 1);
+    assert.equal(adaItems.length, 2);
+    assert.deepEqual(adaItems.map(item => (item.expiresAt! - item.createdAt) / 86_400_000).sort(), [1, 7]);
+    const revoke = (id: string, who: Headers) => invoke("MCP", "identity.app.grant.revoke", { id }, who);
+    assert.deepEqual((await revoke(graceItems[0].id, other)).value, { revoked: false });
+    assert.deepEqual((await revoke(graceItems[0].id, grace)).value, { revoked: true });
+    assert.equal((await api.capability("identity.platform.link.list", {}, grace)).body[0].revokedAt, undefined);
+    await deliver("G", "ask-again");
+    assert.equal((await api.database.chatPlatforms.delivery(local, "ask-again"))?.outcome, "not_linked");
+    assert.ok(invitations.get("G") !== g && invitations.get("A") === a);
+    const fresh = invitations.get("G")!;
+    assert.equal((await confirm(fresh, String((await preview(fresh, ada)).headers.etag), reply, ada)).status, 409);
+    await deliver("G", "renew");
+    const renew = invitations.get("G")!;
+    assert.equal((await confirm(renew, String((await preview(renew, grace)).headers.etag), reply, grace)).status, 204);
+    await deliver("G", "renewed-task");
+    assert.ok((await handovers()).some(event => event.deliveryId === "renewed-task"));
+    const base = adaItems.find(item => item.acts.includes("reply"))!;
+    assert.equal((await invoke("HTTP", "identity.app.grant.narrow", { id: base.id, expiresAt: base.createdAt }, ada)).value.expiresAt, base.createdAt);
+    await deliver("A", "expired-reply");
+    assert.equal((await api.database.chatPlatforms.delivery(local, "expired-reply"))?.outcome, "not_linked");
+    assert.deepEqual((await invoke("MCP", "identity.platform.link.remove", { speaker: shown.body.speaker }, ada)).value, { removed: true });
+    assert.ok((await items(ada)).every(item => item.revokedAt !== undefined));
+    assert.ok((await items(grace)).some(item => item.revokedAt === undefined));
+    await deliver("A", "unlinked");
+    assert.equal((await api.database.chatPlatforms.delivery(local, "unlinked"))?.outcome, "not_linked");
+    const once = invitations.get("A")!;
+    assert.equal((await confirm(once, String((await preview(once, ada)).headers.etag), [{ index: 0, duration: "once" }], ada)).status, 204);
+    await deliver("A", "one-reply");
+    const delegated = (await api.app("Team bot", ada, "read write", undefined, local)).headers;
+    const onceReply = { installationId: local, deliveryId: "one-reply", text: "One reply" };
+    assert.equal((await invoke("HTTP", "identity.platform.mention.reply", { ...onceReply, deliveryId: "g-task" }, delegated)).error?.code, "forbidden");
+    assert.equal((await invoke("MCP", "identity.platform.mention.reply", { ...onceReply, deliveryId: "a-task" }, delegated)).error?.code, "forbidden");
+    assert.ok((await invoke("HTTP", "identity.platform.mention.reply", onceReply, delegated)).value?.task);
+    await deliver("A", "after-once");
+    assert.equal((await api.database.chatPlatforms.delivery(local, "after-once"))?.outcome, "not_linked");
+    assert.deepEqual(await api.database.work.outbox.list({ workspace: "second", type: chatPlatformEvents.mention.type, limit: 100 }), []);
+  });
+}

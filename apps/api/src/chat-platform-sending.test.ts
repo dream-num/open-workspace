@@ -216,7 +216,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const jobs = await Promise.all([ws.send(id), ws.send(id)]);
     await ws.drive();
     for (const job of jobs) assert.deepEqual((await ws.tasks.get(job))?.output, { failed: "revoked" });
-    assert.equal((await ws.call(ops.list.id, {})).body[0].state, "off");
+    const [off] = (await ws.call(ops.list.id, {})).body;
+    assert.equal(off.state, "off");
+    assert.equal(off.botTokenSet, false);
+    assert.equal((await ws.call(ops.update.id, { id, state: "active" })).status, 400);
     await ws.drive();
     for (const who of [ws.owner, admin, member, other]) {
       const list = await ws.call("notifications.notification.list", {}, who);

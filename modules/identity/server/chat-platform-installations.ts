@@ -99,7 +99,7 @@ export function installationCapabilities({ repository, platforms, secrets, event
         if (input.signingSecret !== undefined) row.signingRef = await secrets.write(input.signingSecret, row.signingRef);
         if (input.botToken !== undefined) {
           if (row.tokenRef) await secrets.write("", row.tokenRef);
-          row.tokenRef = await secrets.write(input.botToken);
+          row.tokenRef = revoked ? undefined : await secrets.write(input.botToken);
         }
         if (revoked && row.state !== "off") {
           await sender.revoke(store, row, as);

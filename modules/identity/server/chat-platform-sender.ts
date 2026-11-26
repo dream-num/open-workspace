@@ -69,7 +69,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     { id: row.id, platform: row.platform, installation: row.installation, change: "updated" }, { subject: row.id });
 
   async function revoke(store: ChatPlatformRepository, row: StoredInstallation, from: ExecutionContext) {
-    if (row.state === "off") return;
+    if (row.tokenRef) await secrets.write("", row.tokenRef);
+    row.tokenRef = undefined;
     const as = system(from);
     row.state = "off";
     row.updatedAt = now();

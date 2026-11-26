@@ -58,9 +58,8 @@ Adapters can call `error.toBody()` and validate or describe its JSON with `error
 
 Public installation views expose whether each credential is set. The mention hand-over identifies its installation, platform speaker, conversation and delivery id. Its text stays in identity's delivery store.
 
-The five public capabilities and two events use the case-sensitive `identity.chatPlatform` namespace specified by AP8. The live channel and subscription filters accept those event names and their prefixes.
-
 ## Open
 
+- Should AP8 use lowercase capability ids and event types? For now, `CAPABILITY_ID` and `EVENT_TYPE` accept the five capabilities and two events spelled `identity.chatPlatform.*` in the specification. The live channel and subscription filters accept those events and their prefixes. [AP8 review question 1](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184829065).
 - How schemas are written so that types follow. W2 wrote the schemas of capability inputs and outputs by hand, next to TypeScript types written by hand, and the tests check every output against its schema (`WORKSPACE_TESTING`). Deriving types from schemas, by a library such as TypeBox or by generation, is still to be tried
 - How a contract's version is stated and checked between packages. The host refuses a module built for another `PLATFORM_API` (W3); versions between two modules' contracts are not checked

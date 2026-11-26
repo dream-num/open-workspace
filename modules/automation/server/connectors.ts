@@ -968,12 +968,12 @@ export function startConnectors(options: ConnectorsOptions) {
     }, (_input, context) => offered(context)),
     capability<{ connector: string; key?: string; connection?: string; returnTo?: string }>({
       ...personal, kind: "command", effect: "write", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, id: ops.connect.id, input: ops.connect.input, output: ops.connect.output,
-      acts: [{ act: "connect", resource: "automation.connection", reaches: ["outside"], undo: "automation.connector.disconnect" }],
+      acts: [{ act: "connect", resource: "automation.connection", reaches: ["outside"] }],
       description: "Connects the caller to a connector offered to them, with their own account: for OAuth it answers the address where they sign in to the service, which sends them back to the workspace to finish; for a key it connects at once. Nobody approves a person one by one. An administrator names an organization's connection to sign its integration account in.",
     }, async (input, context) => connectWith(await found(context.workspace, input.connector), context, input)),
     capability<{ state: string; code?: string; error?: string; errorDescription?: string }>({
       ...personal, kind: "command", effect: "write", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, id: ops.finish.id, input: ops.finish.input, output: ops.finish.output,
-      acts: [{ act: "connect", resource: "automation.connection", reaches: ["outside"], undo: "automation.connector.disconnect" }],
+      acts: [{ act: "connect", resource: "automation.connection", reaches: ["outside"] }],
       description: "Finishes a sign-in the caller started, with what the service sent back: a code makes the connection, and the runs that waited for it go on; an error is kept as the service said it, and where the service wants its own administrator to approve the application first, the connection says so.",
     }, (input, context) => finish(input, context)),
     capability<{ connector: string }>({

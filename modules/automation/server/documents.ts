@@ -429,7 +429,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }),
     capability<{ id: string; revision: number; serviceAccount?: string }>({
       ...command, id: ops.turnOn.id, idempotent: true, input: ops.turnOn.input, output: ops.turnOn.output,
-      acts: [{ act: "enable", resource: "automation.flow", undo: "automation.flow.turnoff" }],
+      acts: [{ act: "enable", resource: "automation.flow" }],
       channels: ["http", "cli"],
       leftOut: { ...base.leftOut, mcp: "Turning a flow on is a person's decision (FLW-042): an agent drafts and verifies a flow over MCP, and the person turns it on in Flows or from the command line." },
       description: "Turns a flow on at a revision once its checks pass, so that it runs as the caller from then on: its starter's events start runs of that revision until another is turned on. An administrator may give serviceAccount to make it an organization's flow, which runs as that service account of the organization and is checked as it. Refused, with the first failed check, when a check fails; the flow then stays as it was.",

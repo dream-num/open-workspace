@@ -282,7 +282,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       });
       await scenario("ask the resource owner before asking for consent (AGP-AT-06)", async () => {
         const other = await file("Private", owner);
-        assert.equal((await call("drive.file.read", { id: other })).value.code, "not_found");
+        for (const read of ["drive.file.read", "drive.access.explain", "office.sheet.read"]) {
+          assert.equal((await call(read, { id: other })).value.code, "not_found", read);
+        }
         assert.equal((await api.capability("drive.access.grant", { id: other, subject: { kind: "user", id: "member" }, role: "viewer" }, owner)).status, 200);
         await refuses("apfixture.file.process", { id: other }, "forbidden", "ask_resource_owner");
       });

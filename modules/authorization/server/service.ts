@@ -3,6 +3,7 @@ import {
   accessSettings, accessSettingKeys, actions, atLeast, capabilityOf, fixedRole, higher, isModuleSubject, rank, settingOf,
   type AccessExplanation, type AccessSetting, type Action, type FileCapabilities, type Role, type SettingInEffect, type Subject,
 } from "@open-workspace/core/access";
+import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -96,16 +97,18 @@ export const initialAgentTargets: import("@open-workspace/server-core/capabiliti
     const parent = { workspace: context.workspace, type: "drive.file", id: input.folder };
     return { targets: [{ ...parent, type }], uses: [{ resource: parent, action: "create_child" }] };
   }
-  if (type !== "drive.file" || typeof input.id !== "string") return undefined;
-  if (definition.id === "drive.file.update") {
+  if (type !== "drive.file" || definition.administrative || (definition.module !== "drive" && definition.module !== "office")) return;
+  if (definition.id === "drive.file.update" && typeof input.id === "string") {
     const file = { workspace: context.workspace, type, id: input.id };
     const uses = [{ resource: file, action: typeof input.name === "string" ? "edit" : "read" }];
     if (typeof input.folder === "string") uses.push({ resource: { ...file, id: input.folder }, action: "create_child" });
     return { targets: [file], uses };
   }
-  if (definition.id !== "drive.file.read" && definition.id !== "office.sheet.write") return undefined;
-  const resource = { workspace: context.workspace, type, id: input.id };
-  return { targets: [resource], uses: [{ resource, action: definition.id === "drive.file.read" ? "read" : "edit" }] };
+  // Drive and Office check access to existing files. A hidden file must stay hidden even when an app lacks an item.
+  const selected = selectCapabilityActs(definition.acts, input);
+  const uses = capabilityActTargets(selected, input).flatMap(({ act, resource, id }) =>
+    resource === type && id ? [{ resource: { workspace: context.workspace, type, id }, action: act === "edit" ? "edit" : "read" }] : []);
+  return { targets: [], uses };
 };
 
 export function createAuthorization(options: AuthorizationOptions): Authorization {

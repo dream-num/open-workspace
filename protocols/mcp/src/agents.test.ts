@@ -11,7 +11,7 @@ import { inputSchemaOf, refusalOf } from "./tools.ts";
 /* What agents get from the endpoint (X7): toolsets, skills, refusals they can act on, and answers that fit. */
 
 const definition = (id: string, overrides: Partial<CapabilityDefinition> = {}): CapabilityDefinition => ({
-  id, version: 1, module: id.split(".")[0], kind: "query", description: `About ${id}.`, input: { type: "object", properties: {} }, output: {},
+  acts: [{ act: "read", resource: "test.fixture" }], id, version: 1, module: id.split(".")[0], kind: "query", description: `About ${id}.`, input: { type: "object", properties: {} }, output: {},
   channels: ["http", "mcp"], requires: { scopes: ["read"] }, effect: "none", execution: "inline", idempotent: true, openWorld: false, ...overrides,
 });
 

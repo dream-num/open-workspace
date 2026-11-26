@@ -52,7 +52,7 @@ function graphFixture(): ServerModule {
   const decision = { type: "Decision", resource: "graphfixture.decision", id: "decision" };
   const action = { type: "ActionItem", resource: "graphfixture.action", id: "action" };
   const definition: CapabilityDefinition = {
-    id: "graphfixture.thing.record", version: 1, module: "graphfixture", kind: "command", effect: "write", idempotent: false, execution: "inline", openWorld: false,
+    acts: [{ act: "edit", resource: "test.fixture" }], id: "graphfixture.thing.record", version: 1, module: "graphfixture", kind: "command", effect: "write", idempotent: false, execution: "inline", openWorld: false,
     channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },
     description: "Keeps a thing of the test's projects with its readers, when one is given, and publishes the named event about it. A fixture of the tests.",
     input: { type: "object", required: ["event", "data"], additionalProperties: false, properties: {

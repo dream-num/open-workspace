@@ -537,7 +537,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const results = createResultStore(database.work.idempotency);
 
   // The host's own capabilities: what the server can do, and which modules it has.
-  const hostQuery: CapabilityDefinition = {
+  const hostQuery: Omit<CapabilityDefinition, "acts"> = {
     id: "", version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true, openWorld: false,
     channels: ["http", "mcp", "cli"], execution: "inline", requires: { scopes: ["read"] }, description: "", input: { type: "object", properties: {} }, output: {},
   };

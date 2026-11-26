@@ -126,7 +126,7 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: concu
     start(_context, services) {
       tasks = services.get(TASKS);
       return { capabilities: [{
-        definition: { id: "probe.context.read", version: 1, module: "probe", kind: "query", description: "Reads the task context.",
+        definition: { acts: [{ act: "read", resource: "workspace.task" }], id: "probe.context.read", version: 1, module: "probe", kind: "query", description: "Reads the task context.",
           input: { type: "object" }, output: { type: "object", properties: {
             workspace: { type: "string" }, user: { type: "string" }, task: { type: "string" }, localization: localizationContextSchema,
           }, required: ["workspace", "user", "task", "localization"] },

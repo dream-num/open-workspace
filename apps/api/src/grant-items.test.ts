@@ -28,7 +28,7 @@ const fixture: ServerModule = {
   start(_ctx, services) {
     const authorization = services.get(AUTHORIZATION), apps = services.get(APPS_REPOSITORY);
     return { capabilities: [
-      { definition: { ...common, id: "grantfixture.item.covers", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      { definition: { ...common, acts: [{ act: "read", resource: "test.fixture" }], id: "grantfixture.item.covers", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
         description: "Check the current placement of a resource against one of the caller's stored resource grant items.",
         input: { type: "object", required: ["id", "target", "act"], properties: { id: string, target: string, act: string } }, output: { type: "boolean" } },
         run: async ({ id, target, act }, context) => {
@@ -38,7 +38,7 @@ const fixture: ServerModule = {
           assert.ok(parent);
           return authorization.grantCovers!(context, item, parent.workspace, String(act), { workspace: context.workspace, type: "drive.file", id: String(target) });
         } },
-      { definition: { ...common, id: "grantfixture.item.touch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      { definition: { ...common, acts: [{ act: "edit", resource: "test.fixture" }], id: "grantfixture.item.touch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
         description: "Record one use of a stored grant item for the signed-in person and report whether that use was accepted.",
         input: { type: "object", required: ["id"], properties: { id: string } }, output: { type: "boolean" } },
         run: async ({ id }, context) => (await apps.grantItemsOf(context.actor.id, context.workspace)).some(item => item.id === id)

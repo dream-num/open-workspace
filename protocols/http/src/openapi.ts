@@ -160,7 +160,7 @@ export function catalogDocumentation(errors: Record<number, JsonSchema>): Operat
       200: output("Capabilities available to the caller, with their definitions and current availability.", {
         type: "array",
         items: {
-          type: "object", required: ["id", "version", "module", "description", "kind", "input", "output", "channels", "requires", "availability"],
+          type: "object", required: ["id", "version", "module", "description", "kind", "input", "output", "channels", "acts", "requires", "availability"],
           properties: {
             id: { type: "string" }, version: { type: "integer" }, module: { type: "string" }, description: { type: "string" },
             kind: { type: "string", enum: ["query", "command"] }, input: { type: "object" }, output: { type: "object" },

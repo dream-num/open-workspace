@@ -51,6 +51,7 @@ const tools: Record<string, Effect> = {
   "chat.message.send": "write", "reports.report.send": "write", "drive.file.read": "none",
 };
 const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
+  acts: [{ act: effect === "none" ? "read" : "edit", resource: "test.fixture" }],
   id, version: 1, module: id.split(".")[0], kind: effect === "none" ? "query" : "command", description: `${id.split(".").slice(1).join(" ")}. A stand-in of the tests.`,
   input: { type: "object", properties: {} }, output: { type: "object", properties: {} }, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: effect === "none" ? ["read"] : ["write"] },
   effect, execution: "inline", idempotent: false, openWorld: false,

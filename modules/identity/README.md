@@ -38,7 +38,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | AP8.4 | Reply consent and delegated personal agent tasks (AGP-060, AGP-090) | SQLite covers speaker isolation, reusable replies, private task histories and file links opened as the reader. Single-use child sends and the waiting task page are pending. |
-| AP8.4 | Weekly conversation schedules and service-account reports (AGP-012, AGP-061) | in progress. Schedule administration and refused reads pass on SQLite. The report formatter passes in English and Chinese. AP2 blocks the granted Drive read in the worker. |
+| AP8.4 | Weekly conversation schedules and service-account reports (AGP-012, AGP-061) | in progress. Schedule administration and refused reads pass on SQLite. The report formatter passes in English and Chinese. AP2 blocks the granted Drive read in the worker. | The waiting notice links to the private account page. HTTP and MCP tests cover reading, answering through an injected provider and cancelling. Single-use child sends await AP2. The granted Drive listing is blocked by AP2's resource check.
 | AP8.3 | Bot identification, outbound delivery and revocation notices | implemented |
 | AP8.3 | Chat platform setup in Admin (AGP-091) | implemented against the installation capabilities |
 | AP8.3 | Speaker confirmation, scoped link capabilities and account resolution (AGP-060) | implemented with post-commit private delivery |
@@ -65,7 +65,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 The link page renders the consent rows and primary button locally until client-core exports the shared components. [AP1 #453](https://github.com/dream-num/open-workspace/issues/453)
 
-Single-use reply output awaits AP2's root receipt for child sends. Stream B owns the signed-in Identity page for waiting platform tasks. [Task decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
+Single-use reply output awaits AP2's root receipt for child sends. Identity's private task page shows the signed mention and current question. Production answers await AP6. [Task decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
 
 Reports that summarize file content and other kinds of scheduled team work need a model and the organization's agent (WA5). [Report scope](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189284456).
 

@@ -1,5 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSent } from "@open-workspace/core/chat-platform";
+import { platformTaskPage } from "@open-workspace/core/chat-platform-runs";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { finished } from "@open-workspace/core/task";
 import type { AgentRuns, AgentRunStartReason, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
@@ -11,10 +12,13 @@ import { platformAnswerRequest, queuePlatformRequest } from "./chat-platform-sen
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
+const noModel: AgentRunStartReason = "no_model";
+
 type Notice = { state: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "no_model" } | { answer: string };
 
 interface Progress {
   pending: Notice[];
+  question?: string;
   sending?: string;
   message?: string;
   ending?: "completed" | "failed" | "cancelled" | "no_model";
@@ -29,7 +33,11 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
 
   function build(notice: Notice): PlatformRequest {
     if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
-    const text = catalog[`identity.platformAgent.${notice.state}`];
+    let text = catalog[`identity.platformAgent.${notice.state}`];
+    if (notice.state === "waiting") {
+      if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
+      text = text.replace("{url}", new URL(platformTaskPage(task.id), workspaceUrl).href);
+    }
     if (notice.state === "no_model") return connector.private(target, mention.speaker, text);
     if (!connector.supports.states) return { kind: "unsupported", feature: "states" };
     return connector.state(target, { state: notice.state, text }, connector.supports.editAnswer ? progress.message : undefined);
@@ -65,9 +73,10 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     }
   }
 
-  async function update(notices: Notice[], ending?: Progress["ending"]) {
+  async function update(notices: Notice[], ending?: Progress["ending"], question?: string) {
     signal.throwIfAborted();
     if (progress.ending) return;
+    progress.question = question;
     progress.pending = notices;
     progress.ending = ending;
     await run.saveCheckpoint(progress);
@@ -79,7 +88,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       case "completed": return update([{ state: "done" }, { answer: updateFromAgent.answer }], "completed");
       case "failed": return update([{ state: "failed" }], "failed");
       case "cancelled": return update([{ state: "cancelled" }], "cancelled");
-      case "waiting_for_input": return update([{ state: "waiting" }]);
+      case "waiting_for_input": return update([{ state: "waiting" }], undefined, updateFromAgent.question);
       default: return update([{ state: updateFromAgent.state }]);
     }
   }
@@ -93,7 +102,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     let reports = Promise.resolve();
     const inOrder = (notice: AgentRunUpdate) => (reports = reports.then(() => report(notice)));
     try {
-      refusal = runs ? await runs.start({ task: task.id, prompt: mention.text, tools: "own" }, context, inOrder, signal) : { reason: "no_model" };
+      refusal = runs ? await runs.start({ task: task.id, prompt: mention.text, tools: "own" }, context, inOrder, signal) : { reason: noModel };
     } catch {
       signal.throwIfAborted();
     }
@@ -104,7 +113,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       // A send that failed is still in the checkpoint. Its failure must not overwrite the pending update.
       throw new WorkspaceError("precondition_failed", "The chat platform could not deliver the agent update.");
     }
-    if (refusal?.reason === "no_model") await update([{ state: "no_model" }], "no_model");
+    if (refusal?.reason === noModel) await update([{ state: "no_model" }], "no_model");
   }
 
   if (!progress.ending) await update([{ state: "failed" }], "failed");

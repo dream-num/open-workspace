@@ -1,0 +1,79 @@
+import { randomUUID } from "node:crypto";
+import { approvedGrantItem, grantDurations, type AuthorizationDetail, type GrantDuration } from "@open-workspace/core/grant";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { EventDefinition } from "@open-workspace/core/event";
+import type { ConsentRequestView } from "@open-workspace/core/service-account";
+import type { ConfigReader } from "@open-workspace/server-core/config/service";
+import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import type { Events } from "@open-workspace/server-core/events";
+import type { AppsRepository } from "./apps-repository.ts";
+
+type Offer = NonNullable<ConsentRequestView["items"]>[number];
+const bounded = grantDurations.filter(duration => duration !== "until_revoked");
+function appRule(value: string) {
+  const [app, preferred, maximum, unlimited, ...rest] = value.trim().split(/\s+/);
+  if (!app || !grantDurations.includes(preferred as GrantDuration) || !bounded.some(value => value === maximum)
+    || !["true", "false"].includes(unlimited) || rest.length || (preferred === "until_revoked" ? unlimited !== "true"
+      : grantDurations.indexOf(preferred as GrantDuration) > grantDurations.indexOf(maximum as GrantDuration))) {
+    throw new WorkspaceError("invalid_input", "Use an app id, a default duration, a bounded maximum and true or false for until revoked.");
+  }
+  return { app, preferred: preferred as GrantDuration, maximum: maximum as GrantDuration, unlimited: unlimited === "true" };
+}
+const setting = { scopes: ["organization"], version: 1, effect: "live" } satisfies Partial<ServerConfigDefinition>;
+export const grantSettings: ServerConfigDefinition[] = [
+  { ...setting, key: "identity.grantDefault", type: "enum", options: [...grantDurations], default: "P30D", label: "Default grant duration", description: "Initial choice for a resource grant." },
+  { ...setting, key: "identity.grantMaximum", type: "enum", options: bounded, default: "P90D", label: "Longest timed grant", description: "Longest bounded duration a person may select." },
+  { ...setting, key: "identity.grantUntilRevoked", type: "boolean", default: false, label: "Allow grants until revoked", description: "Offer grants without a time limit." },
+  { ...setting, key: "identity.grantAppRules", type: "list", default: [], label: "Grant durations by app",
+    description: "For each app specify its id, default duration, bounded maximum and whether to allow until revoked.",
+    normalize(value) {
+      const entries = (value as string[]).map(appRule);
+      if (new Set(entries.map(entry => entry.app)).size !== entries.length) throw new WorkspaceError("invalid_input", "Use one rule per app.");
+      return value;
+    } },
+];
+
+export async function grantOffers(reader: ConfigReader | undefined, workspace: string, app: string, details: AuthorizationDetail[]): Promise<Offer[]> {
+  const read = async (key: string) => (await reader?.resolve(key, { organization: workspace }))?.value;
+  const rules = (await read("identity.grantAppRules") ?? []) as string[];
+  const rule = rules.map(appRule).find(entry => entry.app === app);
+  const maximum = rule?.maximum ?? (await read("identity.grantMaximum") ?? "P90D") as GrantDuration;
+  const unlimited = rule?.unlimited ?? (await read("identity.grantUntilRevoked") ?? false);
+  const preferred = rule?.preferred ?? (await read("identity.grantDefault") ?? "P30D") as GrantDuration;
+  return details.map(detail => {
+    const choices = grantDurations.filter((duration, i) => (duration === "until_revoked" ? unlimited : i <= grantDurations.indexOf(maximum))
+      && (!detail.duration || i <= grantDurations.indexOf(detail.duration)));
+    const initial = detail.duration ?? preferred;
+    return { detail, confirm: false, choices, duration: choices.includes(initial) ? initial : choices[choices.length - 1] };
+  });
+}
+
+export function approvedItems(offers: Offer[], selected: unknown) {
+  if (!Array.isArray(selected)) throw new WorkspaceError("invalid_input", "Select the items to approve.");
+  const seen = new Set<number>();
+  return selected.map(entry => {
+    const index = entry?.index;
+    if (!Number.isInteger(index) || !offers[index] || seen.has(index)) throw new WorkspaceError("invalid_input", "Select each requested item at most once.");
+    seen.add(index);
+    const { detail, choices } = offers[index];
+    if (!choices.includes(entry.duration)) throw new WorkspaceError("forbidden", `Allowed durations for ${detail.actions.join(", ")}: ${choices.join(", ")}.`);
+    return { detail, duration: entry.duration as GrantDuration };
+  });
+}
+
+const id = { type: "string", minLength: 1 };
+function event(type: string, description: string): EventDefinition {
+  return { type, description, resource: "identity.grant.item", version: 1, data: { type: "object", additionalProperties: false,
+    required: ["grant", "item"], properties: { grant: id, item: id } } };
+}
+export const grantCreated = event("identity.grant.item.created", "A person approved resource-bound actions for a registered application.");
+export const grantRevoked = event("identity.grant.item.revoked", "A resource-bound grant item was revoked for an application.");
+export async function recordGrants(store: AppsRepository, events: Events | undefined, context: ExecutionContext, grant: string,
+  items: ReturnType<typeof approvedItems>, now: number) {
+  for (const { detail, duration } of items) {
+    const item = approvedGrantItem(detail, duration, { id: randomUUID(), grant, grantedBy: context.actor.id }, () => now);
+    await store.putGrantItem(item, duration === "once");
+    await events?.publish(context, grantCreated.type, { grant, item: item.id }, { subject: item.id });
+  }
+}

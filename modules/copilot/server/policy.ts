@@ -6,7 +6,7 @@ import {
   NAMES_SETTING, OUTSIDE_MAIL_RULE, PROACTIVE_RULE, speakingCapabilities, speakRuleKey, agentRuleKeys,
   type ActDecision, type AgentRule, type Autonomy, type PolicyExplanation, type RuleLevel,
 } from "@open-workspace/copilot-contracts";
-import type { AgentLimit } from "@open-workspace/server-core/agents";
+import type { AgentLimit, AgentPolicy } from "@open-workspace/server-core/agents";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 
@@ -68,7 +68,7 @@ const words: Record<RuleLevel, string> = { default: "the workspace's default", d
 export const levelWords = (level: RuleLevel, groups?: string[]) => level === "group" && groups?.length ? `the group ${groups.join(", ")}` : words[level];
 const strictness = (value: ActDecision) => actDecisions.indexOf(value);
 
-export interface Policy {
+export interface Policy extends AgentPolicy {
   /** Every rule in effect for the caller's agent, with its level, its lock and what is left for the caller (WSA-064). */
   rules(context: ExecutionContext): Promise<AgentRule[]>;
   /** The caller changes their own value of a rule, within what the levels above leave (WSA-063). */
@@ -149,6 +149,14 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
   }
 
   const policy: Policy = {
+    async decide(context, capability) {
+      const { decision, rule } = await policy.explain(context, capability.id);
+      const source = `${rule.key} is ${String(rule.value)}, set by ${levelWords(rule.level, rule.groups)}`;
+      const reason = capability.effect === "external" ? "It reaches outside the workspace. " : capability.effect === "destructive" ? "It cannot be undone. " : "";
+      const because = decision === "ask" ? `${reason}The agent asks first: ${source}.`
+        : decision === "forbidden" ? `The agent's rules forbid this call: ${source}. Do not try it again.` : source;
+      return { decision, rule: { key: rule.key, level: rule.level }, because };
+    },
     async rules(context) {
       return Promise.all(agentRuleKeys.map((key) => rule(context, key)));
     },

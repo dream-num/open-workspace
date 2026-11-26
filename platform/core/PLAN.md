@@ -46,6 +46,11 @@ The [contract](src/chat-platform.ts) separates signature verification, reading a
 
 - [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Publish grant item and request schemas, duration calculation and optional lists of capability acts selected by input (AGP-020, AGP-023, AGP-024, AGP-032).
+- [x] Name the grantable acts and resource kinds in `./grant` and identify which kinds represent stored resources (AGP-025).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
@@ -55,3 +60,7 @@ The [contract](src/chat-platform.ts) separates signature verification, reading a
 ## X7 agent access
 
 Capabilities may declare discovery toolsets. Error guidance identifies named capabilities for the HTTP, CLI and MCP adapters. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
+
+## AP2.1 One decision for every way in
+
+The shared error schema reserves `detail.resolution`; the policy resolution requires `rule` and `level`. HTTP, MCP and CLI formatters preserve structured guidance.

@@ -129,8 +129,16 @@ A narrowing definition opts in through `scopes: ["organization", "group", "user"
 
 - [x] The API binds the registry before modules start. Slack registers through its package entry and the installation tests discover it through the capability catalog.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Validate optional acts and expose grant coverage through `AUTHORIZATION` (AGP-022, AGP-024).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 One decision for every way in
+
+The registry asks the policy provider for delegated and service calls. Every selected act on a stored resource needs coverage. Tasks retain their grant ceiling and selected conditions and recheck them before execution and delivery. Identity registers the grant service and keeps single-use receipts for retries.

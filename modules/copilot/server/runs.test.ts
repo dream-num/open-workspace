@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ProfileInEffect, RunEvent } from "@open-workspace/copilot-contracts";
+import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { AgentProvider, AgentRun } from "./agent.ts";
 import type { Contexts } from "./context.ts";
@@ -24,7 +25,7 @@ const profile: ProfileInEffect = {
   organization: { protocol: 1, scope: "organization", version: "0", owner: "default" }, person: { protocol: 1, scope: "person", version: "0", owner: "ada" },
 };
 const registry = (entries: Partial<CatalogEntry>[] = []) => ({
-  catalog: async () => entries as CatalogEntry[], execute: async () => ({ ok: true }), register() {}, definitions: () => [],
+  agentDecision: defaultAgentPolicy.decide, catalog: async () => entries as CatalogEntry[], execute: async () => ({ ok: true }), register() {}, definitions: () => [],
 }) as unknown as CapabilityRegistry;
 const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
 const profiles = { inEffect: async () => profile } as unknown as Profiles;

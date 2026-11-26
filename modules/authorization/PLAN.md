@@ -69,8 +69,16 @@ Needs: W5, WA1 of `modules/identity`.
 
 Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `apps/api/src/workspace-agent.test.ts`).
 
+## AP1: Grants bound to acts and resources
+
+- [x] Resolve folder and shared-drive coverage against live placement (AGP-022).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 One decision for every way in
+
+The bindings in `server/service.ts` identify the resource checked by each of the first three AP1 capabilities. The registry can then use the existing access decision and the live folder coverage check.

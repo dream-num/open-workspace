@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { installed } from "./modules.ts";
+import { accountsServer, bearer, type Headers } from "./testing.ts";
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent admission", async t => {
+  const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
+  let tasks: Tasks;
+  let effects = 0;
+  const attempted = new Set<string>();
+  const fixture: ServerModule = {
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION] },
+    start(_context, services) {
+      const registry = services.get(CAPABILITIES);
+      tasks = services.get(TASKS);
+      services.get(AUTHORIZATION).register({
+        type: "models.use",
+        resolve: async (_workspace, ids) => new Map(ids.filter(id => id === "apfixture.summary").map(id => [id, { owner: "member", parents: [] }])),
+      });
+      return { capabilities: [{
+        definition: {
+          id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
+          description: "Processes a file as the caller.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
+          acts: [{ act: "edit", resource: "drive.file" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" }, retry: { type: "boolean" } } }, output: { type: "number" },
+        },
+        resources: (input, context) => [{ resource: { workspace: context.workspace, type: "drive.file", id: String(input.id) }, action: "edit" }],
+        async run(input, context) {
+          if (input.retry && context.taskId && !attempted.has(context.taskId)) {
+            attempted.add(context.taskId);
+            const other = await registry.check("apfixture.file.process", { id: input.id }, context);
+            assert.equal(other.refusal?.code, "forbidden", "the receipt cannot authorize a different input in the same task");
+            throw new WorkspaceError("conflict", "Retry the operation.");
+          }
+          if (input.thenRead) await registry.execute("drive.file.read", { id: input.thenRead }, context);
+          return ++effects;
+        },
+      }, {
+        definition: {
+          id: "apfixture.file.summarize", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "inline", idempotent: false,
+          description: "Summarizes input for a file and optionally shares the result.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
+          acts: [{ act: "read", resource: "office.input" }, { act: "edit", resource: "drive.file" }, { act: "spend", resource: "models.use" },
+            { act: "share", resource: "drive.file", when: "share" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { type: "boolean" } } }, output: { type: "object", properties: { summarized: { type: "boolean" } } },
+        },
+        resources: (input, { workspace }) => [{ resource: { workspace, type: "drive.file", id: String(input.id) }, action: "edit" },
+          { resource: { workspace, type: "models.use", id: "apfixture.summary" }, action: "read" }],
+        run: () => ({ summarized: true }),
+      }] };
+    },
+  };
+  try {
+    const api = await accountsServer(t, {
+      WORKSPACE_DATABASE: engine, ...(postgres ? { WORKSPACE_DATABASE_URL: await postgres.database() } : {}),
+      WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,models,copilot,apfixture",
+    }, [...installed, fixture]);
+    const owner = await api.person("owner", "owner", "default", 600_000);
+    const member = await api.person("member", "member", "default", 600_000);
+    const app = await api.app("Reader", member);
+    assert.ok(app.tokens.access_token, "the device flow issued the reader's token");
+    const grant = (await api.database.apps.grantsOf("member"))[0].grant.id;
+    const make = async (name: string, who: Headers, folder?: string) => {
+      const response = await api.capability("drive.folder.create", { name, folder }, who);
+      assert.equal(response.status, 200);
+      return response.body.id as string;
+    };
+    const file = async (name: string, who: Headers, folder?: string) => {
+      const response = await api.capability("office.document.create", { kind: "sheet", name, folder }, who);
+      assert.equal(response.status, 200);
+      return response.body.id as string;
+    };
+    const add = async (resource: string, act = "drive.file.read", kind = "drive.file", once = false) => {
+      const id = randomUUID();
+      await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind, id: resource },
+        source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, once);
+      return id;
+    };
+    const setting = async (key: string, value: unknown, expectedVersion = 0) => {
+      assert.equal((await api.capability("admin.setting.change", { key, value, expectedVersion }, owner)).status, 200);
+    };
+    await setting("workspace.mcpAdministration", true);
+    for (const channel of ["http", "mcp"] as const) {
+      const call = async (id: string, input: object, who = app.headers) => {
+        if (channel === "http") {
+          const response = await api.capability(id, input, who);
+          return { ok: response.status === 200, value: response.body };
+        }
+        const response = await api.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, who, "/workspace-api/mcp?toolsets=organization");
+        if (response.status !== 200) return { ok: false, value: response.body.error?.data };
+        const result = response.body.result;
+        if (result.isError) return { ok: false, value: result.structuredContent };
+        let value = result.content[0].text;
+        try { value = JSON.parse(value); } catch { /* A file may answer with text. */ }
+        return { ok: true, value };
+      };
+      const refuses = async (id: string, input: object, code: string, resolution: string, who = app.headers) => {
+        const { ok, value } = await call(id, input, who);
+        assert.equal(ok, false);
+        assert.deepEqual([value?.code, value?.detail?.resolution], [code, resolution]);
+        return value.detail;
+      };
+      const scenario = (name: string, run: () => Promise<void>) => t.test(channel + ": " + name, run);
+
+      await scenario("sign in after a missing or lapsed token (AGP-AT-06)", async () => {
+        await refuses("drive.file.read", { id: "unknown" }, "unauthenticated", "sign_in", bearer("expired"));
+      });
+      await scenario("ask the resource owner before asking for consent (AGP-AT-06)", async () => {
+        const other = await file("Private", owner);
+        await refuses("drive.file.read", { id: other }, "forbidden", "ask_resource_owner");
+      });
+      await scenario("ask an administrator for an administrative act (AGP-AT-06)", async () => {
+        await refuses("identity.grant.item.list", { grant }, "forbidden", "ask_admin");
+      });
+      await scenario("an organization rule forbids an outside app and names its level (AGP-AT-06)", async () => {
+        await setting("copilot.agentAppDrive", "off", channel === "http" ? 0 : 2);
+        try {
+          const detail = await refuses("drive.file.read", { id: "private" }, "forbidden", "forbidden_by_policy");
+          assert.deepEqual([detail.rule, detail.level], ["copilot.agentAppDrive", "organization"]);
+        } finally { await setting("copilot.agentAppDrive", "change", channel === "http" ? 1 : 3); }
+      });
+      await scenario("a disabled feature names its resolution (AGP-AT-06)", async () => {
+        const turn = (on: boolean) => api.capability("workspace.module.turn", { module: "apfixture", on }, owner);
+        assert.equal((await turn(false)).status, 200);
+        try { await refuses("apfixture.file.process", { id: "unknown" }, "not_enabled", "not_enabled"); }
+        finally { assert.equal((await turn(true)).status, 200); }
+      });
+      await scenario("write scope needs an item and consent allows the call immediately (AGP-011, AGP-013)", async () => {
+        const id = await file("Granted file", member);
+        const input = { id, rows: [["Approved"]] };
+        await refuses("office.sheet.write", input, "forbidden", "approve_yourself");
+        await add(id, "office.sheet.write", "drive.file", true);
+        tasks.start(25);
+        try {
+          const written = await call("office.sheet.write", input);
+          assert.equal(written.ok, true, written.value?.message);
+          assert.equal(written.value.values[0][0], "Approved");
+        } finally { tasks.stop(); await tasks.idle(); }
+      });
+      await scenario("organization consent follows the current membership and organization (AGP-011)", async () => {
+        const act = "organization.organization.get";
+        const kind = "organization.organization";
+        await add("other", act, kind);
+        assert.equal((await refuses(act, {}, "forbidden", "approve_yourself")).act, act);
+        const item = await add("default", act, kind);
+        try {
+          const result = await call(act, {});
+          assert.equal(result.ok, true, result.value?.message);
+          assert.equal(result.value.id, "default");
+        } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
+      });
+      await scenario("a folder item follows current placement (AGP-011)", async () => {
+        const folder = await make("Parent", member);
+        const id = await file("Child", member, folder);
+        await add(folder);
+        const read = await call("drive.file.read", { id });
+        assert.equal(read.ok, true, read.value?.message);
+        assert.equal((await api.capability("drive.file.update", { id, folder: null }, member)).status, 200);
+        await refuses("drive.file.read", { id }, "forbidden", "approve_yourself");
+      });
+      await scenario("a service uses its own resource grant without an item (AGP-012)", async () => {
+        const id = await file("Shared ledger", owner);
+        const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Ledger " + channel, purpose: "Read the ledger", responsible: "owner" }, owner);
+        assert.equal(issued.status, 200);
+        const { account, credential } = issued.body as ServiceAccountIssue;
+        const tokens = await api.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret! });
+        assert.equal(tokens.status, 200);
+        const service = bearer(tokens.body.access_token);
+        await refuses("drive.file.read", { id }, "forbidden", "ask_resource_owner", service);
+        assert.equal((await api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "viewer" }, owner)).status, 200);
+        assert.equal((await call("drive.file.read", { id }, service)).ok, true);
+      });
+      await scenario("a service task cannot gain a resource shared after enqueue (AGP-071)", async () => {
+        const before = effects;
+        const first = await file("First service resource", owner);
+        const later = await file("Later service resource", owner);
+        const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Worker " + channel, purpose: "Update the ledger", responsible: "owner" }, owner);
+        assert.equal(issued.status, 200);
+        const { account, credential } = issued.body as ServiceAccountIssue;
+        const tokens = await api.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret! });
+        assert.equal(tokens.status, 200);
+        const service = bearer(tokens.body.access_token);
+        const share = (id: string) => api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "editor" }, owner);
+        assert.equal((await share(first)).status, 200);
+        const queued = await call("apfixture.file.process", { id: first, thenRead: later }, service);
+        assert.equal(queued.ok, true, queued.value?.message);
+        assert.equal((await share(later)).status, 200);
+        assert.equal((await call("drive.file.read", { id: later }, service)).ok, true);
+        await tasks.tick();
+        await tasks.idle();
+        const task = await tasks.get(queued.value.id);
+        assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, before]);
+      });
+      await scenario("all selected stored acts must hold, including model spending (AGP-011)", async () => {
+        const id = await file("Summary", member);
+        const summarize = "apfixture.file.summarize";
+        await add(id, "edit");
+        const spend = await refuses(summarize, { id }, "forbidden", "approve_yourself");
+        assert.equal(spend.act, "spend");
+        const item = await add("apfixture.summary", "spend", "models.use");
+        try {
+          const share = await refuses(summarize, { id, share: true }, "forbidden", "approve_yourself");
+          assert.equal(share.act, "share");
+          assert.equal((await api.database.apps.grantItems(grant)).find(entry => entry.id === item)?.usedAt, undefined);
+          assert.equal((await call(summarize, { id, share: false })).value.summarized, true);
+          await add(id, "share");
+          assert.equal((await call(summarize, { id, share: true })).value.summarized, true);
+        } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
+      });
+      await scenario("single use survives retry and result delivery only for its own task (AGP-071)", async () => {
+        const id = await file("Single use", member);
+        const item = await add(id, "edit", "drive.file", true);
+        const queued = await call("apfixture.file.process", { id, retry: true });
+        assert.equal(queued.ok, true, queued.value?.message);
+        await tasks.tick();
+        await tasks.idle();
+        const first = await tasks.get(queued.value.id);
+        assert.deepEqual([first?.state, first?.error?.message], ["failed", "Retry the operation."]);
+        await tasks.retry(queued.value.id);
+        await tasks.tick();
+        await tasks.idle();
+        assert.equal((await tasks.get(queued.value.id))?.state, "done");
+        const result = await call("workspace.task.get", { id: queued.value.id });
+        assert.equal(result.ok, true, result.value?.message);
+        assert.equal(result.value.state, "done");
+        const withdrawn = await call("identity.app.grant.revoke", { id: item }, member);
+        assert.equal(withdrawn.value.revoked, true);
+        await refuses("workspace.task.get", { id: queued.value.id }, "forbidden", "approve_yourself");
+        assert.equal((await refuses("apfixture.file.process", { id }, "forbidden", "approve_yourself")).act, "edit");
+      });
+      await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
+        const before = effects;
+        const id = await file("Queued file", member);
+        const item = await add(id, "edit");
+        const queued = await call("apfixture.file.process", { id });
+        assert.equal(queued.ok, true);
+        assert.equal(await api.database.apps.revokeGrantItem(item, Date.now()), true);
+        await add(id, "edit");
+        await tasks.tick();
+        await tasks.idle();
+        const task = await tasks.get(queued.value.id);
+        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself", act: "edit" }, before]);
+      });
+    }
+    await t.test("tool discovery does not grant or deny execution (AGP-070)", async () => {
+      const path = "/workspace-api/mcp?toolsets=organization";
+      const list = await api.mcp("tools/list", {}, app.headers, path);
+      assert.equal(list.body.result.tools.some((tool: { name: string }) => tool.name === "drive_file_read"), false);
+      const id = await file("Unlisted", member);
+      const read = () => api.mcp("tools/call", { name: "drive_file_read", arguments: { id } }, app.headers, path);
+      assert.equal((await read()).body.result.structuredContent.detail.resolution, "approve_yourself");
+      await add(id);
+      assert.notEqual((await read()).body.result.isError, true);
+    });
+  } finally {
+    if (postgres) t.after(() => postgres.stop());
+  }
+});

@@ -50,6 +50,10 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 - [x] Exercise one-time confirmation, two accounts in one conversation, revocation, cross-organization isolation and secret-free outputs through the composed server for both database configurations (AGP-060 and the account resolution part of AGP-AT-03).
 
+## AP1: Grants bound to acts and resources
+
+- [x] Exercise the grant-item scenarios in `src/grant-items.test.ts` on both databases and both transports.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

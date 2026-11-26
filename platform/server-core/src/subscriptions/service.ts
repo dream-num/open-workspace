@@ -178,7 +178,7 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
     if (owner.app) {
       const principal = await options.delegation?.(owner.app.grant, owner.user);
       if (!principal?.via || principal.workspace?.id !== workspace || !principal.scopes.includes("read")) return undefined;
-      return { ...base, role: principal.workspace.role, scopes: principal.scopes, delegation: principal.via };
+      return { ...base, actor: { ...base.actor, kind: principal.kind }, role: principal.workspace.role, scopes: principal.scopes, delegation: principal.via };
     }
     const current = options.roleOf ? await options.roleOf(workspace, owner.user.id) : null;
     const role = current === null ? owner.role : current;
@@ -192,6 +192,14 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
   async function reads(context: ExecutionContext, resource: { type: string; id: string } | undefined): Promise<boolean> {
     if (!resource) return administers(context.role);
     if (resource.type === TASK_RESOURCE) {
+      if (context.delegation) {
+        try {
+          return Boolean(await tasks.ownedTask(resource.id, context));
+        } catch (error) {
+          if (isWorkspaceError(error) && ["forbidden", "not_found", "not_enabled"].includes(error.code)) return false;
+          throw error;
+        }
+      }
       const task = await tasks.get(resource.id);
       return Boolean(task && task.workspace === context.workspace && (task.actor.id === context.actor.id || administers(context.role)));
     }

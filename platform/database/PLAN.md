@@ -63,8 +63,16 @@ Leaves to: N7 (an upgrade one machine at a time, and joining with one release of
 
 - [x] The SQLite and PostgreSQL drivers run the same chat platform repository contract for duplicate claims, rollback, organization-scoped expiry and removal.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 Single-use grant receipts
+
+Migration 245 stores the operation and task of a consumed item. Both repositories bind an operation to its task once. Withdrawing the item or its parent grant also ends the task's right to reuse the receipt.

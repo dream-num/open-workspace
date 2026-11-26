@@ -445,7 +445,9 @@ for (const engine of engines) {
       for (const [name, args] of [["drive_file_read", { id: theirs }], ["drive_file_trash", { id: theirs }], ["drive_folder_create", { name: "In", folder: theirs }]] as const) {
         const answer = await tool(server, it, name, args);
         assert.equal(answer.refused, true, name);
-        assert.match(answer.text, /no such file/i, name);
+        // The first refusal, including an ask-first rule, must not disclose whether the foreign file exists.
+        const missing = await tool(server, it, name, "folder" in args ? { ...args, folder: "missing" } : { ...args, id: "missing" });
+        assert.deepEqual([answer.refused, answer.text], [missing.refused, missing.text], name);
       }
       assert.deepEqual(((await capability("drive.file.list", {}, it)).body as { name: string }[]).map((entry) => entry.name), ["Our ledger"]);
       // The other organization can neither see nor name it: not as an account, and not as someone to share with.
@@ -578,7 +580,11 @@ for (const engine of engines) {
       const viaMcpList = await tool(server, console.headers, "identity_serviceaccount_list");
       assert.equal(viaMcpList.text.includes(made.credential.secret!), false);
       assert.deepEqual((viaMcpList.value as { accounts: ServiceAccount[] }).accounts.map((entry) => entry.name), ["Made over MCP", "Nightly build"]);
-      assert.equal((await tool(server, console.headers, "identity_serviceaccount_revoke", { id: made.account.id })).refused, false);
+      const revoke = await server.mcp("tools/call", { name: "identity_serviceaccount_revoke", arguments: { id: made.account.id } }, console.headers);
+      assert.equal(revoke.status, 200);
+      const refusal = revoke.body.result.structuredContent;
+      assert.deepEqual([refusal.code, refusal.detail.resolution], ["forbidden", "approve_yourself"]);
+      assert.equal((await capability(ops.revoke.id, { id: made.account.id }, grace)).status, 200);
       assert.equal((await credentials(server, made.account.id, made.credential.secret!)).status, 401);
       assert.equal((await tool(server, member.headers, "identity_serviceaccount_list")).refused, true);
     });

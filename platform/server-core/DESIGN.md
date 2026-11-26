@@ -86,6 +86,10 @@ The API binds `OUTSIDE_TRANSPORT` to the webhook sender's guarded HTTPS connecti
 
 ## Open
 
+- Service accounts have no delegation items or historical ACL snapshot. Their workers can repeat the resource and action pairs admitted at enqueue. Broader work would need a way to evaluate the account's ACLs as of enqueue time.
+- The owner's decision on whether the inside agent needs grant items is open (issue #459, `needs-owner`). For now it uses its policy, the person's access and the existing confirmation flow. Outside apps use OAuth grant items.
+- AP3 must bind a declared audience to verified recipients before a restricted item can authorize a call. Until then admission refuses such items.
+
 - A cluster refuses a machine of a role that shares the stores unless they are PostgreSQL and an object store (N2); the design says it also needs the bus. Refusing a token for `api`, `collab` or `worker` while `WORKSPACE_BUS` is `memory` would add the bus to the cluster's view of its stores (`@open-workspace/core/cluster`, by addition) and to N2's tests, which join an `api` machine without one. Until then machines on the bus in memory share the database correctly and hear each other only through the outbox, and cached settings follow within 5 seconds (N3, to be settled with N5).
 - The CI check job runs the bus's tests on Valkey 8 standalone. A Valkey in cluster mode needs a command a service container cannot be given (`--cluster-enabled yes`) and a step that assigns its slots; the tests run on one whenever `WORKSPACE_TEST_REDIS_CLUSTER_URL` names a node of it, and were run on Redis 7.0.15 in cluster mode by hand (N3).
 - Presence uses each machine's clock for expiry, not the server's (rule 6 of the design's section 5 asks for the database's): presence is a hint, machines are kept in time by NTP, and the server's clock would need a script, which the stand-in does not run.

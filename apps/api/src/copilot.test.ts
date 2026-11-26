@@ -182,7 +182,13 @@ copilotScenario("from a sheet, Copilot reads and writes the cells as the person,
   // The write is the person's, through the agents' way in, tied to the run in the audit log.
   const audit = (await server.capability("admin.audit.list", { capability: "office.sheet.write" })).body as { actor: { id: string }; channel: string; correlationId?: string }[];
   assert.deepEqual(audit.map((record) => [record.actor.id, record.channel, record.correlationId]), [["local-user", "mcp", `copilot.run:${started.body.id}`]]);
-  const events = ((await server.capability("admin.event.list", { limit: 50 })).body as { type: string; data: { run?: string; state?: string } }[]).filter((event) => event.type.startsWith("copilot."));
+  const runEvents = async () => ((await server.capability("admin.event.list", { limit: 50 })).body as { type: string; data: { run?: string; state?: string } }[]).filter(event => event.type.startsWith("copilot."));
+  let events = await runEvents();
+  // The live run can report completion before the transaction publishing its final event commits.
+  for (let tries = 0; !events.some(event => event.type === "copilot.run.ended") && tries < 150; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    events = await runEvents();
+  }
   assert.deepEqual(events.map((event) => `${event.type} ${event.data.state ?? ""}`.trim()).sort(), ["copilot.agent.created", "copilot.run.ended done", "copilot.run.started"], "the person's agent was made at their first use (WA1)");
 
   // The panel's stream: every event of the run, in order, from where it left off.
@@ -450,7 +456,7 @@ copilotScenario("with Copilot and AG-UI not installed the workspace works as bef
   // No module but Copilot itself, and no protocol adapter but AG-UI's, depends on Copilot, pi or the AG-UI SDK.
   const sources = (directory: string): string[] => readdirSync(join(root, directory)).flatMap((name) => {
     if (name === "node_modules") return [];
-    const path = join(directory, name);
+    const path = directory + "/" + name;
     return statSync(join(root, path)).isDirectory() ? sources(path) : /\.(ts|tsx|json)$/.test(name) ? [path] : [];
   });
   const dependents = ["modules", "protocols", "platform"].flatMap(sources)
@@ -596,9 +602,9 @@ copilotScenario("a named conversation has one owner and active turn in each orga
   assert.equal((await capability("copilot.run.answer", { id: other.body.id, ask: reading.body.run.ask.id, allow: false }, lin)).status, 200);
 });
 
-copilotScenario("a confirmed tool still needs the originating application's live grant", async (context, db) => {
+copilotScenario("a delegated run refuses actions that need an answer and stops using a revoked grant", async (context, db) => {
   const { capability, person, app, database } = await accountsServer(context, {
-    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    ...db, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed", WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
   });
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await person("ada", "owner");
@@ -608,20 +614,50 @@ copilotScenario("a confirmed tool still needs the originating application's live
   await capability("models.connection.test", { id: made.body.id }, ada);
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);
   await turnOnWithDefaults((id, input) => capability(id, input, ada));
-  await script([{ toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Draft." } }] }, { text: "Stopped." }]);
-  const start = await capability("copilot.run.start", { prompt: "Summarize the draft." }, browser.headers);
-  assert.equal(start.status, 200, JSON.stringify(start.body));
-  const read = async () => (await capability("copilot.run.read", { id: start.body.id }, ada)).body.run;
-  let run = await read();
-  for (let i = 0; !run.ask && i < 150; i++) { await new Promise(resolve => setTimeout(resolve, 20)); run = await read(); }
-  assert.equal(run.state, "waiting");
+  // Permit the app to start a model run; a write inside it still requires a separate answer.
+  for (const [key, value] of [["copilot.agentAutonomy", "forMeAndOthers"], ["copilot.agentWriteActions", "ask"]]) {
+    assert.equal((await capability("copilot.policy.update", { key, value, expectedVersion: 0 }, ada)).status, 200);
+  }
+  const tool = { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Draft" } }] };
+  const start = async () => {
+    const result = await capability("copilot.run.start", { prompt: "Create a Drive folder named Draft." }, browser.headers);
+    assert.equal(result.status, 200);
+    return result.body.id as string;
+  };
+  const server = { capability: (id: string, input: object = {}) => capability(id, input, ada) };
+  await script([tool, { text: "Stopped." }]);
+  const refused = await until(server, await start(), ended);
+  assert.equal(refused.steps[0].outcome, "refused");
+  assert.match(refused.steps[0].reason, /asks first/i);
+
+  assert.equal((await capability("copilot.policy.update", { key: "copilot.agentWriteActions", value: "allowed", expectedVersion: 1 }, ada)).status, 200);
   const apps = (await capability("identity.app.list", {}, ada)).body as { grant: string; name: string }[];
   const grant = apps.find(entry => entry.name === "Writing companion")!.grant;
-  assert.equal((await capability("identity.app.revoke", { grant }, ada)).status, 200);
-  assert.equal((await capability("copilot.run.answer", { id: start.body.id, ask: run.ask.id, allow: true }, ada)).status, 200);
-  for (let i = 0; !ended(run) && i < 150; i++) { await new Promise(resolve => setTimeout(resolve, 20)); run = await read(); }
-  assert.equal(run.steps[0].outcome, "refused");
-  assert.equal((await asked()).length, 1, "the revoked grant cannot make a tool call or a further model call");
+  // Withdraw the app after the provider receives the request and before the run sees its tool call.
+  const request = globalThis.fetch;
+  let arrived!: () => void;
+  let release!: () => void;
+  const received = new Promise<void>(resolve => { arrived = resolve; });
+  const withdrawn = new Promise<void>(resolve => { release = resolve; });
+  context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await request(...args);
+    if (response.url === stub.url + "/chat/completions") {
+      arrived();
+      await withdrawn;
+    }
+    return response;
+  });
+  const before = (await asked()).length;
+  await script([tool]);
+  const running = await start();
+  try {
+    await received;
+    assert.equal((await capability("identity.app.revoke", { grant }, ada)).status, 200);
+  } finally { release(); }
+  const stopped = await until(server, running, ended);
+  assert.equal(stopped.steps[0].outcome, "refused");
+  assert.match(stopped.steps[0].reason, /no longer has permission/);
+  assert.equal((await asked()).length, before + 1, "the run made no further model call");
 });
 
 copilotScenario("a worker-only process leaves an API's waiting conversation active", async (context, db) => {

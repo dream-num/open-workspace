@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import type { CatalogEvent } from "@open-workspace/core/developer";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 test("an organization administrator inspects event schemas and revokes one person's app grant in Developer tools (X5)", async ({ browser, request }) => {
   test.setTimeout(120_000);
@@ -11,11 +11,11 @@ test("an organization administrator inspects event schemas and revokes one perso
     const name = "Reports for review " + Date.now();
     const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
     const app = await (await grace.request.post(api("oauth/register"), { data: { client_name: name, grant_types: [deviceGrant, "refresh_token"] } })).json();
-    const device = await (await grace.request.post(api("oauth/device"), { form: { client_id: app.client_id, scope: "read" } })).json();
+    const device = await (await grace.request.post(api("oauth/device"), { form: { authorization_details: organizationDetails, client_id: app.client_id, scope: "read" } })).json();
     // The page's answer names the account and the organization it showed (AGF-030).
     const asked = await (await grace.request.post(api("oauth/request"), { headers: { origin: PAGE }, data: { userCode: device.user_code } })).json();
     const consent = await grace.request.post(api("oauth/consent"), {
-      headers: { origin: PAGE }, data: { userCode: device.user_code, approve: true, account: asked.person.id, workspace: asked.workspace.id },
+      headers: { origin: PAGE }, data: { userCode: device.user_code, approve: true, selected: [{ index: 0, duration: "once" }], account: asked.person.id, workspace: asked.workspace.id },
     });
     expect(consent.ok(), await consent.text()).toBeTruthy();
     const tokens = await (await grace.request.post(api("oauth/token"), { form: { grant_type: deviceGrant, client_id: app.client_id, device_code: device.device_code } })).json();

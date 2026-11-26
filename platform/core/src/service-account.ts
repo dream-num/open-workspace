@@ -1,3 +1,4 @@
+import type { AuthorizationDetail, GrantDuration } from "./grant.ts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 
@@ -200,6 +201,8 @@ export const serviceAccountEvents = {
  * the organization the grant would be for, and the person's other organizations to choose from.
  */
 export interface ConsentRequestView {
+  /** Each requested item with the durations offered by the organization and the initial choice. */
+  items?: { detail: AuthorizationDetail; confirm: boolean; choices: readonly GrantDuration[]; duration: GrantDuration }[];
   app: { id: string; name: string; uri?: string };
   /** The organization the grant would be for. */
   workspace: { id: string; name: string };

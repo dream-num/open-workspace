@@ -81,10 +81,22 @@ const levelWords: Record<string, string> = {
 /** The refusal of an agent's call by one of its rules, saying which rule and who set it (WSA-065). */
 const agentRefusal = (verb: string, limit: AgentLimit) => new WorkspaceError("forbidden",
   `${verb} is not for this agent: ${limit.access === "off" ? "it may not use this app" : "it may only read here"}, by ${limit.rule ?? "its rules"}, set by ${levelWords[limit.level ?? "default"] ?? limit.level}.`,
-  { detail: { access: limit.access, ...(limit.rule ? { rule: limit.rule } : {}), ...(limit.level ? { level: limit.level } : {}) } });
+  { detail: { access: limit.access, ...(limit.rule && limit.level ? { resolution: "forbidden_by_policy", rule: limit.rule, level: limit.level } : {}) } });
 const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 // Keep removals of default grants apart from the grants that confer a role.
 const removedDefaults = (type: string) => `${type}/removed-default-grants`;
+
+/** AP1's first three acts check their resource inside the handler. Bind their verified inputs at admission too. */
+export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, type, input, context) => {
+  if (type === "organization.organization" && definition.id === "organization.organization.get") {
+    const resource = { workspace: context.workspace, type, id: context.workspace };
+    return { targets: [resource], uses: [{ resource, action: "read" }] };
+  }
+  if (type !== "drive.file" || typeof input.id !== "string") return undefined;
+  if (definition.id !== "drive.file.read" && definition.id !== "office.sheet.write") return undefined;
+  const resource = { workspace: context.workspace, type, id: input.id };
+  return { targets: [resource], uses: [{ resource, action: definition.id === "drive.file.read" ? "read" : "edit" }] };
+};
 
 export function createAuthorization(options: AuthorizationOptions): Authorization {
   const { repository } = options;
@@ -376,6 +388,19 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
+    async grantCovers(context, item, workspace, act, target) {
+      if (context.workspace !== workspace || target.workspace !== workspace || !item.acts.includes(act)) return false;
+      if (item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= now())) return false;
+      if (item.resource.kind !== target.type) return false;
+      const root = item.resource.id;
+      const resolver = resolvers.get(target.type);
+      if (!resolver) return false;
+      const placements = await resolver.resolve(workspace, [target.id], context);
+      const placement = placements.get(target.id);
+      if (!placement || (root !== undefined && target.id !== root && !placement.parents.includes(root))) return false;
+      const data = await loaded(context, target.type, placements, !transactionReads.getStore());
+      return decide(context, target.id, placement, data).answers.read.allowed;
+    },
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);

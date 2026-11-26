@@ -13,8 +13,9 @@ export function announceEndings(events: Pick<Events, "publish">, options: { capa
     if (task.actor.kind === "system") return;
     const verb = task.state === "done" ? "completed" : task.state === "failed" ? "failed" : task.state === "cancelled" ? "cancelled" : undefined;
     if (!verb) return;
+    const { reach: _reach, ...actor } = task.actor;
     const context: ExecutionContext = {
-      workspace: task.workspace, actor: task.actor, scopes: [], channel: "automation", requestId: task.requestId,
+      workspace: task.workspace, actor, scopes: [], channel: "automation", requestId: task.requestId,
       correlationId: task.correlationId, causationId: task.id,
     };
     const capability = options.capabilityOf?.(task);

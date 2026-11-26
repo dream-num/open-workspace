@@ -3,6 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { taskStates, type TaskView } from "@open-workspace/core/task";
+import { agentCall } from "../agents.ts";
 import type { Capability } from "../capabilities.ts";
 import type { Tasks } from "./queue.ts";
 
@@ -36,7 +37,7 @@ const mayRead = (context: ExecutionContext, task: TaskView | undefined): task is
 export function taskCapabilities(tasks: Tasks): Capability[] {
   const mine = async (context: ExecutionContext, id: string) => {
     const task = await tasks.get(id);
-    if (!mayRead(context, task)) throw new WorkspaceError("not_found", "There is no such task of yours.");
+    if (!mayRead(context, task) || (agentCall(context) && !await tasks.ownedTask(id, context))) throw new WorkspaceError("not_found", "There is no such task of yours.");
     return task;
   };
   const definitions: Record<string, CapabilityDefinition> = {
@@ -59,8 +60,19 @@ export function taskCapabilities(tasks: Tasks): Capability[] {
   };
   return [
     { definition: definitions.get, run: (input: { id: string }, context) => mine(context, input.id) },
-    { definition: definitions.list, run: (input: { states?: TaskView["state"][]; limit?: number }, context) =>
-      tasks.list({ workspace: context.workspace, actor: context.actor.id, ...(input.states ? { states: input.states } : {}), limit: input.limit ?? 50 }) },
+    { definition: definitions.list, run: async (input: { states?: TaskView["state"][]; limit?: number }, context) => {
+      const listed = await tasks.list({ workspace: context.workspace, actor: context.actor.id, ...(input.states ? { states: input.states } : {}), limit: input.limit ?? 50 });
+      if (!agentCall(context)) return listed;
+      const visible: TaskView[] = [];
+      for (const task of listed) {
+        try {
+          if (await tasks.ownedTask(task.id, context)) visible.push(task);
+        } catch (error) {
+          if (!(error instanceof WorkspaceError) || !["forbidden", "not_found", "not_enabled"].includes(error.code)) throw error;
+        }
+      }
+      return visible;
+    } },
     { definition: definitions.cancel, run: async (input: { id: string }, context) => {
       await mine(context, input.id);
       return (await tasks.cancel(input.id))!;

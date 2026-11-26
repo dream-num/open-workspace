@@ -9,7 +9,7 @@ import {
   type ProposalView, type WorkSource, type WorkState,
 } from "@open-workspace/copilot-contracts";
 import { agentLabel } from "@open-workspace/server-core/agents";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
@@ -18,7 +18,6 @@ import type { GenerateResult, ModelService } from "@open-workspace/server-core/m
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { dayOf, isWorking, nextWorking, workingHours } from "./hours.ts";
-import type { Policy } from "./policy.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "./repository.ts";
 import { inverseOf } from "./undo.ts";
 import type { Agents } from "./workspace-agent.ts";
@@ -121,10 +120,9 @@ export interface BackgroundRuns {
 
 export interface WorkOptions {
   repository: CopilotRepository;
-  registry: Pick<CapabilityRegistry, "execute" | "definitions">;
+  registry: Pick<CapabilityRegistry, "check" | "execute" | "definitions" | "agentDecision">;
   models: ModelService;
   configuration: ConfigurationService;
-  policy: Pick<Policy, "explain">;
   agents: Pick<Agents, "acting" | "prepare">;
   tasks?: Tasks;
   events?: Events;
@@ -738,19 +736,24 @@ export function createWork(options: WorkOptions) {
       const lapsed = stale(proposal);
       if (lapsed) { await answer(context, proposal, "lapsed", { reason: lapsed }); throw new WorkspaceError("conflict", `The proposal lapsed: ${lapsed}`); }
       const acting = await actingFor(context, `copilot.proposal:${proposal.id}`);
-      const explained = await options.policy.explain(acting, proposal.capability);
+      const explained = await registry.agentDecision(acting, { id: proposal.capability, effect: proposal.effect });
       if (explained.decision === "forbidden") {
         await answer(context, proposal, "failed", { answeredBy: context.actor.id, reason: explained.because });
         await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "refused", source: proposal.source, proposal: proposal.id, rule: { key: explained.rule.key, level: explained.rule.level }, reason: explained.because, title: proposal.title });
-        throw new WorkspaceError("forbidden", explained.because);
+        throw new WorkspaceError("forbidden", explained.because, { detail: { resolution: "forbidden_by_policy", rule: explained.rule.key, level: explained.rule.level } });
       }
       const given = input ?? proposal.input;
+      if (acting.delegation) {
+        // A connected app cannot consume the proposal while the underlying act still needs the person's approval.
+        const { refusal } = await registry.check(proposal.capability, given, acting);
+        if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+      }
       // Taken first, so that two acceptances at once run it once.
       const taken = await answer(context, proposal, "accepted", { answeredBy: context.actor.id, input: given });
       await options.agents.prepare(acting);
       let output: unknown;
       try {
-        output = await registry.execute(proposal.capability, given, acting);
+        output = await registry.execute(proposal.capability, given, confirmedAgentCall(acting, fingerprintOf(proposal.capability, given)));
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         await answer(context, taken, "failed", { reason }, "accepted").catch(() => undefined);

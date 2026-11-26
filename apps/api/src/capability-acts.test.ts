@@ -63,12 +63,14 @@ if (process.platform === "win32" && !data) {
   for (const module of modules) await t.test(module, () => {
     const entries = definitions.filter(entry => entry.module === module);
     assert.ok(entries.length, module);
-    for (const { id, kind, acts } of entries) {
-      assert.ok(acts, id);
-      assert.ok(isGrantAct(acts.act), id);
-      assert.ok(isGrantResourceKind(acts.resource), id);
-      if (kind === "query") assert.equal(acts.act, "read", id);
-      if (acts.undo) assert.ok(definitions.some(entry => entry.id === acts.undo && entry.kind === "command"), id);
+    for (const { id, input, acts } of entries) {
+      assert.ok(acts?.length, id);
+      for (const { act, resource, when, undo } of acts) {
+        assert.ok(isGrantAct(act), id);
+        assert.ok(isGrantResourceKind(resource), id);
+        if (when !== undefined) assert.ok(Object.hasOwn(input.properties ?? {}, when), id);
+        if (undo) assert.ok(definitions.some(entry => entry.id === undo && entry.kind === "command"), id);
+      }
     }
   });
 });

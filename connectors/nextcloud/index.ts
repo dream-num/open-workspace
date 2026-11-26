@@ -97,14 +97,14 @@ export const nextcloud: ServerModule = {
       capabilities: [
         capability<Record<string, never>>({
           ...base, id: "nextcloud.account.get", kind: "query", effect: "none", idempotent: true, openWorld: false,
-          acts: { act: "read", resource: "nextcloud.account" },
+          acts: [{ act: "read", resource: "nextcloud.account" }],
           channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] },
           description: "Says whether the organization has a Nextcloud address and whether the caller's own Nextcloud account is connected to it, with the account's id and name there. The app password is never shown. Files are browsed and mounted with drive.source.browse and drive.source.mount.",
           input: { type: "object", additionalProperties: false, properties: {} }, output: accountSchema,
         }, (_input, as) => described(as)),
         capability<{ login: string; appPassword: string }>({
           ...base, id: "nextcloud.account.connect", kind: "command", effect: "write", idempotent: true, openWorld: true,
-          acts: { act: "connect", resource: "nextcloud.account", reaches: ["outside"], undo: "nextcloud.account.disconnect" },
+          acts: [{ act: "connect", resource: "nextcloud.account", reaches: ["outside"], undo: "nextcloud.account.disconnect" }],
           channels: ["http", "cli"], leftOut: personal, requires: { scopes: ["write"] },
           description: "Connects the caller's own Nextcloud account: the server signs in to the organization's Nextcloud with the login name and app password given, asks it whose sign-in that is, and keeps both sealed for the caller alone. Connecting again replaces what was kept. Answers with the account Nextcloud named; the app password is never shown again.",
           input: {
@@ -130,7 +130,7 @@ export const nextcloud: ServerModule = {
         }),
         capability<Record<string, never>>({
           ...base, id: "nextcloud.account.disconnect", kind: "command", effect: "write", idempotent: true, openWorld: false,
-          acts: { act: "disconnect", resource: "nextcloud.account" },
+          acts: [{ act: "disconnect", resource: "nextcloud.account" }],
           channels: ["http", "cli"], leftOut: personal, requires: { scopes: ["write"] },
           description: "Takes the caller's Nextcloud account off the workspace: the server forgets the app password it kept, and the files the caller mounted from Nextcloud stop opening until they connect again. Nothing changes in Nextcloud; the app password is revoked there, in its security settings. Answers with the state afterwards.",
           input: { type: "object", additionalProperties: false, properties: {} }, output: accountSchema,

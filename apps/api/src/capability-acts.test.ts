@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import { isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
+import { isFixtureGrantResourceKind, isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
@@ -38,6 +38,7 @@ if (process.platform === "win32" && !data) {
   };
   await accountsServer(t, { ...(data ? { WORKSPACE_DATA: data } : {}), WORKSPACE_AUTH: "accounts", WORKSPACE_TESTING: "1" }, [...installed, reader]);
   const definitions = registry.definitions();
+  const fixtures = installed.filter(module => module.manifest.testing).map(module => module.manifest.id);
   const modules = [
     "admin",
     "authorization",
@@ -65,9 +66,16 @@ if (process.platform === "win32" && !data) {
     assert.ok(entries.length, module);
     for (const { id, input, acts } of entries) {
       assert.ok(acts?.length, id);
+      const fixture = fixtures.includes(module);
+      if (fixture) assert.equal(acts.length, 1, id);
       for (const { act, resource, when, undo } of acts) {
         assert.ok(isGrantAct(act), id);
         assert.ok(isGrantResourceKind(resource), id);
+        assert.equal(isFixtureGrantResourceKind(resource), fixture, id);
+        if (fixture) {
+          assert.ok(act === "read" || act === "edit", id);
+          assert.deepEqual(acts, [{ act, resource: "test.fixture" }], id);
+        }
         if (when !== undefined) assert.ok(Object.hasOwn(input.properties ?? {}, when), id);
         if (undo) assert.ok(definitions.some(entry => entry.id === undo && entry.kind === "command"), id);
       }
@@ -80,6 +88,7 @@ if (process.platform === "win32" && !data) {
   const metered = [
     "automation.ai.ask", "automation.ai.extract", "automation.ai.summarize", "automation.ai.classify",
     "automation.ai.write", "automation.ai.decide", "automation.ai.document", "automation.ai.research", "automation.flow.draft",
+    "models.voice.tidy",
   ];
   for (const id of metered) assert.deepEqual(actsOf(id)?.[1], { act: "spend", resource: "models.use" }, id);
 });

@@ -552,7 +552,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
   const capabilities = [
     capability<Pick<VoiceSessionRequest, "use" | "encrypted" | "recognizers">>({
       ...base, id: "models.voice.get", kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
-      acts: { act: "read", resource: "models.preference" },
+      acts: [{ act: "read", resource: "models.preference" }],
       leftOut: { automation: "Not a step of flows: it says what a person's microphone would do in a composer, which a flow has none of." },
       description: "What voice input is for the caller in one use (such as copilot.voice): whether it can run and, if not, why (turned off, no engine, the policy, the budget), the engine a session would take, the engines the organization allows, and the caller's language, ending and silence in effect. Starting a session is not a capability: a program cannot listen for a person.",
       input: {
@@ -567,7 +567,7 @@ export function serveVoice(server: ServerContext, options: VoiceOptions): { capa
 
     capability<{ use: string; ending?: VoiceEnding | null; silenceSeconds?: number | null; language?: string | null; engine?: VoiceEngine | null }>({
       ...base, id: "models.voice.set", kind: "command", effect: "write", idempotent: true, channels: ["http", "mcp", "cli"], requires: { scopes: ["write"] },
-      acts: { act: "edit", resource: "models.preference" },
+      acts: [{ act: "edit", resource: "models.preference" }],
       leftOut: { automation: "Not a step of flows: these are a person's own choices for their microphone." },
       description: "Sets the caller's own choices for voice input: what finishing does (send or review), the seconds of silence that end it (0: never), the language spoken, the engine preferred among those allowed. null takes the organization's again. Refused where the organization locked the choice. Answers what models.voice.get would.",
       input: {

@@ -204,7 +204,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
   return [
     capability({
-      ...look, id: "models.preset.list", acts: { act: "read", resource: "models.model" },
+      ...look, id: "models.preset.list", acts: [{ act: "read", resource: "models.model" }],
       description: "Lists the kinds of connection to a model provider an administrator can add: each with its id, its name, its address when the preset has one, and whether it needs a key.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: { type: "object", required: ["id", "name", "key", "description"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: "string" }, key: { enum: ["required", "optional"] }, description: { type: "string" } } } },
@@ -214,7 +214,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability({
-      ...look, id: "models.connection.list", acts: { act: "read", resource: "models.connection" },
+      ...look, id: "models.connection.list", acts: [{ act: "read", resource: "models.connection" }],
       description: "Lists the deployment's connections to model providers: each with its preset, address, region, whether it is private, its limits, its health at its last test and how many models it offers. A key is only said to be set or not.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: connectionSchema },
@@ -225,7 +225,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability<{ preset: string; name?: string; address?: string; key?: string; region?: string; private?: boolean; limits?: ConnectionLimits }>({
       ...change, idempotent: false, id: "models.connection.create",
-      acts: { act: "create", resource: "models.connection", undo: "models.connection.remove" },
+      acts: [{ act: "create", resource: "models.connection", undo: "models.connection.remove" }],
       description: "Adds a connection to a model provider from a preset, with its key, which is sealed and never shown again, or the address of a server of the company's own. Test it next with models.connection.test, which fetches its models. For the deployment's administrators.",
       input: {
         type: "object", required: ["preset"], additionalProperties: false,
@@ -263,7 +263,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ id: string; expectedVersion: number; name?: string; address?: string | null; key?: string | null; region?: string | null; private?: boolean; limits?: ConnectionLimits; enabled?: boolean }>({
-      ...change, id: "models.connection.update", acts: { act: "edit", resource: "models.connection" },
+      ...change, id: "models.connection.update", acts: [{ act: "edit", resource: "models.connection" }],
       description: "Changes a connection: its name, address, key (a new one is sealed; null removes it), region, whether it is private, its limits, or whether it is on. Against the version it was read at. For the deployment's administrators.",
       input: {
         type: "object", required: ["id", "expectedVersion"], additionalProperties: false,
@@ -326,7 +326,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ id: string }>({
-      ...change, effect: "destructive", id: "models.connection.remove", acts: { act: "delete", resource: "models.connection" },
+      ...change, effect: "destructive", id: "models.connection.remove", acts: [{ act: "delete", resource: "models.connection" }],
       description: "Removes a connection with its models, and forgets its key. Defaults that named its models are left unset; uses that named them go on to their fallbacks. For the deployment's administrators.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
@@ -344,7 +344,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
 
     capability<{ id: string }>({
       ...change, effect: "external", openWorld: true, id: "models.connection.test",
-      acts: { act: "test_connection", resource: "models.connection", reaches: ["outside"] },
+      acts: [{ act: "test_connection", resource: "models.connection", reaches: ["outside"] }],
       description: "Tests a connection: asks the provider for its list of models with the connection's key, keeps the models with what the module's catalog says they can do (an administrator's corrections stay), and records whether it worked. Answers ok, or why not (ADM-05). For the deployment's administrators.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
       output: { type: "object", required: ["ok", "connection"], properties: { ok: { type: "boolean" }, message: { type: "string" }, models: { type: "integer" }, connection: connectionSchema } },
@@ -392,7 +392,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ connection?: string }>({
-      ...look, id: "models.model.list", acts: { act: "read", resource: "models.model" },
+      ...look, id: "models.model.list", acts: [{ act: "read", resource: "models.model" }],
       description: "Lists the models the deployment's connections offer: each with its connection, its name, what it can do, its price, whether it is on, whether it runs on the company's own machines, and until when its provider asked to leave it alone.",
       input: { type: "object", additionalProperties: false, properties: { connection: { type: "string", description: "Only this connection's models." } } },
       output: { type: "array", items: modelSchema },
@@ -402,7 +402,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ connection: string; model: string; enabled?: boolean; name?: string; capabilities?: ModelEntry["capabilities"]; price?: { input: number; output: number } | null; contextLength?: number | null }>({
-      ...change, id: "models.model.update", acts: { act: "edit", resource: "models.model" },
+      ...change, id: "models.model.update", acts: [{ act: "edit", resource: "models.model" }],
       description: "Corrects a model of a connection: turns it on or off, renames it, says what it can do (a correction the next test keeps), or sets its price for the usage's estimated cost. For the deployment's administrators.",
       input: {
         type: "object", required: ["connection", "model"], additionalProperties: false,
@@ -433,7 +433,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability({
-      ...look, id: "models.use.list", acts: { act: "read", resource: "models.use" },
+      ...look, id: "models.use.list", acts: [{ act: "read", resource: "models.use" }],
       description: "Lists the deployment's default model for each kind of use, which is only proposed when an AI feature is turned on, then every use the loaded modules declare, with its feature, the model the caller's organization confirmed for it, its fallbacks, whether it is on, whether a call would be made now and why not, and the models a call would try. Features themselves are models.feature.list.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: {
@@ -454,7 +454,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ kind: ModelKind; model: ModelRef | null }>({
-      ...change, id: "models.default.set", acts: { act: "set_policy", resource: "models.use" },
+      ...change, id: "models.default.set", acts: [{ act: "set_policy", resource: "models.use" }],
       description: "Sets the deployment's default model for a kind of use, or unsets it (null): the model proposed when an AI feature with a use of that kind is turned on. It turns nothing on and changes no feature that is on (decision 0054). The model must be able to serve the kind. For the deployment's administrators.",
       input: { type: "object", required: ["kind", "model"], additionalProperties: false, properties: { kind: { enum: [...modelKinds] }, model: { oneOf: [refSchema, { type: "null" }] } } },
       output: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, model: refSchema } },
@@ -470,7 +470,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ use: string; expectedVersion: number; enabled?: boolean; model?: ModelRef | null; fallbacks?: ModelRef[] }>({
-      ...change, id: "models.use.update", acts: { act: "edit", resource: "models.use" },
+      ...change, id: "models.use.update", acts: [{ act: "edit", resource: "models.use" }],
       description: "Changes, for the caller's organization, one use of an AI feature: turns it on or off within its feature (off, what is built on it is not offered, with the reason), changes its model (null: none, until its feature is turned on again with one) and its fallbacks in order. It does not turn the feature on: models.feature.enable does. Against the version it was read at, 0 before its first change. For the organization's administrators.",
       input: {
         type: "object", required: ["use", "expectedVersion"], additionalProperties: false,
@@ -507,7 +507,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     }),
 
     capability<{ use?: string; outcome?: "done" | "failed" | "rate_limited" | "timeout" | "waited" | "cancelled"; before?: number; beforeId?: string; limit?: number }>({
-      ...look, id: "models.usage.list", acts: { act: "read", resource: "models.usage" },
+      ...look, id: "models.usage.list", acts: [{ act: "read", resource: "models.usage" }],
       description: "The organization's calls of models, newest first: who, for which module and use, through which model and connection, tokens, speech seconds, estimated cost, elapsed time and outcome. Usage stores no prompts, answers, audio or transcripts. Page with `before` and `beforeId`, the time and id of the last record shown. A timestamp alone returns earlier times.",
       input: {
         type: "object", additionalProperties: false,

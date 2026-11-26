@@ -42,6 +42,7 @@ if (process.platform === "win32" && !data) {
     "admin",
     "authorization",
     "identity",
+    "localization",
     "nextcloud",
   ];
   for (const module of modules) await t.test(module, () => {

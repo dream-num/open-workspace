@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botUserId, mention, signed } from "./fixtures.ts";
-import { readSlack, slackDeliveryId } from "./receive.ts";
+import { readSlack, slackDeliveryId, slackInstallation } from "./receive.ts";
 
 test("a URL challenge carries no delivery id", () => {
   const delivery = signed(JSON.stringify({ type: "url_verification", challenge: "test-challenge" }));
   assert.deepEqual(readSlack(delivery, botUserId), { kind: "challenge", challenge: "test-challenge" });
   assert.equal(slackDeliveryId(delivery), undefined);
+  assert.equal(slackInstallation(delivery), undefined);
 });
 
 test("a Slack mention carries its installation, speaker and original message time even in an older thread", () => {
@@ -18,6 +19,7 @@ test("a Slack mention carries its installation, speaker and original message tim
       conversation: "test-channel", thread: thread ?? mention.event.ts, deliveryId: "test-delivery", sentAt: 1800000000123,
     } });
     assert.equal(slackDeliveryId(delivery), "test-delivery");
+    assert.equal(slackInstallation(delivery), mention.team_id);
   }
 });
 

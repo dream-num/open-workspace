@@ -5,10 +5,14 @@
   "type": "module",
   "description": "Signed Slack mentions, thread reply requests and app manifests",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./server": "./server.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [{ "export": "slack", "from": "./server", "feature": "identity", "display": { "name": "Slack" }, "order": 33 }]
   }
 }

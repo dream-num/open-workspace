@@ -13,6 +13,11 @@ function envelope(delivery: PlatformDelivery) {
   return undefined;
 }
 
+export function slackInstallation(delivery: PlatformDelivery): string | undefined {
+  const value = envelope(delivery);
+  return value?.type === "event_callback" && id(value.team_id) ? value.team_id : undefined;
+}
+
 export function slackDeliveryId(delivery: PlatformDelivery): string | undefined {
   const value = envelope(delivery);
   return value?.type === "event_callback" && id(value.event_id) ? value.event_id : undefined;

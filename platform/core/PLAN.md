@@ -40,8 +40,9 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 
 ## AP1: Grants bound to acts and resources
 
-- [x] Publish grant item and request schemas, duration calculation and optional lists of capability acts selected by input (AGP-020, AGP-023, AGP-024, AGP-032).
-- [x] Name the grantable acts and resource kinds in `./grant` and identify which kinds represent stored resources (AGP-025).
+- [x] Step 1. Publish grant item and request schemas and calculate grant durations (AGP-020, AGP-023, AGP-032).
+- [x] Step 2. Include the requested item, its permitted durations, initial choice and optional display name in the consent view (AGP-023, AGP-032).
+- [x] Step 3. Require every capability to declare acts and resource kinds from `./grant`. Select a conditional act when its input property is present with any value except `false` (AGP-024, AGP-025).
 
 ## Every step
 

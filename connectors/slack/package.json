@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/connector-slack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Signed Slack mentions, thread reply requests and app manifests",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

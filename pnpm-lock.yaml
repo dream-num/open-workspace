@@ -828,6 +828,15 @@ importers:
         specifier: workspace:*
         version: link:../../platform/server-core
 
+  connectors/slack:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
   connectors/storage:
     dependencies:
       '@aws-sdk/client-s3':

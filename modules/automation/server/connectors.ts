@@ -141,7 +141,7 @@ export function startConnectors(options: ConnectorsOptions) {
   async function connectorView(connector: Connector): Promise<ConnectorView> {
     const { workspace, clientSecretRef, allowedCard: _allowed, ...shown } = connector;
     const people = (await repository.connectorLinks(workspace, { connector: connector.id })).filter((link) => link.kind === "personal" && link.state !== "pending").length;
-    return { ...shown, kind: connector.kind ?? "mcp", audience: { ...connector.audience, places: connector.audience.places ?? [] },
+    return { ...shown,
       clientSecretSet: Boolean(clientSecretRef && await secrets.read(clientSecretRef)), people,
       waiting: connector.kind === "agent" ? Number(connector.review !== "allowed") : waitingOf(connector) };
   }
@@ -619,7 +619,7 @@ export function startConnectors(options: ConnectorsOptions) {
     }
     const next: Connector = { ...current, version: current.version + 1, changedAt: now(), changedBy: context.actor.id };
     const fields = Object.keys(input).filter((key) => key !== "id" && key !== "expectedVersion");
-    const kind = current.kind ?? "mcp";
+    const kind = current.kind;
     if (input.kind && input.kind !== kind) throw new WorkspaceError("invalid_input", "Add a separate connector for a different protocol.");
     if (kind === "agent") checkAgentInput(input);
     else if (input.review) throw new WorkspaceError("invalid_input", "Only agent connectors have a card to review.");
@@ -637,7 +637,7 @@ export function startConnectors(options: ConnectorsOptions) {
       throw new WorkspaceError("invalid_input", "A connector that moves to another address needs its client secret again: a kept secret is sent only where it was given for.");
     }
     if (!own) {
-      if (input.audience !== undefined) next.audience = { everyone: input.audience.everyone ?? current.audience.everyone, people: input.audience.people ? unique(input.audience.people) : current.audience.people, groups: input.audience.groups ? unique(input.audience.groups) : current.audience.groups, places: input.audience.places ?? current.audience.places ?? [] };
+      if (input.audience !== undefined) next.audience = { everyone: input.audience.everyone ?? current.audience.everyone, people: input.audience.people ? unique(input.audience.people) : current.audience.people, groups: input.audience.groups ? unique(input.audience.groups) : current.audience.groups, places: input.audience.places ?? current.audience.places };
       if (input.data !== undefined) {
         const region = input.data.region !== undefined ? input.data.region.trim() : current.data.region;
         next.data = { kinds: input.data.kinds ? unique(input.data.kinds) : current.data.kinds, private: input.data.private ?? current.data.private, ...(region ? { region } : {}) };
@@ -846,7 +846,7 @@ export function startConnectors(options: ConnectorsOptions) {
       const organization: { id: string; name: string }[] = [];
       for (const link of links) if (link.connector === connector.id && link.kind === "organization" && link.state === "connected" && await namedOn(link, context.actor.id)) organization.push({ id: link.id, name: link.name ?? link.id });
       connectors.push({
-        kind: connector.kind ?? "mcp", places: connector.audience.places ?? [], ...(connector.card ? { card: connector.card } : {}),
+        kind: connector.kind, places: connector.audience.places, ...(connector.card ? { card: connector.card } : {}),
         id: connector.id, name: connector.name, ...(connector.description ? { description: connector.description } : {}), signIn: connector.signIn.kind, own: Boolean(connector.addedBy), enabled: connector.enabled,
         operations: connector.operations.filter((operation) => operation.state === "allowed").map((operation) => ({ name: operation.name, ...(operation.title ? { title: operation.title } : {}), ...(operation.description ? { description: operation.description } : {}), reads: operation.reads })),
         ...(own ? { connection: { id: own.id, state: own.state, ...(own.reason ? { reason: own.reason } : {}), ...(own.serviceApproval ? { serviceApproval: true } : {}), ...(own.account ? { account: own.account } : {}), ...(own.connectedAt !== undefined ? { connectedAt: own.connectedAt } : {}), uses: own.uses } } : {}),

@@ -17,7 +17,7 @@ import { Composer } from "./Composer";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
 import { messageId, type ChatStorage, type Pending } from "./local";
-import { Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
+import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
 /*
  * An open conversation as Google Chat shows one: its name and people at the top, the main timeline grouped by day, the
@@ -41,7 +41,7 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
     if (!pending.length) return ids;
     const queued = new Set(pending.map(entry => entry.id));
     for (const message of messages) {
-      if (queued.has(message.id) && message.sender.id === user && message.conversation === conversation && message.thread === thread) ids.add(message.id);
+      if (queued.has(message.id) && message.sender.kind === "person" && message.sender.id === user && message.conversation === conversation && message.thread === thread) ids.add(message.id);
     }
     return ids;
   }, [pending, messages, user, conversation, thread]);
@@ -70,11 +70,11 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
       shown.push(<div key={`day-${today}-${message.id}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
       previous = undefined;
     }
-    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && message.sender.id !== me && !message.notice) {
+    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
       marked = true;
       shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
     }
-    const compact = Boolean(previous && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
+    const compact = Boolean(previous?.sender.kind === "person" && message.sender.kind === "person" && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
     const replies = message.replies;
     shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
       compact={compact} highlighted={message.id === highlight} meetReady={meetReady}>
@@ -182,7 +182,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   const people = useMemo(() => {
     const map = new Map<string, ChatPerson>();
     for (const person of view?.people ?? []) map.set(person.id, person);
-    for (const each of [...messages, ...replies, ...(root ? [root] : [])]) if (!map.has(each.sender.id)) map.set(each.sender.id, each.sender);
+    for (const each of [...messages, ...replies, ...(root ? [root] : [])]) if (each.sender.kind === "person" && !map.has(each.sender.id)) map.set(each.sender.id, each.sender);
     return map;
   }, [view, messages, replies, root]);
 
@@ -615,7 +615,7 @@ function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files";
     <ul>
       {kind === "threads" && threads?.map((root) => <li key={root.id}>
         <a href={`#${chatRoute({ conversation: conversation.id, thread: root.id })}`}>
-          <Avatar person={root.sender} size={24}/><span><strong>{root.sender.name}</strong><small>{root.removed ? t("chat.messageRemoved") : root.text.slice(0, 120)}</small>
+          <Avatar person={root.sender} size={24}/><span><strong><AuthorName author={root.sender}/></strong><small>{root.removed ? t("chat.messageRemoved") : root.text.slice(0, 120)}</small>
             <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}</small></span>
         </a>
       </li>)}

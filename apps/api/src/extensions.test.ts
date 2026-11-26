@@ -8,7 +8,9 @@ import { routes } from "@open-workspace/core/api";
 import type { ExtensionManifest } from "@open-workspace/core/extensions";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { changeExtension } from "@open-workspace/server-core/extension-installation";
-import { accountsServer } from "./testing.ts";
+import { accountsServer, suiteDirectories } from "./testing.ts";
+
+const directory = suiteDirectories("workspace-extensions-");
 
 const manifest: ExtensionManifest = {
   id: "northstar", apiVersion: 1, version: "1.0.0", name: { "en-US": "Northstar" },
@@ -19,8 +21,7 @@ const manifest: ExtensionManifest = {
 };
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outside extension shares file authorization and survives upgrade and uninstall (AT-11/12/22/26)", async t => {
-  const data = await mkdtemp(join(tmpdir(), "outside-module-"));
-  t.after(() => rm(data, { recursive: true, force: true }));
+  const data = directory("outside-module-");
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) t.after(() => pg.stop());
   const variables = {
@@ -102,8 +103,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
 });
 
 test("the deployment CLI rejects reserved IDs before install and permits recovery of an old conflicting entry", async t => {
-  const data = await mkdtemp(join(tmpdir(), "extension-collision-"));
-  t.after(() => rm(data, { recursive: true, force: true }));
+  const data = directory("extension-collision-");
   const conflicting = { ...manifest, id: "files", fileActions: [] };
   const path = join(data, "files.json");
   await writeFile(path, JSON.stringify(conflicting));

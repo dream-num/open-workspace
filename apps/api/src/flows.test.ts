@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { checkIfTask, exportAs, flowDslVersion, insertTask, type FlowDocument, type FlowFunction, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, suiteDirectories, type Headers } from "./testing.ts";
 
 /*
  * Flows kept as files (F1): made, checked, tested, turned on, run, failed, resumed and paused, through HTTP and
@@ -14,11 +11,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  * stand-ins of the automation module's test fixture (modules/automation/server/fixture.ts).
  */
 
-function settings(context: TestContext, env: Record<string, string> = {}) {
-  const data = mkdtempSync(join(tmpdir(), "workspace-flows-"));
-  context.after(() => rmSync(data, { recursive: true, force: true }));
-  return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", ...env });
-}
+const directory = suiteDirectories("workspace-flows-");
 
 const until = async (what: string, done: () => Promise<boolean>) => {
   for (let tries = 0; tries < 300; tries++) { if (await done()) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
@@ -26,7 +19,7 @@ const until = async (what: string, done: () => Promise<boolean>) => {
 };
 
 async function server(context: TestContext) {
-  const config = settings(context);
+  const config = readConfig({ WORKSPACE_DATA: directory("data-"), WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50" });
   const composed = await compose(config);
   // The MCP endpoint answers only the addresses the server listens at (DNS rebinding protection).
   const host = `127.0.0.1:${config.port}`;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,6 +12,7 @@ import type { DocumentFlow } from "@open-workspace/automation-server/repository"
 import { businessCalendarUpdated, calendarCapabilities } from "@open-workspace/calendar-server";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createEvents } from "@open-workspace/server-core/events";
@@ -32,7 +33,7 @@ async function world(t: TestContext, engine: "sqlite" | "postgres", start: strin
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const directory = mkdtempSync(join(tmpdir(), "workspace-schedules-"));
   const database = await openWorkspaceDatabase(engine, { directory, ...(pg ? { url: await pg.database() } : {}) });
-  t.after(async () => { await database.close(); await pg?.stop(); rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { await database.close(); await pg?.stop(); removeTestDirectory(directory); });
   const clock = fixedClock(start);
   const now = () => epochMilliseconds(clock.now());
   const repository = database.automation;

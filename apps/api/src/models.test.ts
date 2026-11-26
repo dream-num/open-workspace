@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -36,7 +37,7 @@ async function localServer(context: TestContext) {
   const server = await compose(readConfig({
     WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "admin,models,modelsfixture",
   }));
-  context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
+  context.after(async () => { await server.close(); removeTestDirectory(data); });
   const seen: string[] = [];
   const call = async (method: "GET" | "POST", url: string, payload?: object, requestId?: string) => {
     const response = await server.app.inject({ method, url, payload, headers: requestId ? { "x-request-id": requestId } : {} });

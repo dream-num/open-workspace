@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { routes, type Session } from "@open-workspace/core/api";
 import { readConfig } from "@open-workspace/server-core/config";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { nameFirstAdministrator } from "./first-administrator.ts";
 import { compose } from "./server.ts";
@@ -101,7 +102,7 @@ for (const database of ["sqlite", "postgres"] as const) {
     } finally {
       await server?.close();
       await postgres?.stop();
-      await rm(data, { recursive: true, force: true });
+      removeTestDirectory(data);
     }
   });
 }

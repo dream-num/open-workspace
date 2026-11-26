@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
+import { suiteDirectories } from "./testing.ts";
 
 /*
  * The editors' documents on the collaboration service (W8), as the server puts it together: a file's unit is made
@@ -14,14 +12,15 @@ import { compose } from "./server.ts";
  * newest content a moment later, and Univer's own questions about what someone may do are answered by the workspace.
  */
 
-function settings(context: TestContext, more: Record<string, string> = {}) {
-  const data = mkdtempSync(join(tmpdir(), "workspace-collaboration-"));
-  context.after(() => rmSync(data, { recursive: true, force: true }));
+const directory = suiteDirectories("workspace-collaboration-");
+
+function settings(more: Record<string, string> = {}) {
+  const data = directory("data-");
   return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...more });
 }
 
 test("a program's change goes through collaboration, and Drive gets the newest content (AT-08)", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_METRICS: "127.0.0.1:0" }));
+  const server = await compose(settings({ WORKSPACE_METRICS: "127.0.0.1:0" }));
   context.after(() => server.close());
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
@@ -84,12 +83,13 @@ test("a program's change goes through collaboration, and Drive gets the newest c
 });
 
 test("a document's changes outlive a restart of the server, and work goes on from where they stopped (AT-09)", async (context) => {
-  const config = settings(context);
+  const config = settings();
   const call = (server: Awaited<ReturnType<typeof compose>>) => async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
     return { status: response.statusCode, body: response.body ? JSON.parse(response.body) : undefined };
   };
   const first = await compose(config);
+  context.after(() => first.close());
   const before = call(first);
   const id = (await before("POST", "/workspace-api/files", { kind: "sheet", name: "Ledger", parentId: null })).body.id as string;
   assert.equal((await before("POST", "/workspace-api/capabilities/office.sheet.write", { id, rows: [["Opening", 100]] })).status, 200);
@@ -108,7 +108,7 @@ test("a document's changes outlive a restart of the server, and work goes on fro
 });
 
 test("an export is a task of the workspace's queue, which the person sees and the SDK's routes answer for (W14)", async (context) => {
-  const server = await compose(settings(context));
+  const server = await compose(settings());
   context.after(() => server.close());
   // The SDK's routes are on the HTTP server itself, beside the workspace's.
   const address = await server.app.listen({ port: 0, host: "127.0.0.1" });

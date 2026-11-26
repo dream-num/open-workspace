@@ -48,7 +48,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Open
 
-- AP1's `acts.target` names a string input for an exact grant. The owning module checks access. Admission also binds the access checks for Drive file reads and updates, parent folders, Office sheet writes and the current organization. For the current organization, the membership port supplies a member's read access. A service account needs an explicit resource grant.
+- AP1's `acts.target` names a string input for an exact grant. The owning module checks access. Admission checks visibility of existing files named by non-administrative Drive and Office acts. An edit also requires edit access. Folder creation and moves check their destination, and Organization checks membership for the current organization. For the current organization, the membership port supplies a member's read access. A service account needs an explicit resource grant.
 
 
 - How long a decision may be cached, and what clears it

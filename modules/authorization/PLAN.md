@@ -85,6 +85,6 @@ The bindings in `server/service.ts` identify the resources checked inline by Dri
 
 The [containment table](../../platform/server-core/DESIGN.md#grant-containment) records which kinds inherit grants from containers.
 
-- [x] Check access to named Drive parents and file edits before checking app grants.
+- [x] Check access to named Drive parents and to files named by Drive and Office acts before checking app grants.
 - [x] Use current parents for container grants and the module's own access checks for flat resources.
 - [x] Check explicit Calendar attendees against named or organization audiences. AP3 owns the remaining act-specific recipient checks.

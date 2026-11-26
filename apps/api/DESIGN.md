@@ -33,6 +33,8 @@ The composition binds the database's chat platform repository and a registry for
 
 For AP8.3 the API binds the public HTTPS transport for identity. Composed tests can supply a stand-in. The API connects the revocation notification worker after the module host starts because Notifications itself consumes identity. Every API or worker process registers the same task kinds.
 
+The speaker-link integration tests inject the clock and a recorder for private requests. Signed Slack events, confirmation, and HTTP and MCP link management run through the composed server against its database.
+
 ## Open
 
 - Whether the cluster's release should follow only the machines that hold the stores, as built (N7): a gateway or an optional service keeps the release it joined with in its row, and does not hold the cluster back. Proposal: yes, since they are reached through the control listener only; their own compatibility is that listener's.

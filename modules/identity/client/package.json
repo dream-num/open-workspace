@@ -7,7 +7,8 @@
   "exports": {
     ".": "./admin.tsx",
     "./connect": "./connect.tsx",
-    "./security": "./security.tsx"
+    "./security": "./security.tsx",
+    "./platform-link": "./platform-link.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -32,6 +33,11 @@
         "export": "accountSecurity",
         "from": "./security",
         "order": 115
+      },
+      {
+        "export": "platformLink",
+        "from": "./platform-link",
+        "order": 117
       }
     ]
   }

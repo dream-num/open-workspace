@@ -223,6 +223,7 @@ for (const engine of engines) {
     assert.deepEqual(await handovers("default"), []);
     assert.deepEqual(await handovers("second"), []);
 
+    assert.ok(await ws.database.chatPlatforms.createLink("default", { platform: "slack", workspace: mention.team_id, user: mention.event.user }, "first-admin", Date.now()));
     const results = await Promise.all([send(first.path, mention), send(first.path, mention, testSecret, true)]);
     assert.deepEqual(results.map(result => result.status), [200, 200]);
     assert.equal((await send(first.path, mention, testSecret, true)).status, 200);
@@ -231,7 +232,7 @@ for (const engine of engines) {
     assert.equal(kept.mention?.text, mention.event.text);
     const events = await handovers("default");
     assert.equal(events.length, 1);
-    assert.deepEqual(events[0].data, { installation: mention.team_id, speaker: kept.mention.speaker, conversation: mention.event.channel, deliveryId: mention.event_id });
+    assert.deepEqual(events[0].data, { installation: mention.team_id, speaker: kept.mention.speaker, conversation: mention.event.channel, deliveryId: mention.event_id, account: "first-admin" });
     assert.ok(!JSON.stringify(events).includes(mention.event.text));
 
     await change(first.id, { signingSecret: rotated }, admin);

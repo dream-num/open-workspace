@@ -46,6 +46,10 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 - [x] Exercise bot identification, transport refusals, rate limits, credential rotation, and administrator notifications in the [composed server](src/chat-platform-sending.test.ts) with both database configurations.
 
+## AP8.3 Speaker links
+
+- [x] Exercise one-time confirmation, two accounts in one conversation, revocation, cross-organization isolation and secret-free outputs through the composed server for both database configurations (AGP-060 and the account resolution part of AGP-AT-03).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -144,7 +144,7 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Chat platform installations (AP8.2)
 
-The installation address identifies the platform and its installation id. Administrator calls use the caller's organization. The callback verifies the exact body with the installation's signing secret. Within one transaction it claims the delivery, stores the parsed mention or ignore code and publishes the text-free hand-over for a new mention. Account linking and task creation follow in later steps.
+The installation address identifies the platform and its installation id. Administrator calls use the caller's organization. The callback verifies the exact body with the installation's signing secret. Within one transaction it claims the delivery, stores the parsed mention or ignore code and publishes a text-free hand-over for a new mention from a linked speaker. Task creation follows in a later step.
 
 An off or unknown installation returns the same 404. An active installation checks the signed destination even for ignored events because two installations of a Slack app can share a signing secret. A signed event without a delivery id returns 400.
 
@@ -152,9 +152,17 @@ Identity checks the requirements for activation before writing credentials. The 
 
 The installation capabilities and events use the lowercase `identity.platform` namespace. [AP8 decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184875420).
 
-Creation returns a pending installation. The bot user id is optional until activation, which requires it and both credentials. While pending, the receiver answers signed challenges and acknowledges other signed deliveries with 200 without storing them. Active installations store a mention as `handed` in the event transaction or an ignored delivery as `ignored` with its reason. Disabled installations return the same 404 as unknown installations.
+Creation returns a pending installation. The bot user id is optional until activation, which requires it and both credentials. While pending, the receiver answers signed challenges and acknowledges other signed deliveries with 200 without storing them. Active installations store a linked speaker's mention as `handed` in the event transaction or an ignored delivery as `ignored` with its reason. Disabled installations return the same 404 as unknown installations.
 
-For account linking, migration 241 stores the address's SHA-256 digest, organization, platform speaker and expiry. The signed-in confirmation handler can consume the address and create the link in one repository transaction. Each organization sets `identity.platform.linkLifetimeMinutes`, with a ten-minute default. [RFC 6749 §4.1.2](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2).
+For account linking, migration 241 stores the address's SHA-256 digest, organization, platform speaker and expiry. The signed-in confirmation handler consumes the address, creates the link and publishes its event in one repository transaction. Each organization sets `identity.platform.linkLifetimeMinutes`, with a ten-minute default. [RFC 6749 §4.1.2](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2).
+
+### Linking a speaker (AP8.3, AGP-060)
+
+The receiver looks up the organization and the verified speaker's platform, team and user inside the delivery transaction. A new delivery for an active link updates its last use and includes its workspace account in the mention event. A retry leaves the use time alone. An unlinked or revoked speaker produces an ignored receipt with `not_linked` and no message text. With a private sender bound, the connector builds a reply in the organization's language. If the connector answers `unsupported`, the receipt stands and nobody receives an address. The receiver sends after commit, when the one-time address can be opened. If the process stops between commit and send, a fresh mention requests a new address.
+
+The fragment opens the account card after ordinary sign-in. A tab keeps the token in session storage under a random local reference so that sign-in return URLs and the workspace's assistant context contain only that reference. Both page endpoints accept a token in the POST body. Preview reads the address in the active organization. Confirmation requires a same-origin person session and the preview's ETag in `If-Match`, derived from the session cookie, account, organization and address digest. It takes the speaker from the stored address. A different session or organization cannot confirm what the page showed. An unavailable address returns 410, a changed session with a stale preview returns 412, and an already linked speaker returns 409.
+
+The personal list and removal capabilities use the caller's account and organization. Administrator listing returns link metadata for the current organization. Creating and removing links publish the speaker and account with the change. Grant checks and task delegation belong to AP1 and AP2.
 
 ## Sending through a chat platform (AP8.3)
 
@@ -176,6 +184,7 @@ Credential inputs accept replacements and clear on submission. The response supp
 - Should an installation with Notifications unavailable use another channel for revocation notices? The installation is disabled and audited, and its notification task records the missing service.
 - AGP-091 requires Active after a signed challenge and bot identification. Which server change will record the answered challenge and publish the transition? The current view has no challenge time. The page reports the installation state and bot ID the server returns.
 - Should an installation detail be able to retrieve its generated manifest, app name and public request address after reload? Only creation returns the configuration today.
+- The frozen description of `identity.platform.link.list` is two characters shorter than the capability catalog check requires. The lane needs to expand the shared description before integration.
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)

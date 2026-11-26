@@ -12,39 +12,48 @@ import { installed } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 const [engine, directory, mode] = process.argv.slice(2);
-assert.ok(directory && ["sqlite", "postgres"].includes(engine) && ["tasks", "no-tasks"].includes(mode));
-const withTasks = mode === "tasks";
+assert.ok(directory && ["sqlite", "postgres"].includes(engine) && ["tasks-first", "chat-first", "no-tasks"].includes(mode));
+const withTasks = mode !== "no-tasks";
 
 test(engine + ": Chat with " + mode + " through the workspace server", async (t) => {
   const { createHomeserver } = await import(new URL("../../../tests/support/matrix-homeserver.mjs", import.meta.url).href);
   const key = "chat-mentions-fixture-key";
   const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const port = await matrix.listen(0);
-  let posts!: ChatPosts;
+  let getPosts!: () => ChatPosts;
   const started: Parameters<MentionTasks["start"]>[0][] = [];
   let lookups = 0;
   const provider: ServerModule = {
-    manifest: { id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, provides: [withTasks ? MENTION_TASKS : MENTIONABLE] },
-    start(_host, services) {
-      if (withTasks) services.provide(MENTION_TASKS, { async start(input) { started.push(input); } });
-      else services.provide(MENTIONABLE, {
+    manifest: { id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
+      provides: [withTasks ? MENTION_TASKS : MENTIONABLE], optional: [CHAT_POSTS] },
+    start(host, services) {
+      if (withTasks) {
+        const order = host.modules!.map((module) => module.id);
+        assert.equal(order.indexOf("mentionfixture") < order.indexOf("chat"), mode === "tasks-first");
+        getPosts = () => {
+          const posts = services.find(CHAT_POSTS);
+          assert.ok(posts, "Chat is installed when the task posts");
+          return posts;
+        };
+        services.provide(MENTION_TASKS, { async start(input) {
+          await getPosts().post({ ...input, id: "answer-" + input.message, text: "@Poll has an answer", task: "task-" + input.message });
+          started.push(input);
+        } });
+      } else services.provide(MENTIONABLE, {
         async list() { lookups++; return []; },
         async get() { lookups++; return undefined; },
       });
       return {};
     },
   };
-  const consumer: ServerModule = {
-    manifest: { id: "postfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [CHAT_POSTS] },
-    start(_host, services) { posts = services.get(CHAT_POSTS); return {}; },
-  };
+  const modules = installed.filter((module) => withTasks || module.manifest.id !== "automation");
   const server = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",automation,postfixture,directoryfixture" : ""),
+    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",automation,directoryfixture" : ""),
     WORKSPACE_TESTING: "1", WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-  }, [...installed.filter((module) => withTasks || module.manifest.id !== "automation"), provider, ...(withTasks ? [consumer] : [])])
+  }, mode === "tasks-first" ? [provider, ...modules] : [...modules, provider])
     .finally(() => t.after(() => matrix.close()));
 
   const owner = await server.person("ada", "owner", "default", 3_600_000);
@@ -115,27 +124,28 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     await ok("chat.message.edit", { ...draft, message: first.id, everyone: false });
 
     const target = { workspace: "default", conversation, thread: first.id, connector: id, requester: "ada" };
-    const task = "task-" + channel;
-    const posted = { ...target, id: randomUUID(), text: "@Poll has an answer", task };
-    const reply = await posts.post(posted);
-    assert.equal(await posts.post(posted), reply);
-    const answer = await read(reply, member);
-    assert.deepEqual(answer.sender, { kind: "app", id, name: "Poll" });
-    assert.equal(answer.text, posted.text);
-    const state = await posts.setState({ ...target, task, state: "queued" });
-    assert.equal(await posts.setState({ ...target, task, state: "running" }), state);
-    assert.deepEqual((await read(state)).task, { task, state: "running", requester: "ada", canCancel: true });
-    assert.equal((await read(state, member)).task.canCancel, false);
-    assert.equal(await posts.setState({ ...target, task, state: "completed" }), state);
-    assert.equal((await read(state)).task.canCancel, false);
-
-    assert.equal((await events("chat.mention.created")).length, before + 1, "replay, copy, plain text, edit and app posts are inert");
     const until = Date.now() + 10_000;
     while (!started.some((entry) => entry.message === first.id)) {
-      assert.ok(Date.now() < until, "the new connector mention reached the task handler");
+      assert.ok(Date.now() < until, "the mention reached the task handler and the handler posted its answer");
       await wait(50);
     }
     assert.deepEqual(started.filter((entry) => entry.conversation === conversation), [{ ...target, message: first.id }]);
+    const task = "task-" + first.id;
+    const posted = { ...target, id: "answer-" + first.id, text: "@Poll has an answer", task };
+    const reply = posted.id;
+    const answer = await read(reply, member);
+    assert.equal(await getPosts().post(posted), reply);
+    assert.deepEqual(answer.sender, { kind: "app", id, name: "Poll" });
+    assert.equal(answer.text, posted.text);
+    const state = await getPosts().setState({ ...target, task, state: "queued", sequence: 0 });
+    assert.equal(await getPosts().setState({ ...target, task, state: "running", sequence: 1 }), state);
+    for (const sequence of [0, 1]) assert.equal(await getPosts().setState({ ...target, task, state: "failed", sequence }), state);
+    assert.deepEqual((await read(state)).task, { task, state: "running", requester: "ada", canCancel: true });
+    assert.equal((await read(state, member)).task.canCancel, false);
+    assert.equal(await getPosts().setState({ ...target, task, state: "completed", sequence: 2 }), state);
+    assert.equal((await read(state)).task.canCancel, false);
+
+    assert.equal((await events("chat.mention.created")).length, before + 1, "replay, copy, plain text, edit and app posts are inert");
     // Encryption has no public setter yet. Set the stored property and exercise the normal readers and writers.
     const room = await server.database.chat.conversation("default", conversation);
     assert.ok(room);
@@ -144,15 +154,15 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     const encrypted = await call("chat.message.send", draft);
     assert.ok(encrypted.error);
     assert.match(encrypted.body.message, /encrypt/i);
-    await assert.rejects(posts.post({ ...posted, id: randomUUID() }));
+    await assert.rejects(getPosts().post({ ...posted, id: randomUUID() }));
     await server.database.chat.putConversation(room);
     assert.equal((await server.capability("workspace.module.turn", { module: "chat", on: false }, owner)).status, 200);
-    await assert.rejects(posts.post(posted));
-    await assert.rejects(posts.setState({ ...target, task, state: "completed" }));
+    await assert.rejects(getPosts().post(posted));
+    await assert.rejects(getPosts().setState({ ...target, task, state: "completed", sequence: 2 }));
     assert.equal((await server.capability("workspace.module.turn", { module: "chat", on: true }, owner)).status, 200);
     assert.ok(await registry.putConnector({ ...admitted, enabled: false, version: 3 }, admitted.version));
-    await assert.rejects(posts.post({ ...posted, id: randomUUID() }));
-    await assert.rejects(posts.setState({ ...target, task, state: "failed" }));
+    await assert.rejects(getPosts().post({ ...posted, id: randomUUID() }));
+    await assert.rejects(getPosts().setState({ ...target, task, state: "failed", sequence: 3 }));
     const audit = await server.database.work.audit.list({ workspace: "default", actor: id, capability: "chat.app.post", limit: 10 });
     for (const record of [audit.find((entry) => entry.outcome === "done"), audit.find((entry) => entry.outcome !== "done")]) {
       assert.ok(record);

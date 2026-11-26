@@ -10,6 +10,7 @@
     "./access-reasons": "./src/access-reasons.ts",
     "./handovers": "./src/handovers.ts",
     "./agents": "./src/agents.ts",
+    "./agent-runs": "./src/agent-runs.ts",
     "./skills": "./src/skills.ts",
     "./audit": "./src/audit.ts",
     "./authorization": "./src/authorization.ts",

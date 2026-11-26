@@ -281,7 +281,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const app = record?.app;
     if (app && await isService(workspace, event.sender) && typeof app.connector === "string" && typeof app.requester === "string"
         && typeof app.name === "string" && (app.task === undefined || typeof app.task === "string")
-        && (app.state === undefined || (app.task && chatTaskStates.includes(app.state)))) {
+        && (app.state === undefined || (app.task && chatTaskStates.includes(app.state)))
+        && (app.sequence === undefined || (app.state && Number.isSafeInteger(app.sequence) && app.sequence >= 0))) {
       message.app = app;
       base.sender = app.connector;
     } else if (!target && base.sender && typeof record?.pickProof === "string" && record.pickProof.length === 43) {

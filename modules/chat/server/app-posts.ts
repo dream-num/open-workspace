@@ -22,7 +22,7 @@ const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringif
 
 /** The app has no workspace session. Its caller must still be admitted in the thread on every call, including a retry. */
 export function chatPosts({ repository, provider, admit, projectSent, audit, now = Date.now }: Dependencies): ChatPosts {
-  async function write(id: string, input: ChatPostTarget & { task?: string }, text: string, state?: ChatTaskState) {
+  async function write(id: string, input: ChatPostTarget & { task?: string }, text: string, update?: { state: ChatTaskState; sequence: number }) {
     const { workspace, connector, requester, thread, task } = input;
     const context: ExecutionContext = {
       workspace, actor: { id: connector, kind: "service", name: connector }, channel: "automation",
@@ -36,29 +36,29 @@ export function chatPosts({ repository, provider, admit, projectSent, audit, now
       const { conversation, root } = target;
       const room = conversation.room;
       if (!room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet.");
-      if (!state && (!text.trim() || text.length > MESSAGE_LIMIT)) throw new WorkspaceError("invalid_input", `An app's message needs text of at most ${MESSAGE_LIMIT} characters.`);
+      if (update && (!Number.isSafeInteger(update.sequence) || update.sequence < 0)) throw new WorkspaceError("invalid_input", "A task state needs a nonnegative integer sequence.");
+      if (!update && (!text.trim() || text.length > MESSAGE_LIMIT)) throw new WorkspaceError("invalid_input", `An app's message needs text of at most ${MESSAGE_LIMIT} characters.`);
       const message: ProviderMessage = {
         id, text, root: root.eventId, mentions: [], everyone: false, files: [],
-        app: { connector, name: target.connector.name, requester, ...(task ? { task } : {}), ...(state ? { state } : {}) },
+        app: { connector, name: target.connector.name, requester, ...(task ? { task } : {}), ...update },
       };
       let stored = await repository.message(workspace, id);
       if (!stored) {
         // Matrix returns the first post for the transaction, even if a competing draft named the same message id.
         const sent = await provider.send(workspace, room, connector, message, "app-post-" + digest(id));
         if (sent.message.id !== id || sent.message.app?.connector !== connector || sent.message.app.requester !== requester || sent.message.root !== root.eventId
-          || sent.message.app.task !== task || Boolean(sent.message.app.state) !== Boolean(state)) throw new WorkspaceError("conflict", "That message id is taken.");
+          || sent.message.app.task !== task || Boolean(sent.message.app.state) !== Boolean(update)) throw new WorkspaceError("conflict", "That message id is taken.");
         stored = await projectSent(context, conversation, sent)
           ?? await repository.message(workspace, id);
         if (stored?.eventId !== sent.eventId) await provider.redact(workspace, room, sent.eventId, "The message id was already in use.");
       }
       if (!stored || stored.conversation !== conversation.id || stored.thread !== thread || stored.sender !== connector
-        || !stored.app || stored.app.requester !== requester || stored.app.task !== task || Boolean(stored.app.state) !== Boolean(state)) {
+        || !stored.app || stored.app.requester !== requester || stored.app.task !== task || Boolean(stored.app.state) !== Boolean(update)) {
         throw new WorkspaceError("conflict", "That message id is taken.");
       }
       if (stored.removedAt) throw new WorkspaceError("not_found", "The app's message was removed.");
-      if (state && stored.app.state !== state) {
-        // A task can go back to a previous state. Base the edit on the revision as well as the value being written.
-        const transaction = "app-edit-" + digest(id, stored.editEvent ?? stored.eventId, state);
+      if (update && (stored.stateSequence === undefined || update.sequence > stored.stateSequence)) {
+        const transaction = "app-edit-" + digest(id, String(update.sequence));
         await repository.atomically(workspace, async (store) => {
           const edit = await store.editState(workspace, id);
           if (!edit || edit.retaining) throw new WorkspaceError("not_found", "The app's message was removed.");
@@ -66,7 +66,7 @@ export function chatPosts({ repository, provider, admit, projectSent, audit, now
         });
         const sent = await provider.edit(workspace, room, connector, stored.eventId, message, transaction);
         const edit = (await provider.read(workspace, room, [sent.eventId])).get(sent.eventId);
-        if (edit?.type !== "edit" || edit.target !== stored.eventId || edit.message.app?.state !== state
+        if (edit?.type !== "edit" || edit.target !== stored.eventId || edit.message.app?.sequence !== update.sequence
           || edit.message.app.connector !== connector || edit.message.app.requester !== requester || edit.message.app.task !== task) {
           throw new WorkspaceError("unavailable", "The app's updated message is unavailable on the message server.");
         }
@@ -84,7 +84,7 @@ export function chatPosts({ repository, provider, admit, projectSent, audit, now
     } finally {
       await audit.add({
         id: context.requestId, requestId: context.requestId, workspace, at: now(), channel: context.channel, actor: context.actor,
-        capability: state ? "chat.app.setState" : "chat.app.post", outcome, ...(task ? { taskId: task } : {}),
+        capability: update ? "chat.app.setState" : "chat.app.post", outcome, ...(task ? { taskId: task } : {}),
         operation: { service: connector, onBehalfOf: requester, parent: { workspace, type: CONVERSATION, id: input.conversation },
           resource: { workspace, type: "chat.message", id } },
       });
@@ -93,6 +93,6 @@ export function chatPosts({ repository, provider, admit, projectSent, audit, now
 
   return {
     post: (input) => write(input.id ?? randomUUID(), input, input.text),
-    setState: (input) => write(digest("app-state", input.conversation, input.thread, input.task), input, "", input.state),
+    setState: (input) => write(digest("app-state", input.conversation, input.thread, input.task), input, "", { state: input.state, sequence: input.sequence }),
   };
 }

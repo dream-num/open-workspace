@@ -6,7 +6,7 @@ import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/
 import { isStoredGrantResourceKind } from "@open-workspace/core/grant";
 import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
-import type { ResourceRef } from "@open-workspace/core/resource";
+import type { ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
 import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
@@ -84,8 +84,7 @@ export interface CheckResult {
   findings: CallFinding[];
 }
 
-/** A resource a call works on, and what it does to it. */
-export interface ResourceUse { resource: ResourceRef; action: string }
+export type { ResourceUse } from "@open-workspace/core/resource";
 
 /** What `register` throws: capabilities that break the rules of the catalog, with every reason. */
 export class CapabilityRuleError extends Error {}

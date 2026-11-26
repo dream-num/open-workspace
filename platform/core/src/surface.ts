@@ -1,5 +1,5 @@
 import type { JsonSchema } from "./capability.ts";
-import type { ResourceRef } from "./resource.ts";
+import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
  * What a person has in front of them in an app, said in a form an assistant can be given: the context protocol of
@@ -61,16 +61,6 @@ export interface ContextEnvelope {
   /** Fields of an app's own, each under a key that starts with its module's id. */
   extensions?: Record<string, unknown>;
 }
-
-const resourceRefSchema: JsonSchema = {
-  type: "object", required: ["workspace", "type", "id"], additionalProperties: false,
-  properties: {
-    workspace: { type: "string", maxLength: 200 },
-    type: { type: "string", pattern: "^[a-z][a-z0-9]*\\.[a-z][a-zA-Z0-9]*$", description: "<module>.<type>, such as drive.file." },
-    id: { type: "string", minLength: 1, maxLength: 200 },
-    source: { type: "object", required: ["connection", "id"], additionalProperties: false, properties: { connection: { type: "string" }, id: { type: "string" } } },
-  },
-};
 
 /** The envelope's schema: what every reader checks before it reads a field (COP-02). */
 export const contextEnvelopeSchema: JsonSchema & { type: "object" } = {

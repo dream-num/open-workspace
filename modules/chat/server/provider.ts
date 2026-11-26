@@ -16,7 +16,7 @@ export interface ProviderMessage {
   /** Only Chat marks a new, validated pick as eligible to publish a mention. */
   picked?: true;
   /** An app posts through the workspace service account and never holds a Matrix session. */
-  app?: { connector: string; name: string; requester: string; task?: string; state?: ChatTaskState };
+  app?: { connector: string; name: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number };
   everyone: boolean;
   files: string[];
   meeting?: MeetingCard;

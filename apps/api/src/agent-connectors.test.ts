@@ -39,6 +39,8 @@ function scenario(engine: string, title: string, file: string, ...args: string[]
 
 for (const engine of ["sqlite", "postgres"]) {
   scenario(engine, "AP6 admits a reviewed A2A card by audience and place over HTTP and MCP (AGP-080 to AGP-083)", "./agent-connectors.testing.ts");
-  scenario(engine, "Chat delivers fresh mentions and rechecks app posts over HTTP and MCP (CAT-60, CAT-61, CAT-65)", "./chat-mentions.testing.ts", "tasks");
+  for (const order of ["tasks-first", "chat-first"]) {
+    scenario(engine, `Chat delivers fresh mentions and rechecks app posts over HTTP and MCP (${order}, CAT-60, CAT-61, CAT-65)`, "./chat-mentions.testing.ts", order);
+  }
   scenario(engine, "Chat leaves connector admission untouched without a task handler over HTTP and MCP", "./chat-mentions.testing.ts", "no-tasks");
 }

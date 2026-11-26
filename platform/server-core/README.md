@@ -33,7 +33,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - [`MENTIONABLE`](src/mentionable.ts) lets Chat list the connectors Automation admits for a person and place, and check one by id against the same rules.
 - [`CHAT_POSTS`](src/chat-posts.ts) lets a task post as its connector in a thread or update its one state message there. Chat checks current admission and audits the requester and app on each call (CHAT-082, CHAT-102).
 - [`MENTION_TASKS`](src/mention-tasks.ts) accepts a connector mention in a new message from a person. Chat can use `services.find(MENTION_TASKS)` to check whether a task provider is installed before asking `MENTIONABLE`.
-- [`AGENT_RUNS`](src/agent-runs.ts) lets Automation ask Copilot to run the author's Workspace Agent for one mention. The request limits outside tools to named operations on the mentioned connector. The task receives state updates and the answer through its callback (AGP-086).
+- [`AGENT_RUNS`](src/agent-runs.ts) runs the speaker's Workspace Agent with the mentioned connector's allowed operations in Chat or with the agent's own tools for a mention of the workspace bot. If no model is configured, the caller receives `{ reason: "no_model" }` before the run starts or reports progress. The task receives state updates and the answer through its callback (AGP-086, AGP-090).
 - The `workspace.subscription.*`, `workspace.delivery.list` and `workspace.event.list` capabilities, and `verify` for a receiver's check of a signature (`subscriptions/webhooks.ts`)
 
 ## Plan

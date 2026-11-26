@@ -97,7 +97,7 @@ export default {
   "workspace.consentIn": "In {name}",
   "workspace.consentOrganization": "Organization",
   "workspace.consentOrganizationOnly": "{app} will work in {organization} only. To use it in another of your organizations, allow it there as well.",
-"workspace.grantDuration": "Duration",
+  "workspace.grantDuration": "Duration",
   "workspace.grantSelect": "Select what {app} can access",
   "workspace.grantSelectAll": "Select all",
   "workspace.grantDetails": "See access details",

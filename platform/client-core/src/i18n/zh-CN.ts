@@ -97,7 +97,7 @@ export default {
   "workspace.consentIn": "在 {name} 中",
   "workspace.consentOrganization": "组织",
   "workspace.consentOrganizationOnly": "{app} 只会在 {organization} 中工作。若要在您的其他组织中使用它，请在那里另行允许。",
-"workspace.grantDuration": "时长",
+  "workspace.grantDuration": "时长",
   "workspace.grantSelect": "选择 {app} 可以访问的内容",
   "workspace.grantSelectAll": "全选",
   "workspace.grantDetails": "查看访问权限详情",

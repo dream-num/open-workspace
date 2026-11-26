@@ -4,7 +4,7 @@ import type { EventDefinition } from "./event.ts";
 import type { ResourceRef } from "./resource.ts";
 
 /*
- * A mention (PEO-004, PEO-005, PEO-006; decision 0030). A mention names a person, a group or a member's agent by id,
+ * A mention (PEO-004, PEO-005, PEO-006; decision 0030). A mention names a person, group, member's agent or connector by id,
  * with the place it was made: the resource and the anchor in it, such as a message, a comment, a line or a to-do. It
  * keeps no name: the text shown is drawn from the id when it is read, so a renamed person reads right everywhere
  * (PAT-05). Text that only looks like a mention, "@Bob" typed or pasted without picking, is no mention and tells
@@ -19,8 +19,8 @@ import type { ResourceRef } from "./resource.ts";
  */
 
 /** What a mention names. */
-export type MentionKind = "person" | "group" | "agent";
-export const mentionKinds: readonly MentionKind[] = ["person", "group", "agent"];
+export type MentionKind = "person" | "group" | "agent" | "connector";
+export const mentionKinds: readonly MentionKind[] = ["person", "group", "agent", "connector"];
 
 /** Where in a resource a mention was made: a message, a comment, a line, a to-do, by the module's own kind and id. */
 export interface MentionAnchor {
@@ -31,7 +31,7 @@ export interface MentionAnchor {
 /** A mention: whom it names, by id, and where. */
 export interface MentionRef {
   kind: MentionKind;
-  /** The person's user id, the group's id, or the agent's id, as `organization.people.search` gives it. */
+  /** The directory entry's id, or the id of the connector admitted for the place. */
   id: string;
   /** The resource the text belongs to. */
   resource: ResourceRef;
@@ -68,8 +68,8 @@ export const mentionAnchorSchema: JsonSchema = {
 export const mentionRefSchema: JsonSchema = {
   type: "object", required: ["kind", "id", "resource"], additionalProperties: false,
   properties: {
-    kind: { enum: [...mentionKinds], description: "What is named: a person, a group or a member's agent." },
-    id: text("The id of whom is named, as organization.people.search gives it."),
+    kind: { enum: [...mentionKinds], description: "What is named: a person, group, member's agent or connector." },
+    id: text("The id of the directory entry or admitted connector."),
     resource: {
       type: "object", required: ["workspace", "type", "id"],
       properties: { workspace: { type: "string" }, type: text("The resource's type, such as chat.conversation or drive.file."), id: { type: "string" } },
@@ -99,7 +99,7 @@ export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
 export function mentionCreatedEvent(module: string, resource: string, description?: string): EventDefinition {
   return {
     type: `${module}.mention.created`, version: 1, resource,
-    description: description ?? `Someone was mentioned in ${resource}: the person, group or agent named by id, the place, the author, and whether the person named could read it.`,
+    description: description ?? `Someone was mentioned in ${resource}: the person, group, agent or connector named by id, the place, the author, and whether the person named could read it.`,
     data: mentionCreatedSchema,
   };
 }
@@ -121,6 +121,6 @@ export function mentionProblems(value: unknown): string[] {
 /** Whether a value is a `MentionRef`. */
 export const isMentionRef = (value: unknown): value is MentionRef => mentionProblems(value).length === 0;
 
-/** The same mention twice: one person, group or agent named at one place. What a module deduplicates by before telling. */
+/** The same mention twice: one reference named at one place. What a module deduplicates by before telling. */
 export const mentionKey = (mention: MentionRef) =>
   [mention.kind, mention.id, mention.resource.workspace, mention.resource.type, mention.resource.id, mention.anchor?.kind ?? "", mention.anchor?.id ?? ""].join("\u0000");

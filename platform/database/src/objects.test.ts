@@ -15,6 +15,7 @@ import { FileSource, UniverFileService } from "@univerjs-pro/collaboration-file-
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import { UniverType } from "@univerjs/protocol";
 import { openWorkspaceDatabase } from "./open.ts";
+import { removeTestDirectory } from "./testing/directory.ts";
 import { startTestPostgres } from "./testing/postgres.ts";
 
 const endpoint = process.env.WORKSPACE_TEST_S3_ENDPOINT;
@@ -144,7 +145,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       await db.close();
       client.destroy();
       await server?.stop();
-      await rm(directory, { recursive: true, force: true });
+      removeTestDirectory(directory);
     }
   });
 }

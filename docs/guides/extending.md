@@ -207,6 +207,7 @@ const rooms = new Map<string, { title: string; host: string }>();
 const createRoom: Capability<{ title?: string }> = {
   definition: {
     id: "meet.room.create", version: 1, module: "meet", kind: "command", effect: "write", idempotent: false, openWorld: false,
+    acts: [{ act: "create", resource: "meet.meeting" }],
     description: "Creates a meeting room, titled as given, and answers with the link people open to join it.",
     input: { type: "object", properties: { title: { type: "string", description: "What the meeting is about." } } },
     output: { type: "object", properties: { link: { type: "string" } }, required: ["link"] },
@@ -323,6 +324,12 @@ MCP clients see `effect`, `idempotent` and `openWorld` as the tool's `readOnlyHi
 The server checks every definition when the module starts and stops with the reasons when one breaks a rule. Every call, whatever the channel, goes through one pipeline: the channel, the scopes, availability, the input against its schema, authorization of the resources it points at, the answer kept under an idempotency key if the caller gave one, the implementation, and the audit record of a command or a refusal. A refusal is a `WorkspaceError` with a code from platform/core/src/errors.ts. Over HTTP the capability is `POST /workspace-api/capabilities/<id>`; to MCP clients it is the tool `<module>_<noun>_<verb>`. Nothing needs to be added to either adapter.
 
 A capability goes by the same rules as the routes of its module. Drive's capabilities call the catalog rules in [platform/core/src/files.ts](../../platform/core/src/files.ts), exactly as its routes do. [mcp.md](mcp.md) lists the capabilities that exist.
+
+Every command and query declares `acts`, a nonempty list. Choose an `act` and `resource` for each entry from the [grant vocabulary](../../platform/core/src/grant.ts). Add `reaches` when the act reaches people or outside systems, and `undo` when a capability can reverse the change. The HTTP catalog publishes this list as `acts`, and MCP publishes it in the tool's `_meta["open-workspace/acts"]`.
+
+Set `target` to the string input property holding the resource id, or omit it for a collection act that needs a grant on the resource kind. When creating inside a container, name the parent property, as `drive.folder.create` does with `target: "folder"`. For targets that a single property cannot identify, the capability's `resources` hook takes precedence.
+
+An entry without `when` applies to every call. Set `when` to a field in `input.properties` for an act that applies only when the caller supplies that field. Every value except `false` selects the act, including `null`, `[]`, `""` and `0`. For example, `drive.file.update` declares both `{ act: "edit", resource: "drive.file", target: "id" }` and `{ act: "move", resource: "drive.file", target: "id", when: "folder" }`. Renaming a file selects only `edit`. Passing `folder: null` moves it to the top level and selects both acts.
 
 ## Outside programs: subscriptions and callbacks
 

@@ -12,6 +12,13 @@ registerMessages("flows", { "en-US": () => import("./messages"), "zh-CN": () => 
  */
 export const flowsPages: AdminPage[] = [
   { id: "automation.flows", section: "apps", name: "Flows of the organization", messages: "flows", order: 40, Page: lazy(() => import("./AdminFlows")) },
-  { id: "automation.connectors", section: "apps", name: "Connections", messages: "flows", order: 41, Page: lazy(() => import("./AdminConnectors")) },
+  {
+    id: "automation.connectors", section: "apps", name: "Connections", messages: "flows", order: 41,
+    fullPage: (route) => {
+      const [id, page, from] = route.split("/");
+      if (page === "audience") return { title: "flows.connectors.changeAudience", backRoute: from === "list" ? "" : id };
+    },
+    Page: lazy(() => import("./AdminConnectors")),
+  },
   { id: "automation.connections", section: "apps", name: "Connections for flows", messages: "flows", order: 42, Page: lazy(() => import("./AdminConnections")) },
 ];

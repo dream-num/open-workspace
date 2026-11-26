@@ -31,7 +31,7 @@ test("Flows schemas accept W7 callers and require a revision for draft writes an
   const registry = createRegistry({ checkOutputs: true });
   registry.register(Object.values(flowOperations).map((operation) => ({
     definition: {
-      description: operation.id, ...operation, module: "automation", version: 1,
+      acts: [{ act: "edit", resource: "automation.flow" }], description: operation.id, ...operation, module: "automation", version: 1,
       kind: "command", effect: "write", execution: "inline", openWorld: false,
       channels: ["http", "mcp", "cli"], requires: { scopes: ["write"] }, idempotent: false,
     },

@@ -10,7 +10,7 @@ import { createTimeService, instant, type ITimeService } from "@open-workspace/i
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
@@ -613,7 +613,10 @@ export function startRunner(options: RunnerOptions) {
           if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
           // An organization's steps are asked as its service account, with a guest's standing (decision 0056).
           const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
-          const asked: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
+          const step: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
+          // A run a person's own agent started was decided when it started, by the agent's rule on running the flow
+          // (WSA-011); its steps are the flow's, as in a run the person started, and are not asked about one by one.
+          const asked = acting.actor.agent && !acting.delegation ? confirmedAgentCall(step, fingerprintOf(parsed.id, input)) : step;
           const engine = options.steps?.[parsed.id];
           let output: unknown;
           if (engine) {

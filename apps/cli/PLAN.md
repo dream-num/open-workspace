@@ -33,3 +33,7 @@ Proves: AGT-07; AGT-06's command once a capability runs as a task. `src/cli.test
 ## X7 agent access
 
 The CLI reads the server’s versioned skills and prints structured refusal guidance. It retains the idempotency key when the outcome of a change is unknown. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
+
+## AP1.1: Grants bound to acts and resources (done)
+
+For device login, the CLI requires the caller to supply the requested items. The browser shows the choices and the organization before approval.

@@ -1,5 +1,6 @@
+import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
-import type { User } from "@open-workspace/core/api";
+import type { TaskCredential, User } from "@open-workspace/core/api";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -29,7 +30,7 @@ export interface AppGrant {
   workspace: string;
   userId: string;
   clientId: string;
-  /** The scopes granted, `read`, `write` and `admin`. */
+  /** The scopes granted, `read`, `write` and `administer`. */
   scopes: string[];
   createdAt: number;
   /** When a token of it was last used. */
@@ -42,6 +43,7 @@ export interface AppGrant {
  * code (`device`), which a program polls with while its person approves it elsewhere.
  */
 export interface AppCode {
+  authorizationDetails?: AuthorizationDetail[];
   /** The SHA-256 of the code. */
   id: string;
   kind: "code" | "device";
@@ -63,6 +65,15 @@ export interface AppCode {
   nonce?: string;
   /** For a sign-in app's code (K8): when the person signed in, the ID token's `auth_time`. */
   authTime?: number;
+}
+
+/** A mention task's access token, stored by hash. Ending the task revokes it even before expiresAt. */
+export interface StoredTaskCredential extends TaskCredential {
+  id: string;
+  createdAt: number;
+  /** At most the configured access-token lifetime from issuance. */
+  expiresAt: number;
+  revokedAt?: number;
 }
 
 /** What a token stands for, as identifying a request needs it. */
@@ -193,6 +204,16 @@ export interface AppsRepository {
   grantOf(workspace: string, userId: string, clientId: string): Promise<AppGrant | undefined>;
   grant(id: string): Promise<AppGrant | undefined>;
   /** Adds a grant, or replaces the one with the same id. */
+  putGrantItem(item: GrantItem, once?: boolean): Promise<void>;
+  grantItems(grantId: string): Promise<GrantItem[]>;
+  grantItemsOf(userId: string, workspace?: string, app?: string): Promise<GrantItem[]>;
+  revokeGrantItem(id: string, now: number): Promise<boolean>;
+  /** A single use records the operation, root task and acts that actually consumed the item. */
+  recordGrantReceipt(id: string, acts: string[], operation: string, task?: string): Promise<void>;
+  bindGrantReceipts(grant: string, operation: string, task: string): Promise<void>;
+  grantReceipts(grant: string, operation: string, root?: string, inheritedOperation?: string): Promise<Map<string, string[]>>;
+  touchGrantItem(id: string, now: number): Promise<boolean>;
+  narrowGrantItem(id: string, acts: string[], expiresAt: number | undefined, confirm: boolean): Promise<void>;
   putGrant(grant: AppGrant): Promise<void>;
   /** A person's grants that stand, with their apps and the name of the organization each is for. */
   grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient; workspaceName?: string }[]>;

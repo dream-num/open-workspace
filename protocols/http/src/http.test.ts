@@ -39,7 +39,7 @@ const base = {
   kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
 } as const;
 const folder: CapabilityDefinition = {
-  ...base, id: "drive.folder.create", module: "drive", kind: "command", effect: "write", idempotent: false,
+  ...base, acts: [{ act: "create", resource: "drive.folder" }], id: "drive.folder.create", module: "drive", kind: "command", effect: "write", idempotent: false,
   requires: { scopes: ["write"] }, description: "Makes a folder.",
   input: { type: "object", properties: { name: { type: "string" } }, required: ["name"], examples: [{ name: "Plans" }] },
   output: {
@@ -178,7 +178,7 @@ test("OpenAPI distinguishes PNG bytes and a queued task from JSON capability res
     { definition: task, run() { assert.fail("The HTTP request should enqueue the task."); } },
     {
       definition: {
-        ...base, id: png, module: "office", description: "Draws the preview as a PNG.",
+        ...base, acts: [{ act: "preview", resource: "office.input" }], id: png, module: "office", description: "Draws the preview as a PNG.",
         input: { type: "object" }, output: { type: "string", description: "A PNG picture." },
       },
       run: () => new Picture(bytes, "image/png"),

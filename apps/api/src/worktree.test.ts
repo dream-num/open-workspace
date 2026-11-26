@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { TaskView } from "@open-workspace/core/task";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { SettingError } from "@open-workspace/server-core/module";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -44,7 +45,7 @@ function scenario(kind: "sqlite" | "postgres", title: string,
     } finally {
       // Hooks run in registration order. Stop the API instances and their workers before tearing down their data.
       context.after(async () => {
-        try { await postgres?.stop(); } finally { await rm(directory, { recursive: true, force: true }); }
+        try { await postgres?.stop(); } finally { removeTestDirectory(directory); }
       });
     }
   });

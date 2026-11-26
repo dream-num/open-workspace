@@ -4,7 +4,7 @@ import type { TranslatedMention } from "@open-workspace/core/translation";
  * What of a Chat message is not translated (design/models.md, section 8): mentions, the everyone mention, links and
  * code, inline or in a block. They travel to the translator as terms whose target is themselves, so that the models
  * module protects them with the glossary's markers and gives them back as written, in their place in the sentence.
- * The mentions are then found again in the translation, so that the page draws them there as people.
+ * The mentions are then found again in the translation, so that the page draws them with their original references.
  */
 
 /** Chat's own: the everyone mention and the links it draws (chat contracts, text.ts). */
@@ -56,7 +56,7 @@ export function placeMentions(original: string, translated: string, mentions: re
     if (!name) continue;
     const at = translated.indexOf(name, from);
     if (at < 0) continue;
-    placed.push({ user: mention.user, start: at, length: name.length });
+    placed.push({ ref: mention.ref, start: at, length: name.length });
     from = at + name.length;
   }
   return placed;

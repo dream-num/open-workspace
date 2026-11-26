@@ -97,6 +97,7 @@ Decisions so far:
 | [0067](decisions/0067-postgresql-locks-per-store.md) | PostgreSQL's transactions take turns by the stores they touch, two releases never overlap, and the outbox's readers wait behind events still being published |
 | [0068](decisions/0068-chat-locks-per-organization-taken-at-start.md) | Chat's transactions take turns by organization; every lock, an organization's too, is taken when a transaction begins, in one fixed order, and a statement that reaches an organization its transaction did not name is refused |
 | [0069](decisions/0069-agent-delegation-and-confirmations.md) | Agents act by grants bound to acts and resources kept by the server; an organization's agent passes two checks; confirmed acts are fingerprinted; refusals keep their codes and say the way out; "My agents" belongs to identity; agent changes to a document can require review |
+| [0070](decisions/0070-outside-agents-and-tools-in-places.md) | Outside agents (over A2A) and outside tools (over MCP) are connectors in one registry, admitted by the organization and granted by each person; a mention is one task with a credential of its own; each outside chat platform is a connector behind one interface, the workspace's Chat first and Slack next |
 
 ## Rules
 

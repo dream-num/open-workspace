@@ -8,7 +8,7 @@ import { flowDslVersion, type FlowDocument, type FlowRunView, type FlowView } fr
 import { routes } from "@open-workspace/core/api";
 import { noteRepeat, repeatKey } from "@open-workspace/copilot-server/flows";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The Workspace Agent and flows (WA4) through the server as it is put together, over HTTP and MCP, on SQLite and
@@ -132,7 +132,7 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   const flow = await server.flowOf({
     document: head("send-signed-contract", "Send the signed contract to finance", { agentStarter: { condition: "When the customer has signed and legal has approved.", window: { hours: 24 } } }),
     schedule: { on: { any: [{ with: { type: "files.file.changed", subject: contract } }, { with: { type: "chat.message.created", data: { conversation: deal } } }] } },
-    do: [{ tell: { call: "chat.message.send:1@default", with: { conversation: finance, text: "The signed Acme contract is ready for finance." } } }],
+    do: [{ tell: { call: "chat.message.send:2@default", with: { conversation: finance, text: "The signed Acme contract is ready for finance." } } }],
   });
   const judgments = () => ok<Judgment[]>("automation.judgment.list", { flow: flow.id }, ada);
 
@@ -157,7 +157,10 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   assert.equal((await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada)).length, 0, "nothing runs before Ada's yes");
 
   // The same over MCP, with her assistant's token: the judgments, the proposal and the activity with reasons and sources.
-  const assistant = await server.app("Ada's assistant", ada);
+  const assistant = await server.app("Ada's assistant", ada, { items: [
+    kindGrant("automation.decision", "read"), kindGrant("copilot.proposal", "read", "approve"), kindGrant("copilot.activity", "read"),
+    kindGrant("automation.flow", "run_once"), { ...kindGrant("chat.conversation", "post"), audience: "organization" },
+  ] });
   assert.deepEqual((await tool<Judgment[]>("automation_judgment_list", { flow: flow.id }, assistant.headers)).value, await judgments());
   const [proposal] = (await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers)).value;
   assert.deepEqual([proposal.id, proposal.capability, proposal.input.id], [latest.proposal, "automation.flow.run", flow.id]);
@@ -170,12 +173,22 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { type: "automation.flow.judged" }, ada)).map((event) => event.data.decision);
   assert.deepEqual(events.sort(), ["no", "proposed"]);
 
-  // Ada says yes: the run starts as hers, and finance is told.
+  // Ada permits her app to speak to others before accepting the proposal through it.
+  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
   const accepted = await tool<{ proposal: Proposal; output: { run: string } }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
   assert.equal(accepted.isError, undefined, accepted.text);
-  const done = await until(() => server.run(accepted.value.output.run), (found) => found.state === "done" || found.state === "failed", "the run ended");
+  // The proposal was accepted. Its Chat step names a room, so the app cannot prove the post's audience.
+  const terminal = (run: FlowRunView) => run.state === "done" || run.state === "failed";
+  const restricted = await until(() => server.run(accepted.value.output.run), terminal, "the delegated run ended");
+  assert.deepEqual([restricted.state, restricted.error?.code], ["failed", "forbidden"]);
+  assert.match(restricted.error!.message, /Approve the post act/);
+  const messages = () => ok<{ messages: { text: string; sender: { id: string } }[] }>("chat.message.list", { conversation: finance }, ada);
+  assert.deepEqual((await messages()).messages.filter(message => message.text), []);
+  // Ada can run the same approved work herself. Her fresh run must send the message exactly once.
+  const personal = await ok<{ run: string }>("automation.flow.run", proposal.input, ada);
+  const done = await until(() => server.run(personal.run), terminal, "Ada's run ended");
   assert.equal(done.state, "done", JSON.stringify(done));
-  const told = await ok<{ messages: { text: string; sender: { id: string } }[] }>("chat.message.list", { conversation: finance }, ada);
+  const told = await messages();
   assert.deepEqual(told.messages.filter((message) => message.text).map((message) => [message.text, message.sender.id]), [["The signed Acme contract is ready for finance.", "ada"]]);
 });
 
@@ -200,7 +213,10 @@ copilotScenario("WAT-15: a flow's step asks the agent for the weekly summary as 
     { toolCalls: [{ name: "drive_file_list", arguments: {} }] },
     ...answer({ title: "Week 47", points: ["120 signups", "The Acme deal is signed", "Launch on Monday"] }),
   ]);
-  const started = await tool<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live" }, (await server.app("Ada's assistant", ada)).headers);
+  const assistant = await server.app("Ada's assistant", ada, { items: [
+    kindGrant("automation.flow", "run_once"), kindGrant("copilot.agent", "run_once"), kindGrant("models.use", "spend"), kindGrant("chat.conversation", "read"),
+  ] });
+  const started = await tool<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live" }, assistant.headers);
   assert.equal(started.isError, undefined, started.text);
   const done = await until(() => server.run(started.value.run), (found) => found.state === "done" || found.state === "failed", "the run ended");
   assert.equal(done.state, "done", JSON.stringify(done));
@@ -241,7 +257,7 @@ copilotScenario("WAT-16: Ada posts the same numbers to a space three Fridays run
   assert.equal((await ok<FlowView[]>("automation.flow.list", { format: "document" }, ada)).length, 0, "nothing was made before her yes");
 
   // She accepts over MCP: the flow is saved as the proposal had it, off, and passes its checks; nothing ran.
-  const assistant = await server.app("Ada's assistant", ada);
+  const assistant = await server.app("Ada's assistant", ada, { items: [kindGrant("copilot.proposal", "approve"), kindGrant("automation.flow", "create")] });
   const accepted = await tool<{ output: FlowView }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
   assert.equal(accepted.isError, undefined, accepted.text);
   const [flow] = await ok<(FlowView & { enabled: boolean })[]>("automation.flow.list", { format: "document" }, ada);
@@ -262,7 +278,7 @@ copilotScenario("WSA-029: an approval Grace's flow asks of Ada is approved by Ad
     document: head("purchase", "Purchase request"),
     do: [{ approve: { call: "automation.decision.ask:1@default", with: { message: "Approve 3 chairs for 240 EUR?", approvers: ["ada"] } } }],
   }, grace);
-  const assistant = await server.app("Ada's assistant", ada);
+  const assistant = await server.app("Ada's assistant", ada, { items: [kindGrant("copilot.policy", "read", "set_policy")] });
   const rule = await tool<{ flows: string[]; version: number }>("copilot_approvals_get", {}, assistant.headers);
   assert.deepEqual(rule.value.flows, []);
   const set = await tool<{ flows: string[] }>("copilot_approvals_set", { flows: [flow.id], expectedVersion: rule.value.version }, assistant.headers);

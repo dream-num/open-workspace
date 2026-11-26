@@ -21,7 +21,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `meet.session.create`, `meet.session.join` for the API, MCP and flows
+- `meet.session.create` requires `host` on a meeting session, and `meet.session.join` requires `join`. Meeting chat posts reach the session participants (AGP-024, AGP-025).
 
 ## Plan
 

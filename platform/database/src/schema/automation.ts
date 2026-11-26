@@ -464,9 +464,12 @@ export const connectorValues = (connector: Connector) => {
   const { workspace: _workspace, id: _id, name: _name, version: _version, ...body } = connector;
   return [connector.workspace, connector.id, connector.name, connector.version, JSON.stringify(body)];
 };
-export const connectorRow = (row: ConnectorRow): Connector => ({
-  workspace: row.workspace_id, id: row.id, name: row.name, version: Number(row.version), ...JSON.parse(row.body) as Omit<Connector, "workspace" | "id" | "name" | "version">,
-});
+export function connectorRow(row: ConnectorRow): Connector {
+  const body = JSON.parse(row.body) as Omit<Connector, "workspace" | "id" | "name" | "version">;
+  // Both databases can still hold MCP connectors written before agent discovery added kind and places.
+  return { ...body, workspace: row.workspace_id, id: row.id, name: row.name, version: Number(row.version),
+    kind: body.kind ?? "mcp", audience: { ...body.audience, places: body.audience.places ?? [] } };
+}
 
 export interface ConnectorLinkRow { workspace_id: string; id: string; connector_id: string; person_id: string | null; state_hash: string | null; changed_at: number | string; version: number | string; body: string }
 export const connectorLinkColumns = "workspace_id, id, connector_id, person_id, state_hash, changed_at, version, body";

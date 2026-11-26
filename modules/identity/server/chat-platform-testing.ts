@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { ChatPlatformRepository, StoredChatDelivery, StoredInstallation } from "./chat-platform-repository.ts";
+
+export function chatPlatformRepositoryContract(engine: string, open: (t: TestContext) => Promise<ChatPlatformRepository>) {
+  test(`${engine}: chat installations scope concurrent claims, rollback and expiry`, async t => {
+    const repo = await open(t);
+    const installation: StoredInstallation = { id: "first", appName: "Test", installation: "test-team", platform: "test-chat", workspace: "default",
+      state: "pending", botUserId: "test-bot", createdBy: "test-admin", createdAt: 10, updatedAt: 10 };
+    assert.ok(await repo.create(installation));
+    assert.equal(await repo.create({ ...installation, id: "second" }), false);
+    assert.equal(await repo.installation("elsewhere", "first"), undefined);
+    const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "ignored", outcome: "from_a_bot" };
+    assert.deepEqual((await Promise.all([repo.claim(row), repo.claim(row)])).sort(), [false, true]);
+    assert.ok(await repo.create({ ...installation, id: "second", installation: "another-team" }));
+    assert.ok(await repo.claim({ ...row, installationId: "second" }));
+    await assert.rejects(repo.atomically(async store => { await store.claim({ ...row, deliveryId: "aborted" }); throw new Error("rollback"); }));
+    assert.equal(await repo.delivery("first", "aborted"), undefined);
+    assert.deepEqual(await repo.workspacesWithDeliveries(), ["default"]);
+    await repo.purge("elsewhere", 101);
+    await repo.purge("default", 100);
+    assert.deepEqual(await repo.delivery("first", "delivery"), row);
+    await repo.remove("default", "second");
+    assert.equal(await repo.delivery("second", "delivery"), undefined);
+    await repo.purge("default", 101);
+    assert.deepEqual(await repo.workspacesWithDeliveries(), []);
+  });
+
+  test(`${engine}: speaker links and one-time addresses are scoped to one organization and one speaker`, async t => {
+    const repo = await open(t);
+    const org = "default", speaker = { platform: "slack", workspace: "team", user: "U" };
+    const other = { ...speaker, user: "V" };
+    const hash = "a".repeat(64);
+    const address = { organization: org, speaker, expiresAt: 600_000 };
+    await assert.rejects(repo.issueLinkAddress("raw-token", address));
+    assert.equal(await repo.issueLinkAddress(hash, address), true);
+    assert.equal(await repo.issueLinkAddress(hash, { ...address, speaker: other }), false);
+    assert.deepEqual(await repo.linkAddress(org, hash, 599_999), address);
+    assert.equal(await repo.linkAddress("second", hash, 0), undefined);
+    assert.equal(await repo.linkAddress(org, hash, 600_000), undefined);
+    assert.equal(await repo.takeLinkAddress(org, speaker, hash, 600_000), false);
+    assert.equal(await repo.takeLinkAddress("second", speaker, hash, 0), false);
+    assert.equal(await repo.takeLinkAddress(org, other, hash, 0), false);
+    assert.equal(await repo.takeLinkAddress(org, { ...speaker, workspace: "other-team" }, hash, 0), false);
+    await assert.rejects(repo.atomically(async store => {
+      assert.ok(await store.takeLinkAddress(org, speaker, hash, 10));
+      assert.ok(await store.createLink(org, speaker, "ada", 10));
+      throw new Error("roll back confirmation");
+    }), /roll back confirmation/);
+    const confirm = () => repo.atomically(async store => {
+      if (!await store.takeLinkAddress(org, speaker, hash, 10)) return false;
+      return store.createLink(org, speaker, "ada", 10);
+    });
+    assert.deepEqual((await Promise.all([confirm(), confirm()])).sort(), [false, true]);
+    assert.equal(await repo.linkAddress(org, hash, 11), undefined);
+    assert.equal(await repo.createLink(org, speaker, "grace", 11), false);
+    assert.equal(await repo.useLink("second", speaker, 11), undefined);
+    assert.ok(await repo.createLink(org, other, "grace", 11));
+    assert.ok(await repo.createLink("second", speaker, "grace", 11));
+    const used = await repo.useLink(org, speaker, 12);
+    assert.deepEqual(used, { organization: org, speaker, account: "ada", linkedAt: 10, lastUsedAt: 12 });
+    assert.deepEqual(await repo.links(org, "ada"), [used]);
+    assert.equal((await repo.useLink(org, other, 12))?.account, "grace");
+    assert.equal((await repo.links(org)).length, 2);
+    assert.equal(await repo.revokeLink(org, speaker, "grace", 13), false);
+    assert.ok(await repo.revokeLink(org, speaker, "ada", 13));
+    assert.equal((await repo.links(org, "ada"))[0].revokedAt, 13);
+    assert.equal(await repo.useLink(org, speaker, 14), undefined);
+    assert.equal((await repo.useLink("second", speaker, 14))?.account, "grace");
+    assert.ok(await repo.createLink(org, speaker, "grace", 15));
+    assert.deepEqual(await repo.links(org, "ada"), []);
+  });
+}

@@ -1,6 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://127.0.0.1:4382";
+// The test servers are on this machine. With a proxy set in the shell, the check whether a server is up went to the
+// proxy, and the servers were never started; loopback addresses are kept away from it, for the tests' own requests too.
+for (const name of ["NO_PROXY", "no_proxy"]) {
+  const kept = (process.env[name] ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
+  process.env[name] = [...new Set([...kept, "127.0.0.1", "localhost", "::1"])].join(",");
+}
 // With WORKSPACE_DATABASE=postgres and WORKSPACE_DATABASE_URL set, the servers keep their data in PostgreSQL: the
 // first in the database the address names, the second, with accounts, in the one beside it named `<name>_accounts`.
 // `pnpm postgres` starts one with both.

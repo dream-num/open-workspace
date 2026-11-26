@@ -155,14 +155,14 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
   const modelReady = { availability: (context: Parameters<ModelService["available"]>[1]) => models.available(CHAT_USE, context) };
   return [
     define<{ context: ContextEnvelope }>({
-      ...query, id: "copilot.context.resolve",
+      ...query, id: "copilot.context.resolve", acts: [{ act: "read", resource: "copilot.context" }],
       description: "Checks a description of what a person has open, in the workspace's context protocol, as Copilot takes it: keeps the resources the caller may read, with their names and current revisions, says why the others were left out, and says what Copilot sees there: the selection an app described (content), only which file is open (file), or only which app and page (page). It never learns a person's page by itself: the envelope is given.",
       input: { type: "object", required: ["context"], additionalProperties: false, properties: { context: contextEnvelopeSchema } },
       output: resolved,
     }, async ({ context }, call) => ({ ...await contexts.resolve(context, call), time: (await runs.readTime("", {}, call)).frame })),
 
     define({
-      ...query, id: "copilot.profile.read",
+      ...query, id: "copilot.profile.read", acts: [{ act: "read", resource: "copilot.profile" }],
       description: "Reads the caller's assistant profile in effect, agent.md: its name, the language it answers in, its style and its instructions, each with where its value comes from (the default, the organization or the person) and whether the organization locked it, the organization's policy above them, and the profile kept at each scope with its version.",
       input: { type: "object", properties: {} },
       output: { type: "object", required: ["profile", "markdown"], properties: { profile: profileInEffect, markdown: { type: "object", properties: { person: { type: "string" }, organization: { type: "string" } } } } },
@@ -170,6 +170,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<ProfileChange>({
       ...command, id: "copilot.profile.update", idempotent: true, channels: ["http", "cli"],
+      acts: [{ act: "edit", resource: "copilot.profile" }],
       leftOut: {
         mcp: "An assistant's profile is changed by its person or by the organization's administrators, not by an outside assistant (COP-07): it shapes every later run of theirs.",
         automation: "An assistant's profile is changed by its person or the organization's administrators, not by a flow: it shapes every later run of theirs.",
@@ -193,7 +194,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
     }, (input, call) => profiles.change(input, call)),
 
     define<{ text: string; timeZone?: string; firstDayOfWeek?: WeekDay; minimalDaysInFirstWeek?: number; businessCalendar?: { id: string; version?: number } }>({
-      ...query, id: "copilot.time.resolve",
+      ...query, id: "copilot.time.resolve", acts: [{ act: "read", resource: "copilot.context" }],
       description: "Works out what a text says of time, as Copilot reads a prompt: each expression such as tomorrow, next Monday, the end of the month, in 3 working days, or 2026-12-07 at 9:00, in English or Chinese, as a typed value (a date, a time on a day with its instant, or a range of days) under an explicit frame: the server's clock now, the time zone, the week rule and a business calendar, which the answer names with where each came from. Left out, they are the caller's own settings; given, they hold for this answer only and change nothing else. An expression people read two ways, such as next Friday said on a Wednesday, comes with both readings and the question to ask; one that needs a business calendar none was named for says so. Nothing is guessed.",
       input: {
         type: "object", required: ["text"], additionalProperties: false,
@@ -207,6 +208,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope; skills?: string[]; timeZone?: string; firstDayOfWeek?: WeekDay; businessCalendar?: { id: string; version?: number }; language?: string }>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,
+      acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. The times the prompt names are worked out when the run starts, in the caller's time zone, week rule and a business calendar unless the task names its own (timeZone, firstDayOfWeek, businessCalendar), and kept with the run as time; while one of them is ambiguous, Copilot asks, and calls that change something with a date or a time in them are refused until the person says which, by copilot.run.steer or in the next turn. Answers at once with the run; follow it with copilot.run.read.",
       input: {
         type: "object", required: ["prompt"], additionalProperties: false,
@@ -224,7 +226,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
     }, (input, call) => runs.start(input, call), modelReady),
 
     define<{ id: string; after?: number }>({
-      ...query, id: "copilot.run.read",
+      ...query, id: "copilot.run.read", acts: [{ act: "read", resource: "copilot.run" }],
       description: "Reads one of the caller's runs: its state (running, waiting, done, failed, cancelled), its answer as far as it is written, its target, the calls it made with how each ended, and the question it waits on; with after, also the events it said since that number, while it is kept in this server's memory.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id, after: { type: "integer", minimum: 0, description: "The number of the last event already seen." } } },
       output: { type: "object", required: ["run", "events", "ended"], properties: { run, events: { type: "array", items: event }, ended: { type: "boolean" } } },
@@ -236,6 +238,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ id: string; ask: string; allow: boolean }>({
       ...command, id: "copilot.run.answer", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: whileRunning },
+      acts: [{ act: "respond", resource: "copilot.run" }],
       description: "Answers the question a run of the caller's waits on: whether Copilot may make the call it asked about, one that leaves the workspace or cannot be undone. Declined, the call is not made and Copilot is told not to try it again. Answers with the run.",
       input: { type: "object", required: ["id", "ask", "allow"], additionalProperties: false, properties: { id, ask: { type: "string", description: "The question's id, from the run's ask." }, allow: { type: "boolean" } } },
       output: run,
@@ -243,13 +246,14 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ id: string; text: string; input?: PromptInput }>({
       ...command, id: "copilot.run.steer", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: whileRunning },
+      acts: [{ act: "edit", resource: "copilot.run" }],
       description: "Tells a run of the caller's something while it works, as a person speaks up while Copilot is busy: it is taken in at the run's next step, without stopping it, whether it was typed or said (input voice). Answers with the run.",
       input: { type: "object", required: ["id", "text"], additionalProperties: false, properties: { id, text: { type: "string", minLength: 1, maxLength: 4000 }, input: promptInput } },
       output: run,
     }, ({ id: runId, text, input }, call) => runs.steer(runId, text, call, input)),
 
     define<{ id: string }>({
-      ...command, id: "copilot.run.cancel", idempotent: true,
+      ...command, id: "copilot.run.cancel", acts: [{ act: "cancel", resource: "copilot.run" }], idempotent: true,
       description: "Stops a run of the caller's: the model call and the tool call it is in are let go, a question it waits on is declined, and what it already did stays done. Answers with the run once it has stopped; a run that has ended is answered as it is.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: run,
@@ -257,6 +261,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ id: string }>({
       ...query, id: "copilot.run.speak", openWorld: true,
+      acts: [{ act: "read", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Reads the answer of one of the caller's runs aloud with the speech model the organization chose for Copilot: the answer's text alone, without Markdown's marks and without the calls Copilot made or what they gave back. Answers the audio in base64 with its media type and size, how many characters of the answer it reads, and whether that is all of it, since an organization limits what is read at once. A run that is still working is refused, and so is one without text. Offered only where a speech model serves the use; a page may read with the device's own voice instead, which models.speech.get says.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: {
@@ -270,6 +275,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define({
       ...query, id: "copilot.speech.get", channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      acts: [{ act: "read", resource: "copilot.profile" }],
       description: "Reads the caller's choice of having each new answer of Copilot read aloud as it arrives, which is off unless they turned it on, and whether their organization lets them change it. What would read, a speech model or the device's own voice, is models.speech.get with the use copilot.speech.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: readAloudChoice,
@@ -277,20 +283,21 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ readAloud: boolean | null }>({
       ...command, id: "copilot.speech.set", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: ownChoice },
+      acts: [{ act: "edit", resource: "copilot.profile" }],
       description: "Sets the caller's own choice of having each new answer of Copilot read aloud as it arrives: true, false, or null to take the organization's again. Refused where the organization locked the choice. It reads nothing by itself: a page reads the next answer that arrives while its person follows the conversation. Answers what copilot.speech.get would.",
       input: { type: "object", required: ["readAloud"], additionalProperties: false, properties: { readAloud: { type: ["boolean", "null"], description: "null gives the choice back to the organization's." } } },
       output: readAloudChoice,
     }, ({ readAloud: value }, call) => readAloud.choose(value, call)),
 
     define<{ limit?: number }>({
-      ...query, id: "copilot.session.list",
+      ...query, id: "copilot.session.list", acts: [{ act: "read", resource: "copilot.session" }],
       description: "Lists the caller's conversations with Copilot in their organization, the latest first: each with its title, when it started and last changed, and how many turns it has. Conversations older than the organization keeps are gone.",
       input: { type: "object", additionalProperties: false, properties: { limit: { type: "integer", minimum: 1, maximum: 100, description: "At most this many; 30 when left out." } } },
       output: { type: "array", items: sessionSummary },
     }, ({ limit }, call) => runs.sessions(call, limit ?? 30)),
 
     define<{ id: string }>({
-      ...query, id: "copilot.session.read",
+      ...query, id: "copilot.session.read", acts: [{ act: "read", resource: "copilot.session" }],
       description: "Reads one of the caller's conversations with Copilot: its title and each turn in order, with the prompt, the answer, what Copilot saw, the calls it made and how the turn ended.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", description: "The conversation's id." } } },
       output: { ...sessionSummary, required: [...(sessionSummary.required as string[]), "turns"], properties: { ...(sessionSummary.properties as object), turns: { type: "array", items: run } } },
@@ -298,6 +305,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ id: string }>({
       ...command, id: "copilot.session.remove", idempotent: true, effect: "destructive",
+      acts: [{ act: "delete", resource: "copilot.session" }],
       description: "Deletes one of the caller's conversations with Copilot for good, with its turns; a turn still running is stopped first. What Copilot did in the workspace stays done. Answers whether there was such a conversation.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", description: "The conversation's id." } } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "boolean" } } },

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
 import type { TaskView } from "@open-workspace/core/task";
 import { test, type TestContext } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { accountsServer } from "./testing.ts";
@@ -51,7 +52,7 @@ async function workspace(context: TestContext, variables: Record<string, string>
   const server = await compose(readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER_INTERVAL: "50", ...variables }));
   context.after(async () => {
     await server.close();
-    rmSync(data, { recursive: true, force: true });
+    removeTestDirectory(data);
   });
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });

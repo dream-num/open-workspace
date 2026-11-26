@@ -40,6 +40,7 @@ export function agentCapabilities(flows: DocumentFlows, repository: AutomationRe
 
   const definition: CapabilityDefinition = {
     id: agentOperations.list.id, version: 1, module: "automation", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
+    acts: [{ act: "read", resource: "automation.flow" }],
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
     leftOut: { automation: "Not a step of flows: it says which flows other agents may start as the caller, which is a way in, not work a flow does." },
     input: agentOperations.list.input, output: agentOperations.list.output,

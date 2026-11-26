@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -13,9 +13,10 @@ import { openWorkspaceDatabase, type DatabaseKind } from "./open.ts";
 import { openPostgres, type PostgresDatabase } from "./postgres/database.ts";
 import { postgresRestores } from "./postgres/operations.ts";
 import { workspaceMigrations } from "./schema/index.ts";
-import { openDatabase } from "./sqlite/database.ts";
 import { sqliteRestores } from "./sqlite/operations.ts";
+import { removeTestDirectory } from "./testing/directory.ts";
 import { startTestPostgres, type TestPostgres } from "./testing/postgres.ts";
+import { openTestDatabase } from "./testing/sqlite.ts";
 
 /*
  * Backups and restores on both databases (EN3; ENT-041, ENT-043, ENT-044): the store of restores keeps its contract, a
@@ -33,12 +34,12 @@ let server: TestPostgres;
 const opened: PostgresDatabase[] = [];
 before(async () => { server = await startTestPostgres(); });
 after(async () => {
-  for (const directory of directories) rmSync(directory, { recursive: true, force: true });
   for (const database of opened) await database.close();
   await server?.stop();
+  for (const directory of directories) removeTestDirectory(directory);
 });
 
-restoreRepositoryContract("sqlite", () => sqliteRestores(openDatabase(temporary("restores"), workspaceMigrations)));
+restoreRepositoryContract("sqlite", () => sqliteRestores(openTestDatabase("workspace-restores-")));
 restoreRepositoryContract("postgres", async () => {
   const database = await openPostgres(await server.database(), workspaceMigrations);
   opened.push(database);

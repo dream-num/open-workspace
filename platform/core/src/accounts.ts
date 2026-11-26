@@ -159,34 +159,40 @@ const own = { version: 1, module: "identity", execution: "inline", openWorld: fa
 export const accountCapabilities = {
   get: {
     ...own, id: "identity.account.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.account" }],
     description: "The caller's own ways of signing in to an account of the workspace's own: its address, its passkeys by name, whether it has a password, whether the second step is on and how many recovery codes are left. Never a password, a key or a code.",
     input: none, output: waysIn,
   },
   renamePasskey: {
     ...own, id: "identity.passkey.rename", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.credential" }],
     description: "Renames one of the caller's passkeys, so that the person can tell their devices apart. Answers the caller's ways of signing in as identity.account.get does.",
     input: { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id, name: { type: "string", minLength: 1, maxLength: 100, description: "The passkey's new name, such as Ada's phone." } } },
     output: waysIn,
   },
   removePasskey: {
     ...own, id: "identity.passkey.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "delete", resource: "identity.credential" }],
     description: "Removes one of the caller's passkeys: it no longer signs in. The last way in, a passkey or a password, cannot be removed. Answers the caller's ways of signing in.",
     input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
     output: waysIn,
   },
   removePassword: {
     ...own, id: "identity.password.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "delete", resource: "identity.credential" }],
     description: "Removes the caller's password, and with it the second step, which only a password needs: the account signs in with its passkeys alone. Refused when it has none. Answers the caller's ways of signing in.",
     input: none, output: waysIn,
   },
   disableSecondStep: {
     ...own, id: "identity.secondstep.disable", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "disable", resource: "identity.credential" }],
     description: "Turns the second step off for the caller's password and forgets its key and recovery codes. Answers the caller's ways of signing in.",
     input: none, output: waysIn,
   },
   recoveryLink: {
     version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, oneTimeResult: true,
     id: "identity.account.recoverylink", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "issue_recovery_link", resource: "identity.account" }],
     description: "Issues a link that signs a member of the caller's organization in once, for someone who lost their passkey or password where the workspace cannot send mail. The link is shown in this answer only, works once and ends after the deployment's administratorLinkHours; issuing and using it are in the audit log. An organization's administrator may issue one for a member of theirs who belongs to no other organization and is not a deployment administrator; an owner only by an owner.",
     input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId: { type: "string", minLength: 1, description: "The member's user id, as organization.member.list gives it." } } },
     output: { type: "object", required: ["link", "expiresAt"], additionalProperties: false, properties: { link: { type: "string", description: "The address to give the person, shown only here." }, expiresAt: { type: "number" } } },

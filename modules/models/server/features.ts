@@ -327,6 +327,7 @@ export function createFeatures(options: FeatureOptions) {
   const capabilities: Capability[] = [
     capability({
       ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "models.feature.list",
+      acts: [{ act: "read", resource: "models.feature" }],
       description: "Lists the AI features of every installed module for the caller's organization: what each does, what it sends to its models, whether it runs when asked or by itself, whether it is on and whether the deployment offers it, whether it is new, each use with its model, fallbacks and the model proposed, whether it would answer now, and its calls of the last 30 days. Then the deployment's defaults by kind, which are only proposals.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: listSchema,
@@ -337,6 +338,7 @@ export function createFeatures(options: FeatureOptions) {
 
     capability<{ feature: string; expectedVersion: number; uses?: UseChoice[] }>({
       ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.feature.enable",
+      acts: [{ act: "enable", resource: "models.feature" }],
       description: "Turns an AI feature on for the caller's organization, confirming the model of each of its uses: the one given in `uses`, else the one it holds, else its kind's default as proposed. Refused when a use would have no model. Against the version it was read at, 0 before its first change. For the organization's administrators.",
       input: {
         type: "object", required: ["feature", "expectedVersion"], additionalProperties: false,
@@ -357,6 +359,7 @@ export function createFeatures(options: FeatureOptions) {
 
     capability<{ feature: string; expectedVersion: number }>({
       ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.feature.disable",
+      acts: [{ act: "disable", resource: "models.feature" }],
       description: "Turns an AI feature off for the caller's organization: its uses are no longer served, and the capabilities built on them say why. The models it held are kept, to be proposed when it is turned on again. Against the version it was read at. For the organization's administrators.",
       input: { type: "object", required: ["feature", "expectedVersion"], additionalProperties: false, properties: { feature: { type: "string" }, expectedVersion: { type: "integer", minimum: 0 } } },
       output: featureSchema,
@@ -374,6 +377,7 @@ export function createFeatures(options: FeatureOptions) {
 
     capability<{ features: string[] }>({
       ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.setup.confirm",
+      acts: [{ act: "enable", resource: "models.feature" }],
       description: "Confirms the quick set-up: turns on each AI feature named, with the model proposed for each of its uses, exactly as models.feature.enable would one by one, each recorded in the audit log. A feature already on is left as it is. All or nothing: one that cannot be turned on keeps the others off too. Which to name is the caller's: models.feature.list says which the modules propose.",
       input: { type: "object", required: ["features"], additionalProperties: false, properties: { features: { type: "array", items: { type: "string" }, uniqueItems: true, maxItems: 200 } } },
       output: { type: "object", required: ["enabled"], properties: { enabled: { type: "array", items: { type: "string" }, description: "The features this turned on." } } },
@@ -403,6 +407,7 @@ export function createFeatures(options: FeatureOptions) {
 
     capability({
       ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.feature.acknowledge",
+      acts: [{ act: "edit", resource: "models.feature" }],
       description: "Says that the caller's organization's administrators have seen the AI features that arrived with a module installed or an upgrade: they are no longer marked new, and stay as they are, off until turned on. For the organization's administrators.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "object", required: ["acknowledged"], properties: { acknowledged: { type: "array", items: { type: "string" } } } },

@@ -1,5 +1,16 @@
 // Chat's messages in English, their source (ICU MessageFormat).
 export default {
+  "chat.mentionApps": "Apps",
+  "chat.appLabel": "App",
+  "chat.task.status": "Task status",
+  "chat.task.cancel": "Cancel task",
+  "chat.task.cancelRequested": "Cancellation requested",
+  "chat.task.queued": "Queued",
+  "chat.task.running": "Running",
+  "chat.task.waiting_for_input": "Waiting for input",
+  "chat.task.completed": "Completed",
+  "chat.task.failed": "Failed",
+  "chat.task.cancelled": "Cancelled",
   "chat.translateMessage": "Translate message",
   "chat.translating": "Translating…",
   "chat.showTranslation": "Show translation",

@@ -47,6 +47,7 @@ const map = {
   TextCursorInput: ["input", "text_fields"], Trash2: "delete", Type: "text_fields", Underline: "format_underlined", Undo2: "undo",
   UnfoldVertical: "format_line_spacing", Ungroup: ["ad_group_off", "ad_group"], UserPlus: "person_add", Video: "videocam", Volume2: "volume_up",
   WholeWord: ["match_word", "text_fields"], WrapText: "wrap_text", X: "close", ZoomIn: "zoom_in",
+  RefreshCw: "refresh",
   // Chat (M1): its composer, messages and notifications.
   AtSign: "alternate_email", BellOff: "notifications_off", Code: "code", Paperclip: "attach_file", Reply: "reply", SmilePlus: "add_reaction",
   Smile: "mood", Upload: "upload", MessageCircleReply: "forum",

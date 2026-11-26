@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -8,6 +8,7 @@ import { createConfiguration } from "@open-workspace/server-core/config/service"
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { loadDeployment } from "@open-workspace/server-core/config/loader";
 import { test } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
 
@@ -117,6 +118,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: opting an
   } finally {
     await database.close();
     await postgres?.stop();
-    await rm(directory, { recursive: true, force: true });
+    removeTestDirectory(directory);
   }
 });

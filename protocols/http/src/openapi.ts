@@ -1,6 +1,6 @@
 import { errorBodySchema } from "@open-workspace/core/errors";
 import { Ajv } from "ajv";
-import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { capabilityActsSchema, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { errorCodes, type ErrorCode } from "@open-workspace/core/errors";
 import { taskSchema } from "@open-workspace/server-core/tasks/capabilities";
 
@@ -160,11 +160,12 @@ export function catalogDocumentation(errors: Record<number, JsonSchema>): Operat
       200: output("Capabilities available to the caller, with their definitions and current availability.", {
         type: "array",
         items: {
-          type: "object", required: ["id", "version", "module", "description", "kind", "input", "output", "channels", "requires", "availability"],
+          type: "object", required: ["id", "version", "module", "description", "kind", "input", "output", "channels", "acts", "requires", "availability"],
           properties: {
             id: { type: "string" }, version: { type: "integer" }, module: { type: "string" }, description: { type: "string" },
             kind: { type: "string", enum: ["query", "command"] }, input: { type: "object" }, output: { type: "object" },
             channels: { type: "array", items: { type: "string", enum: ["http", "mcp", "cli", "automation"] } },
+            acts: capabilityActsSchema,
             requires: { type: "object", required: ["scopes"], properties: { scopes: { type: "array", items: { type: "string" } } } },
             availability: {
               type: "object", required: ["state"],

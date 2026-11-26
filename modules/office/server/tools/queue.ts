@@ -1,6 +1,8 @@
 import { setTimeout as wait } from "node:timers/promises";
+import { capabilityActTargets, selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { FILE_RESOURCE_TYPE, fileRef } from "@open-workspace/core/files";
 import { officeJobCapabilities } from "@open-workspace/core/office-jobs";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
@@ -110,6 +112,16 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
   });
   return [...wrapped, {
     definition: officeJobCapabilities.submit,
+    resources(given, caller) {
+      const tool = headless.get(String(given.capability));
+      if (!tool) return [];
+      const input = given.input as Record<string, unknown>;
+      const acts = selectCapabilityActs(tool.definition.acts, input);
+      // The grant covers submission's edit act. The caller needs the access the queued tool actually uses.
+      const action = tool.definition.kind === "query" ? "read" : "edit";
+      return capabilityActTargets(acts, input).flatMap(({ resource, id }) =>
+        resource === FILE_RESOURCE_TYPE && id ? [{ resource: fileRef(caller.workspace, id), action }] : []);
+    },
     async resumePending(given, caller) {
       const id = jobId(String(given.capability), given.input as Record<string, unknown>, caller);
       const existing = id && await tasks.ownedTask(id, caller);
@@ -120,7 +132,7 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     },
     run: async (given, caller) => ({ id: await submit(String(given.capability), given.input as Record<string, unknown>, caller) }),
   }, {
-    definition: officeJobCapabilities.result,
+    definition: { ...officeJobCapabilities.result, acts: [{ ...officeJobCapabilities.result.acts[0], target: "id" }] },
     run: async (given, caller) => ({ value: await result(String(given.id), caller) }),
   }];
 }

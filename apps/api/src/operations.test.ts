@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { after, test, type TestContext } from "node:test";
@@ -14,7 +13,7 @@ import { backUp, restore } from "@open-workspace/database/operations";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { verifySet } from "@open-workspace/server-core/operations/backup";
 import { createJournal, directoryTarget, JOURNAL_FILE, journalKey } from "@open-workspace/server-core/operations/journal";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, suiteDirectories, type Headers } from "./testing.ts";
 
 /*
  * Operations the customer's IT runs alone (EN3), through the server as it is put together, on SQLite and PostgreSQL.
@@ -32,11 +31,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 const secret = randomBytes(32).toString("base64");
 const passphrase = "the customer's own key, kept apart";
 
-function temporary(context: TestContext, name: string) {
-  const directory = mkdtempSync(join(tmpdir(), `workspace-${name}-`));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
-  return directory;
-}
+const temporary = suiteDirectories("workspace-operations-");
 
 /** A receiver of outside deliveries on this machine, which WORKSPACE_TESTING lets the server reach. */
 async function receiver(context: TestContext) {
@@ -109,7 +104,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       context.skip("pg_dump of the server's version or newer is not installed here");
       return;
     }
-    const journalDirectory = temporary(context, "journal");
+    const journalDirectory = temporary("journal-");
     const hook = await receiver(context);
     const before = await accountsServer(context, {
       ...source, WORKSPACE_JOURNAL: journalDirectory, WORKSPACE_SECRET_KEY: secret, WORKSPACE_TESTING: "1",
@@ -127,7 +122,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // The backup, taken while the server runs. The file's event waits in the outbox, the worker being off here.
     const key = journalKey(Buffer.from(secret, "base64"));
-    const set = join(temporary(context, "sets"), "set");
+    const set = join(temporary("sets-"), "set");
     const manifest = await backUp({ config: before.config, to: set, passphrase, journal: { target: journalDirectory, last: createJournal({ target: directoryTarget(journalDirectory), key }).last } });
     assert.deepEqual((await verifySet(set, passphrase)).problems, []);
 
@@ -141,7 +136,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([checked.body.entries, checked.body.problems], [2, []]);
 
     // Restored into a separate environment, held.
-    const data = temporary(context, "restored");
+    const data = temporary("restored-");
     const target = await database(context, engine);
     const report = await restore({
       from: set, passphrase, target: { database: engine, directory: data, ...(target.WORKSPACE_DATABASE_URL ? { url: target.WORKSPACE_DATABASE_URL } : {}) },

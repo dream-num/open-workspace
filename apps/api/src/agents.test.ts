@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import { coreCapabilities, toolsetsOf } from "@open-workspace/protocol-mcp";
@@ -37,7 +38,7 @@ function scenario(name: string, run: (context: TestContext, variables: Record<st
         await run(context, { WORKSPACE_DATA: directory, WORKSPACE_DATABASE: kind, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) });
       } finally {
         if (pg) context.after(() => pg.stop());
-        context.after(() => rmSync(directory, { recursive: true, force: true }));
+        context.after(() => removeTestDirectory(directory));
       }
     });
   }
@@ -169,10 +170,10 @@ scenario("a large picture downloads through an expiring address and a long comma
   const module: ServerModule = {
     manifest: { id: "previewfixture", version: "1.0.0", platform: 1 },
     start: () => ({ capabilities: [
-      { definition: { id: "previewfixture.image.read", module: "previewfixture", version: 1, kind: "query", description: "Reads a preview.",
+      { definition: { acts: [{ act: "read", resource: "drive.file" }], id: "previewfixture.image.read", module: "previewfixture", version: 1, kind: "query", description: "Reads a preview.",
         channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, input: { type: "object" }, output: {}, idempotent: true, openWorld: false, execution: "inline", effect: "none" },
         run: () => new Picture(bytes, "image/png") },
-      { definition: { id: "previewfixture.note.create", module: "previewfixture", version: 1, kind: "command", description: "Creates a long note.",
+      { definition: { acts: [{ act: "create", resource: "drive.file" }], id: "previewfixture.note.create", module: "previewfixture", version: 1, kind: "command", description: "Creates a long note.",
         channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] }, input: { type: "object" }, output: {}, idempotent: false, openWorld: false, execution: "inline", effect: "write" },
         authorizeResult: () => { if (!canReadCreatedNote) throw new WorkspaceError("forbidden", "The note is no longer shared."); },
         run: () => { writes++; return "x".repeat(100_004); } },

@@ -225,10 +225,11 @@ test("CAT-27: send through a workspace backed by the released Matrix homeserver"
   const marker = randomUUID();
   const recipient = 2;
   const mention = "@" + users[recipient];
+  const ref = { kind: "person", id: users[recipient], resource: { workspace: "default", type: "chat.conversation", id: rooms[0] } };
   const started = performance.now();
   const sent = await cap(sessions[0], "chat.message.send", {
     conversation: rooms[0], id: marker, text: mention + " probe",
-    mentions: [{ user: users[recipient], start: 0, length: mention.length }],
+    mentions: [{ ref, start: 0, length: mention.length }],
   });
   let notified = false;
   for (let attempt = 0; attempt < 20; attempt++) {

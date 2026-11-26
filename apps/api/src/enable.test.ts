@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,7 +12,7 @@ import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
 import { enablePending, pendingPath } from "./enable.ts";
 import { installed, version } from "./server.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, PAGE, suiteDirectories, type Headers } from "./testing.ts";
 
 /*
  * `cluster enable` (N2 with N0 and N1; docs/design/cluster.md, section 2): a one-machine installation on SQLite and its
@@ -52,15 +50,11 @@ const freePort = () => new Promise<number>((resolve, reject) => {
     server.close(() => resolve(port));
   });
 });
-const directory = (t: TestContext, name: string) => {
-  const made = mkdtempSync(join(tmpdir(), `workspace-${name}-`));
-  t.after(() => rmSync(made, { recursive: true, force: true }));
-  return made;
-};
+const directory = suiteDirectories("workspace-enable-");
 
 /** A one-machine installation with people, an administrator and a file in its data directory. */
 async function alone(t: TestContext) {
-  const data = directory(t, "alone");
+  const data = directory("alone-");
   const app = await accountsServer(t, { WORKSPACE_DATA: data, WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1" });
   const hedy = await app.person("hedy", "owner", "default", 3_600_000);
   await app.database.accounts.addAdministrator("olga@example.com", Date.now());
@@ -147,7 +141,7 @@ test("CL-13's share: the running server checks the stores, moves as it next star
 
   // A second machine joins with a token for the roles that share the stores, and is given them.
   const token = ((await first.capability("workspace.cluster.token.create", { roles: ["api", "worker"] }, olga)).body as { token: string }).token;
-  const secondData = directory(t, "second");
+  const secondData = directory("second-");
   const joined = await joinCluster({ url: PAGE, token, roles: ["api", "worker"], name: "second", address: `127.0.0.1:${await freePort()}`, data: secondData, version: cluster.version, features: cluster.features }, {
     fetch: (async (url: string | URL, init?: RequestInit) => {
       const answer = await first.server.app.inject({ method: "POST", url: new URL(url).pathname, payload: init?.body as string, headers: { "content-type": "application/json", host: new URL(PAGE).host } });

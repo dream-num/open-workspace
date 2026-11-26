@@ -1,5 +1,16 @@
 // Chat's messages in Chinese (ICU MessageFormat), translated from messages.ts.
 export default {
+  "chat.mentionApps": "应用",
+  "chat.appLabel": "应用",
+  "chat.task.status": "任务状态",
+  "chat.task.cancel": "取消任务",
+  "chat.task.cancelRequested": "已请求取消",
+  "chat.task.queued": "已排队",
+  "chat.task.running": "运行中",
+  "chat.task.waiting_for_input": "等待输入",
+  "chat.task.completed": "已完成",
+  "chat.task.failed": "失败",
+  "chat.task.cancelled": "已取消",
   "chat.translateMessage": "翻译消息",
   "chat.translating": "正在翻译…",
   "chat.showTranslation": "显示译文",

@@ -1,3 +1,4 @@
+import type { Mention } from "@open-workspace/chat-contracts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 import { openProduct } from "./support/workspace";
@@ -12,6 +13,7 @@ import { openProduct } from "./support/workspace";
 interface Conversation { id: string; name: string }
 interface Message { id: string; text: string; thread?: string }
 
+const personRef = (id: string, conversation: string) => ({ kind: "person" as const, id, resource: { workspace: "default", type: "chat.conversation", id: conversation } });
 const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
 const chatNav = (page: Page) => page.getByRole("navigation", { name: "Chat" });
 const timeline = (page: Page) => page.getByRole("log", { name: "Messages" });
@@ -207,7 +209,7 @@ test("CAT-10, CAT-11 and CAT-12: a mention on a reply with a workbook leads to t
   const root = await call<Message>(ada, "chat.message.send", { conversation: room.id, text: "Budget review" });
   await call(ada, "chat.file.grant", { conversation: room.id, files: [book], to: "conversation", role: "editor" });
   const reply = await call<Message>(ada, "chat.message.send", {
-    conversation: room.id, thread: root.id, text: `@Grace Hopper the workbook ${stamp}`, files: [book], mentions: [{ user: ids.grace, start: 0, length: 13 }],
+    conversation: room.id, thread: root.id, text: `@Grace Hopper the workbook ${stamp}`, files: [book], mentions: [{ ref: personRef(ids.grace, room.id), start: 0, length: 13 }],
   });
   // The notification names the reply; opening it shows the conversation, the thread and that reply (CAT-10).
   const told = async () => (await call<{ conversation: string; thread?: string; message: string }[]>(grace, "chat.notification.list")).find((entry) => entry.message === reply.id);
@@ -704,7 +706,7 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
     element.focus();
     element.setSelectionRange(selected.start, selected.end);
   }, { start, end });
-  type Stored = Message & { mentions: { user: string; start: number; length: number }[]; everyone: boolean };
+  type Stored = Message & { mentions: Mention[]; everyone: boolean };
   const find = async (text: string) => (await call<{ messages: Stored[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text === text);
   const notifications = async (reader: Page, id: string) => (await call<{ message: string; reason: string }[]>(reader, "chat.notification.list")).filter((entry) => entry.message === id);
   const name = "@Grace Hopper";
@@ -731,7 +733,7 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await expect(ada.locator(".ch-composer").getByRole("alert")).toBeVisible();
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => find(marked)).toMatchObject({ everyone: false, mentions: [
-    { user: ids.grace, start: first + 1, length: name.length }, { user: ids.grace, start: marked.lastIndexOf(name), length: name.length },
+    { ref: personRef(ids.grace, room.id), start: first + 1, length: name.length }, { ref: personRef(ids.grace, room.id), start: marked.lastIndexOf(name), length: name.length },
   ] });
   const sent = (await find(marked))!;
   await expect.poll(() => notifications(grace, sent.id)).toHaveLength(1);
@@ -762,7 +764,7 @@ test("CHAT-011: only mentions chosen in the composer survive drafting, formattin
   await expect.poll(() => find(marked)).toMatchObject({ id: sent.id, mentions: [], everyone: false });
   await expect(box).toHaveValue("Queued " + name + " ");
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect.poll(() => find("Queued " + name + " ")).toMatchObject({ mentions: [{ user: ids.grace, start: 7, length: name.length }] });
+  await expect.poll(() => find("Queued " + name + " ")).toMatchObject({ mentions: [{ ref: personRef(ids.grace, room.id), start: 7, length: name.length }] });
 
   await box.fill("Attention ");
   await pick("all", "Everyone");
@@ -787,7 +789,7 @@ test("CHAT-011: undoing and redoing ordinary text keeps the chosen mention in th
   await box.press("Control+z");
   await expect(box).toHaveValue(name);
   await ada.getByRole("button", { name: "Send message", exact: true }).click();
-  const expected = [{ user: ids.grace, start: 0, length: 13 }];
+  const expected = [{ ref: personRef(ids.grace, room.id), start: 0, length: 13 }];
   type Stored = Message & { mentions: typeof expected };
   const stored = async () => (await call<{ messages: Stored[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text.startsWith(name));
   await expect.poll(stored).toMatchObject({ text: name, mentions: expected });

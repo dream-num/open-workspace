@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import { openDatabase } from "@open-workspace/database/sqlite/database";
 import { sqliteOutbox, sqliteTasks } from "@open-workspace/database/sqlite/work";
 import { openPostgres } from "@open-workspace/database/postgres/database";
 import { postgresOutbox, postgresTasks } from "@open-workspace/database/postgres/work";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
@@ -52,7 +53,7 @@ for (const engine of ["sqlite", "postgres"] as const) for (const blocked of [fal
   const old = workspaceMigrations.filter((step) => step.id !== 71);
   let url: string | undefined;
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  context.after(async () => { await pg?.stop(); rmSync(directory, { recursive: true, force: true }); });
+  context.after(async () => { await pg?.stop(); removeTestDirectory(directory); });
   if (pg) {
     url = await pg.database();
     const before = await openPostgres(url, old);

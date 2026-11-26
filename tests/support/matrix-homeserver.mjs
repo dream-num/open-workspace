@@ -26,7 +26,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export function createHomeserver(options = {}) {
   const serverName = options.serverName ?? "chat.test";
@@ -515,7 +516,9 @@ export function createHomeserver(options = {}) {
 }
 
 // Run as a program: `node tests/support/matrix-homeserver.mjs`.
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Compared as file paths: a file URL is not `file://` plus the path on Windows, where this never matched and the
+// stand-in ended before it listened.
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const homeserver = createHomeserver({
     serverName: process.env.MATRIX_SERVER_NAME, jwtKey: process.env.MATRIX_JWT_KEY, jwtIssuer: process.env.MATRIX_JWT_ISSUER,
     jwtAudience: process.env.MATRIX_JWT_AUDIENCE, data: process.env.MATRIX_DATA,

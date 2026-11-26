@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,10 +7,11 @@ import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import pg from "pg";
 import type { TaskView } from "@open-workspace/core/task";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 for (const database of ["sqlite", "postgres"] as const) {
   test(`queued document work recovers the original append when its SDK acknowledgement is lost (${database})`, async () => {
@@ -67,7 +68,7 @@ for (const database of ["sqlite", "postgres"] as const) {
       sqlite?.close();
       await client?.end();
       await postgres?.stop();
-      await rm(data, { recursive: true, force: true });
+      removeTestDirectory(data);
     }
   });
 }
@@ -115,8 +116,8 @@ for (const database of ["sqlite", "postgres"] as const) {
     const { capability, app, person } = await accountsServer(context, { WORKSPACE_DATABASE: database, WORKSPACE_DATABASE_URL: await pgServer?.database() ?? "", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
     if (pgServer) context.after(() => pgServer.stop());
     const ada = await person("ada", "member"), grace = await person("grace", "member"), admin = await person("admin", "admin");
-    const first = await app("Assistant One", grace, "read");
-    const second = await app("Assistant Two", grace, "read");
+    const first = await app("Assistant One", grace, { scope: "read", items: [kindGrant("drive.file", "edit", "read"), kindGrant("workspace.task", "read")] });
+    const second = await app("Assistant Two", grace, { scope: "read", items: [kindGrant("workspace.task", "read")] });
     const secret = "Quarterly figures are 41719";
     const doc = await capability("office.document.create", { kind: "doc", name: "Private", text: secret }, ada);
     assert.equal(doc.status, 200, JSON.stringify(doc.body));
@@ -172,7 +173,9 @@ for (const database of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("drive.access.revoke", { id: sheet, subject }, ada)).status, 200);
     assert.equal((await capability("office.tool.result", rejected, first.headers)).status, 403);
     assert.equal((await capability("drive.access.revoke", { id, subject }, ada)).status, 200);
-    assert.equal((await capability("office.tool.result", task, first.headers)).status, 403);
+    const lost = await capability("office.tool.result", task, first.headers);
+    assert.equal(lost.status, 403);
+    assert.deepEqual([lost.body.code, lost.body.detail?.resolution], ["forbidden", "ask_resource_owner"]);
     assert.equal((await capability("drive.access.grant", { id, subject, role: "viewer" }, ada)).status, 200);
     const grants = (await capability("identity.app.list", {}, grace)).body as { name: string; grant: string }[];
     const grant = grants.find((entry) => entry.name === "Assistant One")!.grant;

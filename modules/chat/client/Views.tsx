@@ -7,7 +7,7 @@ import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
-import { Avatar, External } from "./Message";
+import { AuthorName, Avatar, External } from "./Message";
 
 /*
  * Chat's lists, as Google Chat's Home, Mentions and Starred show them, browsing spaces, and search (CHAT-031,
@@ -21,13 +21,14 @@ export function ConversationRow({ view, me }: { view: ConversationView; me: stri
   const name = nameOf(view, me, t);
   const unread = view.unread > 0 || view.threadUnread > 0;
   const other = view.kind === "direct" ? view.people.find((person) => person.id !== me) : undefined;
-  const last = view.last ? `${view.last.sender.id === me ? t("chat.you") : view.last.sender.name.split(" ")[0]}: ${view.last.snippet || (view.last.voice ? t("chat.voice.message") : t("chat.attachment"))}` : "";
+  const { last } = view;
   return <li>
     <a className={`ch-row ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`}>
       {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}
       <span className="ch-row-text">
         <span className="ch-row-name">{name}{view.external && <External/>}</span>
-        <span className="ch-row-last">{last}</span>
+        <span className="ch-row-last">{last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
+          : last.sender.id === me ? t("chat.you") : last.sender.name.split(" ")[0]}: {last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment"))}</>}</span>
       </span>
       <span className="ch-row-end">
         <span className="ch-row-time">{formatActivity(view.lastActivityAt, locale)}</span>
@@ -67,7 +68,7 @@ function Found({ message, conversations, me }: { message: ChatMessage; conversat
       <Avatar person={message.sender} size={32}/>
       <span>
         <span className="ch-found-where">{view ? nameOf(view, me, t) : t("chat.conversation")}{message.thread ? ` · ${t("chat.inThread")}` : ""}</span>
-        <strong>{message.sender.name}</strong> <time>{formatActivity(message.sentAt, locale)}</time>
+        <strong><AuthorName author={message.sender}/></strong> <time>{formatActivity(message.sentAt, locale)}</time>
         <span className="ch-found-text">{snippet(message.text, 240)}</span>
       </span>
     </a>

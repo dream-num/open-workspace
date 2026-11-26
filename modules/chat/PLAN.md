@@ -101,6 +101,8 @@ Proves: CAT-50 to CAT-56. The same GitHub delivery posts once. An invalid signat
 
 ### Agent tasks in a thread
 
+AP6 step 2a implements the server side of PEO-004, PEO-006, CHAT-064, CHAT-082, CHAT-084, CHAT-102 and CHAT-105. The HTTP and MCP scenarios in `apps/api/src/chat-mentions.testing.ts` exercise CAT-61 and the Chat refusal in CAT-65 on SQLite and PostgreSQL. They use a task handler fixture for the CAT-60 handoff and verify app attribution, admission on retry and a single state reply. CAT-60 cancellation and the file, credential and policy checks of CAT-62 to CAT-64 and CAT-66 belong to step 2b.
+
 Needs: App grants, W9 for user delegation and task identity, W14 for tasks, and one configured agent adapter. The pilot can use an approved existing agent runtime through that adapter.
 
 1. Accept a structured `@workspacebot` mention from an authorized person. Start a read-only task with the selected references and a scoped credential. Use the same task contract for other adapters

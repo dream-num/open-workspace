@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { copilotScenario } from "./copilot-testing.ts";
 import { toolName, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -10,7 +10,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  */
 
 const channels: Channel[] = ["http", "mcp", "cli", "automation"];
-type Tool = { name: string; annotations: Record<string, boolean> };
+type Tool = { name: string; annotations: Record<string, boolean>; _meta?: { "open-workspace/acts"?: CatalogEntry["acts"] } };
 type Mcp = (method: string, params: object, headers: Headers) => Promise<{ body: { result: { tools: Tool[]; nextCursor?: string; isError?: boolean; content: { text: string }[] } } }>;
 
 /** Every tool a client is offered, page by page, as a client lists them. */
@@ -28,8 +28,8 @@ async function toolsOf(mcp: Mcp, headers: Headers) {
 /** Each channel a capability is listed on, or the reason it gives for leaving it out. */
 const listing = (entry: CatalogEntry) => channels.map((channel) => entry.channels.includes(channel) ? `${channel}: served` : `${channel}: ${entry.leftOut?.[channel] ?? "NO REASON"}`);
 
-test("each app's capabilities are listed on HTTP, MCP, the command line and flows, or name why not (AGT-01)", async (context) => {
-  const { call, capability, mcp, person, app } = await accountsServer(context);
+copilotScenario("each app's capabilities are listed on HTTP, MCP, the command line and flows, or name why not (AGT-01)", async (context, db) => {
+  const { call, capability, mcp, person, app } = await accountsServer(context, db);
   const ada = await person("ada", "admin");
   const adas = await app("Ada's assistant", ada, "read write administer");
 
@@ -53,6 +53,21 @@ test("each app's capabilities are listed on HTTP, MCP, the command line and flow
   // Over MCP: an app is offered a tool for each capability served there that can run now, annotated from it.
   const theirs = (await call("GET", "/workspace-api/capabilities", undefined, adas.headers)).body as CatalogEntry[];
   const tools = await toolsOf(mcp, adas.headers);
+  const expectedActs: Record<string, CatalogEntry["acts"]> = {
+    "drive.file.read": [{ act: "read", resource: "drive.file", target: "id", reaches: ["outside"] }],
+    "drive.file.update": [
+      { act: "edit", resource: "drive.file", target: "id" },
+      { act: "move", resource: "drive.file", target: "id", when: "folder" },
+    ],
+    "drive.folder.create": [
+      { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },
+      { act: "create", resource: "drive.drive", when: "project" },
+    ],
+  };
+  for (const [id, acts] of Object.entries(expectedActs)) {
+    assert.deepEqual(catalog.find(entry => entry.id === id)?.acts, acts, id);
+    assert.deepEqual(tools.find(tool => tool.name === toolName(id))?._meta?.["open-workspace/acts"], acts, id);
+  }
   assert.deepEqual(tools.map((tool) => tool.name), theirs.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready").map((entry) => toolName(entry.id)).sort());
   for (const tool of tools) {
     const entry = theirs.find((each) => toolName(each.id) === tool.name)!;

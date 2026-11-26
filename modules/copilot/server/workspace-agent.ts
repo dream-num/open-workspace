@@ -110,6 +110,14 @@ export function createAgents(options: AgentsOptions) {
 
   return {
     ensure,
+    async delegatedResource(context: ExecutionContext, action: "read" | "edit", target?: { person?: string; all?: boolean }) {
+      if (!context.delegation || context.actor.kind !== "person") return [];
+      // The caller's own grant cannot stand for an administrative selection.
+      if (target?.all || (target?.person !== undefined && target.person !== context.actor.id)) return [];
+      // A refused first read must not create an agent for its person.
+      const agent = await repository.agent(context.workspace, context.actor.id);
+      return agent ? [{ resource: { workspace: context.workspace, type: "copilot.agent", id: agent.id }, action }] : [];
+    },
     async get(context: ExecutionContext): Promise<AgentView> {
       return view(await ensure(context), context.actor.name);
     },

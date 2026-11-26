@@ -158,11 +158,13 @@ export function startDurable(options: DurableOptions) {
     capability<Record<string, unknown>>({
       ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["automation"], leftOut: stepOnly,
       id: decisionSteps.ask.id, input: decisionSteps.ask.input, output: decisionSteps.ask.output,
+      acts: [{ act: "notify", resource: "automation.decision", reaches: ["people"] }],
       description: "A flow's step that asks people to approve or decline and waits for the first answer: message says what they decide, approvers names who may answer (whom the run runs as when left out), timeoutSeconds how long to wait. Answers decision approved, declined or expired, with who answered and their note; branch on it with a Check if.",
     }, () => { throw new WorkspaceError("unsupported", "Asking for approval runs as a step of a flow kept as a file.", { hint: "Make a flow with this step with `automation.flow.create` and run it with `automation.flow.run`.", hintCapabilities: ["automation.flow.create", "automation.flow.run"] }); }),
     capability<{ state?: FlowDecision["state"]; limit?: number }>({
       ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, channels: ["http", "mcp", "cli"], leftOut: flowsOnly,
       id: decisionOperations.list.id, input: decisionOperations.list.input, output: decisionOperations.list.output,
+      acts: [{ act: "read", resource: "automation.decision" }],
       description: "The decisions flows ask the caller for, newest first: what each asks, which flow and run, who else may answer and until when. Pending ones by default; state approved, declined, expired or cancelled lists those the caller could answer.",
     }, async ({ state = "pending", limit = 50 }, context) => {
       const found: FlowDecision[] = [];
@@ -179,6 +181,7 @@ export function startDurable(options: DurableOptions) {
     capability<{ id: string; approved: boolean; note?: string }>({
       ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["http", "mcp", "cli"], leftOut: flowsOnly,
       id: decisionOperations.answer.id, input: decisionOperations.answer.input, output: decisionOperations.answer.output,
+      acts: [{ act: "respond", resource: "automation.decision" }],
       description: "Approves or declines a decision a flow's run waits for, as one of the people it names, with a note. The first answer decides and the run goes on along the path it leads to; a decision answered, expired or whose run no longer waits is refused. A person's Workspace Agent answering for them by their rules is recorded as the agent's for that person.",
     }, async ({ id, approved, note }, context) => {
       const wait = await repository.wait(context.workspace, id);

@@ -130,7 +130,7 @@ export const usage = `Open Workspace from a terminal.
   skills [list] | skills get <name> [--json]
                                   How to work with this server, for agents: core, sheets, documents.
                                   Written for the server's version; read core before the first change.
-  login [--server <address>] [--scope "read write"]
+  login [--server <address>] [--scope "read write"] [--authorization-details <json>]
                                   Sign in: confirm the code it shows in your browser. Add administer to the scope
                                   to administer, if you may. A workspace of one's own needs no login.
   logout                          Take this terminal's access back.
@@ -209,6 +209,9 @@ async function login(terminal: Terminal, args: string[], defaultServer: string) 
   const unknown = scope.filter((entry) => !SCOPES.has(entry));
   if (unknown.length) throw usageError(`${unknown.join(", ")} is not a scope: choose among read, write and administer.`);
   const metadata = await metadataOf(terminal, server);
+  // Without items the terminal asks for its scopes alone, and may do all they cover for the person who approves;
+  // with them, only the acts on the resources they name.
+  const details = argument(args, "--authorization-details");
   // Registered as an app of its own on each server, the way any MCP client or program registers (RFC 7591).
   const previous = await load(terminal);
   let clientId = previous?.server === server ? previous.clientId : undefined;
@@ -221,7 +224,8 @@ async function login(terminal: Terminal, args: string[], defaultServer: string) 
     if (!registered.ok) throw new CliError(`The server would not register this terminal: ${String(body.error_description ?? body.error ?? registered.status)}`);
     clientId = String(body.client_id);
   }
-  const started = await terminal.fetch(metadata.device_authorization_endpoint, form({ client_id: clientId, scope: scope.join(" ") }));
+  const started = await terminal.fetch(metadata.device_authorization_endpoint,
+    form({ client_id: clientId, scope: scope.join(" "), ...(details ? { authorization_details: details } : {}) }));
   const device = await json(started) as Record<string, unknown>;
   if (!started.ok) throw new CliError(`The server would not start signing in: ${String(device.error_description ?? device.error ?? started.status)}`);
   terminal.out(`To sign in, open ${String(device.verification_uri)} and enter the code ${String(device.user_code)}`);

@@ -1,6 +1,7 @@
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
-import { errorForChannel, isWorkspaceError } from "@open-workspace/core/errors";
+import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
+import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { continuation, createResultStore, textOf } from "./results.ts";
@@ -44,15 +45,19 @@ const sdk = () => Promise.all([
   import("@modelcontextprotocol/sdk/types.js"),
 ]);
 
-const failure = (message: string, id: unknown = null, code = -32000) => ({ jsonrpc: "2.0", error: { code, message }, id });
+const failure = (message: string, id: unknown = null, code = -32000, data?: ErrorBody) => ({ jsonrpc: "2.0", error: { code, message, ...(data && { data }) }, id });
+const signIn = (message: string) => failure(message, null, -32000, errorForChannel(new WorkspaceError("unauthenticated", message), "mcp"));
 const text = (value: string) => ({ type: "text" as const, text: value });
 
 /** The skills extension's id, as SEP-2640 has servers declare it. */
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 /** The idempotency keys a tool takes, as the HTTP header does. */
+// A connector needs the MCP handshake and catalog to call tools. Execution still verifies its task reach.
+const taskMethods = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "tools/call"]);
 const KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
 
 export interface McpOptions {
+  taskBearer?: AuthenticateTaskBearer;
   /** The server's version, which MCP's server information and the skills carry. */
   version: string;
   /** What every client is told first: the server's instructions, capabilities named by their ids. */
@@ -80,10 +85,10 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
   app.get<{ Params: { ticket: string } }>(`${routes.mcp}/downloads/:ticket`, { schema: { hide: true } }, async (request, reply) => {
     if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
-    const principal = await identify(request.raw);
+    const principal = await identify(request.raw) ?? await options.taskBearer?.(request.raw);
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
-      return reply.code(401).send(failure("Sign in to download this result."));
+      return reply.code(401).send(signIn("Sign in to download this result."));
     }
     if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
     try {
@@ -98,13 +103,14 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   for (const url of [routes.mcp, `${routes.mcp}/:toolset`]) {
     app.post<{ Querystring: { toolsets?: string }; Params: { toolset?: string } }>(url, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
       if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
-      const principal = await identify(request.raw);
+      const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
+      const principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
+        ? await options.taskBearer?.(request.raw) : undefined);
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
-        return reply.code(401).send(failure(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
+        return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
       }
       if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
-      const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
       let chosen: ReturnType<typeof chosenToolsets>;
       try {
         chosen = chosenToolsets([request.params.toolset, request.query.toolsets].filter(Boolean).join(",") || undefined, modules());
@@ -135,7 +141,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       server.setRequestHandler(ListToolsRequestSchema, ({ params }) => {
         try {
           const page = pageOf(listed, params?.cursor);
-          return { tools: page.tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+          return { tools: page.tools.map(({ id, ...tool }) => tool), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
         } catch (error) {
           if (error instanceof BadCursor) throw new McpError(ErrorCode.InvalidParams, error.message);
           throw error;
@@ -152,22 +158,18 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         return { contents: [{ uri: params.uri, mimeType: "text/markdown", text: found.text }] };
       });
       server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-        const tool = offered.find((candidate) => candidate.name === params.name);
-        if (!tool) {
-          // A tool a client listed before, or one it guessed: why it is not there now, when the catalog knows.
-          const known = catalog.find((entry) => toolName(entry.id) === params.name);
-          if (known && !known.channels.includes("mcp")) {
-            return refusalOf({ code: "unsupported", message: `${params.name} is not offered to MCP clients here.${known.leftOut?.mcp ? ` ${known.leftOut.mcp}` : ""}`, detail: { state: "left_out" } });
-          }
-          if (known && known.availability.state !== "ready") {
-            const state = known.availability.state;
-            return refusalOf({ code: state, message: known.availability.reason ?? `${params.name} cannot run now.`, detail: { state } });
-          }
-          return refusalOf(known ? { code: "unsupported", message: `${params.name} is not offered to MCP clients here.` }
-            : { code: "not_found", message: `There is no tool called ${params.name}.`, hint: "List the tools with tools/list; add ?toolsets=all to the address to list every one." });
+        const known = catalog.find(entry => toolName(entry.id) === params.name);
+        if (known && !known.channels.includes("mcp")) {
+          return refusalOf({ code: "unsupported", message: `${params.name} is not offered to MCP clients here.${known.leftOut?.mcp ? ` ${known.leftOut.mcp}` : ""}`, detail: { state: "left_out" } });
         }
+        if (known && known.availability.state !== "ready") {
+          const state = known.availability.state;
+          return refusalOf({ code: state, message: known.availability.reason ?? `${params.name} cannot run now.`, detail: { state } });
+        }
+        // Discovery omits tools outside the caller's scopes. An explicit call to a public tool still goes through admission.
+        const entry = known ?? registry.definitions().find(def => !def.administrative && def.channels.includes("mcp") && toolName(def.id) === params.name);
+        if (!entry) return refusalOf({ code: "not_found", message: `There is no tool called ${params.name}.`, hint: "List the tools with tools/list; add ?toolsets=all to the address to list every one." });
         // Only the caller chooses a key. Read cursors have their own authorization and never repeat a command.
-        const entry = catalog.find((each) => each.id === tool.id)!;
         const command = entry.kind === "command";
         const own = IDEMPOTENCY_ARGUMENT in ((entry.input.properties ?? {}) as Record<string, unknown>);
         const { [IDEMPOTENCY_ARGUMENT]: given, ...rest } = (params.arguments ?? {}) as Record<string, unknown>;
@@ -178,22 +180,22 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         const key = command && !own && typeof given === "string" ? given : undefined;
         let completed = false;
         try {
-          const output = await registry.execute(tool.id, call, { ...context, ...(key ? { idempotencyKey: key } : {}) });
+          const output = await registry.execute(entry.id, call, { ...context, ...(key ? { idempotencyKey: key } : {}) });
           completed = true;
           if (output instanceof Picture) {
             if (output.bytes.byteLength <= PICTURE_LIMIT) return { content: contentOf(output) };
-            const file = await options.results.offer(output, entry.kind, tool.id, call, context, registry);
+            const file = await options.results.offer(output, entry.kind, entry.id, call, context, registry);
             if (!("download" in file) || !file.download) throw new Error("The server could not create a download.");
             const download = new URL(`${routes.mcp}/downloads/${file.download}`, address).href;
             return { content: [text(download)], structuredContent: { download, mimeType: output.mimeType, bytes: output.bytes.byteLength } };
           }
           // The next part of a cut answer is its text, and a note while more remains.
-          if (tool.id === "workspace.result.continue") {
+          if (entry.id === "workspace.result.continue") {
             const part = output as { text: string; truncated: boolean; cursor?: string; length: number };
             return { content: [text(part.text), ...(part.cursor ? [text(continuation(part.cursor, part.length))] : [])], structuredContent: { truncated: part.truncated, ...(part.cursor ? { cursor: part.cursor } : {}), length: part.length } };
           }
           const answer = textOf(output);
-          const part = await options.results.offer(output, entry.kind, tool.id, call, context, registry);
+          const part = await options.results.offer(output, entry.kind, entry.id, call, context, registry);
           if (!("cursor" in part) || !part.cursor) return { content: [text(answer)] };
           return { content: [text(part.text), text(continuation(part.cursor, part.length!))], structuredContent: { truncated: true, cursor: part.cursor!, length: part.length! } };
         } catch (error) {

@@ -55,8 +55,22 @@ export interface ConnectorOperation {
   seenAt: number;
 }
 
-/** Who a connector is offered to, for a connection of their own. */
-export interface ConnectorAudience { everyone: boolean; people: string[]; groups: string[] }
+export type ConnectorKind = "mcp" | "agent";
+export type CardReview = "waiting" | "allowed" | "changed";
+
+/** The reviewed fields of a public A2A card. Everything the agent says is data. */
+export interface AgentCard {
+  name: string;
+  description: string;
+  iconUrl?: string;
+  provider?: string;
+  version?: string;
+  skills: { id: string; name: string; description: string }[];
+  fetchedAt: number;
+}
+
+/** Who a connector is offered to and where it may be mentioned. */
+export interface ConnectorAudience { everyone: boolean; people: string[]; groups: string[]; places: "chat"[] }
 
 /**
  * What may be sent through a connector, by the same policy as models (AGF-029): the kinds of data by where they come
@@ -72,8 +86,10 @@ export interface ConnectorView {
   id: string;
   name: string;
   description?: string;
-  kind: "mcp";
-  /** The MCP server's address, https. */
+  kind: ConnectorKind;
+  card?: AgentCard;
+  review?: CardReview;
+  /** The connector's https address. */
   address: string;
   signIn: ConnectorSignIn;
   /** Whether the OAuth client's secret is kept. It is never shown. */
@@ -140,6 +156,9 @@ export interface ConnectionUses { flows: { id: string; name: string }[]; assista
 /** A connector as a person sees it in Settings › Connections: offered to them, with their own connection if any. */
 export interface OfferedConnector {
   id: string;
+  kind: ConnectorKind;
+  places: ConnectorAudience["places"];
+  card?: AgentCard;
   name: string;
   description?: string;
   signIn: ConnectorSignInKind;
@@ -189,6 +208,7 @@ const audience = shape({
   everyone: { type: "boolean", description: "Offered to every member of the organization." },
   people: ids(500, "The ids of the people it is offered to."),
   groups: ids(200, "The ids of the groups whose members it is offered to."),
+  places: { ...list({ enum: ["chat"] }), uniqueItems: true, default: [], description: "Where the connector may be mentioned." },
 }, []);
 const organizationUsers = shape({
   everyone: { type: "boolean", description: "Every member of the organization may use it." },
@@ -206,11 +226,20 @@ const operation = shape({
   allowedAs: shape({ description: text, input: { type: "object" }, reads: { type: "boolean" } }, ["input", "reads"]), seenAt: time,
 }, ["name", "input", "reads", "state", "seenAt"]);
 const health = shape({ at: time, ok: { type: "boolean" }, message: text, tools: { type: "integer" } }, ["at", "ok"]);
-const connectorView = shape({
-  id, name: text, description: text, kind: { const: "mcp" }, address: text, signIn, clientSecretSet: { type: "boolean" }, audience, operations: list(operation), data,
+const connectorKind = { type: "string", enum: ["mcp", "agent"], description: "An MCP server (the default), or an outside agent registered by its A2A address." };
+const agentKind = { properties: { kind: { const: "agent" } }, required: ["kind"] };
+const card = shape({
+  name: text, description: text, iconUrl: text, provider: text, version: text, fetchedAt: time,
+  skills: list(shape({ id, name: text, description: text }, ["id", "name", "description"])),
+}, ["name", "description", "skills", "fetchedAt"]);
+const connectorView = { ...shape({
+  id, name: text, description: text, kind: connectorKind, card, review: { enum: ["waiting", "allowed", "changed"] }, address: text, signIn, clientSecretSet: { type: "boolean" },
+  audience: { ...audience, required: ["everyone", "people", "groups", "places"] }, operations: list(operation), data,
   enabled: { type: "boolean" }, addedBy: person, people: { type: "integer" }, waiting: { type: "integer" }, health, version: { type: "integer", minimum: 1 },
   createdAt: time, changedAt: time, changedBy: text,
-}, ["id", "name", "kind", "address", "signIn", "clientSecretSet", "audience", "operations", "data", "enabled", "people", "waiting", "version", "createdAt", "changedAt", "changedBy"]);
+}, ["id", "name", "kind", "address", "signIn", "clientSecretSet", "audience", "operations", "data", "enabled", "people", "waiting", "version", "createdAt", "changedAt", "changedBy"]),
+  if: agentKind, then: { required: ["card", "review"] },
+};
 const connectionState = { enum: [...connectionStates] };
 const connectionView = shape({
   id, connector: id, kind: { enum: ["personal", "organization"] }, person, name: text, users: organizationUsers, state: connectionState, reason: text,
@@ -218,20 +247,23 @@ const connectionView = shape({
 }, ["id", "connector", "kind", "state", "secretSet", "version"]);
 const offeredOperation = shape({ name: text, title: text, description: text, reads: { type: "boolean" } }, ["name", "reads"]);
 const uses = shape({ flows: list(person), assistant: time }, ["flows"]);
-const offered = shape({
-  id, name: text, description: text, signIn: { enum: [...connectorSignIns] }, own: { type: "boolean" }, enabled: { type: "boolean" }, operations: list(offeredOperation),
+const offered = { ...shape({
+  id, kind: connectorKind, places: audience.properties.places, card, name: text, description: text, signIn: { enum: [...connectorSignIns] }, own: { type: "boolean" }, enabled: { type: "boolean" }, operations: list(offeredOperation),
   connection: shape({ id, state: connectionState, reason: text, serviceApproval: { type: "boolean" }, account: text, connectedAt: time, uses }, ["id", "state", "uses"]),
   organization: list(person),
-}, ["id", "name", "signIn", "own", "enabled", "operations", "organization"]);
+}, ["id", "kind", "places", "name", "signIn", "own", "enabled", "operations", "organization"]),
+  if: agentKind, then: { required: ["card"] },
+};
 const usable = shape({
   connector: id, connectorName: text, connection: id, kind: { enum: ["personal", "organization"] }, operation: text, title: text, description: text,
   input: { type: "object" }, reads: { type: "boolean" },
 }, ["connector", "connectorName", "connection", "kind", "operation", "input", "reads"]);
 
 const connectorFields = {
+  kind: connectorKind,
   name: { type: "string", minLength: 1, maxLength: 80 },
   description: { type: "string", maxLength: 500 },
-  address: { type: "string", description: "The MCP server's address, https, such as https://mcp.example.com/mcp." },
+  address: { type: "string", description: "The https address of an MCP server or an A2A agent. The agent's public card is read from its origin." },
   signIn,
   clientSecret: { type: "string", minLength: 1, maxLength: 4000, description: "For oauth: the client's secret, where the service gave one. Sealed; never shown again." },
   audience, data,
@@ -258,11 +290,16 @@ const callOutput = shape({
 /** The ids and the wire schemas of the capabilities of connectors and connections. */
 export const connectorOperations = {
   adminList: { id: "automation.admin.connector.list", input: shape({}, []), output: list(connectorView) },
-  adminCreate: { id: "automation.admin.connector.create", input: shape({ ...connectorFields, ...allowing }, ["name", "address", "signIn"]), output: connectorView },
+  adminCreate: {
+    id: "automation.admin.connector.create",
+    input: { ...shape({ ...connectorFields, ...allowing }, ["address"]), if: agentKind, else: { required: ["name", "signIn"] } },
+    output: connectorView,
+  },
   adminUpdate: {
     id: "automation.admin.connector.update",
     input: shape({
       id, expectedVersion: { type: "integer", minimum: 1 }, ...connectorFields, ...allowing,
+      review: { type: "string", const: "allowed", description: "Approve the agent card at the version read. A new address needs a separate review." },
       description: { type: ["string", "null"], maxLength: 500 },
       clientSecret: { type: ["string", "null"], maxLength: 4000, description: "A new client secret, sealed and never shown; null forgets the one kept." },
     }, ["id", "expectedVersion"]),
@@ -357,7 +394,7 @@ const change = { enum: ["created", "updated", "removed", "refreshed", "held"] };
 export const connectorEvents = {
   changed: {
     type: "automation.connector.changed", version: 1, resource: "automation.connector",
-    description: "A connector was added, changed, read again from its server or removed; `held` names the tools the server added or changed, which wait for an administrator. Names the connector and what changed, never a secret.",
+    description: "A connector was added, changed, refreshed or removed. A held change names the agent card or the MCP tools waiting for an administrator to review them.",
     data: shape({ connector: id, change, fields: list(text), operations: list(text), by: id }, ["connector", "change", "fields"]),
   },
   connected: {

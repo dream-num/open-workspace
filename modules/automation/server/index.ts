@@ -23,12 +23,15 @@ import { SKILLS } from "@open-workspace/server-core/skills";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
+import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { startConnectors, type Connectors } from "./connectors.ts";
+import { mentionableConnectors } from "./mentionable.ts";
+import type { OutsideTransport } from "./outside.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { flowHandover } from "./handover.ts";
@@ -108,6 +111,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
   return [
     capability<{ name?: string; starter?: Starter; step?: Step; definition?: FlowDocument }>({
       ...command, id: ops.create.id, idempotent: false, input: ops.create.input, output: ops.create.output,
+      acts: [{ act: "create", resource: "automation.flow", undo: "automation.flow.delete" }],
       description: "Makes a flow that runs as the caller. Give definition alone, an Open Workflow document, to save a new flow as a file of Drive that is off, to check and turn on; or name, starter and step together for a flow of one step that is on at once: when an event of the starter's type happens, it calls the step's capability with the step's input, filled from the event.",
     }, async (input, context) => {
       checkFlowCreate(input);
@@ -129,11 +133,12 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
       return flow;
     }),
     capability<{ format?: "document"; starter?: "manual" | "event" | "schedule" }>({
-      ...query, id: ops.list.id, input: ops.list.input, output: ops.list.output,
+      ...query, id: ops.list.id, acts: [{ act: "read", resource: "automation.flow" }], input: ops.list.input, output: ops.list.output,
       description: "The organization's flows of one step: each with its starter, its step, who it runs as and whether it is on. With format document, the flows kept as files the caller may see, theirs and those shared with them, each with its definition, whether it is on, why it was paused and its last run; starter manual keeps the ones a person runs, each of which says in its definition's input which values it asks for when it is run.",
     }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
+      acts: [{ act: "edit", resource: "automation.flow" }],
       description: "Saves a new draft of a flow kept as a file: give id, the definition and expectedRevision, the draft revision it was made from; what runs does not change until the new revision is checked and turned on. Or switch a flow of one step on or off with id and enabled.",
     }, async (input, context) => {
       checkFlowUpdate(input);
@@ -163,6 +168,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ id: string }>({
       ...command, id: ops.delete.id, idempotent: true, effect: "destructive", input: ops.delete.input, output: ops.delete.output,
+      acts: [{ act: "delete", resource: "automation.flow" }],
       description: "Deletes a flow by its id, so that its starter no longer sets it off; a flow kept as a file goes to Drive's Trash with it. Its runs stay in the history. Answers with the id.",
     }, async ({ id }, context) => {
       if (await repository.flow(context.workspace, id)) {
@@ -182,6 +188,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ flow?: string; limit?: number; format?: "document"; state?: FlowRunState; after?: number; before?: number }>({
       ...query, id: ops.listRuns.id, input: ops.listRuns.input, output: ops.listRuns.output,
+      acts: [{ act: "read", resource: "automation.run" }],
       description: "The times flows were set off, newest first: each run with the event that started it and how it went, or why it was suppressed. With format document, the runs of the flows kept as files the caller may see and of those that ran as them, filtered by flow, state and time: Activity.",
     }, async (input, context) => {
       if (input.format === "document") return documents().documentRuns(input, context);
@@ -206,9 +213,9 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
 
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 
-export const automation: ServerModule = {
+export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -216,6 +223,7 @@ export const automation: ServerModule = {
   },
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
+    services.provide(MENTIONABLE, mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn));
     // One clock for what is planned and for what is recorded: the one the server was given, or the system's.
     const time = services.find(TIME) ?? createTimeService();
     const now = () => epochMilliseconds(time.now());
@@ -252,7 +260,7 @@ export const automation: ServerModule = {
     }) : undefined;
     // Connectors to outside MCP servers and the connections through them (X8), for flows, Copilot and the agent.
     const connectors: Connectors | undefined = secrets && documents ? startConnectors({
-      repository, secrets, events, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
+      repository, secrets, events, transport, now, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
         peopleAdd: (workspace) => value<boolean>(PEOPLE_ADD_SERVERS, workspace),
         // The models module declares the policy on kinds of data; without it nothing is held back by that policy.
@@ -404,8 +412,11 @@ export const automation: ServerModule = {
         ...(documents ? judgments.capabilities((asking, id) => flows.visible(asking, id)) : []),
         capability<Parameters<typeof schedules.preview>[0]>({
           ...query, id: flowOperations.previewSchedule.id, description: flowOperations.previewSchedule.description, input: flowOperations.previewSchedule.input, output: flowOperations.previewSchedule.output,
+          acts: [{ act: "read", resource: "automation.flow" }],
         }, (input, context) => schedules.preview(input, context)),
       ],
     };
   },
-};
+});
+
+export const automation = automationModule();

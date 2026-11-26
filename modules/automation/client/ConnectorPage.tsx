@@ -68,7 +68,7 @@ export function ConnectorPage({ id, audience, fromList }: { id: string; audience
         <CardField label={t("flows.connectors.version")}>{card.version || t("flows.connectors.notReported")}</CardField>
         <CardField label={t("flows.connectors.description")}>{card.description || t("flows.connectors.notReported")}</CardField>
         <CardField label={t("flows.connectors.skills")}>{card.skills.length ? <ul>{card.skills.map((skill, index) =>
-          <li key={index}><strong>{skill.name}</strong> <code>{skill.id}</code><p>{skill.description}</p></li>)}</ul> : t("flows.connectors.noPlaces")}</CardField>
+          <li key={index}><strong>{skill.name}</strong> <code>{skill.id}</code><p>{skill.description}</p></li>)}</ul> : t("flows.connectors.noSkills")}</CardField>
       </dl> : <dl className="cn-facts"><div><dt>{t("flows.connectors.signIn")}</dt><dd>{t(`flows.connectors.signInKind.${c.signIn.kind}`)}</dd></div>
         <div><dt>{t("flows.connectors.connected")}</dt><dd>{c.people}</dd></div><div><dt>{t("flows.connectors.addressColumn")}</dt><dd>{c.address}</dd></div></dl>}
     </section>

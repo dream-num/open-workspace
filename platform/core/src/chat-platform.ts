@@ -1,0 +1,123 @@
+import type { JsonSchema } from "./capability.ts";
+import type { TaskState } from "./task.ts";
+
+/** Headers as received by the HTTP server. Names are case-insensitive and repeated values may be arrays. */
+export interface PlatformDelivery {
+  headers: Readonly<Record<string, string | readonly string[] | undefined>>;
+  rawBody: string;
+}
+
+/** The platform's statement of who spoke, never a workspace identity. It only selects a link established
+ * by signing in (AGP-060). Nothing else the platform says about the speaker or their access is trusted. */
+export interface PlatformSpeaker {
+  platform: string;
+  workspace: string;
+  user: string;
+}
+
+export interface PlatformMention {
+  speaker: PlatformSpeaker;
+  text: string;
+  conversation: string;
+  thread?: string;
+  deliveryId: string;
+  /** Unix milliseconds when the original message was sent. */
+  sentAt: number;
+}
+
+export type PlatformEvent =
+  | { kind: "challenge"; challenge: string }
+  | { kind: "mention"; mention: PlatformMention }
+  | { kind: "ignored"; reason: string };
+
+export interface PlatformSupport {
+  threads: boolean;
+  editAnswer: boolean;
+  states: boolean;
+  directMessages: boolean;
+  files: boolean;
+}
+
+export interface PlatformReplyTarget {
+  conversation: string;
+  thread?: string;
+  directMessage?: boolean;
+}
+
+export interface PlatformAnswer extends PlatformReplyTarget {
+  text: string;
+  /** Platform file ids to include with the reply. */
+  files?: readonly string[];
+}
+
+/** The caller adds credentials and sends the request. */
+export type PlatformRequest =
+  | { kind: "request"; method: string; url: string; authorization: "bearer"; headers: Record<string, string>; body: string }
+  | { kind: "unsupported"; feature: keyof PlatformSupport };
+
+export interface PlatformResponse {
+  status: number;
+  body: string;
+}
+
+export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "unknown"] as const;
+export type PlatformSent = { message: string } | { failed: (typeof platformSendFailures)[number] };
+
+export interface PlatformManifestOptions {
+  appName: string;
+  requestUrl: string;
+}
+
+export interface ChatPlatformConnector {
+  readonly platform: string;
+  readonly supports: Readonly<PlatformSupport>;
+  /** Verify the original body with the signing secret from the caller and its clock in Unix milliseconds. */
+  verify(delivery: PlatformDelivery, secret: string, now: number): boolean;
+  /** After verification, use this id to claim a delivery once per installation. Challenges may have no id. */
+  deliveryId(delivery: PlatformDelivery): string | undefined;
+  /** The caller must verify this delivery before interpreting it or answering its challenge. */
+  read(delivery: PlatformDelivery): PlatformEvent;
+  answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
+  state(target: PlatformReplyTarget, state: TaskState, messageId?: string): PlatformRequest;
+  /** The message id can be passed to a later edit. Platform error text stays inside the connector. */
+  sent(response: PlatformResponse): PlatformSent;
+  manifest(options: PlatformManifestOptions): Record<string, unknown>;
+}
+
+const id = { type: "string", minLength: 1 };
+const text = { type: "string" };
+const flag = { type: "boolean" };
+const headers = { type: "object", additionalProperties: text };
+function object(properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema {
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+export const platformDeliverySchema = object({
+  headers: { type: "object", additionalProperties: { anyOf: [text, { type: "array", items: text }] } }, rawBody: text,
+});
+export const platformSpeakerSchema = object({ platform: id, workspace: id, user: id });
+export const platformMentionSchema = object({
+  speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" },
+}, ["speaker", "text", "conversation", "deliveryId", "sentAt"]);
+export const platformEventSchema: JsonSchema = {
+  oneOf: [
+    object({ kind: { const: "challenge" }, challenge: id }),
+    object({ kind: { const: "mention" }, mention: platformMentionSchema }),
+    object({ kind: { const: "ignored" }, reason: id }),
+  ],
+};
+const features = { threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;
+export const platformSupportSchema = object(features);
+const target = { conversation: id, thread: id, directMessage: flag };
+export const platformReplyTargetSchema = object(target, ["conversation"]);
+export const platformAnswerSchema = object({ ...target, text, files: { type: "array", items: id } }, ["conversation", "text"]);
+export const platformRequestSchema: JsonSchema = {
+  oneOf: [
+    object({ kind: { const: "request" }, method: id, url: id, authorization: { const: "bearer" }, headers, body: text }),
+    object({ kind: { const: "unsupported" }, feature: { enum: Object.keys(features) } }),
+  ],
+};
+export const platformResponseSchema = object({ status: { type: "integer" }, body: text });
+export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
+export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id });
+export const platformManifestSchema: JsonSchema = { type: "object" };

@@ -20,6 +20,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+Drive capabilities declare the grantable act and resource kind, including separate acts for browsing metadata, reading content and sharing access (AGP-024, AGP-025).
+
 - `drive.file.*`, `drive.access.*`, `drive.drive.*` and `drive.source.*` capabilities; file lifecycle and Team Drive membership events
 - `drive.file.search`: the caller's files by name, in a stated order, page by page
 - `DriveProvider` and the place connectors register one (`@open-workspace/drive-contracts`), with the tests every provider runs

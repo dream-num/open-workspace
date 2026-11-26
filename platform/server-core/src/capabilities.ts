@@ -8,11 +8,10 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
-import { credentialReach, outsideTask, type WithCredentialReach } from "./task-credentials.ts";
-export { identifyTaskCredential, TASK_CREDENTIALS, type TaskCredentialResolver } from "./task-credentials.ts";
+import type { ReadMentionTask } from "./task-credentials.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
@@ -133,6 +132,7 @@ export interface CapabilityRegistry {
 export const CAPABILITIES = token<CapabilityRegistry>("workspace.capabilities", "the catalog of capabilities and its pipeline");
 
 export interface RegistryOptions {
+  mentionTask?: ReadMentionTask;
   localize?: LocalizationResolver;
   /** Checks every output against its schema. On in the tests; a mismatch is then an error. */
   checkOutputs?: boolean;
@@ -186,14 +186,14 @@ export interface ExecutionRecord {
  * The context of one call from a principal, as an adapter builds it. A principal that works in no organization
  * has none: an adapter answers it as refused (`NO_ORGANIZATION` in module.ts).
  */
-export function contextFor(principal: RequestPrincipal & WithCredentialReach, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext & WithCredentialReach {
+export function contextFor(principal: RequestPrincipal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
   const { user, kind, scopes, workspace, via } = principal;
   if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.", { detail: { resolution: "ask_admin" } });
   const localization = principal[principalLocalization];
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
   return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
-    ...(via ? { delegation: via } : {}), ...(via?.task && { [credentialReach]: principal[credentialReach] }),
+    ...(via ? { delegation: via } : {}),
     ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
 }
 
@@ -465,16 +465,16 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     checkServiceTaskTargets(id, given, acts, targets, uses);
     await checkAccess(context, definition, uses);
     if (context.delegation?.task) {
-      const verify = context[credentialReach];
-      if (!verify || !targets.length || acts.some(act => !targets.some(target => target.type === act.resource))) throw outsideTask();
-      try {
-        const ceiling = verify(targets, uses);
-        const previous = context[itemCeiling];
-        context = { ...context, [itemCeiling]: previous ? ceiling.filter(id => previous.includes(id)) : ceiling };
-      } catch (error) {
-        if (error instanceof WorkspaceError && error.code === "forbidden") throw outsideTask();
-        throw error;
+      const task = await options.mentionTask?.(context.workspace, context.delegation.task);
+      if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
+        || task.connector !== context.delegation.client || (task.state !== "queued" && task.state !== "running" && !(task.state === "waiting_for_input" && task.waitReason === "input"))
+        || !targets.length || acts.some(act => !targets.some(target => target.type === act.resource))
+        || !targets.every(target => task.reach.targets.some(allowed => sameResource(allowed, target)))
+        || !uses.every(use => task.reach.uses.some(allowed => allowed.action === use.action && sameResource(allowed.resource, use.resource)))) {
+        throw new WorkspaceError("forbidden", "The call is outside this task's recorded reach.", { detail: { resolution: "approve_yourself" } });
       }
+      const previous = context[itemCeiling];
+      context = { ...context, [itemCeiling]: previous ? task.reach.items.filter(id => previous.includes(id)) : task.reach.items };
     }
     if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";

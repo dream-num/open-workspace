@@ -50,7 +50,8 @@ import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { CAPABILITIES, createRegistry, TASK_CREDENTIALS, type Capability } from "@open-workspace/server-core/capabilities";
+import { MENTION_TASK_RECORD, TASK_BEARER, type AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
+import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
 import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
 import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
@@ -333,6 +334,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
   const registry = createRegistry({
+    mentionTask: async (workspace, id) => started?.find(MENTION_TASK_RECORD)?.(workspace, id),
     checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
     // Each call counted, and written to the log with its request id, which its audit record keeps too (N7).
     onExecuted(record) {
@@ -711,11 +713,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
     });
   }
   // The capabilities over HTTP and to MCP clients.
-  const issuer = host.find(TASK_CREDENTIALS);
+  const authenticateTask = host.find(TASK_BEARER);
   // A restore hold admits deployment administrators only. Task credentials carry ordinary app scopes.
-  const taskCredentials = issuer && { resolve: (token: string) => hold.held() ? Promise.resolve(undefined) : issuer.resolve(token) };
-  serveCapabilities(context, registry, taskCredentials);
-  serveTools(context, registry, { version, ...guidance, results, taskCredentials });
+  const taskBearer: AuthenticateTaskBearer = async request => {
+    const principal = !hold.held() && await authenticateTask?.(request);
+    if (principal && principal.kind === "person" && principal.workspace && principal.via?.task) return principal;
+  };
+  serveCapabilities(context, registry, taskBearer);
+  serveTools(context, registry, { version, ...guidance, results, taskBearer });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.

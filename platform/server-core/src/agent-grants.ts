@@ -9,7 +9,6 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
 import { fingerprintOf } from "./idempotency.ts";
-import { credentialReach, type WithCredentialReach } from "./task-credentials.ts";
 
 /** The projection of the AP1 repository needed by admission. */
 export interface GrantStore {
@@ -39,7 +38,7 @@ export function taskAuthorityLost(kind: ExecutionContext["actor"]["kind"]) {
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
-export type GrantContext = ExecutionContext & WithCredentialReach & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export type GrantContext = ExecutionContext & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 /** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
 export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
@@ -50,11 +49,11 @@ export function withinTask(caller: GrantContext): GrantContext {
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
     || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
     || task.delegation?.task !== caller.delegation?.task) throw taskAuthorityLost(task.actor.kind);
-  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [credentialReach]: task[credentialReach],
+  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)),
     [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
 }
 
-function sameResource(a: ResourceRef, b: ResourceRef) {
+export function sameResource(a: ResourceRef, b: ResourceRef) {
   return a.workspace === b.workspace && a.type === b.type && a.id === b.id
     && a.source?.connection === b.source?.connection && a.source?.id === b.source?.id;
 }

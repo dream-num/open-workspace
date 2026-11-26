@@ -107,10 +107,12 @@ export interface Token<T> {
   readonly key: string;
   /** What the service is, for the reasons the server gives when one is missing. */
   readonly description: string;
+  /** An optional consumer looks this up when used, so the provider need not start first. */
+  readonly lookup?: "on-use";
   /** Carries the service's type; never set. */
   readonly type?: T;
 }
-export const token = <T>(key: string, description: string): Token<T> => ({ key, description });
+export const token = <T>(key: string, description: string, lookup?: "on-use"): Token<T> => ({ key, description, ...(lookup && { lookup }) });
 
 /** The version of this contract. A module built for another one is refused at start, with the reason. */
 export const PLATFORM_API = 1;

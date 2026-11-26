@@ -1,7 +1,8 @@
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
-import { contextFor, identifyTaskCredential, Picture, type CapabilityRegistry, type TaskCredentialResolver } from "@open-workspace/server-core/capabilities";
+import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
+import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { continuation, createResultStore, textOf } from "./results.ts";
 import { skillEntry, skillText, type Skill } from "./skills.ts";
@@ -56,7 +57,7 @@ const taskMethods = new Set(["initialize", "notifications/initialized", "ping", 
 const KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
 
 export interface McpOptions {
-  taskCredentials?: TaskCredentialResolver;
+  taskBearer?: AuthenticateTaskBearer;
   /** The server's version, which MCP's server information and the skills carry. */
   version: string;
   /** What every client is told first: the server's instructions, capabilities named by their ids. */
@@ -84,7 +85,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
   app.get<{ Params: { ticket: string } }>(`${routes.mcp}/downloads/:ticket`, { schema: { hide: true } }, async (request, reply) => {
     if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
-    const principal = await identify(request.raw) ?? await identifyTaskCredential(options.taskCredentials, request.headers.authorization);
+    const principal = await identify(request.raw) ?? await options.taskBearer?.(request.raw);
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
       return reply.code(401).send(signIn("Sign in to download this result."));
@@ -104,7 +105,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
       const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
       const principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
-        ? await identifyTaskCredential(options.taskCredentials, request.headers.authorization) : undefined);
+        ? await options.taskBearer?.(request.raw) : undefined);
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
         return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));

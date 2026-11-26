@@ -7,7 +7,8 @@ import type { TaskReach } from "@open-workspace/core/task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { IDENTITY } from "@open-workspace/server-core/identity";
-import { CAPABILITIES, TASK_CREDENTIALS } from "@open-workspace/server-core/capabilities";
+import { MENTION_TASK_RECORD, TASK_BEARER } from "@open-workspace/server-core/task-credentials";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./modules.ts";
@@ -21,26 +22,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   const attempted = new Set<string>();
   const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
   const fixture: ServerModule = {
-    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION, IDENTITY], provides: [TASK_CREDENTIALS] },
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION, IDENTITY], provides: [TASK_BEARER, MENTION_TASK_RECORD] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
       tasks = services.get(TASKS);
       const identity = services.get(IDENTITY);
-      services.provide(TASK_CREDENTIALS, {
-        async resolve(accessToken) {
-          const credential = credentials.get(accessToken);
-          if (!credential) return;
-          const principal = await identity.delegation!(credential.grant, { id: "member", name: "member" });
-          if (!principal?.via) return;
-          const { task, reach } = credential;
-          return { principal: { ...principal, via: { ...principal.via, task } }, checkReach(targets, uses) {
-            if (!targets.every(target => reach.targets.some(allowed => allowed.workspace === target.workspace && allowed.type === target.type && allowed.id === target.id))
-              || !uses.every(use => reach.uses.some(allowed => allowed.action === use.action && allowed.resource.id === use.resource.id))) {
-              throw new WorkspaceError("forbidden", "This task cannot reach the resource.", { detail: { resolution: "ask_resource_owner" } });
-            }
-            return reach.items;
-          } };
-        },
+      services.provide(TASK_BEARER, async request => {
+        const token = request.headers.authorization?.split(" ")[1];
+        const credential = token && credentials.get(token);
+        if (!credential) return;
+        const principal = await identity.delegation!(credential.grant, { id: "member", name: "member" });
+        if (principal?.via) return { ...principal, via: { ...principal.via, task: credential.task } };
+      });
+      services.provide(MENTION_TASK_RECORD, async (workspace, task) => {
+        const record = [...credentials.values()].find(entry => entry.task === task);
+        if (!record) return;
+        const principal = await identity.delegation!(record.grant, { id: "member", name: "member" });
+        if (!principal?.via || principal.workspace?.id !== workspace) return;
+        return { id: task, workspace, connector: principal.via.client, author: principal.user.id, conversation: "room", thread: "thread",
+          message: "mention", state: "running", files: record.reach.targets.map(target => target.id), reach: record.reach };
       });
       services.get(AUTHORIZATION).register({
         type: "models.use",

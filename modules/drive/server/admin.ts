@@ -158,7 +158,7 @@ export function adminFileCapabilities(options: {
     }),
     capability<{ id: string }>({
       ...lookUp, id: "drive.admin.file.get",
-      acts: [{ act: "read", resource: "drive.file" }],
+      acts: [{ act: "read", resource: "drive.file", target: "id" }],
       description: "A file of the organization as its administrators manage it: what it is and where, who has access and through what, and each setting in effect with where it comes from, what an administrator set and what is locked. Never what is in it.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: { type: "object", required: ["file", "access"], properties: { file: fileSchema, access: accessSchema } },
@@ -169,7 +169,7 @@ export function adminFileCapabilities(options: {
     }),
     capability<{ id: string; key: AccessSetting; value: Role; expectedVersion: number; lock?: string | null }>({
       ...change, id: "drive.admin.setting.change",
-      acts: [{ act: "manage_access", resource: "drive.file", reaches: ["people"] }],
+      acts: [{ act: "manage_access", resource: "drive.file", target: "id", reaches: ["people"] }],
       description: "Puts an administrator's value on a setting of a file, tighter or looser, within the folders' ceilings and the organization's policy, and locks it with a reason so that the file's managers cannot change it, or lifts the lock (null). Against the version it was read at.",
       input: {
         type: "object", required: ["id", "key", "value", "expectedVersion"], additionalProperties: false,
@@ -183,21 +183,21 @@ export function adminFileCapabilities(options: {
       authorization.administerSetting(context, at(context, file), key, value, expectedVersion, lock)),
     capability<{ id: string; subject: { kind: string; id?: string }; role: Role }>({
       ...change, id: "drive.admin.access.grant",
-      acts: [{ act: "share", resource: "drive.file", reaches: ["people"] }],
+      acts: [{ act: "share", resource: "drive.file", target: "id", reaches: ["people"] }],
       description: "Gives a person, a group or everyone in the organization a role on a file, as its managers could: to add a manager to a file whose owner left, say. The administrator gets no access to it themselves.",
       input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: { enum: [...roles] } } },
       output: accessSchema,
     }, ({ id: file, subject, role }, context) => authorization.administerGrant(context, at(context, file), subjectOf(subject), role)),
     capability<{ id: string; subject: { kind: string; id?: string } }>({
       ...change, id: "drive.admin.access.revoke",
-      acts: [{ act: "revoke", resource: "drive.file" }],
+      acts: [{ act: "revoke", resource: "drive.file", target: "id" }],
       description: "Removes a grant given on the file itself, as its managers could. A grant on a folder above stays; remove it there.",
       input: { type: "object", required: ["id", "subject"], additionalProperties: false, properties: { id, subject: subjectSchema } },
       output: accessSchema,
     }, ({ id: file, subject }, context) => authorization.administerRevoke(context, at(context, file), subjectOf(subject))),
     capability<{ id: string; to: string }>({
       ...change, id: "drive.admin.file.transfer",
-      acts: [{ act: "transfer_ownership", resource: "drive.file", reaches: ["people"] }],
+      acts: [{ act: "transfer_ownership", resource: "drive.file", target: "id", reaches: ["people"] }],
       description: "Hands a personally owned file or folder to another member of the organization, who becomes its owner; what is inside a folder stays its owners'. The previous owner keeps editing it while they belong to the organization. For a file whose owner left or cannot be reached.",
       input: { type: "object", required: ["id", "to"], additionalProperties: false, properties: { id, to: { type: "string", description: "The new owner's id." } } },
       output: fileSchema,
@@ -224,7 +224,7 @@ export function adminFileCapabilities(options: {
     }),
     capability<{ from: string; to: string }>({
       ...change, id: "drive.admin.owner.transfer",
-      acts: [{ act: "transfer_ownership", resource: "organization.member", reaches: ["people"] }],
+      acts: [{ act: "transfer_ownership", resource: "organization.member", target: "from", reaches: ["people"] }],
       description: "Hands everything a member owns to a successor in one step, as when someone leaves (ENT-014): every file and folder of their My Drive, Sites and flows kept as files among them, their place as manager of each shared drive where they were the last manager, and what other modules keep in their name, such as their flows, which are turned off where they ran as the leaver until the successor turns them on to run as themselves. Ids, and so links, stay the same; shares stay as they were; each file handed over is in the audit log with whose it was and whose it became. Files mounted from an outside source stay with the leaver, listed with the reason. Running it again hands over only what is still theirs.",
       input: {
         type: "object", required: ["from", "to"], additionalProperties: false,

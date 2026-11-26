@@ -6,6 +6,7 @@
   "description": "What every client is built from: the shell, the editor shell, storage, the interface components",
   "exports": {
     "./AccountMenu": "./src/AccountMenu.tsx",
+    "./ConsentItems": "./src/ConsentItems.tsx",
     "./FileDetails": "./src/FileDetails.tsx",
     "./Miniature": "./src/Miniature.tsx",
     "./account": "./src/account.ts",

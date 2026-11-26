@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import type { CatalogEntry } from "@open-workspace/core/capability";
+import { actTargetProblems, type CatalogEntry } from "@open-workspace/core/capability";
 import { isFixtureGrantResourceKind, isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -67,6 +67,7 @@ if (process.platform === "win32" && !data) {
     const entries = definitions.filter(entry => entry.module === module);
     for (const { id, input, acts } of entries) {
       assert.ok(acts?.length, id);
+      assert.deepEqual(actTargetProblems(acts, input), [], id);
       const fixture = fixtures.includes(module);
       if (fixture) assert.equal(acts.length, 1, id);
       for (const { act, resource, when, undo } of acts) {
@@ -102,20 +103,20 @@ if (process.platform === "win32" && !data) {
     "models.feature.enable", "copilot.skill.turnon", "copilot.skill.turnoff", "copilot.skill.publish",
   ]) assert.ok(actsOf(id).every(act => act.undo === undefined), id);
   assert.equal(actsOf("drive.file.read")[0].act, "read");
-  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file" }]);
+  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file", target: "id" }]);
   assert.deepEqual(actsOf("office.tool.submit"), [{ act: "edit", resource: "drive.file" }]);
   assert.deepEqual(actsOf("office.page.render"), [{ act: "preview", resource: "office.input", reaches: ["outside"] }]);
   assert.deepEqual(actsOf("office.sheet.import.preview"), [{ act: "preview", resource: "office.input" }]);
   assert.deepEqual(actsOf("drive.file.update"), [
-    { act: "edit", resource: "drive.file" },
-    { act: "move", resource: "drive.file", when: "folder" },
+    { act: "edit", resource: "drive.file", target: "id" },
+    { act: "move", resource: "drive.file", target: "id", when: "folder" },
   ]);
   assert.deepEqual(actsOf("drive.folder.create"), [
-    { act: "create", resource: "drive.folder", undo: "drive.file.trash" },
+    { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },
     { act: "create", resource: "drive.drive", when: "project" },
   ]);
   assert.deepEqual(actsOf("drive.admin.owner.transfer"), [
-    { act: "transfer_ownership", resource: "organization.member", reaches: ["people"] },
+    { act: "transfer_ownership", resource: "organization.member", target: "from", reaches: ["people"] },
   ]);
   assert.deepEqual(actsOf("mailfixture.provider.point"), [{ act: "edit", resource: "test.fixture" }]);
   const conditions = (id: string) => actsOf(id)

@@ -147,6 +147,7 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
 /** Admin › Apps › Office import and export reads where collaboration stands through this, as a program may. */
 export const collaborationGet: CapabilityDefinition = {
   id: "exchange.collaboration.get", version: 1, module: "exchange", kind: "query", effect: "none", idempotent: true,
+  acts: { act: "read", resource: "workspace.cluster" },
   requires: { scopes: ["read"] }, execution: "inline", openWorld: false, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true,
   description: "Reads how the editors' collaboration runs on the machine that answers: `one` machine alone, `several` machines sharing their sessions through the bus, or `refused`, several machines whose Univer license is for one node, so that the free tier's limits apply; with the nodes the license allows and this machine's standing against them. For the deployment's administrators.",
   input: { type: "object", additionalProperties: false, properties: {} },

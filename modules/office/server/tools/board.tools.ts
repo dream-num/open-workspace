@@ -37,6 +37,7 @@ export function boardTools(kit: ToolKit): Capability[] {
   return [
     capability<{ id: string }>({
       ...query, id: "office.board.read",
+      acts: { act: "read", resource: "drive.file" },
       description: "Reads a whiteboard: everything on it from back to front, each with its id, its type (a shape, text, a connector, a container), its kind of shape (foldedCorner is a sticky note), its text, its place and size, and for a connector the elements it joins.",
       input: { type: "object", required: ["id"], properties: { id } },
       output: boardView,
@@ -46,6 +47,7 @@ export function boardTools(kit: ToolKit): Capability[] {
     }),
     capability<{ id: string; items: NewItem[] }>({
       ...command, id: "office.board.add", idempotent: false,
+      acts: { act: "edit", resource: "drive.file" },
       description: `Adds to a whiteboard, in order: sticky notes (${Object.keys(stickyColors).join(", ")}), shapes (${shapes.slice(0, 6).join(", ")} and more), text, and connectors that join two elements. An item without a place goes to the right of what is there. A connector names the elements it joins by id, or by the key of an item added before it in the same call. Answers with the board afterwards and the ids of the items added.`,
       input: {
         type: "object", required: ["id", "items"],
@@ -76,6 +78,7 @@ export function boardTools(kit: ToolKit): Capability[] {
     }),
     capability<{ id: string; change: BoardChange; element: string; text?: string; left?: number; top?: number; width?: number; height?: number; color?: string }>({
       ...command, id: "office.board.change", idempotent: false,
+      acts: { act: "edit", resource: "drive.file" },
       description: "Changes one element of a whiteboard: set_text puts text in a sticky note, shape, text or a connector's label; move puts it at left and top; resize gives it a width and height; set_color fills a shape or sticky note; delete removes it. Answers with the board afterwards.",
       input: {
         type: "object", required: ["id", "change", "element"],

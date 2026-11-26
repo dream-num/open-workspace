@@ -5,7 +5,7 @@ import type { Scope } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
-import { admittedReach, itemCeiling, missingGrant, type GrantContext, type TaskReach } from "../agent-grants.ts";
+import { admittedReach, approval, itemCeiling, missingGrant, type GrantContext, type TaskReach } from "../agent-grants.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
@@ -211,7 +211,7 @@ export function createTasks(options: TaskOptions): Tasks {
     if (!current) return undefined;
     if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
       || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw missingGrant();
-    const context = { ...current, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [] };
+    const context = { ...current, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
     if (reach && recheck) {
       if (!agentCheck) throw missingGrant();
       await agentCheck(context, reach);

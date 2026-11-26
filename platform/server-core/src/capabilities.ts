@@ -7,7 +7,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, checkItems, currentItems, itemCeiling, missingGrant, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, checkItems, currentItems, itemCeiling, missingGrant, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
@@ -215,7 +215,6 @@ function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
 }
 
 /** Server-only proof of the exact tool input the inside agent showed its person. */
-const approval = Symbol("confirmed agent call");
 export function confirmedAgentCall(context: ExecutionContext, fingerprint: string): ExecutionContext {
   return Object.assign({ ...context }, { [approval]: fingerprint });
 }
@@ -278,7 +277,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const entry = entries.get(reach.capability);
       if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
       const context = { ...caller, channel: reach.channel, [itemCeiling]: reach.items };
-      await checkCaller(entry.capability, entry.definition, context, {});
+      await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput);
       await checkAccess(context, entry.definition, reach.uses);
       const acts = entry.definition.acts;
       if (acts && context.delegation && context.actor.kind !== "service") {
@@ -379,7 +378,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
-    operation: NonNullable<AuditRecord["operation"]>, input?: unknown) {
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string) {
     const { id } = definition;
     if (agentCall(context)) {
       const ruling = await policy.decide(context, definition);
@@ -388,7 +387,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         operation.rule = auditedRule(ruling);
         throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
       }
-      if (ruling.decision === "ask" && (context.delegation || (context as ExecutionContext & { [approval]?: string })[approval] !== fingerprintOf(id, input))) {
+      if (ruling.decision === "ask" && (context.delegation || !confirmedInput)) {
         operation.rule = auditedRule(ruling);
         throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "approve_yourself" } });
       }
@@ -422,7 +421,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
-    await checkCaller(capability, definition, context, operation, input);
+    const confirmedInput = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
+    await checkCaller(capability, definition, context, operation, confirmedInput);
     let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     // The address to tell when a task ends is the pipeline's, not the capability's.
@@ -451,7 +451,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await checkItems(grants, resources.covers, context, acts.act, targets, now, consume);
     };
     await grantCheck(false);
-    if (agentCall(context)) context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses } };
+    if (agentCall(context)) context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, ...(confirmedInput && { confirmedInput }) } };
     return { entry, capability, definition, given, callback, context, grantCheck };
   }
 

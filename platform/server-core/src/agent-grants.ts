@@ -24,15 +24,17 @@ export const missingGrant = () => new WorkspaceError("forbidden", "Approve this 
 /** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
 export interface TaskReach {
   capability: string;
+  confirmedInput?: string;
   channel: ExecutionContext["channel"];
   items: readonly string[];
   uses: ResourceUse[];
   targets: ResourceRef[];
 }
 
+export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
-export type GrantContext = ExecutionContext & { [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export type GrantContext = ExecutionContext & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 export async function currentItems(store: GrantStore, context: GrantContext, at: number) {
   const app = context.delegation;

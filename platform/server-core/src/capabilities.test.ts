@@ -4,10 +4,11 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
-import { admittedReach, taskPrincipal } from "./agent-grants.ts";
 import { memoryAudit } from "./audit.ts";
 import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
+import { memoryTasks } from "./tasks/memory.ts";
+import { createTasks } from "./tasks/queue.ts";
 
 /* The rules of the catalog and the stages of the pipeline (capabilities.ts). */
 
@@ -381,18 +382,35 @@ test("agent policy applies to every channel and records the use of coarse scopes
   assert.ok(records.filter(record => record.outcome === "forbidden").every(record => record.operation?.rule?.decision === "ask"));
 });
 
-test("a service worker keeps the admitted resource and action across nested registry calls (AGP-071)", async () => {
-  const registry = createRegistry({ authorize: async () => {} });
-  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
-  const original = { workspace: service.workspace, type: "notes.note", id: "one" };
-  registry.register([note({ resources: input => [{ resource: { ...original, id: String(input.text) }, action: "edit" }] })]);
-  await taskPrincipal.run({ ...service, [admittedReach]: {
-    capability: "notes.note.add", channel: "http", uses: [{ resource: original, action: "edit" }], targets: [original], items: [],
-  } }, async () => {
-    assert.deepEqual(await registry.execute("notes.note.add", { text: "one" }, service), { id: "n1" });
-    await assert.rejects(registry.execute("notes.note.add", { text: "two" }, service), (error: WorkspaceError) => {
-      assert.deepEqual(error.toBody().detail, { resolution: "ask_resource_owner" });
-      return true;
-    });
+test("a queued service can use its original resource but cannot acquire a later share (AGP-071)", async () => {
+  const tasks = createTasks({ repository: memoryTasks() });
+  tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 5, maxWaitingPerOrganization: 5, organizationShare: 1 });
+  const shared = new Set(["original"]);
+  const registry = createRegistry({
+    authorize: async (_context, _definition, uses) => {
+      if (uses.some(use => !shared.has(use.resource.id))) throw new WorkspaceError("forbidden", "This note is private.");
+    },
+    defer: (_id, input, context) => tasks.enqueue("notes.task.apply", input, context),
   });
+  tasks.registerAgentCheck(registry.recheckTask);
+  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
+  const use = (id: string) => [{ resource: { workspace: service.workspace, type: "notes.note", id }, action: "edit" }];
+  registry.register([
+    note({ resources: input => use(String(input.text)) }),
+    note({ definition: definition({ id: "notes.task.apply", execution: "task" }), resources: () => use("original") }),
+  ]);
+  tasks.define({ kind: "notes.task.apply", queue: "work", description: "Apply a queued edit.", run: (input, { context }) => registry.execute("notes.note.add", input, context) });
+  const enqueue = async (text: string) => (await registry.execute("notes.task.apply", { text }, service) as { id: string }).id;
+  const original = await enqueue("original");
+  const later = await enqueue("later");
+  shared.add("later");
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "later" }, service), { id: "n1" });
+  await tasks.tick();
+  await tasks.idle();
+  await tasks.tick();
+  await tasks.idle();
+  const completed = await tasks.get(original);
+  const refused = await tasks.get(later);
+  assert.deepEqual([completed?.state, completed?.output], ["done", { id: "n1" }]);
+  assert.deepEqual([refused?.state, refused?.error?.detail], ["failed", { resolution: "ask_resource_owner" }]);
 });

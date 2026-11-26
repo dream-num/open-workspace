@@ -48,7 +48,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Open
 
-- AP1's initial acts name a resource kind but omit the extraction of resource IDs and required access actions. AP2 binds those three inputs explicitly until capabilities supply their own resource uses.
+- AP1's initial acts name a resource kind but omit the extraction of resource IDs and required access actions. AP2 binds those three inputs explicitly until capabilities supply their own resource uses. For the current organization, the membership port supplies a member's read access. A service account needs an explicit resource grant.
 
 - AP1 checks both current placement and read access for a resource grant. For a kind without a registered resolver the coverage check returns false. Should every grantable kind register a resolver before AP2 enforces grants, or should its owning module supply an equivalent reach check?
 

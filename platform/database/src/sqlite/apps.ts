@@ -182,6 +182,9 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const byPerson = database.prepare(`SELECT i.* FROM oauth_grant_items i JOIN oauth_grants g ON i.grant_id = g.id
     WHERE g.user_id = ? AND g.workspace_id = COALESCE(?,g.workspace_id) AND g.client_id = COALESCE(?,g.client_id) ORDER BY i.created_at,i.id`);
   const revokeItem = database.prepare(`UPDATE oauth_grant_items SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`);
+  const recordReceipt = database.prepare("UPDATE oauth_grant_items SET use_operation = ?, use_task = ? WHERE id = ? AND single_use = 1");
+  const bindReceipts = database.prepare("UPDATE oauth_grant_items SET use_task = ? WHERE grant_id = ? AND use_operation = ? AND use_task IS NULL");
+  const receipts = database.prepare("SELECT id FROM oauth_grant_items WHERE grant_id = ? AND use_operation = ? AND use_task = ?");
   const touchItem = database.prepare(`UPDATE oauth_grant_items SET used_at = ?, revoked_at = CASE WHEN single_use = 1 THEN ? ELSE NULL END
     WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`);
   const narrowItem = database.prepare(`UPDATE oauth_grant_items SET acts = ?, expires_at = ?, confirm = ? WHERE id = ? AND revoked_at IS NULL`);
@@ -273,6 +276,9 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     grantItems: id => (byGrant.all(id) as ItemRow[]).map(itemOf),
     grantItemsOf: (user, workspace, app) => (byPerson.all(user, workspace ?? null, app ?? null) as ItemRow[]).map(itemOf),
     revokeGrantItem: (id, now) => revokeItem.run(now, id).changes === 1,
+    recordGrantReceipt: (id, operation, task) => void recordReceipt.run(operation, task ?? null, id),
+    bindGrantReceipts: (grant, operation, task) => void bindReceipts.run(task, grant, operation),
+    grantReceipts: (grant, operation, task) => (receipts.all(grant, operation, task) as { id: string }[]).map(row => row.id),
     touchGrantItem: (id, now) => touchItem.run(now, now, id, now).changes === 1,
     narrowGrantItem: (id, acts, expiresAt, confirm) => void narrowItem.run(JSON.stringify(acts), expiresAt ?? null, Number(confirm), id),
     putGrant: (entry) => void putGrant.run(entry.id, entry.workspace, entry.userId, entry.clientId, entry.scopes.join(" "), entry.createdAt, entry.usedAt ?? null, entry.revokedAt ?? null),

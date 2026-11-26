@@ -21,6 +21,12 @@ interface TokenService {                       // W9: the workspace as an OAuth 
 
 ## Data
 
+For a mention, Automation supplies the live task through `MENTION_TASK_RECORD`. Identity checks its organization, author, connector, id and active state before issuing a reference, exchanging it, or authenticating the resulting bearer. Migration 236 binds both token kinds to the task. One transaction consumes the reference and creates the bearer. Redispatch revokes its predecessor, and ending the task revokes both kinds.
+
+The exchange reads the organization's `identity.taskCredentialMaxSeconds` through the configuration service. The stored expiry and OAuth `expires_in` describe the same interval. The default and upper bound come from the one-hour access token life in [decision 0056](../../docs/decisions/0056-service-accounts-and-consent.md).
+
+`TASK_BEARER` returns the author's current principal with the task in `via.task`. HTTP and MCP map this to `ExecutionContext.delegation.task`. AP2 must read the same task record after resolving the capability's resources, enforce its targets, uses and grant-item ceiling, and audit the task on refusal (AGP-071, AGP-084). General sign-in excludes task bearers until that admission path exists.
+
 In the workspace database, in both of its forms, every row with its workspace.
 
 - `users`, `user_identities` (issuer, subject), `sessions` (hash, expires), `sign_in_attempts`: exist

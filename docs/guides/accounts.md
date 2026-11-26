@@ -121,7 +121,9 @@ There are no personal access tokens: scripts sign in with a device code, as the 
 
 For a mention task, the connector redeems its one-use reference at `POST /workspace-api/oauth/token`. Send a URL-encoded form with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the reference in `subject_token`, and `subject_token_type=https://github.com/dream-num/open-workspace#task-reference`. The reference lasts ten minutes. A second redemption, an expired reference or an ended task returns `invalid_grant`.
 
-The response contains a bearer access token with the scopes `read write` and a maximum lifetime of one hour. Identity binds it to the mention author, connector, organization and task. The task resolver checks the current task and grant. Dispatch and admission of the bearer to HTTP and MCP calls depend on the Automation and AP2 integrations.
+The response contains a bearer, its lifetime in `expires_in` seconds, and the author's granted read and write scopes. The organization's administrator can set `identity.taskCredentialMaxSeconds` from 1 to 3600 for new bearers. A deployment can set its default with `WORKSPACE_IDENTITY_TASK_CREDENTIAL_MAX_SECONDS`. The default of 3600 seconds comes from the access token life in [decision 0056](../decisions/0056-service-accounts-and-consent.md).
+
+Identity checks the mention author, connector, organization, active task and standing grant whenever it authenticates the bearer. Completion, failure, cancellation and grant revocation end access before the stated expiry. General HTTP and MCP entry stays closed to task bearers pending the pipeline check that limits each call to the thread and files named in the task.
 
 Work an app asks for that runs later, in a task, keeps the grant it came through. Before each attempt the worker asks again whether the grant stands, the person still belongs and the organization still allows the app, and runs with what the grant allows now; taken back, the task ends as refused and does nothing more (AG-04, AT-13). The audit log names the app a call came through.
 

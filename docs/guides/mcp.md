@@ -17,7 +17,7 @@ How an AI assistant, an MCP client, the command line or any other program uses t
 
 In an MCP client, give the address `http://127.0.0.1:3010/workspace-api/mcp`, or with accounts `<WORKSPACE_URL>/workspace-api/mcp`.
 
-Mention task references use a separate exchange. Task bearers require AP2 to check their recorded reach before an MCP tool runs. That admission binding is pending. [Mention task credentials](accounts.md#mention-task-credentials)
+Mention task references use a one-use exchange with an organization-configured bearer lifetime. Identity authenticates the mention author through the connector and identifies the task. MCP tool calls with this bearer await the pipeline check that limits each resolved resource and action to the task's recorded reach and its original grant items. [Mention task credentials](accounts.md#mention-task-credentials)
 
 ## Over HTTP
 

@@ -1,4 +1,4 @@
-import type { PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import { platformAnswerLinksSchema, type PlatformAnswer, type PlatformMention, type PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import { platformMentionReply, type PlatformLinkGrant } from "@open-workspace/core/chat-platform-grants";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -12,7 +12,7 @@ import { APPS_REPOSITORY } from "./apps-repository.ts";
 import { PLATFORM_GRANT_REPOSITORY, type PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import { CHAT_PLATFORM_REPOSITORY, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
-import { queuePlatformRequest } from "./chat-platform-sender.ts";
+import { platformAnswerRequest, queuePlatformRequest } from "./chat-platform-sender.ts";
 import { approvedItems, grantOffers, recordGrants, revokeAppGrant } from "./grants.ts";
 
 export const platformGrantServices = [APPS_REPOSITORY, PLATFORM_GRANT_REPOSITORY, AUTHORIZATION];
@@ -32,7 +32,7 @@ export async function replyDestination(store: ChatPlatformRepository, grants: Pl
   if (link?.grant === as.delegation.grant && link.account === as.actor.id) return { row, mention };
 }
 
-export function registerPlatformGrants(_context: ServerContext, services: Services, running: RunningModule) {
+export function registerPlatformGrants(server: ServerContext, services: Services, running: RunningModule) {
   const authorization = services.find(AUTHORIZATION), repository = services.find(CHAT_PLATFORM_REPOSITORY);
   const grants = services.find(PLATFORM_GRANT_REPOSITORY), platforms = services.find(CHAT_PLATFORMS), tasks = services.find(TASKS);
   if (!authorization || !repository || !grants || !platforms || !tasks) return;
@@ -56,17 +56,19 @@ export function registerPlatformGrants(_context: ServerContext, services: Servic
       description: "Queue the installation bot's answer to a verified delivery under the original speaker's delegation. The stored mention determines the conversation and thread.",
       acts: [{ ...platformMentionReply, reaches: ["outside"] }], execution: "inline", channels: ["http", "mcp", "cli", "automation"],
       requires: { scopes: ["write"] }, input: { type: "object", additionalProperties: false, required: ["installationId", "deliveryId", "text"],
-        properties: { installationId: id, deliveryId: id, text: id } },
+        properties: { installationId: id, deliveryId: id, text: id, links: platformAnswerLinksSchema } },
       output: { type: "object", required: ["task"], properties: { task: id } } },
     resources: ({ installationId, deliveryId }, as) => [{ resource: { workspace: as.workspace, type: platformMentionReply.resource, id: installationId + "/" + deliveryId }, action: "comment" }],
-    async run({ installationId, deliveryId, text }, as) {
+    async run({ installationId, deliveryId, text, links }, as) {
       const local = String(installationId), delivery = String(deliveryId);
       return repository.atomically(async store => {
         const destination = await replyDestination(store, grants, as, local, delivery);
         if (!destination) throw new WorkspaceError("forbidden", "This delivery is outside the speaker's delegation.");
         const { row, mention } = destination;
-        const request = platforms.get(row.platform)?.connect(row.botUserId).answer({ conversation: mention.conversation, thread: mention.thread, text: String(text) });
-        if (!request) throw new WorkspaceError("unsupported", "The chat platform cannot answer this mention.");
+        const connector = platforms.get(row.platform)?.connect(row.botUserId);
+        if (!connector) throw new WorkspaceError("unsupported", "The chat platform cannot answer this mention.");
+        const request = platformAnswerRequest(connector, { conversation: mention.conversation, thread: mention.thread,
+          text: String(text), links: links as PlatformAnswer["links"] }, server.config.url);
         const task = await queuePlatformRequest(tasks, as, local, request);
         if (!("id" in task)) throw new WorkspaceError("unsupported", "The chat platform cannot answer this mention.");
         return { task: task.id };

@@ -16,6 +16,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: AGP-AT-03 and AGP-AT-09 bind two speakers' consent and replies to their signed deliveries`, async t => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const invitations = new Map<string, string>();
+    let supportsLinks = true, answersBuilt = 0;
     const fixture: ServerModule = {
       manifest: { id: "platformgrantfixture", version: "1.0.0", platform: 1, testing: true, requires: [CHAT_PLATFORMS] },
       start(_context, services) {
@@ -23,12 +24,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
         const connect = platform.connect;
         t.mock.method(platform, "connect", (bot?: string) => {
           const connector = connect(bot);
-          return { ...connector, private(target, speaker, text) {
-            const token = /#\/platform-link\/([\w-]{43})$/.exec(text)?.[1];
-            assert.ok(token, "a private invitation contains a one-use address");
-            invitations.set(speaker.user, token);
-            return connector.private(target, speaker, text);
-          } } satisfies typeof connector;
+          return { ...connector, supports: { ...connector.supports, links: supportsLinks },
+            answer(reply) { answersBuilt++; return connector.answer(reply); },
+            private(target, speaker, text) {
+              const token = /#\/platform-link\/([\w-]{43})$/.exec(text)?.[1];
+              assert.ok(token, "a private invitation contains a one-use address");
+              invitations.set(speaker.user, token);
+              return connector.private(target, speaker, text);
+            },
+          } satisfies typeof connector;
         });
         return {};
       },
@@ -106,9 +110,27 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(byPolicy.error.message, /copilot.agentExternalActions/);
     const configured = await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "allowed", expectedVersion: 1 }, ada);
     assert.equal(configured.status, 200);
+    await t.test("invalid destinations and unsupported links never build or queue a request", async () => {
+      const answer = { installationId: local, deliveryId: "g-task", text: "Files" };
+      const first = { text: "Workspace file", url: "https://workspace.example.test/d/1" };
+      const sends = async () => (await api.database.work.tasks.list({ workspace: "default", limit: 100 })).filter(task => task.kind === "identity.platform.send").map(task => task.id);
+      const before = await sends(), built = answersBuilt;
+      for (const url of ["https://another.example.test/d/2", "https://workspace.example.test.other.test/d/2",
+        "http://workspace.example.test/d/2", "https://workspace.example.test:8443/d/2", "blob:https://workspace.example.test/id"]) {
+        const refused = await invoke("HTTP", "identity.platform.mention.reply", { ...answer, links: [first, { text: "Other", url }] }, graceApp.headers);
+        assert.equal(refused.error?.code, "invalid_input");
+      }
+      supportsLinks = false;
+      const refused = await invoke("MCP", "identity.platform.mention.reply", { ...answer, links: [first] }, graceApp.headers);
+      supportsLinks = true;
+      assert.equal(refused.error?.code, "unsupported");
+      assert.equal(answersBuilt, built);
+      assert.deepEqual(await sends(), before);
+    });
     for (const channel of ["HTTP", "MCP"] as const) await t.test(channel + " enforces the speaker's selected items and delivery", async () => {
       assert.deepEqual((await invoke(channel, "identity.app.grant.list", { app: local }, other)).value, []);
-      const answer = { installationId: local, deliveryId: "g-task", text: "Fixture answer" };
+      const links = [{ text: "Workspace file", url: "https://workspace.example.test/d/1" }];
+      const answer = { installationId: local, deliveryId: "g-task", text: "Fixture answer", links };
       const cross = await invoke(channel, "identity.platform.mention.reply", answer, adaApp.headers);
       assert.equal(cross.error?.code, "forbidden", cross.error?.message);
       const own = await invoke(channel, "identity.platform.mention.reply", answer, graceApp.headers);
@@ -116,7 +138,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const task = await api.database.work.tasks.get(own.value.task);
       assert.equal(task?.grantId, events.find(e => e.account === "grace")!.delegation.grant);
       const { request } = task?.input as { request: { body: string } };
-      assert.deepEqual(JSON.parse(request.body), { conversation: mention.event.channel, thread: mention.event.ts, text: answer.text });
+      assert.deepEqual(JSON.parse(request.body), { conversation: mention.event.channel, thread: mention.event.ts, text: answer.text, links });
     });
 
     const items = async (who: Headers): Promise<GrantItem[]> => (await invoke("MCP", "identity.app.grant.list", { app: local }, who)).value;

@@ -22,7 +22,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import { APPS_REPOSITORY } from "./apps-repository.ts";
 import { CHAT_PLATFORM_REPOSITORY } from "./chat-platform-repository.ts";
 import { PLATFORM_SCHEDULE_REPOSITORY } from "./chat-platform-schedules-repository.ts";
-import { queuePlatformRequest } from "./chat-platform-sender.ts";
+import { platformAnswerRequest, queuePlatformRequest } from "./chat-platform-sender.ts";
 import { reportFiles, reportWeek, weeklyReport, type ListedFile } from "./chat-platform-weekly-report.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
@@ -142,7 +142,7 @@ export function registerPlatformSchedules(server: ServerContext, services: Servi
         refusal = error;
         text = catalog["identity.platformSchedule.refused"];
       }
-      const request = connector.answer({ conversation: row.conversation, text });
+      const request = platformAnswerRequest(connector, { conversation: row.conversation, text }, server.config.url);
       if (request.kind === "unsupported") throw new WorkspaceError("unsupported", "The chat platform cannot post a report to this conversation.");
       await repository.atomically(async store => {
         if (alreadyPosted(await run.readCheckpoint()) || !await store.get(context.workspace, installationId, id)) return;

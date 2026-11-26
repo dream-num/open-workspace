@@ -21,7 +21,7 @@ export const platformAgentRunServices = [AGENT_RUNS, MEMBERSHIPS];
 const verifiedMention = Symbol("received platform mention");
 const signedOnly = "Only Identity's signed mention hand-over can start this task.";
 
-export function registerPlatformAgentRuns(_context: ServerContext, services: Services, running: RunningModule) {
+export function registerPlatformAgentRuns(server: ServerContext, services: Services, running: RunningModule) {
   const store = services.find(CHAT_PLATFORM_REPOSITORY), platforms = services.find(CHAT_PLATFORMS);
   const events = services.find(EVENTS), tasks = services.find(TASKS), registry = services.find(CAPABILITIES);
   const identity = services.get(IDENTITY), runs = services.find(AGENT_RUNS), memberships = services.find(MEMBERSHIPS);
@@ -83,7 +83,7 @@ export function registerPlatformAgentRuns(_context: ServerContext, services: Ser
       if (!original) throw new WorkspaceError("forbidden", "This mention no longer has a linked speaker and active installation.");
       const connector = platforms.get(original.row.platform)?.connect(original.row.botUserId);
       if (!connector) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
-      await reportPlatformRun(runs, run, tasks, store, original.row.id, connector, original.mention);
+      await reportPlatformRun(runs, run, tasks, store, original.row.id, connector, original.mention, server.config.url);
     },
   });
 }

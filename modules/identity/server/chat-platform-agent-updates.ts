@@ -5,7 +5,7 @@ import { finished } from "@open-workspace/core/task";
 import type { AgentRuns, AgentRunStartReason, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformRepository } from "./chat-platform-repository.ts";
-import { queuePlatformRequest } from "./chat-platform-sender.ts";
+import { platformAnswerRequest, queuePlatformRequest } from "./chat-platform-sender.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
@@ -19,14 +19,14 @@ interface Progress {
 }
 
 export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRun, tasks: Tasks, store: ChatPlatformRepository,
-  installation: string, connector: ChatPlatformConnector, mention: PlatformMention) {
+  installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined) {
   const { context, signal, task } = run;
   const target = { conversation: mention.conversation, thread: mention.thread };
   const catalog = context.localization?.uiLocale === "zh-CN" ? chinese : english;
   const progress: Progress = run.checkpoint as Progress ?? { pending: [] };
 
   function build(notice: Notice): PlatformRequest {
-    if ("answer" in notice) return connector.answer({ ...target, text: notice.answer });
+    if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
     const text = catalog[`identity.platformAgent.${notice.state}`];
     if (notice.state === "no_model") return connector.private(target, mention.speaker, text);
     if (!connector.supports.states) return { kind: "unsupported", feature: "states" };

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PlatformIdentified, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformAnswer, PlatformIdentified, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
 import { platformSendTask } from "@open-workspace/core/chat-platform-runs";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -13,6 +13,21 @@ import { enabledState, type ChatPlatformRepository, type StoredInstallation } fr
 
 const identifyTask = "identity.platform.identify";
 export const revokedNotice = "identity.platform.revoked";
+
+/** Check destinations while the answer is structured, before a connector encodes its request. */
+export function platformAnswerRequest(connector: ChatPlatformConnector, answer: PlatformAnswer, workspaceUrl: string | undefined): PlatformRequest {
+  if (!answer.links?.length) return connector.answer(answer);
+  if (!connector.supports.links) return { kind: "unsupported", feature: "links" };
+  const origin = workspaceUrl && URL.parse(workspaceUrl)?.origin;
+  const links = answer.links.map(({ text, url }) => {
+    const address = URL.parse(url);
+    if (address?.protocol !== "https:" || address.origin !== origin) {
+      throw new WorkspaceError("invalid_input", "Reply links must use the workspace's public HTTPS address.");
+    }
+    return { text, url: address.href };
+  });
+  return connector.answer({ ...answer, links });
+}
 
 /** Connectors build these requests without credentials. Only the worker adds the current bearer. */
 export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: string, request: PlatformRequest) {

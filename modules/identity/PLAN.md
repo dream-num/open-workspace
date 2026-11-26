@@ -112,12 +112,13 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Offer reply on the installation, with the speaker's chosen duration. Unlinking revokes its grant. A missing or unusable grant prompts the speaker privately (AGP-AT-09).
 - [x] Exercise two speakers in one thread, their own task histories and file links opened under each reader's access (AGP-AT-03). Reusable grants cover localized states, edits and answers. Missing models produce a private notice and failures use fixed text.
+- [x] Build the signed-in Identity task page and waiting link. Verify owner-only read, answer hand-over and cancellation over HTTP and MCP. [Task page decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
 
 ### Not done
 
 - [ ] Replace the link page's temporary row and primary button with the client-core exports from [AP1 #453](https://github.com/dream-num/open-workspace/issues/453).
 - [ ] Pass the single-use delivery test once [AP2 #459](https://github.com/dream-num/open-workspace/issues/459) passes the root receipt to child send tasks.
-- [ ] Stream B adds the signed-in Identity task page and the waiting link. [Task page decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
+- [ ] Bind the page module in the API composition, run its browser scenarios at both sizes and connect AP6’s production answer operation.
 
 ## AP8.4 Scheduled team work (AGP-012, AGP-061)
 

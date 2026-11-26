@@ -176,6 +176,7 @@ function Installation({ row, platform, config, onUpdate, refresh, onRemove }: {
         <CopyValue label={t("identity.platformSetup.address")} value={config.requestUrl}/></> : <p>{t("identity.platformSetup.creationOnly")}</p>}
     </section>
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
+      {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: row.platform })}</p>}
       {(["signingSecret", "botToken"] as const).map(field => <fieldset key={field}>
         <label htmlFor={field}>{t(`identity.platformSetup.${field}`)}</label>
         <small id={field + "-state"}>{t(row[`${field}Set`] ? "identity.platformSetup.set" : "identity.platformSetup.notSet")}</small>
@@ -188,7 +189,10 @@ function Installation({ row, platform, config, onUpdate, refresh, onRemove }: {
     <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformSetup.status")}</h2>
       <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
       <div role="status"><Status state={row.state}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
-      <div className="id-actions"><button className="ad-button" disabled={busy || row.state === "off"} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>
+      <div className="id-actions">
+        {row.state !== "active" && <button className="ad-button" disabled={busy || !row.signingSecretSet || !row.botTokenSet || !row.botUserId}
+          onClick={() => void update({ state: "active" })}>{t("identity.platformSetup.activate")}</button>}
+        <button className="ad-button" disabled={busy || row.state === "off"} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>
         <button className="ad-button" disabled={busy} onClick={() => { setError(""); setRemoving(true); }}>{t("identity.platformSetup.remove")}</button></div>
     </section>
     {error && !removing && <p role="alert" className="ad-error">{t(error)}</p>}

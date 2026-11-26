@@ -127,6 +127,8 @@ export default {
   "identity.platformSetup.credentials": "凭据",
   "identity.platformSetup.signingSecret": "签名密钥",
   "identity.platformSetup.botToken": "机器人令牌",
+  "identity.platformSetup.identifyOnSave": "保存令牌后，{platform} 会提供机器人用户 ID。",
+  "identity.platformSetup.activate": "启用",
   "identity.platformSetup.set": "已设置",
   "identity.platformSetup.notSet": "未设置",
   "identity.platformSetup.save": "保存凭据",

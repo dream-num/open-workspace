@@ -168,7 +168,7 @@ Each token rotation gets a fresh secret reference and clears the previous one. A
 
 [Chat platforms](client/ChatPlatforms.tsx) lists the registered platforms, every support flag and the current organization's installations. Creating one requires an app name and the destination ID the platform puts on its deliveries (the workspace ID for Slack). The page holds the manifest and public address returned by creation in memory for copying. A reopened detail uses the installation list.
 
-Credential inputs accept replacements and clear on submission. The response supplies the two presence flags, state and bot user ID. Only a connector without identification support gets a manual bot ID field. The page reads the list again on an installation change, on a live-channel reset and when the administrator refreshes the status. Removal asks for confirmation before calling the destructive capability.
+Credential inputs accept replacements and clear on submission. The response supplies the two presence flags, state and bot user ID. Saving a token identifies the bot on platforms that support lookup. Other platforms have a manual bot ID field. Once both credentials and the ID are present, the administrator can activate the installation from its status card. The page reads the list again on an installation change, on a live-channel reset and when the administrator refreshes the status. Removal asks for confirmation before calling the destructive capability.
 
 ## Open
 

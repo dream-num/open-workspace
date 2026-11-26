@@ -15,15 +15,14 @@ import { readConfig } from "../platform/server-core/src/config.ts";
 import type { ServerModule } from "../platform/server-core/src/module.ts";
 
 const origin = "https://chat-setup.example.test";
-const support = { ...slackSupport, identify: false };
 const sessions = [randomBytes(16).toString("hex"), randomBytes(16).toString("hex")];
 const fixture: ServerModule = {
   manifest: { id: "chatfixture", version: "0.1.0", platform: 1, requires: [CHAT_PLATFORMS, ACCOUNTS_REPOSITORY, ORGANIZATION_REPOSITORY] },
   async start(_context, services) {
     services.get(CHAT_PLATFORMS).register({
-      platform: "test-chat", supports: support, installation: () => undefined,
-      connect: () => ({ ...slackConnector(), platform: "test-chat", supports: support,
-        identify: () => ({ kind: "unsupported", feature: "identify" }), manifest: ({ appName, requestUrl }) => ({ appName, requestUrl }) }),
+      platform: "test-chat", supports: slackSupport, installation: () => undefined,
+      connect: botId => ({ ...slackConnector(botId), platform: "test-chat",
+        manifest: ({ appName, requestUrl }) => ({ appName, requestUrl }) }),
     });
     const accounts = services.get(ACCOUNTS_REPOSITORY);
     const organizations = services.get(ORGANIZATION_REPOSITORY);
@@ -47,7 +46,12 @@ test.beforeAll(async () => {
   server = await compose(readConfig({
     WORKSPACE_DATA: directory, WORKSPACE_URL: origin, WORKSPACE_WEB_ROOT: resolve("dist"), WORKSPACE_AUTH: "accounts",
     WORKSPACE_DATABASE: "sqlite", WORKSPACE_WORKER: "off", WORKSPACE_TESTING: "1",
-  }), [admin, organization, fixture]);
+  }), [admin, organization, fixture], undefined, {
+    outsideTransport: async request => {
+      if (request.url !== "https://slack.com/api/auth.test") throw new Error("Unexpected platform request.");
+      return { status: 200, body: JSON.stringify({ ok: true, bot_id: "test-app-bot", user_id: "test-bot" }) };
+    },
+  });
 });
 test.afterAll(async () => {
   try { await server?.close(); }
@@ -80,7 +84,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
     const main = page.getByRole("main");
     await expect(main.getByRole("heading", { name: "test-chat" })).toBeVisible();
-    for (const [label, supported] of [["Thread replies", true], ["File replies", false], ["Automatic bot identification", false]] as const) {
+    for (const [label, supported] of [["Thread replies", true], ["File replies", false], ["Automatic bot identification", true]] as const) {
       await expect(main.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd"))
         .toHaveText(supported ? "Supported" : "Not supported");
     }
@@ -104,7 +108,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(bot).toHaveAttribute("type", "password");
     await signing.fill(secret);
     await bot.fill(token);
-    await main.getByLabel("Bot user ID", { exact: true }).fill("test-bot");
+    await expect(main.getByLabel("Bot user ID", { exact: true })).toHaveCount(0);
+    const activate = main.getByRole("button", { name: "Activate", exact: true });
+    await expect(activate).toBeDisabled();
     await main.getByRole("button", { name: "Save credentials" }).click();
     await expect(main.getByText("Set", { exact: true })).toHaveCount(2);
     expect(await signing.inputValue() === "").toBe(true);
@@ -116,13 +122,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       headers: { ...challenge.headers as Record<string, string>, "content-type": "application/json" }, payload: challenge.rawBody });
     expect(answer.statusCode).toBe(200);
     expect(answer.json().challenge === "test-challenge").toBe(true);
-    const detail = page.url();
-    // The current server exposes the state change via an administrator capability.
-    const activated = await page.evaluate(async id => (await fetch("/workspace-api/capabilities/identity.platform.installation.update", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, state: "active" }),
-    })).ok, detail.split("/").pop());
-    expect(activated).toBe(true);
-    await main.getByRole("button", { name: "Refresh status" }).click();
+    await activate.click();
     await expect(main.getByText("Active", { exact: true })).toBeVisible();
     await info.attach("Installation", { body: await page.screenshot(), contentType: "image/png" });
     expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

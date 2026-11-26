@@ -126,6 +126,8 @@ export default {
   "identity.platformSetup.credentials": "Credentials",
   "identity.platformSetup.signingSecret": "Signing secret",
   "identity.platformSetup.botToken": "Bot token",
+  "identity.platformSetup.identifyOnSave": "When you save the token, {platform} supplies the bot user ID.",
+  "identity.platformSetup.activate": "Activate",
   "identity.platformSetup.set": "Set",
   "identity.platformSetup.notSet": "Not set",
   "identity.platformSetup.save": "Save credentials",

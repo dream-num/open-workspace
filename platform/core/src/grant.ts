@@ -11,6 +11,7 @@ export const grantActs = [
   "search", // Search the specified Knowledge sources for matching passages or entities.
   "create", // Create a resource, such as a Calendar event, Chat room or To-dos list.
   "edit", // Change the content or properties of a resource, such as an Office file, event, contact or flow.
+  "change", // Change a workspace setting.
   "copy", // Duplicate a resource, such as a Drive file or Copilot skill.
   "move", // Move a Drive file or Mail message to another container.
   "trash", // Put a Drive resource in Trash.
@@ -59,11 +60,13 @@ export const grantActs = [
   "run_once", // Start one flow, agent run, task or planned region migration.
   "enable", // Turn on a resource, including a flow's continuous execution or an organization's app.
   "disable", // Turn off a resource, including a flow's continuous execution or an organization's app.
+  "turn", // Turn a workspace module on or off.
   "resume", // Continue paused work, retry a task or release a deployment's restore hold.
   "cancel", // Stop pending or running work, such as a task, upload or migration.
   "use_connection", // Use a specified connection to access its service.
   "send_external", // Send data to an outside service or agent through a connection.
-  "call_paid", // Invoke a metered workspace capability, including model inference.
+  "call_paid", // Invoke a metered workspace capability.
+  "spend", // Call a model under its named models.use grant, in addition to the capability's own act.
   "connect", // Mount a source or link an outside account to the workspace.
   "disconnect", // Unmount a source or unlink its connected account.
   "test_connection", // Probe a configured connection or callback using its configured credentials.
@@ -83,7 +86,8 @@ export const grantActs = [
 ] as const;
 export type GrantAct = typeof grantActs[number];
 
-const resourceKindStored = {
+// A boolean says whether the resource is stored. The "fixture" marker denotes a stored kind reserved for tests.
+const resourceKindFlags = {
   "drive.drive": true, // A shared drive and its membership.
   "drive.folder": true, // A folder whose grant can cover its current descendants.
   "drive.file": true, // A Drive file, including the main Office document edited through its file id.
@@ -104,6 +108,7 @@ const resourceKindStored = {
   "knowledge.ontology": true, // The types of entity and relation declared to Knowledge.
   "mail.mailbox": true, // A personal or shared mailbox, its folders, membership and sending identity.
   "mail.account": true, // A connection between the workspace and a mail account.
+  "mail.server": true, // The configured mail route managed by administrators.
   "mail.thread": true, // A conversation in a particular mailbox.
   "mail.message": true, // An individual message, including its original and remote content.
   "mail.attachment": true, // An attachment to a particular Mail message.
@@ -196,6 +201,7 @@ const resourceKindStored = {
   "translation.preference": true, // The caller's automatic translation settings.
   "workspace.deployment": true, // A deployment's operating status, configuration checks and available services.
   "workspace.module": true, // An installed module, its service status and organization enablement.
+  "workspace.setting": true, // A workspace configuration setting managed by administrators.
   "workspace.catalog": true, // The workspace's published capability and event type descriptions.
   "workspace.skill": true, // Agent guidance published by this workspace installation.
   "workspace.event": true, // An occurrence in the workspace event stream.
@@ -209,21 +215,26 @@ const resourceKindStored = {
   "workspace.token": true, // A token issued to let a machine join the cluster.
   "workspace.restore": true, // A deployment restore and the hold on resuming normal operations.
   "workspace.journal": true, // The revocation journal checked after a deployment restore.
+  "test.fixture": "fixture", // A resource a test module exposes for reading or editing.
 } as const;
-export type GrantResourceKind = keyof typeof resourceKindStored;
-export const grantResourceKinds = Object.keys(resourceKindStored) as readonly GrantResourceKind[];
+export type GrantResourceKind = keyof typeof resourceKindFlags;
+export const grantResourceKinds = Object.keys(resourceKindFlags) as readonly GrantResourceKind[];
 
 export function isGrantAct(value: string): value is GrantAct {
   return grantActs.some(act => act === value);
 }
 
 export function isGrantResourceKind(value: string): value is GrantResourceKind {
-  return Object.hasOwn(resourceKindStored, value);
+  return Object.hasOwn(resourceKindFlags, value);
 }
 
 /** Only a kind explicitly declared as caller-supplied can skip the stored-resource grant check. */
 export function isStoredGrantResourceKind(kind: string): boolean {
-  return !isGrantResourceKind(kind) || resourceKindStored[kind];
+  return !isGrantResourceKind(kind) || resourceKindFlags[kind] !== false;
+}
+
+export function isFixtureGrantResourceKind(kind: string): boolean {
+  return isGrantResourceKind(kind) && resourceKindFlags[kind] === "fixture";
 }
 
 type Resource = { kind: string; id?: string };

@@ -49,7 +49,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           description: "Summarizes input for a file and optionally shares the result.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
           acts: [{ act: "read", resource: "office.input" }, { act: "edit", resource: "drive.file" }, { act: "spend", resource: "models.use" },
             { act: "share", resource: "drive.file", when: "share" }],
-          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { type: "boolean" } } }, output: { type: "object", properties: { summarized: { type: "boolean" } } },
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { anyOf: [{ type: "boolean" }, { type: "null" }, { type: "array", items: { type: "string" } }] } } }, output: { type: "object", properties: { summarized: { type: "boolean" } } },
         },
         resources: (input, { workspace }) => [{ resource: { workspace, type: "drive.file", id: String(input.id) }, action: "edit" },
           { resource: { workspace, type: "models.use", id: "apfixture.summary" }, action: "read" }],
@@ -77,7 +77,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       assert.equal(response.status, 200);
       return response.body.id as string;
     };
-    const add = async (resource: string, act = "drive.file.read", kind = "drive.file", once = false) => {
+    const add = async (resource: string, act = "read", kind = "drive.file", once = false) => {
       const id = randomUUID();
       await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind, id: resource },
         source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, once);
@@ -136,7 +136,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const id = await file("Granted file", member);
         const input = { id, rows: [["Approved"]] };
         await refuses("office.sheet.write", input, "forbidden", "approve_yourself");
-        await add(id, "office.sheet.write", "drive.file", true);
+        await add(id, "edit", "drive.file", true);
         tasks.start(25);
         try {
           const written = await call("office.sheet.write", input);
@@ -145,13 +145,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         } finally { tasks.stop(); await tasks.idle(); }
       });
       await scenario("organization consent follows the current membership and organization (AGP-011)", async () => {
-        const act = "organization.organization.get";
+        const act = "read";
         const kind = "organization.organization";
         await add("other", act, kind);
-        assert.equal((await refuses(act, {}, "forbidden", "approve_yourself")).act, act);
+        assert.equal((await refuses("organization.organization.get", {}, "forbidden", "approve_yourself")).act, act);
         const item = await add("default", act, kind);
         try {
-          const result = await call(act, {});
+          const result = await call("organization.organization.get", {});
           assert.equal(result.ok, true, result.value?.message);
           assert.equal(result.value.id, "default");
         } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
@@ -209,7 +209,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           const share = await refuses(summarize, { id, share: true }, "forbidden", "approve_yourself");
           assert.equal(share.act, "share");
           assert.equal((await api.database.apps.grantItems(grant)).find(entry => entry.id === item)?.usedAt, undefined);
-          assert.equal((await call(summarize, { id, share: false })).value.summarized, true);
+          for (const share of [false, null, []]) {
+            assert.equal((await call(summarize, { id, share })).value.summarized, true);
+          }
           await add(id, "share");
           assert.equal((await call(summarize, { id, share: true })).value.summarized, true);
         } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
@@ -227,13 +229,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await tasks.tick();
         await tasks.idle();
         assert.equal((await tasks.get(queued.value.id))?.state, "done");
+        assert.equal((await refuses("apfixture.file.process", { id }, "forbidden", "approve_yourself")).act, "edit");
+        // Following the task is itself a declared read, independent of the original edit.
+        await add(queued.value.id, "read", "workspace.task");
         const result = await call("workspace.task.get", { id: queued.value.id });
         assert.equal(result.ok, true, result.value?.message);
         assert.equal(result.value.state, "done");
         const withdrawn = await call("identity.app.grant.revoke", { id: item }, member);
         assert.equal(withdrawn.value.revoked, true);
         await refuses("workspace.task.get", { id: queued.value.id }, "forbidden", "approve_yourself");
-        assert.equal((await refuses("apfixture.file.process", { id }, "forbidden", "approve_yourself")).act, "edit");
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
         const before = effects;

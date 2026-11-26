@@ -305,9 +305,17 @@ copilotScenario("an administrator forbids writing to Drive in the middle of a ru
   const bob = await server.person("bob", "member");
   const sheet = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Totals", rows: [["Month", "Total"]] }, bob)).id;
   const agent = await ok<{ id: string; label: string }>("copilot.agent.get", {}, bob);
+  // Compare both delegations before any policy changes, on the same person's sheet.
+  const app = await server.app("Bob's sheet assistant", bob);
+  const write = { id: sheet, cell: "A2", rows: [["January", 1]] };
+  const outside = await server.capability("office.sheet.write", write, app.headers);
+  assert.deepEqual([outside.status, outside.body.detail], [403, { resolution: "approve_yourself", act: "edit" }]);
+  const program = await server.tool<{ detail: { resolution: string; act: string } }>("office_sheet_write", write, app.headers);
+  assert.equal(program.isError, true);
+  assert.deepEqual(program.value.detail, outside.body.detail);
   // The run writes once, then asks the person before a call that leaves the workspace, then writes again.
   await script([
-    { toolCalls: [{ name: "office_sheet_write", arguments: { id: sheet, cell: "A2", rows: [["January", 1]] } }] },
+    { toolCalls: [{ name: "office_sheet_write", arguments: write }] },
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "January." } }] },
     // The summary is a model call of its own.
     { text: "January is in." },

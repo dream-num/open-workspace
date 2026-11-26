@@ -68,7 +68,9 @@ async function world(options: Options = {}) {
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
   const holds = new Map<string, Promise<void>>();
+  const policy = createPolicy(configuration, (capability) => tools[capability]);
   const registry = {
+    agentDecision: policy.decide,
     definitions: () => definitions,
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: unknown, context: ExecutionContext) {
@@ -79,7 +81,6 @@ async function world(options: Options = {}) {
     },
     register() {},
   } as unknown as CapabilityRegistry;
-  const policy = createPolicy(configuration, (capability) => tools[capability]);
 
   // The model: counts each call by its use; out of reach while `down`.
   const calls: string[] = [];
@@ -136,7 +137,7 @@ async function world(options: Options = {}) {
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
-    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, policy, work, now,
+    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, work, now,
     settings: async () => ({ maxTurns: 10, retentionDays: 548 }),
   });
   work.attach(runs);

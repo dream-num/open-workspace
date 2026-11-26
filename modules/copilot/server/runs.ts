@@ -9,14 +9,13 @@ import {
   AUTONOMOUS_USE, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
-import type { AuditRepository } from "@open-workspace/server-core/audit";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { AgentDecision } from "@open-workspace/server-core/agents";
+import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
-import { levelWords, type Policy } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { instructions, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
@@ -93,6 +92,7 @@ interface Live {
   agent?: AgentRun;
   asks: Map<string, { ask: RunAsk; settle: (allow: boolean) => void }>;
   gates: Map<string, GateAnswer>;
+  approvals: Map<string, string>;
   texts: Map<string, string>;
   stopping: boolean;
   ended: boolean;
@@ -119,9 +119,6 @@ export interface RunsOptions {
   isOn?(workspace: string): Promise<boolean>;
   /** The person's Workspace Agent, which the run is, and its rules. Without them a call that leaves or cannot be undone is asked. */
   agents?: Pick<Agents, "acting" | "remembered" | "ensure" | "prepare">;
-  policy?: Pick<Policy, "explain">;
-  /** Where a call the agent's rules refused is recorded, since the pipeline never saw it. */
-  audit?: AuditRepository;
   /** The agent's work on its own: its stop, its proposals and its activity (WA2). */
   work?: Pick<Work, "halted" | "propose" | "record">;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
@@ -241,10 +238,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       ...(as ? { request: as.request, title: as.title } : {}),
-      async execute(_call, given) {
+      async execute(call, given) {
         const input = as ? as.request(given) : given;
         try {
-          const context = acting(live);
+          const approved = live.approvals.get(call);
+          live.approvals.delete(call);
+          const context = approved ? confirmedAgentCall(acting(live), approved) : acting(live);
           // What the agent may do during this call is read before it, outside any module's transaction (WA1).
           if (live.self) await options.agents?.prepare(context);
           const output = await registry.execute(entry.id, input, context);
@@ -346,33 +345,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return undefined;
   }
 
-  interface Ruling { decision: "allowed" | "ask" | "forbidden"; because: string; question?: string; rule?: { key: string; level: string } }
-  /** What the agent's rules say of a call now (decision 0042, WSA-065): read at every call, never kept. */
-  async function ruling(live: Live, tool: AgentTool): Promise<Ruling> {
-    if (!options.policy) {
-      return tool.effect === "external" || tool.effect === "destructive" ? { decision: "ask", because: "" } : { decision: "allowed", because: "" };
-    }
-    const explained = await options.policy.explain(acting(live), tool.capability);
-    const rule = { key: explained.rule.key, level: explained.rule.level };
-    const where = `${explained.rule.key} is ${String(explained.rule.value)}, set by ${levelWords(explained.rule.level, explained.rule.groups)}`;
-    if (explained.decision === "forbidden") return { decision: "forbidden", rule, because: `The agent's rules forbid this call: ${where}. Do not try it again.` };
-    if (explained.decision === "ask") {
-      const reason = tool.effect === "destructive" ? "It cannot be undone." : tool.effect === "external" ? "It reaches outside the workspace." : "";
-      return { decision: "ask", rule, because: where, question: `${reason ? `${reason} ` : ""}The agent asks first: ${where}.` };
-    }
-    return { decision: "allowed", rule, because: where };
-  }
-  /** A call the rules refused never reaches the pipeline, so it is recorded here, with the rule and the level (WSA-065). */
-  async function refused(live: Live, tool: AgentTool, ruled: Ruling) {
-    if (!options.audit || !ruled.rule) return;
-    const context = acting(live);
-    await options.audit.add({
-      id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: tool.capability, outcome: "forbidden",
-      requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.delegation ? { delegation: context.delegation } : {}),
-      operation: { rule: { ...ruled.rule, decision: "forbidden" } },
-    }).catch(() => undefined);
-  }
-
   function hooks(live: Live): AgentHooks {
     const decide = (call: string, answer: GateAnswer) => { live.gates.set(call, answer); return answer; };
     return {
@@ -385,14 +357,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // time in it runs first (GLB-051).
         const unsettled = tool.effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
         if (unsettled) return decide(id, { allow: false, outcome: "refused", reason: unsettled });
-        const forbidden = async (ruled: Ruling) => {
-          await refused(live, tool, ruled);
+        const forbidden = async (ruled: AgentDecision) => {
           if (live.background) {
             await options.work?.record(live.base, { capability: tool.capability, effect: tool.effect, outcome: "refused", source: live.background.source, run: live.record.id, ...(ruled.rule ? { rule: ruled.rule } : {}), reason: ruled.because }).catch(() => undefined);
           }
           return decide(id, { allow: false, outcome: "refused", reason: ruled.because });
         };
-        const ruled = await ruling(live, tool);
+        const capability = { id: tool.capability, effect: tool.effect };
+        const ruled = await registry.agentDecision(acting(live), capability);
         if (ruled.decision === "forbidden") return forbidden(ruled);
         if (ruled.decision === "ask" && live.background && options.work) {
           // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).
@@ -403,13 +375,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return decide(id, { allow: false, outcome: "proposed", reason: `This waits for ${live.base.actor.name}'s yes as proposal ${proposal.id}. Go on with what you may do, and do not try it again.` });
         }
         if (ruled.decision === "ask") {
-          const allowed = await ask(live, id, tool, signal, ruled.question);
+          if (live.base.delegation) return forbidden(ruled);
+          const fingerprint = fingerprintOf(tool.capability, tool.request ? tool.request(input) : input);
+          const allowed = await ask(live, id, tool, signal, ruled.because);
           if (!allowed) return decide(id, { allow: false, outcome: "declined", reason: live.stopping ? "The run was stopped." : "The person declined this step. Do not try it again." });
           const current = await checkAction(live, tool, input);
           if (current) return decide(id, current);
           // A rule may have changed while the person thought about it: the call is decided again as it is now.
-          const again = await ruling(live, tool);
+          const again = await registry.agentDecision(acting(live), capability);
           if (again.decision === "forbidden") return forbidden(again);
+          live.approvals.set(id, fingerprint);
         }
         return decide(id, { allow: true });
       },
@@ -523,6 +498,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
       const said = spoken(input.input);
       await purge(context.workspace, context);
+      const self = await options.agents?.acting(context);
       const at = now();
       if (input.session && !/^[A-Za-z0-9_-]{8,100}$/.test(input.session)) throw new WorkspaceError("invalid_input", "A new conversation's id is 8 to 100 letters, digits, - and _.");
       const sessionId = input.session ?? randomUUID();
@@ -557,11 +533,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         return turns.filter((turn) => turn.answer);
       });
       const live: Live = {
-        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), approvals: new Map(), texts: new Map(), stopping: false, ended: false,
         ...(timing.calendar ? { calendar: timing.calendar } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
-      const self = await options.agents?.acting(context).catch(() => undefined);
       if (self) live.self = self;
       lives.set(record.id, live);
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used });
@@ -710,6 +685,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     async background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal) {
       await requireEnabled(context.workspace);
+      const self = await options.agents?.acting(context);
       const at = now();
       const sessionId = workSession(context.actor.id);
       const profile = await profiles.inEffect(context);
@@ -732,10 +708,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await events?.publish(context, "copilot.run.started", { run: record.id, session: sessionId }, { subject: sessionId });
       });
       const live: Live = {
-        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), approvals: new Map(), texts: new Map(),
         stopping: false, ended: false, background: { source: input.source }, ...(input.answer ? { answer: { given: false } } : {}),
       };
-      const self = await options.agents?.acting(context).catch(() => undefined);
       if (self) live.self = self;
       lives.set(record.id, live);
       emit(live, { type: "run.started", session: sessionId, prompt: shown });

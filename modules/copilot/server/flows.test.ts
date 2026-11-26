@@ -62,7 +62,9 @@ async function world() {
   const executed: { id: string; input: Record<string, unknown>; agent?: string; actor: string }[] = [];
   /** What a stand-in message reads, by its id. */
   const messages = new Map<string, string>();
+  const policy = createPolicy(configuration, (capability) => tools[capability]);
   const registry = {
+    agentDecision: policy.decide,
     definitions: () => definitions,
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
@@ -73,7 +75,6 @@ async function world() {
     },
     register() {},
   } as unknown as CapabilityRegistry;
-  const policy = createPolicy(configuration, (capability) => tools[capability]);
   const calls: string[] = [];
   const models = {
     async generate(input: GenerateInput) { calls.push(input.use); return { text: "Done.", toolCalls: [], finish: "stop" as const, usage: {} }; },
@@ -110,7 +111,7 @@ async function world() {
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
-    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, policy, work, now,
+    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, work, now,
     settings: async () => ({ maxTurns: 10, retentionDays: 548 }),
   });
   work.attach(runs);

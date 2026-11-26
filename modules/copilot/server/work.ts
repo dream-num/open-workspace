@@ -9,7 +9,7 @@ import {
   type ProposalView, type WorkSource, type WorkState,
 } from "@open-workspace/copilot-contracts";
 import { agentLabel } from "@open-workspace/server-core/agents";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
@@ -738,7 +738,7 @@ export function createWork(options: WorkOptions) {
       const lapsed = stale(proposal);
       if (lapsed) { await answer(context, proposal, "lapsed", { reason: lapsed }); throw new WorkspaceError("conflict", `The proposal lapsed: ${lapsed}`); }
       const acting = await actingFor(context, `copilot.proposal:${proposal.id}`);
-      const explained = await options.policy.explain(acting, proposal.capability);
+      const explained = await registry.agentDecision(acting, { id: proposal.capability, effect: proposal.effect });
       if (explained.decision === "forbidden") {
         await answer(context, proposal, "failed", { answeredBy: context.actor.id, reason: explained.because });
         await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "refused", source: proposal.source, proposal: proposal.id, rule: { key: explained.rule.key, level: explained.rule.level }, reason: explained.because, title: proposal.title });
@@ -750,7 +750,7 @@ export function createWork(options: WorkOptions) {
       await options.agents.prepare(acting);
       let output: unknown;
       try {
-        output = await registry.execute(proposal.capability, given, acting);
+        output = await registry.execute(proposal.capability, given, confirmedAgentCall(acting, fingerprintOf(proposal.capability, given)));
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         await answer(context, taken, "failed", { reason }, "accepted").catch(() => undefined);

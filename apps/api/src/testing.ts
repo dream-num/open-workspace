@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import type { TestContext } from "node:test";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
@@ -34,7 +35,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
   context.after(async () => {
     await server.close();
     await database.close();
-    if (temporary) rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    if (temporary) removeTestDirectory(data);
   });
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
   async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {

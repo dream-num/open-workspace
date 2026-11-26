@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTestDirectory } from "./directory.ts";
 import pg from "pg";
 
 /*
@@ -51,7 +52,7 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
     admin = `postgres://workspace:workspace@127.0.0.1:${port}/postgres`;
     end = async () => {
       await server.stop();
-      rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      removeTestDirectory(directory);
     };
   }
   const made: string[] = [];

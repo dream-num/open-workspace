@@ -17,10 +17,11 @@
 //
 // Usage: node --experimental-strip-types scripts/capabilities.mjs [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
 
 /** The ways in a capability is served on, or names why not. */
 export const CHANNELS = ["http", "mcp", "cli", "automation"];
@@ -145,7 +146,7 @@ export async function loadCatalog(extra = []) {
       await server.close();
     }
   } finally {
-    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeTestDirectory(data);
   }
 }
 

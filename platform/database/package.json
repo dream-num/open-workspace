@@ -34,6 +34,7 @@
     "./sqlite/organization": "./src/sqlite/organization.ts",
     "./sqlite/sites": "./src/sqlite/sites.ts",
     "./sqlite/work": "./src/sqlite/work.ts",
+    "./testing/directory": "./src/testing/directory.ts",
     "./testing/postgres": "./src/testing/postgres.ts",
     "./tools/move": "./src/tools/move.ts"
   },

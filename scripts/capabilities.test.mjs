@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { capabilityProblems, eventProblems } from "./capabilities.mjs";
+import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
+import { capabilityProblems, checkCapabilities, eventProblems } from "./capabilities.mjs";
 
 /* What programs and agents need of every capability and event (scripts/capabilities.mjs, AGF-011, AGT-01). */
 
@@ -106,6 +107,20 @@ test("an event without a schema of its data is refused", () => {
     "notes.note.added: the version is a whole number from 1",
     "notes.note.added: the description says what happened in at least 30 characters",
   ]);
+});
+
+test("a cleanup failure reports the directory and preserves the result of the rules", async (context) => {
+  const output = context.mock.method(console, "log", () => {});
+  const errors = context.mock.method(console, "error", () => {});
+  const status = await checkCapabilities([], (directory) => {
+    removeTestDirectory(directory);
+    throw Error("fixture removal denied");
+  });
+  assert.equal(status, 1);
+  assert.match(output.mock.calls.at(-1).arguments[0], /Every capability and event is described for programs: \d+ capabilities, \d+ events/);
+  const diagnostics = errors.mock.calls.map((call) => call.arguments[0]).join("\n");
+  assert.match(diagnostics, /Could not remove .*workspace-capabilities-.*fixture removal denied/);
+  assert.doesNotMatch(diagnostics, /server did not start/);
 });
 
 test("the check reads the server's own registry, and fails for a module whose capability is not described (AGT-01)", (context) => {

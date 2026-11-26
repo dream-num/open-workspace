@@ -6,7 +6,7 @@ const tables = (time: string) => `
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     platform TEXT NOT NULL,
     installation TEXT NOT NULL,
-    bot_user_id TEXT NOT NULL,
+    bot_user_id TEXT,
     signing_ref TEXT,
     token_ref TEXT,
     state TEXT NOT NULL CHECK (state IN ('pending','active','off')),

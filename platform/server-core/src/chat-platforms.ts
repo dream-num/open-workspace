@@ -4,7 +4,8 @@ import { token } from "./module.ts";
 export interface ChatPlatform {
   platform: string;
   supports: Readonly<PlatformSupport>;
-  connect(botUserId: string): ChatPlatformConnector;
+  /** Without a bot user id the connector can generate a manifest and read setup challenges. */
+  connect(botUserId?: string): ChatPlatformConnector;
   /** After verification, identifies the destination of an event, even one the connector ignored. */
   installation(delivery: PlatformDelivery): string | undefined;
 }

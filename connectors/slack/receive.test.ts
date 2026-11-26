@@ -5,9 +5,13 @@ import { readSlack, slackDeliveryId, slackInstallation } from "./receive.ts";
 
 test("a URL challenge carries no delivery id", () => {
   const delivery = signed(JSON.stringify({ type: "url_verification", challenge: "test-challenge" }));
-  assert.deepEqual(readSlack(delivery, botUserId), { kind: "challenge", challenge: "test-challenge" });
+  assert.deepEqual(readSlack(delivery), { kind: "challenge", challenge: "test-challenge" });
   assert.equal(slackDeliveryId(delivery), undefined);
   assert.equal(slackInstallation(delivery), undefined);
+});
+
+test("a connector awaiting its bot user id cannot read a mention", () => {
+  assert.deepEqual(readSlack(signed(JSON.stringify(mention))), { kind: "ignored", reason: "incomplete" });
 });
 
 test("a Slack mention carries its installation, speaker and original message time even in an older thread", () => {

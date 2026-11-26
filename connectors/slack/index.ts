@@ -6,7 +6,7 @@ import { validSlackSignature } from "./signature.ts";
 
 export const slackSupport = { threads: true, editAnswer: true, states: true, directMessages: false, files: false } as const;
 
-export function slackConnector(botUserId: string): ChatPlatformConnector {
+export function slackConnector(botUserId?: string): ChatPlatformConnector {
   return {
     platform: "slack",
     supports: slackSupport,

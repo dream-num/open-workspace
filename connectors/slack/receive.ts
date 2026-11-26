@@ -31,7 +31,7 @@ function sentAt(ts: unknown): number | undefined {
   return Number.isSafeInteger(milliseconds) ? milliseconds : undefined;
 }
 
-export function readSlack(delivery: PlatformDelivery, botUserId: string): PlatformEvent {
+export function readSlack(delivery: PlatformDelivery, botUserId?: string): PlatformEvent {
   const value = envelope(delivery);
   if (!value) return { kind: "ignored", reason: "unreadable" };
   if (value.type === "url_verification") {
@@ -42,6 +42,7 @@ export function readSlack(delivery: PlatformDelivery, botUserId: string): Platfo
   if (!record(event)) return { kind: "ignored", reason: "incomplete" };
   if (event.type === "message" && event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
   if (event.type !== "app_mention") return { kind: "ignored", reason: "not_a_mention" };
+  if (!botUserId) return { kind: "ignored", reason: "incomplete" };
   if (value.is_ext_shared_channel === true) return { kind: "ignored", reason: "outside_installation" };
   if ("bot_id" in event || event.user === botUserId || event.subtype === "bot_message") {
     return { kind: "ignored", reason: "from_a_bot" };

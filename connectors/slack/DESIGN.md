@@ -2,7 +2,7 @@
 
 ## Shape
 
-The [package entry](index.ts) takes the installation's bot user id. Every operation returns data synchronously. The caller reads the signing secret from its reference, supplies its clock, claims delivery ids and sends requests with the installation's bot token.
+The [package entry](index.ts) can build the manifest and read setup challenges before Slack assigns a bot user id. It needs the id to read a mention. Every operation returns data synchronously. The caller reads the signing secret from its reference, supplies its clock, claims delivery ids and sends requests with the installation's bot token.
 
 ## Contracts
 

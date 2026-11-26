@@ -73,7 +73,7 @@ for (const engine of engines) {
     assert.equal(platforms.status, 200);
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
       { threads: true, editAnswer: true, states: true, directMessages: false, files: false });
-    const input = { platform: "slack", installation: "test-team", botUserId };
+    const input = { platform: "slack", installation: "test-team" };
     for (const installation of [".", "..", "\u0000", "\ud800"]) {
       assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);
     }
@@ -81,6 +81,7 @@ for (const engine of engines) {
     assert.equal(created.status, 200);
     const { installation, manifest, requestUrl } = created.body;
     assert.equal(installation.state, "pending");
+    assert.equal("botUserId" in installation, false);
     assert.equal(installation.signingSecretSet, false);
     assert.equal(manifest.settings.event_subscriptions.request_url, requestUrl);
     assert.equal(requestUrl, publicOrigin + "/workspace-api/chat-platforms/slack/test-team/events");
@@ -91,6 +92,10 @@ for (const engine of engines) {
     assert.equal((await call(ops.remove.id, { id }, second)).status, 404);
     assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, state: "active" })).status, 400);
     assert.equal((await call(ops.list.id, {})).body[0].signingSecretSet, false);
+    assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, botToken: fakeToken, state: "active" })).status, 400);
+    const configured = await call(ops.update.id, { id, botUserId });
+    assert.equal(configured.body.botUserId, botUserId);
+    assert.equal(configured.body.state, "pending");
     const active = await call(ops.update.id, { id, state: "active", signingSecret: testSecret, botToken: fakeToken });
     assert.equal(active.body.signingSecretSet, true);
     assert.equal(active.body.botTokenSet, true);
@@ -106,13 +111,13 @@ for (const engine of engines) {
     };
     assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
-    const made = await mcp(ops.create.id, input);
+    const made = await mcp(ops.create.id, { ...input, botUserId });
     const key = made.installation.id;
     assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken, state: "active" })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
     assert.equal((await mcp(ops.remove.id, { id: key })).removed, true);
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
-    assert.equal(events.length, 6);
+    assert.equal(events.length, 7);
     const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });
     assert.ok(audit.some(entry => entry.capability === ops.update.id && entry.outcome === "done"));
     assert.ok(ws.lines.length > 0);
@@ -126,7 +131,7 @@ for (const engine of engines) {
     await ws.organization("second", "Second");
     const other = await ws.person("second-admin", "owner", "second");
     async function install(installation: string, who: Headers) {
-      const made = await ws.capability(ops.create.id, { platform: "slack", installation, botUserId }, who);
+      const made = await ws.capability(ops.create.id, { platform: "slack", installation }, who);
       noCredentials(made);
       assert.equal(made.status, 200);
       return { id: made.body.installation.id as string, path: new URL(made.body.requestUrl).pathname };
@@ -139,7 +144,7 @@ for (const engine of engines) {
       assert.equal(response.status, 200);
     };
     await change(first.id, { signingSecret: testSecret }, admin);
-    await change(second.id, { signingSecret: testSecret, botToken: fakeToken, state: "active" }, other);
+    await change(second.id, { botUserId, signingSecret: testSecret, botToken: fakeToken, state: "active" }, other);
     const send = async (path: string, payload: object | string, secret = testSecret, retry = false) => {
       const raw = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
       const signature = signed(raw, String(Math.floor(Date.now() / 1000)), secret);
@@ -189,7 +194,7 @@ for (const engine of engines) {
     assert.deepEqual((await send(first.path, challenge)).body, { challenge: challenge.challenge });
     assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
     assert.equal((await send(first.path, mention)).status, 404);
-    await change(first.id, { botToken: fakeToken, state: "active" }, admin);
+    await change(first.id, { botUserId, botToken: fakeToken, state: "active" }, admin);
     assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
     assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
     assert.equal((await send(second.path, mention)).status, 404);

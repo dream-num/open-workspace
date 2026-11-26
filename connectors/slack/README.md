@@ -19,7 +19,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-`slackConnector(botUserId)` implements the [chat platform interface](../../platform/core/src/chat-platform.ts). Supply the installation's bot user id so the connector can recognize its own messages.
+`slackConnector(botUserId)` implements the [chat platform interface](../../platform/core/src/chat-platform.ts). During setup, call it without a bot user id to generate the manifest and answer a signed challenge. Once Slack assigns the id, supply it so the connector can read mentions and recognize its own messages.
 
 | Supports | In this step |
 | --- | --- |

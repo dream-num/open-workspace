@@ -13,7 +13,7 @@ export interface ChatInstallation {
   id: string;
   platform: string;
   installation: string;
-  botUserId: string;
+  botUserId?: string;
   state: InstallationState;
   signingSecretSet: boolean;
   botTokenSet: boolean;
@@ -32,7 +32,7 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
   ({ type: "object" as const, additionalProperties: false, properties, required });
 export const chatInstallationSchema = object({
   id, platform: id, installation: id, botUserId: id, state, signingSecretSet: flag, botTokenSet: flag, createdAt: time, updatedAt: time, createdBy: id,
-});
+}, ["id", "platform", "installation", "state", "signingSecretSet", "botTokenSet", "createdAt", "updatedAt", "createdBy"]);
 
 const prefix = "identity.chatPlatform";
 const base = {
@@ -48,12 +48,12 @@ export const chatPlatformCapabilities = {
     output: { type: "array", items: object({ platform: id, supports: platformSupportSchema }) },
   },
   create: {
-    ...command, id: `${prefix}.installation.create`, description: "Creates a pending installation in the administrator's organization and returns the platform manifest and public events URL for setup.",
-    input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform", "installation", "botUserId"]),
+    ...command, id: `${prefix}.installation.create`, description: "Creates a pending installation and returns the manifest and public events URL. The administrator can supply the bot user id after the platform creates the app.",
+    input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform", "installation"]),
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }),
   },
   update: {
-    ...command, id: `${prefix}.installation.update`, description: "Sets or rotates an installation's credentials and changes its state. The administrator sees only whether each credential is configured.",
+    ...command, id: `${prefix}.installation.update`, description: "Sets the bot user id, sets or rotates credentials and changes the installation state. Activation requires the bot user id, signing secret and bot token.",
     input: object({ id, state, signingSecret: id, botToken: id, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {

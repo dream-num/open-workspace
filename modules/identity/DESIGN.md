@@ -148,6 +148,8 @@ The installation address identifies the platform and its installation id. Admini
 
 An off or unknown installation returns the same 404. An active installation checks the signed destination even for ignored events because two installations of a Slack app can share a signing secret. A signed event without a delivery id returns 400.
 
+Identity validates activation before writing credentials. The configuration repository joins the installation transaction on both databases, so a failure to publish the change rolls back the installation and its secret writes together.
+
 ## Open
 
 - Should an installation accept events before its bot token is set? During setup a pending installation can answer a signed challenge with just the signing secret. Activation currently requires both credentials.

@@ -58,10 +58,12 @@ export function installationCapabilities({ repository, platforms, secrets, event
     admin<{ id: string; state?: InstallationState; signingSecret?: string; botToken?: string; botUserId?: string }>(ops.update, (input, as) =>
       repository.atomically(async store => {
         const row = await existing(store, as, input.id);
+        row.state = input.state ?? row.state;
+        if (row.state === "active" && (!(input.signingSecret ?? row.signingRef) || !(input.botToken ?? row.tokenRef))) {
+          throw new WorkspaceError("invalid_input", "Set the signing secret and bot token before activation.");
+        }
         if (input.signingSecret !== undefined) row.signingRef = await secrets.write(input.signingSecret, row.signingRef);
         if (input.botToken !== undefined) row.tokenRef = await secrets.write(input.botToken, row.tokenRef);
-        row.state = input.state ?? row.state;
-        if (row.state === "active" && (!row.signingRef || !row.tokenRef)) throw new WorkspaceError("invalid_input", "Set the signing secret and bot token before activation.");
         row.botUserId = input.botUserId ?? row.botUserId;
         row.updatedAt = now();
         await store.update(row);
@@ -70,9 +72,9 @@ export function installationCapabilities({ repository, platforms, secrets, event
       })),
     admin<{ id: string }>(ops.remove, (input, as) => repository.atomically(async store => {
       const row = await existing(store, as, input.id);
+      await store.remove(as.workspace, row.id);
       if (row.signingRef) await secrets.write("", row.signingRef);
       if (row.tokenRef) await secrets.write("", row.tokenRef);
-      await store.remove(as.workspace, row.id);
       await changed(as, row, "removed");
       return { removed: true };
     })),

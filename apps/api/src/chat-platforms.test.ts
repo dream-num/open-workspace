@@ -4,6 +4,9 @@ import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities as ops, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { botUserId, mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 import { createLogger } from "./logs.ts";
 import { compose } from "./server.ts";
@@ -18,9 +21,14 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   const lines: string[] = [];
   const log = createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } });
+  let events!: Events;
+  const observer: ServerModule = {
+    manifest: { id: "chatplatformfixture", version: "0.1.0", platform: PLATFORM_API, requires: [EVENTS] },
+    start(_context, services) { events = services.get(EVENTS); return {}; },
+  };
   try {
-    const server = await accountsServer(t, { WORKSPACE_URL: publicOrigin, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) }, undefined, { log });
-    return { ...server, lines };
+    const server = await accountsServer(t, { WORKSPACE_URL: publicOrigin, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) }, [...installed, observer], { log });
+    return { ...server, lines, events };
   } finally {
     if (postgres) t.after(() => postgres.stop());
   }
@@ -143,6 +151,36 @@ for (const engine of engines) {
     const handovers = (workspace: string) => ws.database.work.outbox.list({ workspace, type: chatPlatformEvents.mention.type, limit: 100 });
     const saved = (id: string, delivery = mention.event_id) => ws.database.chatPlatforms.delivery(id, delivery);
     const challenge = { type: "url_verification", challenge: "test-challenge" };
+    const refused = await ws.capability(ops.update.id, { id: first.id, signingSecret: rotated, state: "active" }, admin);
+    noCredentials(refused);
+    assert.equal(refused.status, 400);
+    const previous = (await ws.capability(ops.list.id, {}, admin)).body[0];
+    noCredentials(previous);
+    assert.equal(previous.signingSecretSet, true);
+    assert.equal(previous.botTokenSet, false);
+    assert.equal((await send(first.path, challenge)).status, 200);
+    assert.equal((await send(first.path, challenge, rotated)).status, 401);
+
+    // Publication fails after the installation and its credentials have been changed inside the transaction.
+    const publish = t.mock.method(ws.events, "publish", async () => { throw new Error("fixture outbox failure"); });
+    try {
+      for (const [operation, input] of [
+        [ops.create.id, { platform: "slack", installation: "uncommitted", botUserId }],
+        [ops.update.id, { id: first.id, signingSecret: rotated, botToken: fakeToken }],
+        [ops.remove.id, { id: first.id }],
+      ] as const) {
+        const failed = await ws.capability(operation, input, admin);
+        noCredentials(failed);
+        assert.equal(failed.status, 500);
+        const listed = await ws.capability(ops.list.id, {}, admin);
+        noCredentials(listed);
+        assert.deepEqual(listed.body, [previous]);
+        assert.equal((await send(first.path, challenge)).status, 200);
+        assert.equal((await send(first.path, challenge, rotated)).status, 401);
+      }
+    } finally {
+      publish.mock.restore();
+    }
     assert.equal((await ws.call("POST", first.path, challenge)).status, 401);
     assert.equal((await send(first.path, challenge, "incorrect-test-key")).status, 401);
     const malformed = await ws.server.app.inject({ method: "POST", url: first.path, payload: Buffer.from([0xff]),

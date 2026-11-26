@@ -7,7 +7,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, checkItems, currentItems, itemCeiling, missingGrant, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, checkItems, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
@@ -400,6 +400,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[]) {
+    if (definition.acts && agentCall(context) && uses.length && !options.authorize) {
+      throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
+    }
     try {
       await options.authorize?.(context, definition, uses);
     } catch (error) {
@@ -415,6 +418,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
+    caller = withinTask(caller);
     let context: GrantContext = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
     // A preview is asked only of a capability that promises to change nothing when asked for one.
     if (context.preview && !definition.preview) throw new WorkspaceError("unsupported", `${id} cannot show what it would do without doing it.`);

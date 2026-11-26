@@ -5,7 +5,8 @@ import type { Scope } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
-import { admittedReach, approval, itemCeiling, missingGrant, type GrantContext, type TaskReach } from "../agent-grants.ts";
+import { admittedReach, approval, itemCeiling, missingGrant, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
+import { agentCall } from "../agents.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
@@ -252,7 +253,11 @@ export function createTasks(options: TaskOptions): Tasks {
     if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module) } });
     // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
     const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
-    if (isWorkspaceError(context)) return end(task, "failed", { error: context.toBody() });
+    if (isWorkspaceError(context)) {
+      const body = context.toBody();
+      if (task.grantId && body.code === "forbidden" && !body.detail) body.detail = { resolution: "approve_yourself" };
+      return end(task, "failed", { error: body });
+    }
     if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
 
     const controller = new AbortController();
@@ -281,7 +286,8 @@ export function createTasks(options: TaskOptions): Tasks {
           }
         },
       };
-      const output = await Promise.race([kind.run(task.input, run), aborted]);
+      const work = () => kind.run(task.input, run);
+      const output = await Promise.race([agentCall(context) ? taskPrincipal.run(context, work) : work(), aborted]);
       breaker(task.queue).failures = 0;
       if (task.actor.reach && !await contextOf(task)) throw missingGrant();
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
@@ -384,7 +390,8 @@ export function createTasks(options: TaskOptions): Tasks {
       if (agentCheck) throw new Error("Two registries check agent tasks.");
       agentCheck = check;
     },
-    async enqueue(kindId, input, context, enqueueOptions = {}) {
+    async enqueue(kindId, input, caller, enqueueOptions = {}) {
+      const context = withinTask(caller);
       const kind = kinds.get(kindId);
       if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
       const queue = queues.get(kind.queue)!;

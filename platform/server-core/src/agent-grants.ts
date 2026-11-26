@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -35,6 +36,17 @@ export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
 export type GrantContext = ExecutionContext & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+
+/** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
+export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
+
+export function withinTask(caller: GrantContext): GrantContext {
+  const task = taskPrincipal.getStore();
+  if (!task) return caller;
+  if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
+    || task.actor.agent?.id !== caller.actor.agent?.id || task.delegation?.grant !== caller.delegation?.grant) throw missingGrant();
+  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [itemCeiling]: task[itemCeiling] };
+}
 
 export async function currentItems(store: GrantStore, context: GrantContext, at: number) {
   const app = context.delegation;

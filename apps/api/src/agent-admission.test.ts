@@ -69,10 +69,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       assert.equal(response.status, 200);
       return response.body.id as string;
     };
-    const add = async (resource: string, act = "drive.file.read", kind = "drive.file") => {
+    const add = async (resource: string, act = "drive.file.read", kind = "drive.file", once = false) => {
       const id = randomUUID();
       await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind, id: resource },
-        source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" });
+        source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, once);
       return id;
     };
     const setting = async (key: string, value: unknown, expectedVersion = 0) => {
@@ -158,6 +158,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         assert.equal((await call("drive.file.read", { id }, service)).ok, true);
       });
       await scenario("a service task cannot gain a resource shared after enqueue (AGP-071)", async () => {
+        const before = effects;
         const first = await file("First service resource", owner);
         const later = await file("Later service resource", owner);
         const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Worker " + channel, purpose: "Update the ledger", responsible: "owner" }, owner);
@@ -175,7 +176,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await tasks.tick();
         await tasks.idle();
         const task = await tasks.get(queued.value.id);
-        assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, 0]);
+        assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, before]);
       });
       await scenario("all selected stored acts must hold, including model spending (AGP-011)", async () => {
         const id = await file("Summary", member);
@@ -193,7 +194,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           assert.equal((await call(summarize, { id, share: true })).value, true);
         } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
       });
+      await scenario("single use survives result delivery only for its own task (AGP-071)", async () => {
+        const id = await file("Single use", member);
+        await add(id, "edit", "drive.file", true);
+        const queued = await call("apfixture.file.process", { id });
+        assert.equal(queued.ok, true, queued.value?.message);
+        await tasks.tick();
+        await tasks.idle();
+        assert.equal((await tasks.get(queued.value.id))?.state, "done");
+        const result = await call("workspace.task.get", { id: queued.value.id });
+        assert.equal(result.ok, true, result.value?.message);
+        assert.equal(result.value.state, "done");
+        assert.equal((await refuses("apfixture.file.process", { id }, "forbidden", "approve_yourself")).act, "edit");
+      });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
+        const before = effects;
         const id = await file("Queued file", member);
         const item = await add(id, "edit");
         const queued = await call("apfixture.file.process", { id });
@@ -203,7 +218,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await tasks.tick();
         await tasks.idle();
         const task = await tasks.get(queued.value.id);
-        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself", act: "edit" }, 0]);
+        assert.deepEqual([task?.state, task?.error?.code, task?.error?.detail, effects], ["failed", "forbidden", { resolution: "approve_yourself", act: "edit" }, before]);
       });
     }
     await t.test("tool discovery does not grant or deny execution (AGP-070)", async () => {

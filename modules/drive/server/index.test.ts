@@ -65,7 +65,7 @@ test("moving a file to a folder and creating a shared drive select additional ac
     selectCapabilityActs(catalog.find(entry => entry.id === id)?.acts, input).map(({ act, resource }) => [act, resource]);
   const update = "drive.file.update", create = "drive.folder.create";
   assert.deepEqual(selected(update, { id: "file", name: "Plans" }), [["edit", "drive.file"]]);
-  assert.deepEqual(selected(update, { id: "file", folder: null }), [["edit", "drive.file"]]);
+  assert.deepEqual(selected(update, { id: "file", folder: null }), [["edit", "drive.file"], ["move", "drive.file"]]);
   assert.deepEqual(selected(update, { id: "file", folder: "plans" }), [["edit", "drive.file"], ["move", "drive.file"]]);
   assert.deepEqual(selected(create, { name: "Plans", project: false }), [["create", "drive.folder"]]);
   assert.deepEqual(selected(create, { name: "Plans", project: true }), [["create", "drive.folder"], ["create", "drive.drive"]]);

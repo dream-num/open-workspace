@@ -9,10 +9,8 @@ test("each input selects its unconditional acts and every applicable conditional
   const acts = [edit, guests, invite];
   assert.deepEqual(selectCapabilityActs(undefined, {}), []);
   assert.deepEqual(selectCapabilityActs(acts, {}), [edit]);
-  for (const value of [false, null, []]) {
-    assert.deepEqual(selectCapabilityActs(acts, { guests: value, notify: true }), [edit, invite]);
-  }
-  for (const value of ["", 0, ["guest"], true]) {
+  assert.deepEqual(selectCapabilityActs(acts, { guests: false, notify: true }), [edit, invite]);
+  for (const value of [null, [], "", 0, ["guest"], true]) {
     assert.deepEqual(selectCapabilityActs(acts, { guests: value, notify: true }), [edit, guests, invite]);
   }
   assert.deepEqual(selectCapabilityActs([{ ...guests, when: "toString" }], {}), []);

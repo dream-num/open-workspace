@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { platformSendFailures, type ChatPlatformConnector, type PlatformDelivery, type PlatformRequest, type PlatformResponse, type PlatformSupport } from "@open-workspace/core/chat-platform";
+import { captureOutput } from "./output.ts";
+
+export interface ChatPlatformFixture {
+  connector: ChatPlatformConnector;
+  secret: string;
+  now: number;
+  mention: PlatformDelivery;
+  retry: PlatformDelivery;
+  otherMention: PlatformDelivery;
+  wrongSignature: PlatformDelivery;
+  old: { delivery: PlatformDelivery; signedAt: number };
+  success: { response: PlatformResponse; message: string };
+  refusal: PlatformResponse;
+}
+
+/** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
+export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
+  test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
+    const { connector, secret, now, mention, retry, otherMention, wrongSignature, old, success, refusal } = make();
+    const { value, stdout, stderr } = captureOutput(t, () => {
+      const verified = [
+        connector.verify(mention, secret, now), connector.verify(wrongSignature, secret, now),
+        connector.verify(old.delivery, secret, now), connector.verify(old.delivery, secret, old.signedAt),
+        connector.verify({ ...mention, rawBody: mention.rawBody + " " }, secret, now),
+      ];
+      const deliveries = [mention, mention, retry, otherMention].map(delivery => ({
+        id: connector.deliveryId(delivery), event: connector.read(delivery),
+      }));
+      const first = deliveries[0].event;
+      if (first.kind !== "mention") throw new Error("The valid fixture must read as a mention.");
+      const reply = { conversation: first.mention.conversation, text: "Answer" };
+      const operations: Record<keyof PlatformSupport, PlatformRequest> = {
+        threads: connector.answer({ ...reply, thread: first.mention.thread ?? "thread" }),
+        editAnswer: connector.answer(reply, success.message),
+        states: connector.state(reply, "running"),
+        directMessages: connector.answer({ ...reply, directMessage: true }),
+        files: connector.answer({ ...reply, files: ["file"] }),
+      };
+      return {
+        platform: connector.platform, supports: connector.supports, verified, deliveries, operations,
+        answer: connector.answer(reply), state: connector.state(reply, "running", success.message),
+        success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
+        manifest: connector.manifest({ appName: "Test app", requestUrl: "https://example.test/events" }),
+      };
+    });
+
+    // Assert on booleans so that even a failing connector cannot print the secret in an assertion diff.
+    assert.ok(!stdout.includes(secret) && !stderr.includes(secret), "a connector wrote the signing secret");
+    assert.ok(!JSON.stringify(value).includes(secret), "a connector returned the signing secret");
+    assert.deepEqual(value.verified, [true, false, false, true, false]);
+    const [first, repeated, retried, other] = value.deliveries;
+    for (const { id, event } of value.deliveries) {
+      assert.ok(id);
+      assert.equal(event.kind, "mention");
+      assert.equal(event.mention.deliveryId, id);
+    }
+    assert.equal(repeated.id, first.id);
+    assert.equal(retried.id, first.id);
+    assert.notEqual(other.id, first.id);
+    for (const supported of Object.values(value.supports)) assert.equal(typeof supported, "boolean");
+    for (const key of Object.keys(value.operations) as (keyof PlatformSupport)[]) {
+      assert.equal(typeof value.supports[key], "boolean", key);
+      if (!value.supports[key]) assert.deepEqual(value.operations[key], { kind: "unsupported", feature: key });
+    }
+    assert.equal(value.answer.kind, "request");
+    for (const request of [value.answer, value.state, ...Object.values(value.operations)]) {
+      if (request.kind !== "request") continue;
+      assert.equal(request.authorization, "bearer");
+      assert.ok(Object.keys(request.headers).every(key => key.toLowerCase() !== "authorization"));
+    }
+    assert.deepEqual(value.success, { message: success.message });
+    assert.ok("failed" in value.refusal && platformSendFailures.includes(value.refusal.failed));
+    assert.deepEqual(value.refusal, { failed: value.refusal.failed });
+    assert.deepEqual(value.malformed, { failed: "unknown" });
+  });
+}

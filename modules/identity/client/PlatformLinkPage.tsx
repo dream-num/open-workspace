@@ -58,7 +58,7 @@ function Confirmation({ route }: { route: string }) {
     <div className="ca-row"><button type="button" className="text-button" disabled={status === "saving"} onClick={() => void confirm()}>
       {t("identity.platformLink.confirm")}</button></div>
   </section>;
-  return <p className="ca-lead" role="status">{t("identity.platformLink." + status)}</p>;
+  return <p className="ca-lead" role="status">{t(`identity.platformLink.${status}`)}</p>;
 }
 
 export default function PlatformLinkPage({ app, route }: AppPageProps) {

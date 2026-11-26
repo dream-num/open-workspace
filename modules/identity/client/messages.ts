@@ -237,5 +237,4 @@ export default {
   "identity.platformLink.unavailable": "This link has been used, has expired, or is unavailable in this organization. Mention the app again to get a fresh link.",
   "identity.platformLink.changed": "Your sign-in changed. Reload this page to review the accounts again.",
   "identity.platformLink.failed": "The workspace could not check the link. Reload this page to try again.",
-  "identity.app.platform-link.name": "Link your chat account",
 };

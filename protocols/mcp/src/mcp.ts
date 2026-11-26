@@ -158,22 +158,18 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         return { contents: [{ uri: params.uri, mimeType: "text/markdown", text: found.text }] };
       });
       server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-        const tool = offered.find((candidate) => candidate.name === params.name);
-        if (!tool) {
-          // A tool a client listed before, or one it guessed: why it is not there now, when the catalog knows.
-          const known = catalog.find((entry) => toolName(entry.id) === params.name);
-          if (known && !known.channels.includes("mcp")) {
-            return refusalOf({ code: "unsupported", message: `${params.name} is not offered to MCP clients here.${known.leftOut?.mcp ? ` ${known.leftOut.mcp}` : ""}`, detail: { state: "left_out" } });
-          }
-          if (known && known.availability.state !== "ready") {
-            const state = known.availability.state;
-            return refusalOf({ code: state, message: known.availability.reason ?? `${params.name} cannot run now.`, detail: { state } });
-          }
-          return refusalOf(known ? { code: "unsupported", message: `${params.name} is not offered to MCP clients here.` }
-            : { code: "not_found", message: `There is no tool called ${params.name}.`, hint: "List the tools with tools/list; add ?toolsets=all to the address to list every one." });
+        const known = catalog.find(entry => toolName(entry.id) === params.name);
+        if (known && !known.channels.includes("mcp")) {
+          return refusalOf({ code: "unsupported", message: `${params.name} is not offered to MCP clients here.${known.leftOut?.mcp ? ` ${known.leftOut.mcp}` : ""}`, detail: { state: "left_out" } });
         }
+        if (known && known.availability.state !== "ready") {
+          const state = known.availability.state;
+          return refusalOf({ code: state, message: known.availability.reason ?? `${params.name} cannot run now.`, detail: { state } });
+        }
+        // Discovery omits tools outside the caller's scopes. An explicit call to a public tool still goes through admission.
+        const entry = known ?? registry.definitions().find(def => !def.administrative && def.channels.includes("mcp") && toolName(def.id) === params.name);
+        if (!entry) return refusalOf({ code: "not_found", message: `There is no tool called ${params.name}.`, hint: "List the tools with tools/list; add ?toolsets=all to the address to list every one." });
         // Only the caller chooses a key. Read cursors have their own authorization and never repeat a command.
-        const entry = catalog.find((each) => each.id === tool.id)!;
         const command = entry.kind === "command";
         const own = IDEMPOTENCY_ARGUMENT in ((entry.input.properties ?? {}) as Record<string, unknown>);
         const { [IDEMPOTENCY_ARGUMENT]: given, ...rest } = (params.arguments ?? {}) as Record<string, unknown>;
@@ -184,22 +180,22 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         const key = command && !own && typeof given === "string" ? given : undefined;
         let completed = false;
         try {
-          const output = await registry.execute(tool.id, call, { ...context, ...(key ? { idempotencyKey: key } : {}) });
+          const output = await registry.execute(entry.id, call, { ...context, ...(key ? { idempotencyKey: key } : {}) });
           completed = true;
           if (output instanceof Picture) {
             if (output.bytes.byteLength <= PICTURE_LIMIT) return { content: contentOf(output) };
-            const file = await options.results.offer(output, entry.kind, tool.id, call, context, registry);
+            const file = await options.results.offer(output, entry.kind, entry.id, call, context, registry);
             if (!("download" in file) || !file.download) throw new Error("The server could not create a download.");
             const download = new URL(`${routes.mcp}/downloads/${file.download}`, address).href;
             return { content: [text(download)], structuredContent: { download, mimeType: output.mimeType, bytes: output.bytes.byteLength } };
           }
           // The next part of a cut answer is its text, and a note while more remains.
-          if (tool.id === "workspace.result.continue") {
+          if (entry.id === "workspace.result.continue") {
             const part = output as { text: string; truncated: boolean; cursor?: string; length: number };
             return { content: [text(part.text), ...(part.cursor ? [text(continuation(part.cursor, part.length))] : [])], structuredContent: { truncated: part.truncated, ...(part.cursor ? { cursor: part.cursor } : {}), length: part.length } };
           }
           const answer = textOf(output);
-          const part = await options.results.offer(output, entry.kind, tool.id, call, context, registry);
+          const part = await options.results.offer(output, entry.kind, entry.id, call, context, registry);
           if (!("cursor" in part) || !part.cursor) return { content: [text(answer)] };
           return { content: [text(part.text), text(continuation(part.cursor, part.length!))], structuredContent: { truncated: true, cursor: part.cursor!, length: part.length! } };
         } catch (error) {

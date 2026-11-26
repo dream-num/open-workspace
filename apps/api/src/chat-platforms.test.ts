@@ -86,7 +86,7 @@ for (const engine of engines) {
     assert.equal(platforms.status, 200);
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
       { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false });
-    const input = { platform: "slack", installation: "test-team" };
+    const input = { platform: "slack", installation: "test-team", appName: "Named app" };
     for (const installation of [".", "..", "\u0000", "\ud800"]) {
       assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);
     }
@@ -98,21 +98,27 @@ for (const engine of engines) {
     assert.equal(installation.signingSecretSet, false);
     assert.equal(manifest.settings.event_subscriptions.request_url, requestUrl);
     assert.equal(requestUrl, publicOrigin + "/workspace-api/chat-platforms/slack/test-team/events");
+    const [listed] = (await call(ops.list.id, {})).body;
+    assert.deepEqual(listed.manifest, manifest);
+    assert.equal(listed.manifest.display_information.name, input.appName);
+    assert.equal(listed.requestUrl, requestUrl);
     const id = installation.id;
     assert.equal((await call(ops.create.id, input, second)).status, 409);
     assert.deepEqual((await call(ops.list.id, {}, second)).body, []);
     assert.equal((await call(ops.update.id, { id, state: "off" }, second)).status, 404);
     assert.equal((await call(ops.remove.id, { id }, second)).status, 404);
-    assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, state: "active" })).status, 400);
+    for (const state of ["pending", "active"]) assert.equal((await call(ops.update.id, { id, state })).status, 400);
     assert.equal((await call(ops.list.id, {})).body[0].signingSecretSet, false);
     assert.equal((await call(ops.update.id, { id, botUserId })).status, 400);
     const configured = await call(ops.update.id, { id, botToken: fakeToken });
     assert.equal(configured.body.botUserId, botUserId);
     assert.equal(configured.body.state, "pending");
-    const active = await call(ops.update.id, { id, state: "active", signingSecret: testSecret });
+    const active = await call(ops.update.id, { id, signingSecret: testSecret });
     assert.equal(active.body.state, "active");
     assert.equal(active.body.signingSecretSet, true);
     assert.equal(active.body.botTokenSet, true);
+    assert.equal((await call(ops.update.id, { id, state: "off" })).body.state, "off");
+    assert.equal((await call(ops.update.id, { id, state: "on" })).body.state, "active");
     assert.equal((await call(ops.remove.id, { id })).status, 200);
 
     const agent = await ws.app("Platform administration", admin, "read write administer");
@@ -127,11 +133,11 @@ for (const engine of engines) {
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
     const made = await mcp(ops.create.id, input);
     const key = made.installation.id;
-    assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken, state: "active" })).state, "active");
+    assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
     assert.equal((await mcp(ops.remove.id, { id: key })).removed, true);
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
-    assert.equal(events.length, 7);
+    assert.equal(events.length, 9);
     const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });
     assert.ok(audit.some(entry => entry.capability === ops.update.id && entry.outcome === "done"));
     assert.ok(ws.lines.length > 0);
@@ -158,7 +164,7 @@ for (const engine of engines) {
       assert.equal(response.status, 200);
     };
     await change(first.id, { signingSecret: testSecret }, admin);
-    await change(second.id, { signingSecret: testSecret, botToken: fakeToken, state: "active" }, other);
+    await change(second.id, { signingSecret: testSecret, botToken: fakeToken }, other);
     const send = async (path: string, payload: object | string, secret = testSecret, retry = false) => {
       const raw = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
       const signature = signed(raw, String(Math.floor(Date.now() / 1000)), secret);
@@ -170,15 +176,15 @@ for (const engine of engines) {
     const handovers = (workspace: string) => ws.database.work.outbox.list({ workspace, type: chatPlatformEvents.mention.type, limit: 100 });
     const saved = (id: string, delivery = mention.event_id) => ws.database.chatPlatforms.delivery(id, delivery);
     const challenge = { type: "url_verification", challenge: "test-challenge" };
-    const refused = await ws.capability(ops.update.id, { id: first.id, signingSecret: rotated, state: "active" }, admin);
-    noCredentials(refused);
-    assert.equal(refused.status, 400);
-    const previous = (await ws.capability(ops.list.id, {}, admin)).body[0];
+    const listed = async (who: Headers) => (await ws.capability(ops.list.id, {}, who)).body[0];
+    assert.equal((await send(first.path, challenge, rotated)).status, 401);
+    assert.equal((await listed(admin)).verifiedAt, undefined);
+    assert.equal((await send(first.path, challenge)).status, 200);
+    const previous = await listed(admin);
     noCredentials(previous);
     assert.equal(previous.signingSecretSet, true);
     assert.equal(previous.botTokenSet, false);
-    assert.equal((await send(first.path, challenge)).status, 200);
-    assert.equal((await send(first.path, challenge, rotated)).status, 401);
+    assert.equal(typeof previous.verifiedAt, "number");
 
     // Publication fails after the installation and its credentials have been changed inside the transaction.
     const publish = t.mock.method(ws.events, "publish", async () => { throw new Error("fixture outbox failure"); });
@@ -210,7 +216,7 @@ for (const engine of engines) {
     assert.equal((await send(first.path, mention)).status, 200);
     assert.equal(await saved(first.id), undefined);
     assert.deepEqual(await handovers("default"), []);
-    await change(first.id, { botToken: fakeToken, state: "active" }, admin);
+    await change(first.id, { botToken: fakeToken }, admin);
     assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
     assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
     assert.equal((await send(second.path, mention)).status, 404);
@@ -219,7 +225,11 @@ for (const engine of engines) {
     assert.equal(unknown.status, 404);
     assert.deepEqual(unknown.body, (await send(first.path.replace(mention.team_id, "unknown"), mention)).body);
     assert.equal(await saved(first.id), undefined);
-    assert.equal(await saved(second.id), undefined);
+    assert.equal((await listed(other)).verifiedAt, undefined);
+    const ownDelivery = { ...mention, team_id: "second-test-team", event: { type: "reaction_added" } };
+    assert.equal((await send(second.path, ownDelivery)).status, 200);
+    assert.equal(typeof (await listed(other)).verifiedAt, "number");
+    assert.equal((await listed(admin)).verifiedAt, previous.verifiedAt);
     assert.deepEqual(await handovers("default"), []);
     assert.deepEqual(await handovers("second"), []);
 
@@ -260,7 +270,7 @@ for (const engine of engines) {
     const now = Date.now(), day = 86_400_000;
     const store = ws.database.chatPlatforms;
     for (const org of ["default", "second"]) {
-      await store.create({ id: org, workspace: org, platform: "slack", installation: org, botUserId, state: "pending",
+      await store.create({ appName: "Test", id: org, workspace: org, platform: "slack", installation: org, botUserId, state: "pending",
         createdAt: now, updatedAt: now, createdBy: "test-admin" });
       for (const age of [0, 2, 8]) await store.claim({ installationId: org, deliveryId: String(age), receivedAt: now - age * day, outcome: "from_a_bot", state: "ignored" });
     }

@@ -104,7 +104,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const id = await ws.create();
     assert.equal((await ws.call(ops.create.id, { platform: "stub", installation: "another", botUserId: "by-hand" })).status, 400);
     assert.equal((await ws.call(ops.update.id, { id, botUserId: "by-hand" })).status, 400);
-    const good = await ws.call(ops.update.id, { id, signingSecret, botToken: token, state: "active" });
+    const good = await ws.call(ops.update.id, { id, signingSecret, botToken: token });
     assert.equal(good.status, 200);
     assert.equal(good.body.botUserId, "fixture-user");
     assert.equal(good.body.state, "active");
@@ -112,8 +112,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.call(ops.update.id, { id, botToken: replacement })).status, 400);
     assert.deepEqual((await ws.call(ops.list.id, {})).body, [good.body]);
     const manual = await ws.create("manual");
-    assert.equal((await ws.call(ops.update.id, { id: manual, signingSecret, botToken: token, state: "active" })).status, 400);
-    const configured = await ws.call(ops.update.id, { id: manual, botUserId: "entered", signingSecret, botToken: token, state: "active" });
+    assert.equal((await ws.call(ops.update.id, { id: manual, signingSecret, botToken: token })).body.state, "pending");
+    const configured = await ws.call(ops.update.id, { id: manual, botUserId: "entered", signingSecret, botToken: token });
     assert.equal(configured.body.botUserId, "entered");
     const unsupported = await ws.call("sendfixture.reply.send", { id: manual, directMessage: true });
     assert.deepEqual(unsupported.body, { unsupported: "directMessages" });
@@ -134,7 +134,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return sent;
     });
     const id = await ws.create();
-    assert.equal((await ws.call(ops.update.id, { id, botToken: token, signingSecret, state: "active" })).status, 200);
+    assert.equal((await ws.call(ops.update.id, { id, botToken: token, signingSecret })).status, 200);
     const task = await ws.send(id);
     const first = Date.now();
     await ws.drive();
@@ -168,7 +168,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return revoked;
     });
     const id = await ws.create();
-    assert.equal((await ws.call(ops.update.id, { id, botToken: token, signingSecret, state: "active" })).status, 200);
+    assert.equal((await ws.call(ops.update.id, { id, botToken: token, signingSecret })).status, 200);
     const task = await ws.send(id);
     await ws.tasks.tick();
     try {
@@ -187,7 +187,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     let calls = 0;
     const ws = await fixture(t, engine, async () => ++calls === 1 ? { status: 429, body: "", retryAfterMs: 0 } : identified);
     const id = await ws.create();
-    const pending = await ws.call(ops.update.id, { id, botToken: token, signingSecret, state: "active" });
+    const pending = await ws.call(ops.update.id, { id, botToken: token, signingSecret });
     assert.equal(pending.body.state, "pending");
     assert.equal(pending.body.botUserId, undefined);
     await ws.drive();
@@ -212,14 +212,23 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.organization("other", "Other");
     const other = await ws.person("other-owner", "owner", "other");
     const id = await ws.create();
-    assert.equal((await ws.call(ops.update.id, { id, botToken: token, signingSecret, state: "active" })).status, 200);
+    assert.equal((await ws.call(ops.update.id, { id, botToken: token, signingSecret })).status, 200);
     const jobs = await Promise.all([ws.send(id), ws.send(id)]);
     await ws.drive();
     for (const job of jobs) assert.deepEqual((await ws.tasks.get(job))?.output, { failed: "revoked" });
     const [off] = (await ws.call(ops.list.id, {})).body;
     assert.equal(off.state, "off");
     assert.equal(off.botTokenSet, false);
-    assert.equal((await ws.call(ops.update.id, { id, state: "active" })).status, 400);
+    assert.equal(off.reason, "revoked");
+    assert.equal(typeof off.revokedAt, "number");
+    assert.equal((await ws.call(ops.update.id, { id, state: "on" })).status, 400);
+    const replaced = await ws.call(ops.update.id, { id, botToken: replacement });
+    assert.equal(replaced.body.state, "off");
+    assert.equal(replaced.body.revokedAt, off.revokedAt);
+    const resumed = await ws.call(ops.update.id, { id, state: "on" });
+    assert.equal(resumed.body.state, "active");
+    assert.equal(resumed.body.reason, undefined);
+    assert.equal(resumed.body.revokedAt, undefined);
     await ws.drive();
     for (const who of [ws.owner, admin, member, other]) {
       const list = await ws.call("notifications.notification.list", {}, who);

@@ -8,7 +8,7 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
 import { backoff, RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import type { ChatPlatformRepository, StoredInstallation } from "./chat-platform-repository.ts";
+import { enabledState, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 const sendTask = "identity.platform.send";
 const identifyTask = "identity.platform.identify";
@@ -23,8 +23,6 @@ export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: str
 interface QueuedIdentification {
   id: string;
   tokenRef: string;
-  activate: boolean;
-  updatedAt: number;
 }
 
 export function chatPlatformSender(chat: ChatPlatformServices, transport: GuardedOutsideTransport, tasks: Tasks, audit: AuditRepository) {
@@ -73,7 +71,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     row.tokenRef = undefined;
     const as = system(from);
     row.state = "off";
-    row.updatedAt = now();
+    row.reason = "revoked";
+    row.revokedAt = row.updatedAt = now();
     await store.update(row);
     await changed(row, as);
     await audit.add({ id: randomUUID(), workspace: row.workspace, at: row.updatedAt, actor: as.actor, channel: as.channel,
@@ -116,8 +115,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
   }
 
   function stillIdentifying(row: StoredInstallation | undefined, input: QueuedIdentification): row is StoredInstallation {
-    return row !== undefined && row.tokenRef === input.tokenRef && !row.botUserId
-      && (row.state !== "off" || row.updatedAt === input.updatedAt);
+    return row !== undefined && row.tokenRef === input.tokenRef && !row.botUserId;
   }
 
   tasks.define({ kind: identifyTask, queue: OUTSIDE_QUEUE, description: "Finish identifying a rate-limited installation with its configured token.",
@@ -133,7 +131,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
         if ("failed" in result && result.failed === "revoked") return revoke(store, current, context);
         if (!("botUserId" in result)) throw new WorkspaceError("invalid_input", "The platform could not identify a bot for this token.");
         current.botUserId = result.botUserId;
-        if (input.activate && current.state === "pending" && current.signingRef && current.updatedAt === input.updatedAt) current.state = "active";
+        if (current.state !== "off") current.state = enabledState(current);
         current.updatedAt = now();
         await store.update(current);
         await changed(current, context);

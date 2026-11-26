@@ -73,7 +73,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const made = await ws.capability(installs.create.id, { platform: "slack", installation: mention.team_id }, ada);
     assert.equal(made.status, 200);
     const id = made.body.installation.id;
-    assert.equal((await ws.capability(installs.update.id, { id, signingSecret: testSecret, botToken, state: "active" }, ada)).status, 200);
+    assert.equal((await ws.capability(installs.update.id, { id, signingSecret: testSecret, botToken }, ada)).status, 200);
     const deliver = async (eventId: string, user = speaker.user) => {
       const raw = JSON.stringify({ ...mention, event_id: eventId, event: { ...mention.event, user } });
       const signature = signed(raw, String(Math.floor(now() / 1000)));

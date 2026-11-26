@@ -14,6 +14,7 @@
     "./call-signaling": "./src/call-signaling.ts",
     "./capability": "./src/capability.ts",
     "./chat-platform": "./src/chat-platform.ts",
+    "./chat-platform-installations": "./src/chat-platform-installations.ts",
     "./cluster": "./src/cluster.ts",
     "./configuration": "./src/configuration.ts",
     "./context": "./src/context.ts",

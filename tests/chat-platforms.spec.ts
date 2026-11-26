@@ -28,6 +28,13 @@ for (const viewport of chatViewports) {
       await visit(page, "#/admin");
       await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
       const main = page.getByRole("main");
+      async function expectSetupState(label: string) {
+        const line = main.getByRole("status").filter({ hasText: label });
+        await expect(line).toBeVisible();
+        // Form and copy actions can scroll the Admin pane. Check what fits from the top.
+        await main.evaluate(pane => { pane.scrollTop = 0; });
+        if (viewport.width === 1440) await expect(line).toBeInViewport({ ratio: 1 });
+      }
       await expect(main.getByRole("heading", { name: "test-chat" })).toBeVisible();
       const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "test-chat", exact: true }) });
       for (const [label, supported] of [["Thread replies", true], ["File replies", false], ["Automatic bot identification", true]] as const) {
@@ -52,7 +59,7 @@ for (const viewport of chatViewports) {
       const signing = main.getByLabel("Signing secret", { exact: true }), bot = main.getByLabel("Bot token", { exact: true });
       await expect(signing).toHaveAttribute("type", "password");
       await expect(bot).toHaveAttribute("type", "password");
-      await expect(main.getByText("Waiting for the secrets", { exact: true })).toBeVisible();
+      await expectSetupState("Waiting for the secrets");
       await attachChatScreen(page, info, "Waiting for the secrets");
       await signing.fill(secret);
       await bot.fill(token);
@@ -62,7 +69,7 @@ for (const viewport of chatViewports) {
       await expect(main.getByText("Set", { exact: true })).toHaveCount(2);
       expect(await signing.inputValue() === "").toBe(true);
       expect(await bot.inputValue() === "").toBe(true);
-      await expect(main.getByText("Waiting for the platform's first request", { exact: true })).toBeVisible();
+      await expectSetupState("Waiting for the platform's first request");
       await expect(main.getByText("Bot user ID: test-bot")).toBeVisible();
       await attachChatScreen(page, info, "Waiting for the first request");
       const data = JSON.stringify({ type: "url_verification", challenge: "test-challenge" });

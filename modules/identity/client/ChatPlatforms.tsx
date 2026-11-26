@@ -172,6 +172,10 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
   }
   return <>
     <h1>{row.installation}</h1>
+    <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformSetup.status")}</h2>
+      <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
+      <div role="status"><Status row={row}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
+    </section>
     <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {row.platform}</p></section>
     <section className="ad-card"><h2>{t("identity.platformSetup.configuration")}</h2>
       <p>{t("identity.platformSetup.copyInstructions")}</p>
@@ -189,15 +193,11 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
         <input id="bot-id" name="botUserId" disabled={busy}/></>}
       <div><button className="ad-button primary" disabled={busy}>{t("identity.platformSetup.save")}</button></div>
     </form>
-    <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformSetup.status")}</h2>
-      <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
-      <div role="status"><Status row={row}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
-      <div className="id-actions">
-        {row.state === "off" ? <button className="ad-button" disabled={busy || (row.reason === "revoked" && !row.botTokenSet)}
-          onClick={() => void update({ state: "on" })}>{t("identity.platformSetup.turnOn")}</button> :
-          <button className="ad-button" disabled={busy} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>}
-        <button className="ad-button" disabled={busy} onClick={() => { setError(""); setRemoving(true); }}>{t("identity.platformSetup.remove")}</button></div>
-    </section>
+    <div className="id-actions">
+      {row.state === "off" ? <button className="ad-button" disabled={busy || (row.reason === "revoked" && !row.botTokenSet)}
+        onClick={() => void update({ state: "on" })}>{t("identity.platformSetup.turnOn")}</button> :
+        <button className="ad-button" disabled={busy} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>}
+      <button className="ad-button" disabled={busy} onClick={() => { setError(""); setRemoving(true); }}>{t("identity.platformSetup.remove")}</button></div>
     {error && !removing && <p role="alert" className="ad-error">{t(error)}</p>}
     {removing && <Dialog title={t("identity.platformSetup.removeNamed", { name: row.installation })} className="id-dialog" onClose={() => { if (!busy) setRemoving(false); }}>
       <p>{t("identity.platformSetup.removeNote")}</p>{error && <p role="alert" className="ad-error">{t(error)}</p>}

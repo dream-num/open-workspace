@@ -1,0 +1,2 @@
+# The MCP server reads these files line by line; a checkout with CRLF made it refuse to start on Windows.
+protocols/mcp/skills/** text eol=lf

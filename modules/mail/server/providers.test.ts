@@ -10,7 +10,10 @@ import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryAudit } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
+import { actConditionProblems } from "@open-workspace/core/capability";
+import { isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
 import { createAccounts } from "./accounts.ts";
+import { mailCapabilities } from "./capabilities.ts";
 import { memoryMail } from "./memory.ts";
 import { gmailProvider } from "./providers/gmail.ts";
 import { imapProvider } from "./providers/imap.ts";
@@ -80,6 +83,24 @@ function setUp(stand: { http: string }, overrides: Record<string, ConfigValue> =
   });
   return { mail, accounts, repository, secrets, audit, published };
 }
+
+test("every Mail capability declares its grantable acts and resources", () => {
+  const { mail, accounts } = setUp({ http: "http://127.0.0.1" });
+  const definitions = mailCapabilities(mail, accounts).map(capability => capability.definition);
+  assert.deepEqual(definitions.find(entry => entry.id === "mail.admin.connection.test")?.acts,
+    [{ act: "test_connection", resource: "mail.server", reaches: ["people", "outside"] }]);
+  assert.deepEqual(definitions.find(entry => entry.id === "mail.message.original.get")?.acts,
+    [{ act: "export", resource: "mail.message", reaches: ["outside"] }]);
+  for (const { id, input, acts } of definitions) {
+    assert.ok(acts?.length, id);
+    assert.deepEqual(actConditionProblems(acts, input), [], id);
+    for (const { act, resource, undo } of acts) {
+      assert.ok(isGrantAct(act), id);
+      assert.ok(isGrantResourceKind(resource), id);
+      if (undo) assert.equal(definitions.find(entry => entry.id === undo)?.kind, "command", id);
+    }
+  }
+});
 
 /** Follows the provider's sign-in as the browser would: it sends the person back to the callback with a code. */
 async function signIn(url: string) {

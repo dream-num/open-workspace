@@ -7,7 +7,6 @@
   "exports": {
     ".": "./index.ts",
     "./repository": "./repository.ts",
-    "./chat-platform-agent-runs-port": "./chat-platform-agent-runs-port.ts",
     "./chat-platform-grants-repository": "./chat-platform-grants-repository.ts",
     "./chat-platform-schedules-repository": "./chat-platform-schedules-repository.ts",
     "./chat-platform-repository": "./chat-platform-repository.ts",

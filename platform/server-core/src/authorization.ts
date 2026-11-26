@@ -1,4 +1,5 @@
 import type { AccessExplanation, AccessSetting, Action, FileCapabilities, Grant, ModuleSubjectKind, Role, SettingInEffect, Subject } from "@open-workspace/core/access";
+import type { GrantItem } from "@open-workspace/core/grant";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ContentUse, ProtectedPlace } from "@open-workspace/core/protection";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -64,6 +65,8 @@ export interface AccessList {
 }
 
 export interface Authorization {
+  /** The caller supplies the parent grant's organization. Test the item's act, lifetime and current resource placement. */
+  grantCovers?(context: ExecutionContext, grant: GrantItem, workspace: string, act: string, target: ResourceRef): Promise<boolean>;
   register(resolver: ResourceResolver): void;
   /** Checks may join an existing workspace transaction through this scope when the provider supports it. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;

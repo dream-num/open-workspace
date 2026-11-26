@@ -97,14 +97,16 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
 - [x] Add [browser scenarios](../../tests/chat-platforms.spec.ts) at 1440×900 and 390×844 using a registry-injected connector and two organizations.
-- [ ] Verify both browser scenarios on a host that can start Chrome. Challenge-based activation needs the server change under [Open](DESIGN.md#open).
+- [ ] Verify both setup viewports on the shared Playwright servers with Chrome.
 
 ## AP8.3 Linking a speaker
 
 - [x] Bind a one-use address to an unlinked speaker, take confirmation from the signed-in session, and expose personal list and removal and administrator listing over HTTP and MCP (AGP-060).
 - [x] Resolve two speakers in one conversation independently, record use, and stop hand-over after revocation (first half of AGP-AT-03).
 - [x] Send private invitations through the guarded sender after the receipt commits. Exercise single delivery, a failed send and credential redaction in the [link integration test](../../apps/api/src/chat-platform-links.test.ts).
-- [ ] Run the sign-in and confirmation browser scenario in Chrome. Unify the card when the shared consent card from [#453](https://github.com/dream-num/open-workspace/issues/453) is available.
+### Not done
+
+- [ ] Run sign-in and confirmation in Chrome at both viewports. The link page follows [Connect an AI assistant](client/connect.tsx) until step 2 of [AP1 #460](https://github.com/dream-num/open-workspace/issues/460) lands the consent page with Google's measures.
 - [ ] Apply the grant and the speaker's delegation with AP1 and AP2. Hand linked mentions to AP6 tasks and deliver their answers in Slack.
 - [ ] Run scheduled team work as the organization's service account (AGP-061).
 

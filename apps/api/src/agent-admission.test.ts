@@ -18,7 +18,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   let tasks: Tasks;
   let effects = 0;
-  const records = new Set<string>();
+  const records = new Set(["other-thread"]);
   const attempted = new Set<string>();
   const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
   const fixture: ServerModule = {
@@ -188,7 +188,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       const call = async (id: string, input: object, who = app.headers) => {
         if (channel === "http") {
           const response = await api.capability(id, input, who);
-          return { ok: response.status === 200, value: response.body };
+          return { ok: response.status === 200, value: typeof response.body === "string" ? JSON.parse(response.body) : response.body };
         }
         const response = await api.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, who, "/workspace-api/mcp?toolsets=organization");
         if (response.status !== 200) return { ok: false, value: response.body.error?.data };
@@ -412,7 +412,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       await scenario("one use of reply covers the states and answer of its admitted delivery", async () => {
         const id = randomUUID();
         records.add(id);
-        records.add("other-thread");
         await api.database.apps.putGrantItem({ id: randomUUID(), grant, acts: ["reply", "read"], resource: { kind: "test.fixture" },
           source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, true);
         const reply = "apfixture.delivery.reply";

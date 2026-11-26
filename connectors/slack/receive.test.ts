@@ -22,19 +22,26 @@ test("a Slack mention carries the signed speaker and the original message time e
 });
 
 test("bots, edits, unrelated events and incomplete mentions are ignored with a reason", () => {
-  for (const event of [
-    { ...mention.event, user: botUserId }, { ...mention.event, bot_id: "other-bot" },
-    { ...mention.event, edited: { user: "test-speaker", ts: "1800000001.000001" } },
-    { type: "message", subtype: "message_changed", message: mention.event }, { ...mention.event, subtype: "message_changed" },
-    { type: "reaction_added" }, { ...mention.event, thread_ts: 123 }, { ...mention.event, ts: "not-a-time" },
-  ]) {
+  for (const [event, reason] of [
+    [{ ...mention.event, user: botUserId }, "from_a_bot"],
+    [{ ...mention.event, bot_id: "other-bot" }, "from_a_bot"],
+    [{ ...mention.event, subtype: "bot_message" }, "from_a_bot"],
+    [{ ...mention.event, edited: { user: "test-speaker", ts: "1800000001.000001" } }, "edited"],
+    [{ type: "message", subtype: "message_changed", message: mention.event }, "edited"],
+    [{ ...mention.event, subtype: "message_changed" }, "edited"],
+    [{ type: "reaction_added" }, "not_a_mention"],
+    [{ ...mention.event, thread_ts: 123 }, "incomplete"],
+    [{ ...mention.event, ts: "not-a-time" }, "incomplete"],
+  ] as const) {
     const result = readSlack(signed(JSON.stringify({ ...mention, event })), botUserId);
-    assert.equal(result.kind, "ignored");
-    assert.ok(result.reason);
+    assert.deepEqual(result, { kind: "ignored", reason });
   }
-  for (const body of ["{", "null", "[]", '{"type":"url_verification"}', JSON.stringify({ ...mention, event_id: "" })]) {
+  for (const [body, reason] of [
+    ["{", "unreadable"], ["null", "unreadable"], ["[]", "unreadable"],
+    ['{"type":"url_verification"}', "incomplete"], [JSON.stringify({ ...mention, event_id: "" }), "incomplete"],
+  ] as const) {
     const delivery = signed(body);
-    assert.equal(readSlack(delivery, botUserId).kind, "ignored");
+    assert.deepEqual(readSlack(delivery, botUserId), { kind: "ignored", reason });
     assert.equal(slackDeliveryId(delivery), undefined);
   }
 });

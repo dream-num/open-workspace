@@ -12,6 +12,7 @@ chatPlatformContract("Slack", () => {
     connector: slackConnector(botUserId), secret: testSecret, now, mention: delivery,
     retry: { ...delivery, headers: { ...delivery.headers, "X-Slack-Retry-Num": "1", "X-Slack-Retry-Reason": "http_timeout" } },
     otherMention: signed(JSON.stringify({ ...mention, event_id: "other-delivery" })),
+    ignored: signed(JSON.stringify({ ...mention, event: { ...mention.event, user: botUserId } })),
     wrongSignature: signed(body, undefined, "test-other-secret"), old: { delivery: signed(body, String(signedAt / 1000)), signedAt },
     success: { response: { status: 200, body: '{"ok":true,"channel":"test-channel","ts":"1800000001.000001"}' }, message: "1800000001.000001" },
     refusal: { status: 200, body: '{"ok":false,"error":"not_in_channel"}' },

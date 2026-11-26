@@ -25,10 +25,14 @@ export interface PlatformMention {
   sentAt: number;
 }
 
+/** Ignored delivery codes are for logs and counters, never shown to a person. */
+export const platformIgnoreReasons = ["unreadable", "not_a_mention", "from_a_bot", "edited", "incomplete", "outside_installation"] as const;
+export type PlatformIgnoreReason = (typeof platformIgnoreReasons)[number];
+
 export type PlatformEvent =
   | { kind: "challenge"; challenge: string }
   | { kind: "mention"; mention: PlatformMention }
-  | { kind: "ignored"; reason: string };
+  | { kind: "ignored"; reason: PlatformIgnoreReason };
 
 export interface PlatformSupport {
   threads: boolean;
@@ -103,7 +107,7 @@ export const platformEventSchema: JsonSchema = {
   oneOf: [
     object({ kind: { const: "challenge" }, challenge: id }),
     object({ kind: { const: "mention" }, mention: platformMentionSchema }),
-    object({ kind: { const: "ignored" }, reason: id }),
+    object({ kind: { const: "ignored" }, reason: { enum: platformIgnoreReasons } }),
   ],
 };
 const features = { threads: flag, editAnswer: flag, states: flag, directMessages: flag, files: flag } satisfies Record<keyof PlatformSupport, JsonSchema>;

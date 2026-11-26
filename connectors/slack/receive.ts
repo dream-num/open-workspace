@@ -28,18 +28,23 @@ function sentAt(ts: unknown): number | undefined {
 
 export function readSlack(delivery: PlatformDelivery, botUserId: string): PlatformEvent {
   const value = envelope(delivery);
-  if (!value) return { kind: "ignored", reason: "Invalid Slack envelope." };
-  if (value.type === "url_verification" && id(value.challenge)) return { kind: "challenge", challenge: value.challenge };
-  const { event, event_id: deliveryId, team_id: workspace } = value;
-  if (value.type !== "event_callback" || !record(event) || event.type !== "app_mention") {
-    return { kind: "ignored", reason: "Not an app mention." };
+  if (!value) return { kind: "ignored", reason: "unreadable" };
+  if (value.type === "url_verification") {
+    return id(value.challenge) ? { kind: "challenge", challenge: value.challenge } : { kind: "ignored", reason: "incomplete" };
   }
-  if ("bot_id" in event || event.user === botUserId || event.subtype === "bot_message") return { kind: "ignored", reason: "Bot mention." };
-  if ("edited" in event || event.subtype === "message_changed") return { kind: "ignored", reason: "Edited message." };
+  const { event, event_id: deliveryId, team_id: workspace } = value;
+  if (value.type !== "event_callback") return { kind: "ignored", reason: "not_a_mention" };
+  if (!record(event)) return { kind: "ignored", reason: "incomplete" };
+  if (event.type === "message" && event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
+  if (event.type !== "app_mention") return { kind: "ignored", reason: "not_a_mention" };
+  if ("bot_id" in event || event.user === botUserId || event.subtype === "bot_message") {
+    return { kind: "ignored", reason: "from_a_bot" };
+  }
+  if ("edited" in event || event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
   const thread = event.thread_ts === undefined ? event.ts : event.thread_ts;
   const time = sentAt(event.ts);
   if (!id(deliveryId) || !id(workspace) || !id(event.user) || !id(event.channel) || !id(thread) || time === undefined || typeof event.text !== "string") {
-    return { kind: "ignored", reason: "Incomplete Slack mention." };
+    return { kind: "ignored", reason: "incomplete" };
   }
   return { kind: "mention", mention: {
     speaker: { platform: "slack", workspace, user: event.user }, text: event.text,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { platformSendFailures, type ChatPlatformConnector, type PlatformDelivery, type PlatformRequest, type PlatformResponse, type PlatformSupport } from "@open-workspace/core/chat-platform";
+import { platformIgnoreReasons, platformSendFailures, type ChatPlatformConnector, type PlatformDelivery, type PlatformRequest, type PlatformResponse, type PlatformSupport } from "@open-workspace/core/chat-platform";
 import { captureOutput } from "./output.ts";
 
 export interface ChatPlatformFixture {
@@ -10,6 +10,7 @@ export interface ChatPlatformFixture {
   mention: PlatformDelivery;
   retry: PlatformDelivery;
   otherMention: PlatformDelivery;
+  ignored: PlatformDelivery;
   wrongSignature: PlatformDelivery;
   old: { delivery: PlatformDelivery; signedAt: number };
   success: { response: PlatformResponse; message: string };
@@ -19,7 +20,7 @@ export interface ChatPlatformFixture {
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, secret, now, mention, retry, otherMention, wrongSignature, old, success, refusal } = make();
+    const { connector, secret, now, mention, retry, otherMention, ignored, wrongSignature, old, success, refusal } = make();
     const { value, stdout, stderr } = captureOutput(t, () => {
       const verified = [
         connector.verify(mention, secret, now), connector.verify(wrongSignature, secret, now),
@@ -40,7 +41,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         files: connector.answer({ ...reply, files: ["file"] }),
       };
       return {
-        platform: connector.platform, supports: connector.supports, verified, deliveries, operations,
+        platform: connector.platform, supports: connector.supports, verified, deliveries, operations, ignored: connector.read(ignored),
         answer: connector.answer(reply), state: connector.state(reply, "running", success.message),
         success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
         manifest: connector.manifest({ appName: "Test app", requestUrl: "https://example.test/events" }),
@@ -60,6 +61,8 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     assert.equal(repeated.id, first.id);
     assert.equal(retried.id, first.id);
     assert.notEqual(other.id, first.id);
+    assert.equal(value.ignored.kind, "ignored");
+    assert.ok(platformIgnoreReasons.includes(value.ignored.reason));
     for (const supported of Object.values(value.supports)) assert.equal(typeof supported, "boolean");
     for (const key of Object.keys(value.operations) as (keyof PlatformSupport)[]) {
       assert.equal(typeof value.supports[key], "boolean", key);

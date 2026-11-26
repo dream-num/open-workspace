@@ -26,20 +26,29 @@ export function slackState(target: PlatformReplyTarget, state: TaskState, messag
   return message(target, state, messageId);
 }
 
+const refusals: Record<string, Extract<PlatformSent, { failed: string }>["failed"]> = {
+  ratelimited: "rate_limited",
+  rate_limited: "rate_limited",
+  not_in_channel: "not_in_conversation",
+  channel_not_found: "not_in_conversation",
+  token_revoked: "revoked",
+  invalid_auth: "revoked",
+  account_inactive: "revoked",
+  not_authed: "revoked",
+  token_expired: "revoked",
+};
+
 export function slackSent({ status, body }: PlatformResponse): PlatformSent {
   if (status === 429) return { failed: "rate_limited" };
+  if (!(status >= 200 && status < 300)) return { failed: "unknown" };
   let result: { ok?: unknown; ts?: unknown; error?: unknown } | null;
   try { result = JSON.parse(body); }
   catch { return { failed: "unknown" }; }
-  if (status >= 200 && status < 300 && result?.ok === true && typeof result.ts === "string" && /^\d+\.\d+$/.test(result.ts)) {
+  if (result?.ok === true && typeof result.ts === "string" && /^\d+\.\d+$/.test(result.ts)) {
     return { message: result.ts };
   }
-  if (result?.ok === false) {
-    switch (result.error) {
-      case "ratelimited": return { failed: "rate_limited" };
-      case "not_in_channel": return { failed: "not_in_conversation" };
-      case "token_revoked": return { failed: "revoked" };
-    }
+  if (result?.ok === false && typeof result.error === "string" && Object.hasOwn(refusals, result.error)) {
+    return { failed: refusals[result.error] };
   }
   return { failed: "unknown" };
 }

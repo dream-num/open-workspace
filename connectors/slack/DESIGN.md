@@ -22,6 +22,15 @@ Both methods put the answer in a literal `text` element of a `rich_text` block a
 
 `answer` and `state` build a JSON POST to `chat.postMessage`. When given the id of the earlier message, they build a `chat.update` request with that id as `ts`. Direct messages and file replies yield a typed unsupported result. Each request declares bearer authorization. Its headers carry only the content type. The sender reads the installation's bot token from its secret reference at send time. The connector's `sent` reads the HTTP status and response body. A success returns Slack's `ts` as `message` for the next edit. Refusals map to `rate_limited`, `not_in_conversation`, `revoked` or `unknown`. [Posting a message](https://docs.slack.dev/reference/methods/chat.postMessage/) and [updating a message](https://docs.slack.dev/reference/methods/chat.update/).
 
+HTTP 429 takes precedence over the body. For a 2xx refusal (`ok: false`), the connector maps the documented error name to a fixed reason. [Slack post errors](https://docs.slack.dev/reference/methods/chat.postMessage/#errors) and [update errors](https://docs.slack.dev/reference/methods/chat.update/#errors).
+
+| Slack response | Connector reason |
+| --- | --- |
+| HTTP 429, `ratelimited`, `rate_limited` | `rate_limited` |
+| `not_in_channel`, `channel_not_found` | `not_in_conversation` |
+| `token_revoked`, `invalid_auth`, `account_inactive`, `not_authed`, `token_expired` | `revoked` |
+| Any other non-2xx status, unknown error, malformed body or success without a valid `ts` | `unknown` |
+
 ## Setting up the app
 
 `manifest({ appName, requestUrl })` uses the caller's full public HTTPS URL verbatim. It configures the bot user, the `app_mention` subscription and the two scopes `app_mentions:read` and `chat:write`. [Slack app manifest reference](https://docs.slack.dev/reference/app-manifest/).

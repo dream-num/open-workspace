@@ -44,15 +44,24 @@ test("edits use the earlier message id and preserve its thread", () => {
 
 test("Slack maps refusals to fixed reasons and keeps error text private", () => {
   assert.deepEqual(slackSent({ status: 429, body: "" }), { failed: "rate_limited" });
-  for (const [error, failed] of [
-    ["ratelimited", "rate_limited"], ["not_in_channel", "not_in_conversation"], ["token_revoked", "revoked"], ["other detail", "unknown"],
-  ]) {
-    assert.deepEqual(slackSent({ status: 200, body: JSON.stringify({ ok: false, error }) }), { failed });
+  for (const [failed, errors] of [
+    ["rate_limited", ["ratelimited", "rate_limited"]],
+    ["not_in_conversation", ["not_in_channel", "channel_not_found"]],
+    ["revoked", ["token_revoked", "invalid_auth", "account_inactive", "not_authed", "token_expired"]],
+    ["unknown", ["cant_update_message", "private upstream error", "__proto__", "constructor", "toString"]],
+  ] as const) {
+    for (const error of errors) {
+      const body = JSON.stringify({ ok: false, error, response_metadata: { messages: ["private upstream detail"] } });
+      assert.deepEqual(slackSent({ status: 200, body }), { failed });
+    }
   }
-  for (const body of ["null", "not JSON", "{}", '{"ok":true,"ts":"not a timestamp"}']) {
+  for (const body of [
+    "null", "not JSON", "{}", '{"ok":false,"error":["invalid_auth"]}', '{"ok":true}', '{"ok":true,"ts":"not a timestamp"}',
+  ]) {
     assert.deepEqual(slackSent({ status: 200, body }), { failed: "unknown" });
   }
   assert.deepEqual(slackSent({ status: 500, body: '{"ok":true,"ts":"1.234"}' }), { failed: "unknown" });
+  assert.deepEqual(slackSent({ status: 401, body: '{"ok":false,"error":"invalid_auth"}' }), { failed: "unknown" });
 });
 
 test("a direct progress update produces only an unsupported result", () => {

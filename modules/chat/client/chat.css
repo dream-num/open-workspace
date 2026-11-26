@@ -88,8 +88,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-avatar.space { width: 40px; height: 40px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); }
 .ch-avatar.small { width: 24px; height: 24px; font-size: var(--ow-font-size-12); }
 .ch-avatar.space.small { border-radius: var(--ow-radius-6); }
-.ch-avatar.all { width: 24px; height: 24px; }
 .ch-chip { display: inline-flex; align-items: center; gap: 4px; height: var(--ow-control-height-20); padding: 0 6px; border-radius: var(--ow-radius-4); background: var(--ow-color-surface-container); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ch-app-label { display: inline-block; min-width: 31px; margin-inline-start: 4px; text-align: center; padding: 0 4px; border-radius: var(--ow-radius-4); background: var(--ow-color-track); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/1 var(--ow-font-family-body); vertical-align: baseline; }
 .ch-chip.external { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .ch-chip button { display: grid; place-items: center; padding: 0; border: 0; background: transparent; }
 .ch-chip.file, .ch-chip.person { height: var(--ow-control-height-28); padding: 0 8px; border-radius: var(--ow-radius-14); font-weight: var(--ow-font-weight-regular); }
@@ -142,6 +142,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-translation p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ch-removed { font-style: italic; color: var(--ow-color-on-surface-variant); }
 .ch-edited { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.ch-task { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 4px; }
 .ch-state { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-state.failed { color: var(--ow-color-error); }
 .ch-state button { padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); text-decoration: underline; }
@@ -256,9 +257,13 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-actions .ch-emoji { top: 36px; bottom: auto; }
 .ch-emoji button { width: 36px; height: var(--ow-control-height-36); border: 0; border-radius: var(--ow-radius-8); background: transparent; font-size: var(--ow-font-size-20); }
 .ch-emoji button:hover { background: var(--ow-color-state-hover); }
-.ch-mentions { position: absolute; z-index: 30; bottom: calc(100% - 8px); left: 24px; min-width: 260px; max-height: 280px; margin: 0; padding: 8px 0; overflow-y: auto; list-style: none; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
-.ch-mentions li { display: flex; align-items: center; gap: 12px; padding: 6px 16px; cursor: pointer; }
-.ch-mentions li[aria-selected="true"], .ch-mentions li:hover { background: var(--ow-color-state-hover); }
+.ch-mentions { position: absolute; z-index: 30; bottom: calc(100% + 4px); inset-inline: 24px; max-height: min(392px, 45dvh); padding: 8px 0; overflow-y: auto; border: 2px solid var(--ow-color-surface-container); border-radius: var(--ow-radius-28); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ch-mention-heading { padding: 8px 16px 4px; font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
+.ch-mentions [role="option"] { display: flex; align-items: center; gap: 12px; height: 44px; padding-inline: 16px 12px; cursor: pointer; }
+.ch-mentions [aria-selected="true"], .ch-mentions [role="option"]:hover { background: var(--ow-color-track); }
+.ch-mention-who { display: grid; min-width: 0; }
+.ch-mention-who > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-mention-who small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .ch-error { display: flex; gap: 8px; margin: 8px 24px; color: var(--ow-color-error); }
 .ch-composer .ch-error { margin: 6px 8px 0; }
 .ch-warning { padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }

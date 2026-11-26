@@ -60,6 +60,7 @@ export const chatApi = {
   removeMessage: (conversation: string, message: string) => callCapability("chat.message.remove", { conversation, message }),
   react: (conversation: string, message: string, emoji: string, on: boolean) =>
     on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
+  cancelTask: (id: string) => callCapability("workspace.task.cancel", { id }),
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),

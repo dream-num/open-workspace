@@ -16,25 +16,38 @@ test("the reporting week uses the organization's first weekday and local midnigh
 });
 
 for (const language of ["en-US", "zh-CN"]) {
-  test(language + " reports additions and edits once, names the newest ten and localizes a quiet week", async () => {
+  test(language + " reports the newest ten as links or plain names, qualifies the totals and keeps a quiet week to one line", async () => {
     const locale = deriveContext({ uiLocale: language, formatLocale: language, timeZone: "America/New_York", firstDayOfWeek: 1 }).context;
     const week = reportWeek(time, time.now(), locale);
     const files = Array.from({ length: 10 }, (_, i) => ({ id: String(i), name: "File " + i, createdAt: week.start + i, modifiedAt: week.start + i }));
     const summary = language === "en-US" ? "Weekly report, Nov 2, 2026–Nov 8, 2026. Files added: 11. Files changed: 1."
       : "每周报告（2026年11月2日至2026年11月8日）：新增 11 个文件，修改 1 个文件。";
-    const result = await weeklyReport([...files,
+    const changes = [...files,
       { id: "a/b", name: "Old\nfile", createdAt: week.start - 1, modifiedAt: week.end - 1 },
       { id: "later", name: "Edited later", createdAt: week.start + 20, modifiedAt: week.end },
       { id: "next", name: "Next week", createdAt: week.end, modifiedAt: week.end },
       { id: "old", name: "Old", createdAt: 0, modifiedAt: week.start - 1 },
-    ], week, locale, url);
-    assert.deepEqual(result.split("\n"), [summary, "Old file " + url + "/d/a%2Fb", "Edited later " + url + "/d/later",
-      ...files.slice(2).reverse().map(file => file.name + " " + url + "/d/" + file.id), language === "en-US" ? "and 2 more" : "另有 2 个文件"]);
-    const quiet = language === "en-US" ? "Weekly report, Nov 2, 2026–Nov 8, 2026. No files were added or changed."
-      : "每周报告（2026年11月2日至2026年11月8日）：本周没有新增或修改的文件。";
-    assert.equal(await weeklyReport([], week, locale), quiet);
+    ];
+    const links = [{ text: "Old file", url: url + "/d/a%2Fb" }, { text: "Edited later", url: url + "/d/later" },
+      ...files.slice(2).reverse().map(file => ({ text: file.name, url: url + "/d/" + file.id }))];
+    const more = language === "en-US" ? "and 2 more" : "另有 2 个文件";
+    const note = language === "en-US" ? "This report lists files still here that were added or changed during the week." : "本报告仅列出该周新增或修改且仍在此处的文件。";
+    assert.deepEqual(await weeklyReport(changes, week, locale, true, url), { text: [summary, more, note].join("\n"), links });
+    assert.deepEqual(await weeklyReport(changes, week, locale, false, url), { text: [summary, ...links.map(link => link.text), more, note].join("\n") });
+    const quiet = language === "en-US" ? "Weekly report, Nov 2, 2026–Nov 8, 2026. None of the files still here were added or changed that week."
+      : "每周报告（2026年11月2日至2026年11月8日）：现有文件中，没有在该周新增或修改的文件。";
+    assert.deepEqual(await weeklyReport([], week, locale, true), { text: quiet });
   });
 }
+
+test("a nonempty report needs a configured HTTPS workspace address for links", async () => {
+  const locale = deriveContext({ uiLocale: "en-US", formatLocale: "en-US", timeZone: "UTC" }).context;
+  const week = reportWeek(time, time.now(), locale);
+  const files = [{ id: "doc", name: "Notes", createdAt: week.start, modifiedAt: week.start }];
+  for (const address of [undefined, "http://workspace.example.test"]) {
+    await assert.rejects(weeklyReport(files, week, locale, true, address), { code: "not_configured" });
+  }
+});
 
 test("only readable file metadata in the admitted source reaches the report", async () => {
   const folder = (id: string, parentId: string | null): WorkspaceFile => ({ id, name: id, parentId, kind: "folder", createdAt: 1, modifiedAt: 2 });

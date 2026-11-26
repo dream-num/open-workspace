@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { PlatformAnswer } from "@open-workspace/core/chat-platform";
 import { platformScheduleCapabilities as ops, platformScheduleEvents, platformScheduleRunTask, type PlatformSchedule, type PlatformScheduleRunTask } from "@open-workspace/core/chat-platform-schedules";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
@@ -125,7 +126,7 @@ export function registerPlatformSchedules(server: ServerContext, services: Servi
       const as = { ...context, role: current.role, scopes: context.scopes.filter(scope => current.scopes.includes(scope)), localization: locale };
       const catalog = locale.uiLocale === "zh-CN" ? chinese : english;
       if (!documents || !audit) throw new WorkspaceError("not_configured", "The weekly report requires Drive and the audit log.");
-      let text: string;
+      let answer: Pick<PlatformAnswer, "text" | "links">;
       let refusal: WorkspaceError | undefined;
       let sourceRefused = false;
       try {
@@ -136,13 +137,13 @@ export function registerPlatformSchedules(server: ServerContext, services: Servi
           sourceRefused = true;
           throw new WorkspaceError("forbidden", "The reporting account cannot read the scheduled folder or shared drive.");
         }
-        text = await weeklyReport(files, week, locale, server.config.url);
+        answer = await weeklyReport(files, week, locale, connector.supports.links, server.config.url);
       } catch (error) {
         if (!isWorkspaceError(error) || error.code !== "forbidden") throw error;
         refusal = error;
-        text = catalog["identity.platformSchedule.refused"];
+        answer = { text: catalog["identity.platformSchedule.refused"] };
       }
-      const request = platformAnswerRequest(connector, { conversation: row.conversation, text }, server.config.url);
+      const request = platformAnswerRequest(connector, { conversation: row.conversation, ...answer }, server.config.url);
       if (request.kind === "unsupported") throw new WorkspaceError("unsupported", "The chat platform cannot post a report to this conversation.");
       await repository.atomically(async store => {
         if (alreadyPosted(await run.readCheckpoint()) || !await store.get(context.workspace, installationId, id)) return;

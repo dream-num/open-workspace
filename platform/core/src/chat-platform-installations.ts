@@ -48,12 +48,12 @@ export const chatPlatformCapabilities = {
     output: { type: "array", items: object({ platform: id, supports: platformSupportSchema }) },
   },
   create: {
-    ...command, id: `${prefix}.installation.create`, description: "Creates a pending installation and returns the manifest and public events URL. The administrator can supply the bot user id after the platform creates the app.",
+    ...command, id: `${prefix}.installation.create`, description: "Creates a pending installation and returns the manifest and public events URL. A manual bot user id is accepted only on platforms without token-based identification.",
     input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform", "installation"]),
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }),
   },
   update: {
-    ...command, id: `${prefix}.installation.update`, description: "Sets the bot user id, sets or rotates credentials and changes the installation state. Activation requires the bot user id, signing secret and bot token.",
+    ...command, id: `${prefix}.installation.update`, description: "Sets or rotates credentials and changes the installation state. Where supported, entering a bot token looks up its user id. Activation requires the bot user id, signing secret and bot token.",
     input: object({ id, state, signingSecret: id, botToken: id, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {

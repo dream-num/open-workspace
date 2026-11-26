@@ -51,6 +51,7 @@ if (process.platform === "win32" && !data) {
     "region",
     "regionfixture",
     "regiontarget",
+    "translation",
   ];
   for (const module of modules) await t.test(module, () => {
     const entries = definitions.filter(entry => entry.module === module);

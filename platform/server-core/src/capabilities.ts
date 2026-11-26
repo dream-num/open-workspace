@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, checkItems, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
@@ -79,7 +79,7 @@ export interface CallFinding {
  * capability's own check found.
  */
 export interface CheckResult {
-  refusal?: { code: ErrorCode; message: string };
+  refusal?: ErrorBody;
   findings: CallFinding[];
 }
 
@@ -441,6 +441,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const binding = resources?.targets(definition, given as Record<string, unknown>, context);
       if (binding) ({ uses, targets } = binding);
     }
+    checkServiceTaskTargets(targets, uses);
     await checkAccess(context, definition, uses);
 
     const { acts } = definition;

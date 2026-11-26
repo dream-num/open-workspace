@@ -45,7 +45,23 @@ export function withinTask(caller: GrantContext): GrantContext {
   if (!task) return caller;
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
     || task.actor.agent?.id !== caller.actor.agent?.id || task.delegation?.grant !== caller.delegation?.grant) throw missingGrant();
-  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [itemCeiling]: task[itemCeiling] };
+  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
+}
+
+function sameResource(a: ResourceRef, b: ResourceRef) {
+  return a.workspace === b.workspace && a.type === b.type && a.id === b.id
+    && a.source?.connection === b.source?.connection && a.source?.id === b.source?.id;
+}
+
+/** Service accounts have resource ACLs, without delegation items. Pin the targets and actions admitted at enqueue. */
+export function checkServiceTaskTargets(targets: ResourceRef[], uses: ResourceUse[]) {
+  const task = taskPrincipal.getStore();
+  if (task?.actor.kind !== "service") return;
+  const reach = task[admittedReach];
+  if (!targets.every(target => reach?.targets.some(original => sameResource(original, target)))
+    || !uses.every(use => reach?.uses.some(original => original.action === use.action && sameResource(original.resource, use.resource)))) {
+    throw new WorkspaceError("forbidden", "This resource or action was outside the service account's task when it was queued.", { detail: { resolution: "ask_resource_owner" } });
+  }
 }
 
 export async function currentItems(store: GrantStore, context: GrantContext, at: number) {

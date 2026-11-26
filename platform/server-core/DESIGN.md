@@ -80,6 +80,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Open
 
+- Service accounts have no delegation items or historical ACL snapshot. Their workers can repeat the resource and action pairs admitted at enqueue. Broader work would need a way to evaluate the account's ACLs as of enqueue time.
 - AP2 needs a production binding for AP1 grant items. The API can pass its existing apps repository to `registerGrantStore`, or Identity can provide a narrower service. The API tests inject the repository. Without the binding a delegated declared act is refused.
 - AP1 stores items against an OAuth parent. A personal inside agent has an agent account but no OAuth parent. Its existing resource limits still apply. An explicit inside-agent parent or a separate item lookup by agent account would enable the third check there.
 - AP1's item view omits single-use state. After the store consumes such an item, a resumed task cannot distinguish its own use from an independent revocation. A task-bound consumption receipt would allow that distinction. Audience-restricted items also need a verified audience binding.

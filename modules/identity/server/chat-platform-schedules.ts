@@ -129,9 +129,12 @@ export function registerPlatformSchedules(server: ServerContext, services: Servi
       let refusal: WorkspaceError | undefined;
       let sourceRefused = false;
       try {
-        const visible = await registry.execute("drive.file.list", {}, as, run.signal) as ListedFile[];
+        const caller = callerOf(as);
         const week = reportWeek(time, occurrence, locale);
-        const files = await reportFiles(visible, row.sourceId, week.start, documents, callerOf(as));
+        // Drive records a missing read scope itself. With that scope, check the scheduled source before listing.
+        const sourceDenied = as.scopes.includes("read") && !await documents.allowed(caller, row.sourceId, "read");
+        const files = sourceDenied ? undefined : await reportFiles(await registry.execute("drive.file.list", {}, as, run.signal) as ListedFile[],
+          row.sourceId, week.start, documents, caller);
         if (!files) {
           sourceRefused = true;
           throw new WorkspaceError("forbidden", "The reporting account cannot read the scheduled folder or shared drive.");

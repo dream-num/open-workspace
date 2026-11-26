@@ -25,9 +25,10 @@ function readCard(value: unknown, fetchedAt: number): AgentCard {
     !interfaces.some((entry) => entry.protocolVersion === A2A_VERSION)) throw invalid();
   if (value.provider !== undefined && (!object(value.provider) || typeof value.provider.url !== "string")) throw invalid();
   if (typeof value.name !== "string" || !value.name.trim()) throw invalid();
+  const iconUrl = typeof value.iconUrl === "string" && value.iconUrl.length <= 2048 ? URL.parse(value.iconUrl) : null;
   return {
     name: text(value.name, 80), description: text(value.description, 500), version: text(value.version, 80),
-    ...(value.iconUrl !== undefined ? { iconUrl: text(value.iconUrl, 2048) } : {}),
+    ...(iconUrl?.protocol === "https:" && iconUrl.href.length <= 2048 ? { iconUrl: iconUrl.href } : {}),
     ...(value.provider ? { provider: text(value.provider.organization, 80) } : {}),
     skills: value.skills.map((skill: unknown) => {
       if (!object(skill) || typeof skill.id !== "string" || !skill.id || !strings(skill.tags)) throw invalid();

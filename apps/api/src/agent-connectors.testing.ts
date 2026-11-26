@@ -128,6 +128,12 @@ test("Agent card discovery and admission through HTTP and MCP", async (t) => {
     }
     assert.equal(stub.requests.length - requests, 5);
     assert.deepEqual(await ok("automation.admin.connector.list", {}), []);
+    for (const iconUrl of ["http://images.test/icon", "/icon", "not a URL", 123]) {
+      stub.answer({ ...card, iconUrl });
+      const connector = await ok(create, { kind: "agent", address });
+      assert.equal(Object.hasOwn(connector.card, "iconUrl"), false);
+      await ok("automation.admin.connector.remove", { id: connector.id });
+    }
     stub.answer(card);
     const added = await ok(create, { kind: "agent", address, audience: { people: ["ada"] } });
     const { id } = added;

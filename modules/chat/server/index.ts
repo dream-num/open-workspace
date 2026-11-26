@@ -73,9 +73,9 @@ export const chat: ServerModule = {
     const provider = matrixProvider((workspace) => settings.matrix(workspace));
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
     const rtc = services.find(CALLS);
-    const tasks = services.find(MENTION_TASKS);
     const service = createChat({
-      registry: services.find(CAPABILITIES), connectors: tasks ? services.find(MENTIONABLE) : undefined,
+      registry: services.find(CAPABILITIES),
+      get connectors() { return services.find(MENTION_TASKS) ? services.find(MENTIONABLE) : undefined; },
       repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
       // Turned off for the organization, a conversation offers its call disabled with the reason (R8, RAT-01).
       ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
@@ -87,11 +87,13 @@ export const chat: ServerModule = {
       if (await isOn(input.workspace)) return service.admitApp(input);
     }
     services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent }));
-    if (tasks) events?.subscribe({
+    events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {
         const { mention, author } = event.data as MentionCreated;
         if (mention.kind !== "connector" || mention.anchor?.kind !== "message" || author.kind !== "person") return;
+        const tasks = services.find(MENTION_TASKS);
+        if (!tasks) return;
         const message = await repository.message(event.workspace, mention.anchor.id);
         if (!message || message.app || message.removedAt || message.sender !== author.id || message.conversation !== mention.resource.id) return;
         const target = { workspace: event.workspace, conversation: message.conversation, thread: message.thread || message.id, connector: mention.id, requester: author.id };

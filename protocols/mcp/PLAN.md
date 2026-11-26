@@ -36,6 +36,10 @@ Proves: AGT-01, through HTTP and MCP (`apps/api/src/catalog.test.ts`, `tests/pro
 
 The Office module registers `office.slide.*`, `office.base.*`, `office.board.*` and `office.document.export`. MCP lists these definitions and calls them under the requesting principal. The exact tool roster is checked in `tests/programs.spec.ts`. Cross-channel editing, Drive downloads and permission refusals are exercised in `apps/api/src/office-tools.test.ts` and `tests/office-tools.spec.ts`.
 
+## AP2.1 Sign-in guidance
+
+A missing or lapsed token returns the HTTP challenge and an `unauthenticated` error body with `sign_in` in the JSON-RPC error data.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

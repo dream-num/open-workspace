@@ -87,10 +87,10 @@ const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 const removedDefaults = (type: string) => `${type}/removed-default-grants`;
 
 /** AP1's first three acts check their resource inside the handler. Bind their verified inputs at admission too. */
-export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, input, context) => {
-  const type = definition.acts?.resource;
+export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, type, input, context) => {
   if (type === "organization.organization" && definition.id === "organization.organization.get") {
-    return { targets: [{ workspace: context.workspace, type, id: context.workspace }], uses: [] };
+    const resource = { workspace: context.workspace, type, id: context.workspace };
+    return { targets: [resource], uses: [{ resource, action: "read" }] };
   }
   if (type !== "drive.file" || typeof input.id !== "string") return undefined;
   if (definition.id !== "drive.file.read" && definition.id !== "office.sheet.write") return undefined;
@@ -393,11 +393,13 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= now())) return false;
       if (item.resource.kind !== target.type) return false;
       const root = item.resource.id;
-      if (root === undefined) return true;
       const resolver = resolvers.get(target.type);
-      if (!resolver) return target.id === root;
-      const placement = (await resolver.resolve(workspace, [target.id], context)).get(target.id);
-      return Boolean(placement && (target.id === root || placement.parents.includes(root)));
+      if (!resolver) return false;
+      const placements = await resolver.resolve(workspace, [target.id], context);
+      const placement = placements.get(target.id);
+      if (!placement || (root !== undefined && target.id !== root && !placement.parents.includes(root))) return false;
+      const data = await loaded(context, target.type, placements, !transactionReads.getStore());
+      return decide(context, target.id, placement, data).answers.read.allowed;
     },
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);

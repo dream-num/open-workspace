@@ -68,6 +68,13 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(main.getByText("Allowed", { exact: true })).toBeVisible();
 
       await main.getByRole("link", { name: "Change audience" }).click();
+      const bar = page.getByRole("banner");
+      await expect(bar).toHaveText("Change audience");
+      await expect(bar).toHaveCSS("font-size", "22px");
+      await expect(page.getByRole("navigation")).toHaveCount(0);
+      await bar.getByRole("link", { name: "Back" }).click();
+      await expect(main.getByRole("heading", { name: card.name })).toBeVisible();
+      await main.getByRole("link", { name: "Change audience" }).click();
       await main.getByRole("radio", { name: "Everyone in the organization" }).check();
       await main.getByRole("checkbox", { name: "Chat" }).check();
       await main.getByRole("button", { name: "Save" }).click();
@@ -103,6 +110,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await menu.getByRole("menuitem", { name: "Turn on" }).click();
       await expect(row).toContainText("Changed and held");
 
+      await row.getByRole("button", { name: "Actions" }).click();
+      await menu.getByRole("menuitem", { name: "Change audience" }).click();
+      await bar.getByRole("link", { name: "Back" }).click();
+      await expect(row).toBeVisible();
       for (const choice of ["Nobody", "Chosen people and groups"]) {
         await row.getByRole("button", { name: "Actions" }).click();
         await menu.getByRole("menuitem", { name: "Change audience" }).click();

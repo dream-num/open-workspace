@@ -14,8 +14,10 @@ import { shellBarFrame } from "../frames/own";
  * its home; a search box when the app has one; the language, the apps launcher and the account. Drive and the file
  * apps' home pages draw their own, with the drawer they open.
  */
-export function ProductBar({ app, search, brand, navigation }: {
+export function ProductBar({ app, search, brand, navigation, drawer }: {
   app: AppManifest;
+  /** The button that opens the page's navigation drawer, before the product mark. */
+  drawer?: ReactNode;
   search?: { label: string; value: string; onChange: (value: string) => void };
   /**
    * A name and a picture of the organization's own in place of the product's, for a page that is the organization's
@@ -34,7 +36,7 @@ export function ProductBar({ app, search, brand, navigation }: {
   const organization = useBrand();
   const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
   const Bar = shellBarFrame();
-  return <Bar variant={brand ? "branded" : undefined}
+  return <Bar drawer={drawer} variant={brand ? "branded" : undefined}
     mark={<a className="ph-logo" href={appPath(app)}>
       {logo ? <img className="ph-brand-logo" src={logo} alt=""/> : <ProductIcon kind={app.id} size={40}/>}
       <span>{brand?.name ?? appName(app, locale)}</span>

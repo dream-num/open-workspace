@@ -144,6 +144,10 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 ## Open
 
+- AP1 permits the workspace issuer and its canonical MCP URL as RFC 9396 locations. Should other same-workspace resource URLs be registered?
+- A new consent item starts with confirmation off. A person can turn it on by narrowing. Should a future consent policy require it from the start?
+- A single-use item and one valid until revoked both omit `expiresAt`. The repository stores a private single-use bit and consumes it atomically. Does AP2 or AP6 need a public distinction?
+
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)

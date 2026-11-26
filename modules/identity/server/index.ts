@@ -18,6 +18,7 @@ import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-co
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { grantStore } from "./grant-store.ts";
 import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
 import type { SignInProvider } from "./provider.ts";
@@ -98,8 +99,11 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       events: [grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
+      const catalog = services.find(CAPABILITIES);
+      const apps = services.find(APPS_REPOSITORY);
+      if (apps && catalog) catalog.registerGrantStore(grantStore(apps));
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
-        catalog: services.find(CAPABILITIES), apps: services.find(APPS_REPOSITORY), configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
+        catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
       });
       services.provide(IDENTITY, signIn.identity);

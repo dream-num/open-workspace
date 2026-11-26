@@ -170,7 +170,8 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { type: "automation.flow.judged" }, ada)).map((event) => event.data.decision);
   assert.deepEqual(events.sort(), ["no", "proposed"]);
 
-  // Ada says yes: the run starts as hers, and finance is told.
+  // Ada permits her app to speak to others before accepting the proposal through it.
+  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
   const accepted = await tool<{ proposal: Proposal; output: { run: string } }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
   assert.equal(accepted.isError, undefined, accepted.text);
   const done = await until(() => server.run(accepted.value.output.run), (found) => found.state === "done" || found.state === "failed", "the run ended");

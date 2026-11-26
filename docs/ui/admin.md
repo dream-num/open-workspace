@@ -285,7 +285,7 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Options | 24px card padding, 20px radio, 12px gap, 14px/20px hint | Read from the capture at 1440 wide, not from computed styles |
 | Radio rows | Minimum 48px target, 14px/22px label | Measured under Editing a row |
 
-The browser scenarios run at 1440×900 and 390×844. On a phone the production console keeps its 256px navigation column beside the page. At 390px the main region is 134px wide and its two 32px insets leave 70px for content. The catalog scrolls horizontally inside that space, the details cards stack, and the audience form uses the available width. The supplied Google captures are desktop references.
+The browser scenarios run at 1440×900 and 390×844. The catalog table scrolls within its section. On a phone the details cards stack. Change audience uses the console’s full-page bar at both widths. Its back arrow returns to the list or details according to where Change audience was opened. The supplied Google captures of these pages are desktop references.
 
 ### Data, Chrome browser and Gemini reports
 
@@ -366,6 +366,10 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 | Onboarding | A card 347px wide, radius 12px, on `#f8fafd`, holding a white card of radius 18px with a 1px edge of `rgb(225 227 225 / .8)` |
 | Sections | Cards 351px wide at x 19.5, radius 12px, on `#f0f4f9`; the title 22px/28px; "View all" 500 14px/20px `#3367d6` in a target 40px high with radius 20px |
 | Main menu | A drawer 256×844, white, over a scrim of `rgb(0 0 0 / .54)`; rows 256×48 with 14px labels, the current page on a tinted row with a blue label; groups open with a caret at the left |
+
+The built console uses the workspace’s mobile form factor (compact width below 600px in automatic mode). It follows the measured 56px white header, 48px menu button at x 8, mark at x 60, 256px full-height drawer, 48px navigation rows, 54% black scrim and `#eeeeee` page background. Home section cards are 351px wide at 390px, with a 12px radius and 22px/28px titles. The search control is 42×46. Installed workspace panel buttons share the header with the launcher and account, so search moves left as panels are added. Choosing a link, pressing Escape or tapping the scrim closes the drawer. The shared modal holds keyboard focus inside and returns it to the menu button on dismissal.
+
+The Connections list and details use a single column with 16px content insets, and wide tables scroll inside their section. The full-page task has a 56px bar and 48px back target on a phone. These compact layouts follow the [design standard for phones](../decisions/0062-phone-layouts-follow-the-design-standard.md). Google’s list, details and access task were measured at desktop width only.
 
 ## Protected files (EN2)
 

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTestDirectory } from "../testing/directory.ts";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { WorkspaceFile } from "@open-workspace/core/files";
@@ -26,7 +27,7 @@ async function repositories(context: TestContext) {
   const database = openDatabase(directory, workspaceMigrations);
   context.after(() => {
     database.close();
-    rmSync(directory, { recursive: true, force: true });
+    removeTestDirectory(directory);
   });
   return {
     files: sqliteFiles(database), accounts: sqliteAccounts(database), outbox: sqliteOutbox(database),
@@ -56,7 +57,7 @@ test("sqlite: nothing else reaches the database while a transaction is open", as
 
 test("sqlite: the database answers a ping while it is open, and not once it is closed", async (context) => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-database-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  context.after(() => removeTestDirectory(directory));
   const database = await openWorkspaceDatabase("sqlite", { directory });
   await database.ping();
   await database.close();

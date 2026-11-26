@@ -92,7 +92,6 @@ function AudiencePage({ connector: c, back, save, notice, busy }: {
   const toggle = (list: string[], id: string) => list.includes(id) ? list.filter((entry) => entry !== id) : [...list, id];
   const labels = { everyone: "flows.connections.everyoneChoice", chosen: "flows.connectors.chosen", nobody: "flows.connectors.nobody" };
   return <section className="cn-audience">
-    <header><a href={back} aria-label={t("flows.connectors.back")}><ArrowLeft size={24}/></a><span>{t("flows.connectors.changeAudience")}</span></header>
     <form onSubmit={(event) => { event.preventDefault(); void save({ everyone: mode === "everyone", people: mode === "chosen" ? people : [], groups: mode === "chosen" ? groups : [], places: chat ? ["chat"] : [] }); }}>
       <h1>{t("flows.connectors.setAccess")}</h1><div className="cn-audience-identity"><Initial name={c.name}/><div><strong>{c.name}</strong><p>{c.id}</p></div></div>
       {notice}

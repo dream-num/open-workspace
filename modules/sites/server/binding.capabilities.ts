@@ -122,12 +122,14 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
   return [
     capability<{ site: string; version?: number }>({
       ...query, id: "sites.binding.list",
+      acts: { act: "read", resource: "sites.binding" },
       description: "Lists a Site's bindings to sheets as its editors and publishers see them: each with the spreadsheet, the worksheet and the named range or table it points at by their ids, its fields by header, its direction and whether it offers downloads. No data. The draft's unless a version is named.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } } },
       output: { type: "object", required: ["version", "bindings"], properties: { version: { type: "integer" }, bindings: { type: "array", items: bindingSchema } } },
     }, ({ site: id, version: asked }, context) => bindings.list(context, id, asked)),
     capability<{ site: string; baseVersion: number; binding: BindingInput }>({
       ...command, ...byPeople, id: "sites.binding.create", idempotent: false,
+      acts: { act: "create", resource: "sites.binding" },
       description: "Binds a Site's draft to a named range or a table of a spreadsheet, as the draft's next version. Needs to edit the draft and to read the spreadsheet, or to edit it for a binding that adds records. A range picked as A5:C20 is kept as a named range of the workbook. Answers with the binding and the draft version. It holds no data: visitors read and write with their own permission on the spreadsheet.",
       input: { type: "object", required: ["site", "baseVersion", "binding"], additionalProperties: false, properties: { site, baseVersion, binding: { ...bindingInput, required: ["name", "source", "target"] } } },
       output: changed,
@@ -137,6 +139,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     }),
     capability<{ site: string; baseVersion: number; binding: string; change: BindingInput }>({
       ...command, ...byPeople, id: "sites.binding.update", idempotent: false,
+      acts: { act: "edit", resource: "sites.binding" },
       description: "Changes a binding of a Site's draft: its name, what it points at, its fields, its operations or whether it offers downloads. What it becomes is checked whole as the caller's: to read the spreadsheet, or to edit it for a binding that adds records, whatever the binding was before. Answers with the binding and the draft version.",
       input: { type: "object", required: ["site", "baseVersion", "binding", "change"], additionalProperties: false, properties: { site, baseVersion, binding: bindingRef, change: { ...bindingInput, description: "What changes; the rest stays." } } },
       output: changed,
@@ -146,18 +149,21 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     }),
     capability<{ site: string; baseVersion: number; binding: string }>({
       ...command, ...byPeople, id: "sites.binding.remove", idempotent: false,
+      acts: { act: "delete", resource: "sites.binding" },
       description: "Takes a binding off a Site's draft, as its next version. The spreadsheet and its named range stay as they are; a page that still declares the binding shows it as unavailable. Needs to edit the draft. Answers with the draft version.",
       input: { type: "object", required: ["site", "baseVersion", "binding"], additionalProperties: false, properties: { site, baseVersion, binding: bindingRef } },
       output: { type: "object", required: ["site", "version", "binding"], properties: { site: { type: "string" }, version: { type: "integer" }, binding: { type: "string", description: "The id of the binding removed." } } },
     }, async ({ site: id, baseVersion: from, binding }, context) => ({ site: id, ...await bindings.remove(context, id, from, binding) })),
     capability<{ site: string; version?: number }>({
       ...query, id: "sites.binding.validate",
+      acts: { act: "read", resource: "sites.binding" },
       description: "Resolves every binding of a Site's draft, or of a version, against its spreadsheet as the caller: ready, or repair with what is gone (the spreadsheet, the worksheet, the named range, the table or a field's column), or unknown where the caller cannot read the spreadsheet. For the Site's editors and publishers, before publishing.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, version: { type: "integer", minimum: 1, description: "A version of the draft. Left out, the latest." } } },
       output: { type: "object", required: ["version", "bindings"], properties: { version: { type: "integer" }, bindings: { type: "array", items: bindingStateSchema } } },
     }, ({ site: id, version: asked }, context) => bindings.validate(context, id, asked)),
     capability<{ site: string; version?: number }>({
       ...query, id: "sites.binding.describe",
+      acts: { act: "read", resource: "sites.binding" },
       description: "The bindings of a published Site as a visitor meets them: each with its name, its fields by header and type, and what the caller may do with its data now (read, append, download), with the reason for each refusal. It says nothing of where the data is kept.",
       input: { type: "object", required: ["site"], additionalProperties: false, properties: { site, version } },
       output: {
@@ -170,6 +176,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     }, ({ site: id, version: asked }, context) => bindings.views(context, id, asked)),
     capability<{ site: string; binding: string; version?: number; fields?: string[]; page?: number; pageSize?: number; sort?: BoundSort; filters?: BoundFilter[] }>({
       ...query, id: "sites.binding.query",
+      acts: { act: "read", resource: "sites.binding" },
       description: "Reads a page of the records a Site's list is bound to, as the caller: it needs to see the Site and to read the spreadsheet itself, whoever made or published the Site. Answers only the binding's visible fields, by header, typed (numbers as numbers, dates as plain dates by the workbook's date system), with the workbook's own format settings and the total count. Sorting and filtering are on visible fields. It takes no file, sheet or range: a field outside the binding is refused.",
       input: {
         type: "object", required: ["site", "binding"], additionalProperties: false,
@@ -196,6 +203,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     }, ({ site: id, binding, version: asked, ...asking }, context) => bindings.query(context, id, binding, asking, asked)),
     capability<{ site: string; binding: string; version?: number; values: Record<string, unknown> }>({
       ...query, id: "sites.binding.try",
+      acts: { act: "preview", resource: "sites.binding" },
       description: "Works out the record a Site's form would add, without adding it: the values are checked as a submission's are, though a required field may still be empty, the fields the server fills are added, and the spreadsheet's formulas are worked out over them as the last record's columns compute, in a copy that is never saved. It needs to see the Site and to read the spreadsheet, not to edit it. Answers the record's fields as they would be written; nothing is kept and nobody else sees it.",
       input: {
         type: "object", required: ["site", "binding", "values"], additionalProperties: false,
@@ -211,6 +219,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     }, ({ site: id, binding, version: asked, values }, context) => bindings.trial(context, id, binding, values, asked)),
     capability<{ site: string; binding: string; version?: number; operation: "append"; values: Record<string, unknown>; submission: string }>({
       ...command, channels: everywhere, id: "sites.binding.mutate", idempotent: true,
+      acts: { act: "edit", resource: "sites.binding" },
       description: "Adds one record through a Site's form binding, as the caller's own change of the spreadsheet: it needs to see the Site and to edit the spreadsheet itself. Values are given by header, for the fields a form may set; required fields and types are checked; who submitted and when are written by the server and refused when sent. submission is an id made once for the record: sent again, it answers with the record already added. Answers once the spreadsheet has saved it.",
       input: {
         type: "object", required: ["site", "binding", "operation", "values", "submission"], additionalProperties: false,
@@ -232,6 +241,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     { retainResult: false }),
     capability<{ site: string; binding: string; version?: number; fields?: string[]; sort?: BoundSort; filters?: BoundFilter[] }>({
       ...query, id: "sites.binding.export",
+      acts: { act: "export", resource: "sites.binding" },
       description: "Downloads the records a Site's list is bound to as CSV, as the caller: the binding must offer downloads, and the caller must be allowed to read the spreadsheet and to take a copy of it, checked now. Holds the binding's visible fields and nothing else of the workbook. scope says whether it holds all records or those the filters leave. The file is in the answer; nothing is kept to collect later.",
       input: { type: "object", required: ["site", "binding"], additionalProperties: false, properties: { site, binding: bindingRef, version, fields: fieldsInput, sort: sortInput, filters: filtersInput } },
       output: {

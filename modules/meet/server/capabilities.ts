@@ -91,7 +91,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const create: Capability<MeetingInput> = {
     definition: {
       ...write, id: "meet.meeting.create", version: 1, module: "meet", effect: "write", idempotent: false,
-      acts: { act: "create", resource: "meet.meeting", reaches: ["people"] },
+      acts: [{ act: "create", resource: "meet.meeting", reaches: ["people"] }],
       description: "Makes a meeting with a link, for now or for later, and answers it with its code. The caller hosts it; who joins without asking follows its access, and the people invited and co-hosts by name. Start its call with meet.session.create, or let the first person who joins start it.",
       input: { type: "object", additionalProperties: false, properties: fields }, output: one("meeting", meetingSchema),
     },
@@ -100,7 +100,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const get: Capability<{ meeting?: string; code?: string }> = {
     definition: {
       ...read, id: "meet.meeting.get", version: 1, module: "meet",
-      acts: { act: "read", resource: "meet.meeting" },
+      acts: [{ act: "read", resource: "meet.meeting" }],
       description: "Answers a meeting by its code, as anyone with its link may, or by its id, as the people it names may: its title, host, schedule, access, and the call that holds it now with that call's id.",
       input: { type: "object", additionalProperties: false, properties: which }, output: one("meeting", meetingSchema),
     },
@@ -109,7 +109,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const list: Capability<{ limit?: number }> = {
     definition: {
       ...read, id: "meet.meeting.list", version: 1, module: "meet",
-      acts: { act: "read", resource: "meet.meeting" },
+      acts: [{ act: "read", resource: "meet.meeting" }],
       description: "Lists the meetings you host, co-host or were invited to, newest first, each with its code, schedule and whether its call runs now.",
       input: { type: "object", additionalProperties: false, properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
       output: one("meetings", { type: "array", items: meetingSchema }),
@@ -119,7 +119,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const update: Capability<MeetingInput & { meeting: string; expectedRevision?: number }> = {
     definition: {
       ...write, id: "meet.meeting.update", version: 1, module: "meet", effect: "write", idempotent: true,
-      acts: { act: "edit", resource: "meet.meeting", reaches: ["people"] },
+      acts: [{ act: "edit", resource: "meet.meeting", reaches: ["people"] }],
       description: "Changes a meeting, as its host or a co-host: title, schedule, access, guests, who is invited and, for the host, who co-hosts. Narrower rules apply to its running call at once: whoever they no longer let in is removed.",
       input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, expectedRevision: { type: "integer", description: "The revision it was read at; a later change refuses this one." }, ...fields } },
       output: one("meeting", meetingSchema),
@@ -129,7 +129,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const start: Capability<{ meeting?: string; title?: string }> = {
     definition: {
       ...write, id: "meet.session.create", version: 1, module: "meet", effect: "write", idempotent: true,
-      acts: { act: "host", resource: "meet.session", reaches: ["people"] },
+      acts: [{ act: "host", resource: "meet.session", reaches: ["people"] }],
       description: "Starts a meeting's call now, or answers the one that runs: with no meeting named, makes an instant meeting hosted by the caller first. Each time a meeting is held is a call of its own. Join it with meet.session.join.",
       input: { type: "object", additionalProperties: false, properties: { meeting: which.meeting, title: fields.title } },
       output: { type: "object", required: ["meeting", "call"], properties: { meeting: meetingSchema, call: callViewSchema } },
@@ -140,7 +140,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
     definition: {
       // The answer carries a join grant, which is used once: it is never kept to answer the same request again.
       ...device, id: "meet.session.join", version: 1, module: "meet", effect: "write", idempotent: false, oneTimeResult: true,
-      acts: { act: "join", resource: "meet.session", reaches: ["people"], undo: "rtc.call.leave" },
+      acts: [{ act: "join", resource: "meet.session", reaches: ["people"], undo: "rtc.call.leave" }],
       description: "Asks to join a meeting by its code or id, starting its call when nobody is in it yet. The meeting's rules decide: you come in, wait for a host, or are refused. Once in, the answer has the join grant and the signaling address for the device's media, as rtc.call.join gives them.",
       input: { type: "object", additionalProperties: false, properties: { ...which, ...joinFields } },
       output: { type: "object", required: ["meeting", "join"], properties: { meeting: meetingSchema, join: joinAnswerSchema } },
@@ -150,7 +150,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const sessions: Capability<{ meeting: string; limit?: number }> = {
     definition: {
       ...read, id: "meet.session.list", version: 1, module: "meet",
-      acts: { act: "read", resource: "meet.session" },
+      acts: [{ act: "read", resource: "meet.session" }],
       description: "Lists the times a meeting was held, newest first: each a call with its own id, start and end. For the people the meeting names.",
       input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, limit: { type: "integer", minimum: 1, maximum: 100 } } },
       output: one("calls", { type: "array", items: callViewSchema }),
@@ -160,7 +160,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const call: Capability<{ users: string[] }> = {
     definition: {
       ...write, id: "meet.call.start", version: 1, module: "meet", effect: "write", idempotent: false,
-      acts: { act: "host", resource: "rtc.call", reaches: ["people"], undo: "rtc.call.end" },
+      acts: [{ act: "host", resource: "rtc.call", reaches: ["people"], undo: "rtc.call.end" }],
       description: "Calls people from Meet's Calls: one person rings as a direct call, several as a group call. Each must be a member of your organization. Answers the call; join it with rtc.call.join, and they answer with rtc.call.answer.",
       input: { type: "object", required: ["users"], additionalProperties: false, properties: { users: { type: "array", minItems: 1, maxItems: 15, items: { type: "string" }, description: "User ids of members to ring." } } },
       output: one("call", callViewSchema),
@@ -170,7 +170,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const post: Capability<{ call: string; text: string }> = {
     definition: {
       ...write, id: "meet.message.post", version: 1, module: "meet", effect: "write", idempotent: false,
-      acts: { act: "post", resource: "meet.session", reaches: ["people"] },
+      acts: [{ act: "post", resource: "meet.session", reaches: ["people"] }],
       description: "Writes a message in the chat of a call you are in, which the others in it see at once. Messages stay with that call: people who join later see them, and nobody outside it does.",
       input: { type: "object", required: ["call", "text"], additionalProperties: false, properties: { call: { type: "string" }, text: { type: "string", minLength: 1, maxLength: 4_000 } } },
       output: one("message", messageSchema),
@@ -180,7 +180,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const messages: Capability<{ call: string }> = {
     definition: {
       ...read, id: "meet.message.list", version: 1, module: "meet",
-      acts: { act: "read", resource: "meet.session" },
+      acts: [{ act: "read", resource: "meet.session" }],
       description: "Lists the messages written in the chat of a call you are or were in, oldest first. The call's id comes from meet.session.join or rtc.call.list.",
       input: { type: "object", required: ["call"], additionalProperties: false, properties: { call: { type: "string" } } },
       output: one("messages", { type: "array", items: messageSchema }),

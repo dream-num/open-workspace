@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { CallView } from "@open-workspace/core/call";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Calls } from "@open-workspace/server-core/calls";
+import { actConditionProblems } from "@open-workspace/core/capability";
 import { isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
 import { meetCapabilities } from "./capabilities.ts";
 import { memoryMeet } from "./memory.ts";
@@ -27,13 +28,18 @@ async function meetingWith(access: "open" | "trusted" | "restricted", guests = t
   return { service, meeting, ask: (context: ExecutionContext) => rules.admit(context, { type: MEETING_ORIGIN, id: meeting.id }, call) };
 }
 
-test("every Meet capability declares its grantable act and resource", async () => {
+test("every Meet capability declares its grantable acts and resources", async () => {
   const { service } = await meetingWith("trusted");
   const definitions = meetCapabilities(service).map(capability => capability.definition);
-  for (const { id, acts } of definitions) {
-    assert.ok(acts, id);
-    assert.ok(isGrantAct(acts.act), id);
-    assert.ok(isGrantResourceKind(acts.resource), id);
+  for (const { id, input, acts } of definitions) {
+    assert.ok(acts?.length, id);
+    assert.deepEqual(actConditionProblems(acts, input), [], id);
+    for (const { act, resource, undo } of acts) {
+      assert.ok(isGrantAct(act), id);
+      assert.ok(isGrantResourceKind(resource), id);
+      // RTC owns both undo commands. The API catalog test resolves them across modules.
+      if (undo) assert.ok(["rtc.call.leave", "rtc.call.end"].includes(undo), id);
+    }
   }
 });
 

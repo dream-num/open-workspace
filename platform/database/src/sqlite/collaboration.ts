@@ -23,8 +23,10 @@ export async function sqliteCollaboration(directory: string, objects?: Collabora
   // Versions and comments are kept in the same file, each by its own adapter.
   const history = new SQLiteHistoryDatabaseAdapter({ filename });
   const comments = new SQLiteCommentDatabaseAdapter({ filename });
+  const files = new SQLiteFileDatabaseAdapter({ filename });
   return {
-    database, files: new SQLiteFileDatabaseAdapter({ filename }), history, comments, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
-    close: async () => { await comments.dispose(); await history.dispose(); await database.dispose(); },
+    database, files, history, comments, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
+    // Every adapter holds the file open: one left undisposed keeps it locked after the server has closed.
+    close: async () => { await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
   };
 }

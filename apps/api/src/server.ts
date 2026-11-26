@@ -537,13 +537,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const results = createResultStore(database.work.idempotency);
 
   // The host's own capabilities: what the server can do, and which modules it has.
-  const hostQuery: CapabilityDefinition = {
+  const hostQuery: Omit<CapabilityDefinition, "acts"> = {
     id: "", version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true, openWorld: false,
     channels: ["http", "mcp", "cli"], execution: "inline", requires: { scopes: ["read"] }, description: "", input: { type: "object", properties: {} }, output: {},
   };
   const own: Capability[] = [{
     definition: {
-      ...hostQuery, id: "workspace.status.get",
+      ...hostQuery, id: "workspace.status.get", acts: [{ act: "read", resource: "workspace.deployment" }],
       description: "Reports which parts of this workspace server are running and what each can do right now, such as whether Office files can be converted and whether pages can be drawn.",
       leftOut: { automation: "Not a step of flows: it reports on the server itself, while a flow's steps work on the organization's content." },
       output: { type: "object", properties: { ok: { type: "boolean" }, modules: { type: "object" } }, required: ["ok", "modules"] },
@@ -551,7 +551,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     run: () => status(),
   }, {
     definition: {
-      ...hostQuery, id: "workspace.module.list",
+      ...hostQuery, id: "workspace.module.list", acts: [{ act: "read", resource: "workspace.module" }],
       description: "Lists the modules this server has: each with its version, whether this deployment loaded it or it is only planned, the services it needs and provides, and the events it declares.",
       leftOut: { automation: "Not a step of flows: it lists the events and modules flows are made from, for the people and programs that make them." },
       output: {
@@ -596,8 +596,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // whether its people have it. The setting is the organization's own, changed with the version it was read at.
     definition: {
       id: "workspace.module.turn", version: 1, module: "workspace", kind: "command", effect: "write", idempotent: true, openWorld: false,
+      acts: [{ act: "turn", resource: "workspace.module" }],
       channels: ["http", "cli"], leftOut: administrationLeftOut, execution: "inline", requires: { scopes: ["write"] }, administrative: true,
-      description: "Turns one of the deployment's services on or off for the caller's organization. Off, its capabilities are refused, its apps leave the launcher and its tasks stop at their next step; what it already did stays done. The services every other one stands on cannot be turned off.",
+      description: "Turns one of the deployment's services on or off for the caller's organization. The turn grant covers both directions. Off, its capabilities are refused, its apps leave the launcher and its tasks stop at their next step; what it already did stays done. The services every other one stands on cannot be turned off.",
       input: {
         type: "object", required: ["module", "on"], additionalProperties: false,
         properties: { module: { type: "string", description: "The module's id, as workspace.module.list names it." }, on: { type: "boolean" } },

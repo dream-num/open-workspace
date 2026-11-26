@@ -58,6 +58,7 @@ function world(beginning = "2026-03-06T14:00:00.000Z") {
     durable = startDurable({ repository, tasks, events, runner, now, waitDays: async () => 30, serviceAccounts: { of: async (id) => accounts.get(id), people: async () => [] } });
     Object.assign(steps, durable.steps);
     const definition = (id: string, kind: "query" | "command") => ({
+      acts: [{ act: kind === "query" ? "read" : "edit", resource: "test.fixture" }],
       id, version: 1, module: "notes", kind, description: `${id}, a stand-in for a step.`, input: { type: "object" }, output: { type: "object" },
       channels: ["http", "automation"], requires: { scopes: [kind === "query" ? "read" : "write"] }, effect: kind === "query" ? "none" : "write", execution: "inline", idempotent: false, openWorld: false,
     } as const);
@@ -288,7 +289,7 @@ test("the flowchart reads waits, listens and failure paths, and the steps of a c
 
 test("the checks before turning on take waits, listens and failure paths, and say what is wrong with them", async () => {
   const registry = createRegistry();
-  registry.register([{ definition: { id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.", input: { type: "object" }, output: { type: "object" },
+  registry.register([{ definition: { acts: [{ act: "edit", resource: "test.fixture" }], id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.", input: { type: "object" }, output: { type: "object" },
     channels: ["http", "automation"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false, openWorld: false }, run: async () => ({}) }]);
   const events = (): EventDefinition[] => [{ type: "notes.note.created", version: 1, description: "A note was made.", data: { type: "object" } }];
   const check = async (steps: FlowTasks, schedule?: FlowDocument["schedule"]) => (await verifyFlow({ document: { dsl: flowDslVersion, namespace: "default", name: "f", version: "1.0.0", metadata: { schedule: { timeZone: "UTC" } } }, ...(schedule ? { schedule } : {}), do: steps },

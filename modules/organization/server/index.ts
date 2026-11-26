@@ -259,7 +259,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
   return [
     capability<Record<string, never>>({
-      ...query, ...directory, id: "organization.organization.get", acts: [{ act: "organization.organization.get", resource: "organization.organization" }],
+      ...query, ...directory, id: "organization.organization.get", acts: [{ act: "read", resource: "organization.organization" }],
       description: "The organization the caller works in: its name, who may join it without an invitation, and the caller's role there.",
       input: none, output: organizationSchema,
     }, async (_input, context) => {
@@ -269,6 +269,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ name?: string; joinPolicy?: JoinPolicy; groupMembers?: GroupMembersVisibility }>({
       ...command, ...admin, id: "organization.organization.update", idempotent: true,
+      acts: [{ act: "set_policy", resource: "organization.organization" }],
       description: "Renames the organization, changes who may join it without an invitation (only those invited, also people with a verified address at one of its verified domains, or everyone the deployment lets sign in), or who sees a group's members on its card and in organization.group.members (everyone in the organization, or only the people in the group; its administrators always do).",
       input: {
         type: "object", additionalProperties: false,
@@ -296,7 +297,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       });
     }),
     capability<Record<string, never>>({
-      ...query, ...admin, id: "organization.organization.list",
+      ...query, ...admin, id: "organization.organization.list", acts: [{ act: "read", resource: "organization.organization" }],
       description: "Every organization of the deployment, with how many active members each has. For the deployment's administrators.",
       input: none, output: { type: "array", items: organizationSchema },
     }, async (_input, context) => {
@@ -305,6 +306,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ name: string; owner?: string }>({
       ...command, ...admin, id: "organization.organization.create", idempotent: false,
+      acts: [{ act: "create", resource: "organization.organization", reaches: ["people"] }],
       description: "Makes an organization, with the caller as its first owner and, when an address is given, an invitation to it as an owner too. New organizations let in only those they invite until their administrators verify a domain. For the deployment's administrators.",
       input: { type: "object", required: ["name"], additionalProperties: false, properties: { name: { type: "string" }, owner: { type: "string", description: "The address of someone to invite as an owner." } } },
       output: organizationSchema,
@@ -324,7 +326,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
 
     capability<Record<string, never>>({
-      ...query, ...directory, id: "organization.member.list",
+      ...query, ...directory, id: "organization.member.list", acts: [{ act: "read", resource: "organization.member" }],
       description: "The members of the organization, by name: each with their address, role (owner, admin, member or guest), whether they are active or suspended, and how they joined. Guests do not see it.",
       input: none, output: { type: "array", items: memberSchema },
     }, async (_input, context) => {
@@ -333,6 +335,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ userId: string; role?: WorkspaceRole; state?: MembershipState }>({
       ...command, ...admin, id: "organization.member.update", idempotent: true,
+      acts: [{ act: "change_role", resource: "organization.member" }],
       description: "Changes a member's role, or suspends them or makes them active again. A suspended member cannot work in this organization and keeps their files; it changes nothing in their other organizations. Owners alone make or change owners, and the last owner stays one.",
       input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId, role, state: { enum: ["active", "suspended"] } } },
       output: memberSchema,
@@ -347,6 +350,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ userId: string }>({
       ...command, ...admin, id: "organization.member.remove", idempotent: true, effect: "destructive",
+      acts: [{ act: "remove_member", resource: "organization.member" }],
       description: "Removes someone from the organization. Their account stays, as do the files they own here; they lose every access the membership gave them (AUTH-10).",
       input: { type: "object", required: ["userId"], additionalProperties: false, properties: { userId } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
@@ -361,7 +365,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
 
     capability<Record<string, never>>({
-      ...query, ...admin, id: "organization.invitation.list",
+      ...query, ...admin, id: "organization.invitation.list", acts: [{ act: "read", resource: "organization.invitation" }],
       description: "The addresses invited to the organization that have not signed in yet, with the role each was invited as and when the invitation ends.",
       input: none, output: { type: "array", items: invitationSchema },
     }, async (_input, context) => {
@@ -370,6 +374,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ email: string; role?: WorkspaceRole; link?: boolean }>({
       ...command, ...admin, id: "organization.invitation.create", idempotent: false, oneTimeResult: true,
+      acts: [{ act: "send_invitation", resource: "organization.invitation", reaches: ["people", "outside"], undo: "organization.invitation.revoke" }],
       description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. With link true the answer also carries a link, shown only in this answer, that makes an account of the workspace's own for that address once, or lets someone signed in join; where the workspace sends mail, the link is mailed instead when link is left out. An invitation lasts 30 days; inviting the same address again renews it and ends its earlier link.",
       input: {
         type: "object", required: ["email"], additionalProperties: false,
@@ -401,6 +406,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string }>({
       ...command, ...admin, id: "organization.invitation.revoke", idempotent: true,
+      acts: [{ act: "revoke", resource: "organization.invitation" }],
       description: "Withdraws an invitation that has not been taken up, by the id organization.invitation.list gives: its address can no longer join through it. Answers with that id.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string" } } },
       output: { type: "object", required: ["revoked"], properties: { revoked: { type: "string" } } },
@@ -413,7 +419,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
 
     capability<Record<string, never>>({
-      ...query, ...admin, id: "organization.domain.list",
+      ...query, ...admin, id: "organization.domain.list", acts: [{ act: "read", resource: "organization.domain" }],
       description: "The domains the organization holds, each with whether it is verified and the DNS TXT record that verifies it.",
       input: none, output: { type: "array", items: domainSchema },
     }, async (_input, context) => {
@@ -422,6 +428,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ domain: string }>({
       ...command, ...admin, id: "organization.domain.add", idempotent: true,
+      acts: [{ act: "create", resource: "organization.domain" }],
       description: "Adds a domain the organization holds. It admits nobody until it is verified: by a DNS TXT record the answer gives, or by the deployment's administrators.",
       input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
       output: domainSchema,
@@ -437,6 +444,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ domain: string }>({
       ...command, ...admin, id: "organization.domain.verify", idempotent: true, openWorld: true,
+      acts: [{ act: "verify_domain", resource: "organization.domain", reaches: ["outside"] }],
       description: "Verifies a domain: looks for its TXT record in DNS, or, for the deployment's administrators, takes their word for it. A verified domain lets in people with a verified address there when the organization's join policy allows it.",
       input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
       output: domainSchema,
@@ -456,6 +464,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ domain: string }>({
       ...command, ...admin, id: "organization.domain.remove", idempotent: true,
+      acts: [{ act: "delete", resource: "organization.domain" }],
       description: "Gives up a domain the organization holds, so that nobody joins through it from now on. Members who joined through it stay members. Answers with the domain.",
       input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
@@ -490,7 +499,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       });
     })),
     capability<Record<string, never>>({
-      ...query, ...directory, id: "organization.group.list",
+      ...query, ...directory, id: "organization.group.list", acts: [{ act: "read", resource: "organization.group" }],
       description: "The organization's groups, by name, each with its address, description and how many members it has directly. A group can be given access as one, and can hold other groups. Guests do not see it.",
       input: none, output: { type: "array", items: groupSchema },
     }, async (_input, context) => {
@@ -498,7 +507,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       return repository.groups(context.workspace);
     }),
     capability<{ id?: string; name: string; email?: string; description?: string }>({
-      ...command, ...admin, id: "organization.group.save", idempotent: true,
+      ...command, ...admin, id: "organization.group.save", acts: [{ act: "edit", resource: "organization.group" }], idempotent: true,
       description: "Makes a group, or changes the name, address or description of one when its id is given.",
       input: { type: "object", required: ["name"], additionalProperties: false, properties: { id: groupId, name: { type: "string" }, email: { type: "string" }, description: { type: "string" } } },
       output: groupSchema,
@@ -515,6 +524,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string }>({
       ...command, ...admin, id: "organization.group.delete", idempotent: true, effect: "destructive",
+      acts: [{ act: "delete", resource: "organization.group" }],
       description: "Deletes a group. Its members stay members of the organization; what was shared with the group is no longer theirs through it.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
       output: { type: "object", required: ["removed"], properties: { removed: { type: "string" } } },
@@ -528,7 +538,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       return { removed: id };
     }),
     capability<{ id: string }>({
-      ...query, ...directory, id: "organization.group.members",
+      ...query, ...directory, id: "organization.group.members", acts: [{ act: "read", resource: "organization.group" }],
       description: "The direct members of a group, by the id organization.group.list gives: the people and the groups it holds, without the members of those groups. Where the organization shows a group's members only to the people in it, anyone else but the organization's and the group's administrators is refused.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: groupId } },
       output: { type: "array", items: groupMemberSchema },
@@ -540,6 +550,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.add", idempotent: true,
+      acts: [{ act: "add_member", resource: "organization.group", reaches: ["people"] }],
       description: "Adds a member of the organization, or another group, to a group. A group cannot come to hold itself.",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string", description: "The user id or the group id." } } },
       output: { type: "array", items: groupMemberSchema },
@@ -558,6 +569,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
+      acts: [{ act: "remove_member", resource: "organization.group" }],
       description: "Takes a person or a group out of a group, named by their kind and id. Answers with the group's direct members afterwards, as organization.group.members does.",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string" } } },
       output: { type: "array", items: groupMemberSchema },

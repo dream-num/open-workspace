@@ -1,4 +1,5 @@
 import { Ajv } from "ajv";
+import type { CapabilityAct } from "./capability.ts";
 
 export const authorizationDetailType = "open_workspace_grant";
 export const grantDurations = ["once", "P1D", "P7D", "P30D", "P90D", "until_revoked"] as const;
@@ -80,9 +81,6 @@ export const grantActs = [
   "notify", // Deliver a workspace notice or a test notification to its recipients.
   "translate", // Translate a message or document into another language.
   "undo", // Reverse a recorded act through its declared undo operation.
-  "drive.file.read", // Read a Drive file under the act already declared by Drive.
-  "office.sheet.write", // Edit spreadsheet content under the act already declared by Office.
-  "organization.organization.get", // Read the organization under the act already declared by the directory.
 ] as const;
 export type GrantAct = typeof grantActs[number];
 
@@ -226,6 +224,15 @@ export function isGrantAct(value: string): value is GrantAct {
 
 export function isGrantResourceKind(value: string): value is GrantResourceKind {
   return Object.hasOwn(resourceKindFlags, value);
+}
+
+export function grantVocabularyProblems(acts: readonly CapabilityAct[]): string[] {
+  const problems: string[] = [];
+  for (const { act, resource } of acts) {
+    if (!isGrantAct(act)) problems.push(`unknown grant act "${act}"`);
+    if (!isGrantResourceKind(resource)) problems.push(`unknown grant resource kind "${resource}"`);
+  }
+  return problems;
 }
 
 /** Only a kind explicitly declared as caller-supplied can skip the stored-resource grant check. */

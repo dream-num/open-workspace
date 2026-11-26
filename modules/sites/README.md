@@ -20,6 +20,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+The catalog distinguishes writing a draft, previewing it and publishing to its audience. Bindings, proposals and the company home each have their own grant resource kind (AGP-024, AGP-025).
+
 - `sites.project.*`, `sites.proposal.*`, `sites.preview.create`, `sites.release.publish` and `restore`
 - A Site's languages as `settings.languages` of `sites.draft.update` and `languages` of a project; the visitor's language in a frame's information (G8)
 - `sites.binding.describe`, `query`, `try`, `mutate` and `export` for a visitor's own view of bound data; `sites.binding.list` and `validate` for a Site's editors and publishers; `sites.binding.create`, `update` and `remove` for people, over HTTP and the command line; the events `sites.binding.changed` and `sites.binding.submitted`

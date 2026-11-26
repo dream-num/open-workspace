@@ -30,7 +30,7 @@ const script = (responses: object[]) =>
   fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
 const completions = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as { path: string }[]).filter((request) => request.path === "/v1/chat/completions").length;
 
-const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,models,modelsfixture,copilot";
+const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,todos,models,modelsfixture,copilot";
 interface Proposal { id: string; state: string; capability: string; input: Record<string, unknown>; to: string[]; rule?: { key: string; level: string }; answeredBy?: string; activity?: string }
 interface Activity { id: string; capability: string; outcome: string; undo: { available: boolean; reason?: string }; undoneAt?: number; undoneBy?: string; resource?: { type: string; id: string }; proposal?: string }
 interface Status { state: string; reason: string; proactive: { on: boolean }; current: { run: string }[]; budget: { used: number; limit: number }; waiting: number; outputs: Activity[]; failures: object[]; stoppedAt?: number }
@@ -133,24 +133,28 @@ copilotScenario("an outside program lists and accepts Ada's proposals over MCP w
   assert.equal((await server.capability("copilot.proposal.decline", { id: listed[0].id }, bob)).status, 404);
 });
 
-copilotScenario("Ada undoes a calendar block and a draft Mochi made: both are gone and the activity list shows them undone (WAT-13, WSA-013)", async (context, db) => {
+copilotScenario("Ada undoes the calendar event, folder, document and to-do her agent created (WAT-13, WSA-013)", async (context, db) => {
   const server = await workspace(context, db);
   const { ok, tool, ada, app } = server;
-  // For me and others: a block in Ada's own calendar is done directly, as is a folder in her Drive.
+  // The agent may act directly on the resources Ada asks it to create.
   const rule = (await ok<{ key: string; version: number }[]>("copilot.policy.get", {}, ada)).find((entry) => entry.key === "copilot.agentAutonomy")!;
   await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: rule.version }, ada);
   await script([
     { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Focus: Acme brief", time: { kind: "zoned", start: "2027-06-02T10:00", end: "2027-06-02T11:00", timeZone: "UTC" } } }] },
     { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Acme brief draft" } }] },
-    { text: "I blocked time and made a folder for the draft." },
+    { toolCalls: [{ name: "office_document_create", arguments: { kind: "doc", name: "Acme brief" } }] },
+    { toolCalls: [{ name: "todos_item_create", arguments: { title: "Review the Acme brief" } }] },
+    { text: "I blocked time, made the folder and document, and added the review task." },
   ]);
-  await ok("copilot.agent.wake", { task: "Plan time for the Acme brief." }, ada);
-  const done = await server.until(() => ok<Activity[]>("copilot.activity.list", {}, ada), (found) => found.filter((entry) => entry.outcome === "done").length === 2, "two acts");
+  await ok("copilot.agent.wake", { task: "Create a calendar event, a Drive folder, an Office document and a Todos item for the Acme brief." }, ada);
+  const done = await server.until(() => ok<Activity[]>("copilot.activity.list", {}, ada), (found) => found.filter((entry) => entry.outcome === "done").length === 4, "four acts");
   await server.idle(ada);
-  const [folder, block] = ["drive.folder.create", "calendar.event.create"].map((id) => done.find((entry) => entry.capability === id)!);
-  assert.deepEqual([block.undo.available, folder.undo.available, block.resource?.type, folder.resource?.type], [true, true, "calendar.event", "drive.file"]);
+  const capabilities = ["calendar.event.create", "drive.folder.create", "office.document.create", "todos.item.create"];
+  const [block, folder, document, todo] = capabilities.map((id) => done.find((entry) => entry.capability === id)!);
+  assert.ok([block, folder, document, todo].every(entry => entry.undo.available));
+  assert.deepEqual([block, folder, document, todo].map(entry => entry.resource?.type), ["calendar.event", "drive.file", "drive.file", "todos.todo"]);
   const status = await ok<Status>("copilot.agent.status", {}, ada);
-  assert.deepEqual(status.outputs.map((entry) => entry.capability).sort(), ["calendar.event.create", "drive.folder.create"], "what it made is listed as its outputs");
+  assert.deepEqual(status.outputs.map((entry) => entry.capability).sort(), capabilities, "what it made is listed as its outputs");
 
   // The block over HTTP, the folder over MCP by Ada after her assistant is asked for approval.
   const undone = await ok<Activity>("copilot.activity.undo", { id: block.id }, ada);
@@ -160,9 +164,13 @@ copilotScenario("Ada undoes a calendar block and a draft Mochi made: both are go
   const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_activity_undo", { id: folder.id }, assistant.headers);
   assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
   assert.equal((await tool("copilot_activity_undo", { id: folder.id }, ada)).isError, undefined);
-  assert.ok(!(await ok<{ id: string }[]>("drive.file.list", {}, ada)).some((file) => file.id === folder.resource!.id), "the draft's folder is in the trash");
+  await ok("copilot.activity.undo", { id: document.id }, ada);
+  await ok("copilot.activity.undo", { id: todo.id }, ada);
+  const files = await ok<{ id: string }[]>("drive.file.list", {}, ada);
+  for (const entry of [folder, document]) assert.ok(!files.some(file => file.id === entry.resource!.id));
+  assert.equal((await server.capability("todos.item.get", { item: todo.resource!.id }, ada)).status, 404);
   const after = await ok<Activity[]>("copilot.activity.list", {}, ada);
-  assert.deepEqual(after.filter((entry) => entry.outcome === "done").map((entry) => [entry.capability, entry.undoneBy]).sort(), [["calendar.event.create", "ada"], ["drive.folder.create", "ada"]]);
+  assert.deepEqual(after.filter((entry) => entry.outcome === "done").map((entry) => [entry.capability, entry.undoneBy]).sort(), capabilities.map(id => [id, "ada"]));
   assert.equal((await server.capability("copilot.activity.undo", { id: block.id }, ada)).status, 409, "undone once");
   assert.deepEqual((await ok<Status>("copilot.agent.status", {}, ada)).outputs, []);
 });

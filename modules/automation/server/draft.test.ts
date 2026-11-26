@@ -19,7 +19,7 @@ import { workflowSchemaError } from "./schema.ts";
 
 const ada: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r1" };
 const entry = (id: string, more: Partial<CatalogEntry> = {}): CatalogEntry => ({
-  id, version: 1, module: id.split(".")[0], kind: "command", description: `Does ${id}. And more.`, input: { type: "object", properties: { text: { type: "string", description: "What to send." } }, required: ["text"] },
+  acts: [{ act: "edit", resource: "test.fixture" }], id, version: 1, module: id.split(".")[0], kind: "command", description: `Does ${id}. And more.`, input: { type: "object", properties: { text: { type: "string", description: "What to send." } }, required: ["text"] },
   output: { type: "object", properties: { id: { type: "string" } } }, channels: ["http", "automation"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false,
   availability: { state: "ready" }, ...more,
 });

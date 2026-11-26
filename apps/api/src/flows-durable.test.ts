@@ -227,7 +227,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const registry = createRegistry();
       registry.register([{
         definition: {
-          id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note, a stand-in for a step that changes something.",
+          acts: [{ act: "edit", resource: "drive.file" }], id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note, a stand-in for a step that changes something.",
           input: { type: "object", properties: { text: { type: "string" } } }, output: { type: "object" }, channels: ["http", "automation"], requires: { scopes: ["write"] },
           effect: "write", execution: "inline", idempotent: false, openWorld: false,
         },

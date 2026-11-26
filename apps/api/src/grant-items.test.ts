@@ -15,7 +15,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { installed } from "./server.ts";
 import { accountsServer, bearer } from "./testing.ts";
 
-const read = "drive.file.read", write = "office.sheet.write";
+const read = "read", edit = "edit";
 const list = "identity.app.grant.list", narrow = "identity.app.grant.narrow";
 const detail = (actions: string[], id?: string): AuthorizationDetail => ({
   type: "open_workspace_grant", actions, resource: { kind: "drive.file", ...(id ? { id } : {}) },
@@ -28,7 +28,7 @@ const fixture: ServerModule = {
   start(_ctx, services) {
     const authorization = services.get(AUTHORIZATION), apps = services.get(APPS_REPOSITORY);
     return { capabilities: [
-      { definition: { ...common, id: "grantfixture.item.covers", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      { definition: { ...common, acts: [{ act: "read", resource: "test.fixture" }], id: "grantfixture.item.covers", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
         description: "Check the current placement of a resource against one of the caller's stored resource grant items.",
         input: { type: "object", required: ["id", "target", "act"], properties: { id: string, target: string, act: string } }, output: { type: "boolean" } },
         run: async ({ id, target, act }, context) => {
@@ -38,7 +38,7 @@ const fixture: ServerModule = {
           assert.ok(parent);
           return authorization.grantCovers!(context, item, parent.workspace, String(act), { workspace: context.workspace, type: "drive.file", id: String(target) });
         } },
-      { definition: { ...common, id: "grantfixture.item.touch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+      { definition: { ...common, acts: [{ act: "edit", resource: "test.fixture" }], id: "grantfixture.item.touch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
         description: "Record one use of a stored grant item for the signed-in person and report whether that use was accepted.",
         input: { type: "object", required: ["id"], properties: { id: string } }, output: { type: "boolean" } },
         run: async ({ id }, context) => (await apps.grantItemsOf(context.actor.id, context.workspace)).some(item => item.id === id)
@@ -117,7 +117,7 @@ if (process.platform === "win32" && !testData) {
       return asked;
     }
     await t.test("two approved items can be revoked independently", async () => {
-      const asked = await approve([detail([read], "folder"), detail([write], "sheet")]);
+      const asked = await approve([detail([read], "folder"), detail([edit], "sheet")]);
       const items = await asked.items();
       assert.equal(items.length, 2);
       const tokens = await asked.token();
@@ -138,8 +138,8 @@ if (process.platform === "win32" && !testData) {
     const folder = await ok("drive.folder.create", { name: "Plans" });
     await t.test("a sheet write does not cover its folder", async () => {
       const sheet = await ok("office.document.create", { kind: "sheet", name: "A", folder: folder.id });
-      const [item] = await (await approve([detail([write], sheet.id)])).items();
-      const covers = (target: string) => ok("grantfixture.item.covers", { id: item.id, target, act: write });
+      const [item] = await (await approve([detail([edit], sheet.id)])).items();
+      const covers = (target: string) => ok("grantfixture.item.covers", { id: item.id, target, act: edit });
       assert.equal(await covers(sheet.id), true);
       assert.equal(await covers(folder.id), false);
       const privateFolder = await ok("drive.folder.create", { name: "Other organization" }, neighbor);
@@ -177,11 +177,11 @@ if (process.platform === "win32" && !testData) {
       assert.equal(spent.revokedAt, spent.usedAt);
     });
     await t.test("narrowing cannot widen actions, end or confirmation", async () => {
-      const asked = await approve([detail([read, write])]);
+      const asked = await approve([detail([read, edit])]);
       const [item] = await asked.items();
       const changes = { id: item.id, acts: [read], expiresAt: item.expiresAt! - 1, confirm: true };
       assert.deepEqual(await ok(narrow, changes), { ...item, ...changes });
-      for (const wider of [{ acts: [read, write] }, { expiresAt: item.expiresAt }, { confirm: false }]) {
+      for (const wider of [{ acts: [read, edit] }, { expiresAt: item.expiresAt }, { confirm: false }]) {
         assert.equal((await invoke(narrow, { id: item.id, ...wider })).error.code, "forbidden");
       }
       assert.deepEqual(await asked.items(), [{ ...item, ...changes }]);

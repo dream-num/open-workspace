@@ -26,6 +26,10 @@ test("a passage identifies its source and exact revision and can point at each O
 test("the published knowledge queries have stable MCP names, read scope and closed, paginated schemas", () => {
   const { search, get } = knowledgeCapabilities;
   assert.equal(toolName(search.id), "knowledge_search");
+  assert.deepEqual(search.acts, [
+    { act: "search", resource: "knowledge.source", reaches: ["outside"] },
+    { act: "spend", resource: "models.use" },
+  ]);
   assert.equal(toolName(get.id), "knowledge_passage_get");
   for (const query of [search, get]) {
     assert.ok(CAPABILITY_ID.test(query.id));
@@ -59,6 +63,11 @@ test("the graph's queries read only, on every channel, with closed schemas and n
   // Only the answer leaves the workspace, for the model the organization chose.
   assert.deepEqual([describe, entity, search, related, answer].map(query => query.openWorld), [false, false, false, false, true]);
   assert.equal(knowledgeAnswerUse, "knowledge.answer");
+  assert.deepEqual(answer.acts, [
+    { act: "read", resource: "knowledge.summary", reaches: ["outside"] },
+    { act: "spend", resource: "models.use" },
+  ]);
+  assert.deepEqual(search.acts, [{ act: "search", resource: "knowledge.entity" }]);
   assert.equal(CAPABILITY_ID.test("knowledge.answers"), false);
 
   const source = { resource: sample.resource, origin: "module" as const, passage: { id: "p1", anchor: { kind: "file" as const } } };

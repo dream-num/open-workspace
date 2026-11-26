@@ -13,6 +13,7 @@ import { createTasks } from "./tasks/queue.ts";
 /* The rules of the catalog and the stages of the pipeline (capabilities.ts). */
 
 const definition = (overrides: Partial<CapabilityDefinition> = {}): CapabilityDefinition => ({
+  acts: [{ act: "edit", resource: "test.fixture" }],
   id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.",
   input: { type: "object", properties: { text: { type: "string" }, color: { type: "string", enum: ["red", "blue"] } }, required: ["text"] },
   output: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
@@ -57,9 +58,12 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
 
 test("a capability declares a nonempty list of acts conditioned on its own input properties", async () => {
   const registry = createRegistry();
-  const add = { act: "add", resource: "note" };
-  const tint = { act: "edit", resource: "note", when: "color" };
+  const add = { act: "create", resource: "drive.file" };
+  const tint = { act: "edit", resource: "drive.file", when: "color" };
   const register = (acts: CapabilityDefinition["acts"]) => registry.register([note({ definition: definition({ acts }) })]);
+  assert.throws(() => registry.register([note({ definition: definition({ acts: undefined }) })]), /invalid acts declaration/);
+  assert.throws(() => register([add, { ...add, act: "drive.file.read" }]), /unknown grant act "drive.file.read"/);
+  assert.throws(() => register([add, { ...add, resource: "note" }]), /unknown grant resource kind "note"/);
   assert.throws(() => register([]), /invalid acts declaration/);
   assert.throws(() => register([add, { ...tint, when: "toString" }]), /acts.when "toString" must name a declared input property/);
   register([add, tint]);

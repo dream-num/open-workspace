@@ -105,7 +105,7 @@ export interface QueueStats {
 }
 
 export interface Tasks {
-  registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>, bind?: (grant: string, operation: string, task: string) => Promise<void>): void;
+  registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
   /** Adds a task to its queue, as the context's actor. Refused when the queue or the organization's share of it is full. */
@@ -201,7 +201,6 @@ export function createTasks(options: TaskOptions): Tasks {
   let passing: Promise<void> | undefined;
   let wanted = false;
 
-  let bindGrant: ((grant: string, operation: string, task: string) => Promise<void>) | undefined;
   let agentCheck: ((context: ExecutionContext, reach: TaskReach) => Promise<void>) | undefined;
   const resolveContext = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
     workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
@@ -387,10 +386,9 @@ export function createTasks(options: TaskOptions): Tasks {
       if (!queues.has(kind.queue)) throw new Error(`The kind of task ${kind.kind} names the queue ${kind.queue}, which is not defined.`);
       kinds.set(kind.kind, kind);
     },
-    registerAgentCheck(check, bind) {
+    registerAgentCheck(check) {
       if (agentCheck) throw new Error("Two registries check agent tasks.");
       agentCheck = check;
-      bindGrant = bind;
     },
     async enqueue(kindId, input, caller, enqueueOptions = {}) {
       const kind = kinds.get(kindId);
@@ -410,7 +408,6 @@ export function createTasks(options: TaskOptions): Tasks {
         actor: reach ? { ...context.actor, reach } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
       };
-      if (reach?.operation && record.grantId) await bindGrant?.(record.grantId, reach.operation.key, record.id);
       const task = await repository.atomically(async (store) => {
         const added = await store.add(record);
         // Asked for before under the same key: that task is the answer.

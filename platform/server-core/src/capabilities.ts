@@ -101,7 +101,6 @@ export class Picture {
 }
 
 export interface CapabilityRegistry {
-  bindTaskGrant(grant: string, operation: string, task: string): Promise<void>;
   recheckTask(context: ExecutionContext, reach: TaskReach): Promise<void>;
   registerGrantStore(store: GrantStore): void;
   registerAgentResources(resources: AgentResources): void;
@@ -276,7 +275,6 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
-    async bindTaskGrant(grant, operation, task) { await grants?.bindTask(grant, operation, task); },
     async recheckTask(caller, reach) {
       const entry = entries.get(reach.capability);
       if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
@@ -286,6 +284,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (context.delegation && context.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
         const acts = entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
+        if (acts.length && reach.operation && context.taskId) await grants?.bindTask(context.delegation.grant, reach.operation.key, context.taskId);
         await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
       }
     },

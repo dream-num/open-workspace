@@ -118,7 +118,7 @@ export const authorization: ServerModule = {
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);
     const registry = services.find(CAPABILITIES);
-    if (registry) services.find(TASKS)?.registerAgentCheck(registry.recheckTask, registry.bindTaskGrant);
+    if (registry) services.find(TASKS)?.registerAgentCheck(registry.recheckTask);
     registry?.registerAgentResources({ covers: service.grantCovers!, targets: initialAgentTargets });
     const capabilities: Capability[] = [{
       definition: grantList,

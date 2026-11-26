@@ -2,7 +2,7 @@
 
 AP2 step 1, with the declarations from AP1 commit `108224d1`. This inventory uses the composed server with accounts and every installed production module. It compares the grant vocabulary with the result of asking Authorization to read a nonexistent resource of each stored kind. An unsupported kind has no registered resolver. Capability IDs come from that same registry.
 
-Of 127 stored vocabulary kinds, 113 lack a resolver. Across 574 production capabilities, 411 declare at least one of those kinds. A delegated input selecting such an act receives `forbidden` with `approve_yourself` even with a matching item. A conditional act affects only the inputs selecting it.
+Of 127 stored vocabulary kinds, 113 lack a resolver. Across 574 production capabilities, 411 declare at least one of those kinds. If policy and the person's access permit the call, a selected act on an unresolved kind still fails the grant check with `forbidden` and `approve_yourself`, even with a matching item. A conditional act affects only the inputs selecting it.
 
 ## Missing resolvers
 

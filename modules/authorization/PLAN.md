@@ -82,3 +82,5 @@ Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `app
 ## AP2.1 One decision for every way in
 
 The bindings in `server/service.ts` identify the resource checked by each of the first three AP1 capabilities. The registry can then use the existing access decision and the live folder coverage check.
+
+The [grant resolver inventory](grant-resolvers.md) lists the stored kinds and capabilities awaiting an access resolver from their owning module.

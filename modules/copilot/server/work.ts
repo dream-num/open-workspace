@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { selectCapabilityActs } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -300,10 +301,13 @@ export function createWork(options: WorkOptions) {
     const definitions = registry.definitions();
     const definition = definitions.find(each => each.id === entry.capability);
     const title = entry.title ?? firstSentence(definition?.description ?? entry.capability);
-    const undoId = definition?.acts?.undo;
-    const inverse = undoId ? definitions.find(each => each.id === undoId) : undefined;
+    const input = entry.input && typeof entry.input === "object" && !Array.isArray(entry.input) ? entry.input as Values : {};
+    const reversible = selectCapabilityActs(definition?.acts, input).filter(act => act.undo);
+    // Activity can execute one inverse with one resource binding.
+    const act = reversible.length === 1 ? reversible[0] : undefined;
+    const inverse = act ? definitions.find(each => each.id === act.undo) : undefined;
     const undo = entry.outcome === "done"
-      ? inverseOf(definition?.acts, inverse, entry.input, entry.output, context.workspace)
+      ? inverseOf(act, inverse, entry.input, entry.output, context.workspace)
       : { reason: "Nothing was done." };
     const stored: StoredActivity = {
       workspace: context.workspace, person: context.actor.id, id: randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,

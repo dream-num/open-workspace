@@ -68,7 +68,7 @@ async function world(options: Options = {}) {
   for (const [resource, noun, key] of [["calendar.event", "calendar.event", "event"], ["todos.todo", "todos.item", "item"]]) {
     const create = definitions.find(entry => entry.id === noun + ".create")!;
     const remove = definitions.find(entry => entry.id === noun + ".delete")!;
-    create.acts = { act: "create", resource, undo: remove.id };
+    create.acts = [{ act: "create", resource, undo: remove.id }];
     remove.input = { type: "object", properties: { [key]: { type: "string" } }, required: [key] };
   }
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
@@ -349,14 +349,20 @@ test("undo of a copy uses the declared command on the copy and requires its retu
   const { work, definitions } = await world();
   const copy = definitionOf("drive.file.copy", "write");
   const remove = definitionOf("drive.file.trash", "write");
-  copy.acts = { act: "copy", resource: "drive.file", undo: remove.id };
+  copy.input = { type: "object", properties: { id: { type: "string" }, duplicate: { type: "boolean" } } };
+  copy.acts = [{ act: "copy", resource: "drive.file", undo: remove.id }];
   remove.input = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
   definitions.push(copy, remove);
   const entry = { capability: copy.id, effect: copy.effect, outcome: "done", source: { kind: "person" }, input: { id: "original" } } as const;
   assert.equal((await work.record(ada, entry))?.undo.available, false);
   const copied = await work.record(ada, { ...entry, output: { id: "copy" } });
   assert.deepEqual(copied?.inverse, { capability: remove.id, input: { id: "copy" } });
-  delete copy.acts.undo;
+  copy.acts = [
+    { act: "read", resource: "drive.file" },
+    { act: "copy", resource: "drive.file", when: "duplicate", undo: remove.id },
+  ];
+  const conditional = await work.record(ada, { ...entry, input: { ...entry.input, duplicate: true }, output: { id: "copy" } });
+  assert.deepEqual(conditional?.inverse, { capability: remove.id, input: { id: "copy" } });
   assert.equal((await work.record(ada, { ...entry, output: { id: "copy" } }))?.undo.available, false);
 });
 

@@ -276,7 +276,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
 
   const stepDefinition: CapabilityDefinition = {
     ...agentStepOperation, input: agentStepOperation.input as unknown as CapabilityDefinition["input"], output: agentStepOperation.output as JsonSchema,
-    acts: { act: "run_once", resource: "copilot.agent", reaches: ["outside"] },
+    acts: [{ act: "run_once", resource: "copilot.agent", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
     version: 1, module: "copilot", kind: "command", effect: "write", idempotent: false, execution: "inline", openWorld: false,
     channels: ["automation"], requires: { scopes: ["write"] },
     leftOut: {
@@ -302,7 +302,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   const approvalCapabilities: Capability[] = [{
     definition: {
       id: "copilot.approvals.get", version: 1, module: "copilot", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
-      acts: { act: "read", resource: "copilot.policy" },
+      acts: [{ act: "read", resource: "copilot.policy" }],
       channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] }, leftOut: approvalsLeftOut,
       description: "The caller's own rule of which flows' approval steps addressed to them their Workspace Agent approves for them, by flow id (* for every flow), with the version to change it at.",
       input: { type: "object", additionalProperties: false, properties: {} }, output: rulesShape,
@@ -311,7 +311,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   }, {
     definition: {
       id: "copilot.approvals.set", version: 1, module: "copilot", kind: "command", effect: "write", idempotent: true, execution: "inline", openWorld: false,
-      acts: { act: "set_policy", resource: "copilot.policy" },
+      acts: [{ act: "set_policy", resource: "copilot.policy" }],
       channels: ["http", "mcp", "cli"], requires: { scopes: ["write"] }, leftOut: approvalsLeftOut,
       description: "Sets which flows' approval steps addressed to the caller their Workspace Agent approves for them: flows by id, * for every flow, an empty list for none, against the version read. The agent's answer says it was the agent's, and the organization's rules for the agent still hold.",
       input: {

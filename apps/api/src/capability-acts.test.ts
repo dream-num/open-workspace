@@ -88,6 +88,7 @@ if (process.platform === "win32" && !data) {
   const metered = [
     "automation.ai.ask", "automation.ai.extract", "automation.ai.summarize", "automation.ai.classify",
     "automation.ai.write", "automation.ai.decide", "automation.ai.document", "automation.ai.research", "automation.flow.draft",
+    "copilot.run.start", "copilot.run.speak", "copilot.agent.wake", "copilot.agent.step", "copilot.skill.draft",
     "models.voice.tidy", "translation.document.create", "translation.message.translate",
   ];
   for (const id of metered) assert.deepEqual(actsOf(id)?.[1], { act: "spend", resource: "models.use" }, id);

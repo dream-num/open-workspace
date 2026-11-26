@@ -109,6 +109,7 @@ export default {
   "identity.platformSetup.states": "任务状态更新",
   "identity.platformSetup.directMessages": "私信",
   "identity.platformSetup.files": "文件回复",
+  "identity.platformSetup.links": "回复中的链接",
   "identity.platformSetup.setUp": "设置",
   "identity.platformSetup.setupFor": "设置 {platform}",
   "identity.platformSetup.nameApp": "为应用命名",

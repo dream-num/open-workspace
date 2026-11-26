@@ -17,7 +17,7 @@ const home = "#/admin/p/identity.platforms";
 const features = {
   identify: "identity.platformSetup.identify", privateReplies: "identity.platformSetup.privateReplies",
   threads: "identity.platformSetup.threads", editAnswer: "identity.platformSetup.editAnswer", states: "identity.platformSetup.states",
-  directMessages: "identity.platformSetup.directMessages", files: "identity.platformSetup.files",
+  directMessages: "identity.platformSetup.directMessages", files: "identity.platformSetup.files", links: "identity.platformSetup.links",
 } satisfies Record<keyof PlatformSupport, string>;
 
 function Status({ row }: { row: ChatInstallation }) {

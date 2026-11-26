@@ -108,6 +108,7 @@ export default {
   "identity.platformSetup.states": "Task status updates",
   "identity.platformSetup.directMessages": "Direct messages",
   "identity.platformSetup.files": "File replies",
+  "identity.platformSetup.links": "Links in replies",
   "identity.platformSetup.setUp": "Set up",
   "identity.platformSetup.setupFor": "Set up {platform}",
   "identity.platformSetup.nameApp": "Name the app",

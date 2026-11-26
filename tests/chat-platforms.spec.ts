@@ -37,7 +37,7 @@ for (const viewport of chatViewports) {
       }
       await expect(main.getByRole("heading", { name: "test-chat" })).toBeVisible();
       const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "test-chat", exact: true }) });
-      for (const [label, supported] of [["Thread replies", true], ["File replies", false], ["Automatic bot identification", true]] as const) {
+      for (const [label, supported] of [["Thread replies", true], ["File replies", false], ["Links in replies", true], ["Automatic bot identification", true]] as const) {
         await expect(platform.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd"))
           .toHaveText(supported ? "Supported" : "Not supported");
       }

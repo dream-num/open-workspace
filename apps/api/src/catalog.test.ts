@@ -54,7 +54,7 @@ test("each app's capabilities are listed on HTTP, MCP, the command line and flow
   const theirs = (await call("GET", "/workspace-api/capabilities", undefined, adas.headers)).body as CatalogEntry[];
   const tools = await toolsOf(mcp, adas.headers);
   const expectedActs: Record<string, CatalogEntry["acts"]> = {
-    "drive.file.read": [{ act: "read", resource: "drive.file", reaches: ["outside"] }],
+    "drive.file.read": [{ act: "read", resource: "drive.file", target: "id", reaches: ["outside"] }],
     "drive.file.update": [
       { act: "edit", resource: "drive.file", target: "id" },
       { act: "move", resource: "drive.file", target: "id", when: "folder" },

@@ -1,7 +1,6 @@
 import type { RunView } from "@open-workspace/copilot-contracts";
-import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AgentRuns, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
-import type { Runs } from "./runs.ts";
+import { NoTaskModel, type Runs } from "./runs.ts";
 
 function terminal(run: RunView): AgentRunUpdate | undefined {
   if (run.state === "done") return { state: "completed", answer: run.answer };
@@ -9,56 +8,57 @@ function terminal(run: RunView): AgentRunUpdate | undefined {
   if (run.state === "cancelled") return { state: "cancelled" };
 }
 
-/** The task follows its author's run. Automation owns the thread and decides who may see its answer. */
+/** The queue aborts attempts for "timeout", "lost" or "cancelled". Only the last cancels the underlying task. */
+function cancelled(signal?: AbortSignal) {
+  return signal?.aborted && (signal.reason?.message === "cancelled" || signal.reason?.name === "AbortError");
+}
+
+/** A waiting report releases the attempt. Its next delivery follows the same run from its current question or answer. */
 export function createMentionRuns(runs: Runs): AgentRuns {
   return {
     async start(request, context, report, signal) {
-      if (signal?.aborted) return report({ state: "cancelled" });
-      if ("tools" in request) throw new WorkspaceError("not_configured", "Own-tool runs from an outside chat platform are unavailable.");
+      const cancelRun = async () => {
+        await runs.stopTask(request, context);
+        await report({ state: "cancelled" });
+      };
+      if (cancelled(signal)) return cancelRun();
+      signal?.throwIfAborted();
       const stop = new AbortController();
-      const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-      let run: RunView & { resumeAfter?: number };
+      const stopIfCancelled = () => { if (cancelled(signal)) stop.abort(); };
+      signal?.addEventListener("abort", stopIfCancelled, { once: true });
       try {
-        run = await runs.start({ prompt: request.prompt }, { ...context, taskId: request.task }, request, running);
-      } catch (error) {
-        if (running.aborted) return report({ state: "cancelled" });
-        return report({ state: "failed", reason: error instanceof Error ? error.message : String(error) });
-      }
-      try {
+        let run: RunView & { resumeAfter?: number };
+        try {
+          run = await runs.start({ prompt: request.prompt }, { ...context, taskId: request.task }, request, stop.signal);
+        } catch (error) {
+          if (cancelled(signal)) return await cancelRun();
+          signal?.throwIfAborted();
+          if (error instanceof NoTaskModel) return { reason: "no_model" };
+          return await report({ state: "failed", reason: error instanceof Error ? error.message : String(error) });
+        }
+        if (cancelled(signal)) return await cancelRun();
+        signal?.throwIfAborted();
         if (run.resumeAfter !== undefined) {
           const ended = terminal(run);
           if (ended) return await report(ended);
+          if (run.ask) return await report({ state: "waiting_for_input", question: run.ask.question, ask: run.ask.id });
         }
-        let ask = run.resumeAfter !== undefined ? run.ask : undefined;
-        if (!running.aborted) {
-          await report(ask
-            ? { state: "waiting_for_input", question: ask.question, ask: ask.id }
-            : { state: "running" });
-        }
-        for await (const event of runs.follow(request.task, run.resumeAfter ?? 0, context, running)) {
-          if (running.aborted) break;
+        await report({ state: "running" });
+        for await (const event of runs.follow(request.task, run.resumeAfter ?? 0, context, signal ?? stop.signal)) {
+          if (signal?.aborted) break;
           if (event.type === "ask" || event.type === "answered") {
-            // Several calls can ask together. Once the first settles, offer the oldest still waiting.
             const current = (await runs.read(request.task, context)).ask;
-            if (current && current.id !== ask?.id) await report({ state: "waiting_for_input", question: current.question, ask: current.id });
-            ask = current;
-          }
-          if (event.type === "state" && event.state === "running") {
-            ask = undefined;
-            await report({ state: "running" });
+            if (current) return await report({ state: "waiting_for_input", question: current.question, ask: current.id });
           }
           if (event.type === "run.finished") break;
         }
-        if (running.aborted) {
-          await runs.cancel(request.task, context);
-          return await report({ state: "cancelled" });
-        }
+        if (cancelled(signal)) return await cancelRun();
+        signal?.throwIfAborted();
+        // A redelivery on another process sees the stored state; its worker still owns the run.
         const ended = terminal(await runs.read(request.task, context));
-        if (!ended) throw new WorkspaceError("unavailable", "The mention is still running in another process.");
-        await report(ended);
+        if (ended) await report(ended);
       } finally {
-        // A failed delivery must release a run waiting for the author to answer.
-        stop.abort();
+        signal?.removeEventListener("abort", stopIfCancelled);
       }
     },
     async answer({ task, ask, allow }, context) {

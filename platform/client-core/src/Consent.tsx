@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { User } from "@open-workspace/core/api";
 import type { GrantDuration } from "@open-workspace/core/grant";
@@ -6,11 +6,11 @@ import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
 import { homeApp } from "./apps";
-import { getLocale, translateParts, useT } from "./i18n";
+import { ConsentItems, ConsentPrimaryAction } from "./ConsentItems";
+import { translateParts, useT } from "./i18n";
 import { ProductIcon } from "./shell";
-import { embedded, UserText } from "./text";
-import { Checkbox } from "./ui/Checkbox";
-import { CircleAlert, FileText, Folder, Info, ShieldCheck } from "./ui/icons";
+import { UserText } from "./text";
+import { CircleAlert, Info, ShieldCheck } from "./ui/icons";
 
 /*
  * Where a person answers an app that asks for access to their account (K1; modules/identity/server/apps.ts), after
@@ -110,47 +110,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
     openid: t("workspace.consentOpenid"), profile: t("workspace.consentProfile"), email: t("workspace.consentEmail"),
     groups: t("workspace.consentGroups", { name: asked?.workspace.name ?? "" }),
   };
-  const durationLabel = (value: GrantDuration) => value === "once" ? t("workspace.grantOnce")
-    : value === "until_revoked" ? t("workspace.grantUntilRevoked") : t("workspace.grantDays", { count: Number(value.slice(1, -1)) });
-  function choose(index: number, duration?: GrantDuration) {
-    setSelected(previous => previous.map((value, i) => i === index ? duration : value));
-  }
   const items = asked?.items;
-  const count = selected.filter(Boolean).length;
-  function actionPhrases(item: NonNullable<Asked["items"]>[number], form: "row" | "allow") {
-    const { kind, id } = item.detail.resource;
-    const key = id ? `workspace.grantNamed.${kind}` : `workspace.grantEvery.${kind}`;
-    const noun = t(key);
-    const resource = item.resourceName ?? (noun !== key ? noun
-      : t(id ? "workspace.grantUnnamed" : "workspace.grantAllResources"));
-    return item.detail.actions.map(act => {
-      const key = `workspace.grantAct.${act}`;
-      const params = { form, resource: embedded(resource) };
-      const text = t(key, params);
-      return text === key ? { key: "workspace.grantAct.other", resource, text: t("workspace.grantAct.other", params) }
-        : { key, resource, text };
-    });
-  }
-  const list = new Intl.ListFormat(getLocale(), { type: "conjunction" });
-  function rowLabel(item: NonNullable<Asked["items"]>[number]) {
-    const phrases = actionPhrases(item, "row");
-    let index = 0;
-    return list.formatToParts(phrases.map(phrase => phrase.text)).map(part => {
-      if (part.type === "literal") return part.value;
-      const { key, resource } = phrases[index++];
-      return <Fragment key={index}>{translateParts(key, { form: "row", resource: <strong key="resource"><UserText>{resource}</UserText></strong> })}</Fragment>;
-    });
-  }
-  function approvalText() {
-    if (!items || !count) return t("workspace.allow");
-    if (count > 1) return t("workspace.grantAllowItems", { count });
-    const index = selected.findIndex(Boolean);
-    const duration = selected[index]!;
-    const action = list.format(actionPhrases(items[index], "allow").map(phrase => phrase.text));
-    if (duration === "once") return t("workspace.grantAllowOnce", { action });
-    if (duration === "until_revoked") return t("workspace.grantAllowUntilRevoked", { action });
-    return t("workspace.grantAllowDays", { action, count: Number(duration.slice(1, -1)) });
-  }
   const signIn = asked?.signIn === true;
   const heading = finished === "approved" ? t("workspace.consentDone") : finished === "declined" ? t("workspace.consentDeclined")
     : asked ? t(signIn ? "workspace.consentSignInTo" : "workspace.consentAsks", { app: asked.app.name }) : device ? t("workspace.connectADevice") : t("workspace.signIn");
@@ -202,38 +162,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
             {items ? <>
               <div className="consent-notice"><Info size={20}/><p>{t("workspace.grantNotice")}</p></div>
               <h2>{translateParts("workspace.grantSelect", { app: <strong key="app"><UserText>{asked.app.name}</UserText></strong> })}</h2>
-              <label className="sign-in-check"><Checkbox disabled={busy} checked={count === items.length} indeterminate={count > 0 && count < items.length}
-                onChange={event => setSelected(event.target.checked ? items.map((item, i) => selected[i] ?? item.duration) : items.map(() => undefined))}/>
-                {t("workspace.grantSelectAll")}
-              </label>
-              <ul className="consent-items">
-                {items.map((item, index) => {
-                  const { detail, resourceName, confirm, duration, choices } = item;
-                  const { kind, id } = detail.resource;
-                  const Icon = kind.endsWith(".folder") ? Folder : kind.endsWith(".file") ? FileText : ShieldCheck;
-                  const reference = [resourceName, kind, id].filter(Boolean).map(value => embedded(value!)).join(" · ");
-                  return <li key={index}>
-                    <Icon size={22}/>
-                    <div>
-                      <label htmlFor={`grant-${index}`}>{rowLabel(item)}</label>
-                      <details><summary>{t("workspace.grantDetails")}</summary>
-                        <p>{t("workspace.grantActions", { acts: detail.actions.join(", ") })}</p>
-                        <p>{t("workspace.grantResource", { resource: reference })}</p>
-                        <p>{detail.audience === "organization" ? t("workspace.grantInside") : detail.audience
-                          ? t("workspace.grantRecipients", { names: detail.audience.map(embedded).join(", ") }) : t("workspace.grantNoAudience")}</p>
-                        <p>{t(confirm ? "workspace.grantConfirm" : "workspace.grantNoConfirm")}</p>
-                      </details>
-                      {selected[index] && <label className="consent-duration">{t("workspace.grantDuration")}
-                        <select value={selected[index]} disabled={busy} onChange={event => choose(index, event.target.value as GrantDuration)}>
-                          {choices.map(value => <option key={value} value={value}>{durationLabel(value)}</option>)}
-                        </select>
-                      </label>}
-                    </div>
-                    <Checkbox id={`grant-${index}`} checked={Boolean(selected[index])} disabled={busy}
-                      onChange={event => choose(index, event.target.checked ? duration : undefined)}/>
-                  </li>;
-                })}
-              </ul>
+              <ConsentItems items={items} selected={selected} onChange={setSelected} busy={busy}/>
             </> : <>
               <h2>{t(signIn ? "workspace.consentWillShare" : "workspace.consentWillAllow", { app: asked.app.name })}</h2>
               <ul className="consent-scopes">
@@ -244,7 +173,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
           </>}
           <div className="consent-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void answer(false)}>{t("workspace.cancel")}</button>
-            {!asked.refusal && <button type="button" className="primary" disabled={busy || Boolean(asked.items && !selected.some(Boolean))} onClick={() => void answer(true)}>{approvalText()}</button>}
+            {!asked.refusal && <ConsentPrimaryAction items={items} selected={selected} onClick={() => void answer(true)} busy={busy}/>}
           </div>
         </>}
       </div>

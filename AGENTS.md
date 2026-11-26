@@ -55,6 +55,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`protocols/ag-ui`](protocols/ag-ui/README.md) | Copilot's run, tool, state and feedback events mapped to AG-UI | C1 |
 | [`connectors/storage`](connectors/storage/README.md) | Where bytes are kept: a directory the application owns, or an S3-compatible store | N1, W11 |
 | [`connectors/nextcloud`](connectors/nextcloud/README.md) | Nextcloud as a source of files and as a host that opens the editor | W11 |
+| [`connectors/slack`](connectors/slack/README.md) | Signed Slack mentions, request builders for thread replies and task progress, and the Slack app manifest | AP8 |
 | [`apps/web`](apps/web/README.md) | The default client: one composition of client packages | W1, W10 |
 | [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3, N2, N5 |
 | [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8, N4 |

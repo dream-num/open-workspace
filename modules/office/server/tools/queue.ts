@@ -120,7 +120,7 @@ export function queuedTools(tools: Capability[], registry: CapabilityRegistry, t
     },
     run: async (given, caller) => ({ id: await submit(String(given.capability), given.input as Record<string, unknown>, caller) }),
   }, {
-    definition: officeJobCapabilities.result,
+    definition: { ...officeJobCapabilities.result, acts: [{ ...officeJobCapabilities.result.acts[0], target: "id" }] },
     run: async (given, caller) => ({ value: await result(String(given.id), caller) }),
   }];
 }

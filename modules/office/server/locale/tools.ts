@@ -165,7 +165,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
   return [
     defined<{ id: string }>({
       ...base, id: ids.get, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-      acts: [{ act: "read", resource: "drive.file" }],
+      acts: [{ act: "read", resource: "drive.file", target: "id" }],
       description: "Reads a document's own locale: the language its content is written in, the locale and time zone its calculation follows, and a workbook's date system (1900 or 1904). These are the document's, the same for every reader whatever their language or zone; they are fixed from the owner's settings the first time anyone reads them. engine lists what the installed editors do not apply yet, with the reason. A document made by an import also says how the file was read.",
       input: { type: "object", required: ["id"], properties: { id: fileId } },
       output: settingsSchema,
@@ -173,7 +173,7 @@ export function localeTools(options: LocaleToolsOptions): Capability[] {
 
     defined<DocumentLocaleUpdate>({
       ...base, id: ids.update, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
-      acts: [{ act: "edit", resource: "drive.file" }],
+      acts: [{ act: "edit", resource: "drive.file", target: "id" }],
       description: "Changes a document's own locale: contentLanguage (what its text is written in) and calculationLocale (what its formulas and date parsing follow). Give expectedVersion, the version read with office.document.locale.get; a change since then is refused as a conflict. Nothing in the document is rewritten: values, formulas and formats stay as they are. The calculation time zone is kept from the start and cannot be changed until the engine applies it. Needs edit access. Answers with the settings.",
       input: { type: "object", required: ["id", "expectedVersion"], properties: {
         id: fileId, expectedVersion: { type: "integer", minimum: 1, description: "The version the change is made to." },

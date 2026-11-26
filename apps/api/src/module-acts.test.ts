@@ -103,7 +103,7 @@ if (process.platform === "win32" && !data) {
     "models.feature.enable", "copilot.skill.turnon", "copilot.skill.turnoff", "copilot.skill.publish",
   ]) assert.ok(actsOf(id).every(act => act.undo === undefined), id);
   assert.equal(actsOf("drive.file.read")[0].act, "read");
-  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file" }]);
+  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file", target: "id" }]);
   assert.deepEqual(actsOf("office.tool.submit"), [{ act: "edit", resource: "drive.file" }]);
   assert.deepEqual(actsOf("office.page.render"), [{ act: "preview", resource: "office.input", reaches: ["outside"] }]);
   assert.deepEqual(actsOf("office.sheet.import.preview"), [{ act: "preview", resource: "office.input" }]);

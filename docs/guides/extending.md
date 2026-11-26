@@ -327,7 +327,9 @@ A capability goes by the same rules as the routes of its module. Drive's capabil
 
 Every command and query declares `acts`, a nonempty list. Choose an `act` and `resource` for each entry from the [grant vocabulary](../../platform/core/src/grant.ts). Add `reaches` when the act reaches people or outside systems, and `undo` when a capability can reverse the change. The HTTP catalog publishes this list as `acts`, and MCP publishes it in the tool's `_meta["open-workspace/acts"]`.
 
-An entry without `when` applies to every call. Set `when` to a field in `input.properties` for an act that applies only when the caller supplies that field. Every value except `false` selects the act, including `null`, `[]`, `""` and `0`. For example, `drive.file.update` declares both `{ act: "edit", resource: "drive.file" }` and `{ act: "move", resource: "drive.file", when: "folder" }`. Renaming a file selects only `edit`. Passing `folder: null` moves it to the top level and selects both acts.
+Set `target` to the string input property holding the resource id, or omit it for a collection act that needs a grant on the resource kind. When creating inside a container, name the parent property, as `drive.folder.create` does with `target: "folder"`. For targets that a single property cannot identify, the capability's `resources` hook takes precedence.
+
+An entry without `when` applies to every call. Set `when` to a field in `input.properties` for an act that applies only when the caller supplies that field. Every value except `false` selects the act, including `null`, `[]`, `""` and `0`. For example, `drive.file.update` declares both `{ act: "edit", resource: "drive.file", target: "id" }` and `{ act: "move", resource: "drive.file", target: "id", when: "folder" }`. Renaming a file selects only `edit`. Passing `folder: null` moves it to the top level and selects both acts.
 
 ## Outside programs: subscriptions and callbacks
 

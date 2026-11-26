@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { grantVocabularyProblems } from "@open-workspace/core/grant";
-import { actConditionProblems, CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionProblems, actTargetProblems, CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
@@ -216,7 +216,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const found: string[] = [];
     const { id, module } = definition;
     if (validActs(definition.acts)) {
-      const issues = [...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input)];
+      const issues = [...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input), ...actTargetProblems(definition.acts, definition.input)];
       found.push(...issues.map(problem => `${id}: ${problem}`));
     } else found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
     if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);

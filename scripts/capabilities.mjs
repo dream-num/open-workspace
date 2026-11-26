@@ -18,7 +18,7 @@
 // Usage: node --experimental-strip-types scripts/capabilities.mjs [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
-import { actConditionProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
+import { actConditionProblems, actTargetProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
 import { grantVocabularyProblems, isFixtureGrantResourceKind } from "../platform/core/src/grant.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,7 +68,7 @@ const validActs = new Ajv().compile(capabilityActsSchema);
 export function capabilityProblems(definition, testing = false) {
   const found = [];
   if (validActs(definition.acts)) {
-    found.push(...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input));
+    found.push(...grantVocabularyProblems(definition.acts), ...actConditionProblems(definition.acts, definition.input), ...actTargetProblems(definition.acts, definition.input));
     for (const { resource } of definition.acts) {
       if (testing !== true && isFixtureGrantResourceKind(resource)) found.push(`${resource} requires a module manifest marked testing`);
     }

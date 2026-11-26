@@ -106,8 +106,18 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Send private invitations through the guarded sender after the receipt commits. Exercise single delivery, a failed send and credential redaction in the [link integration test](../../apps/api/src/chat-platform-links.test.ts).
 ### Not done
 
-- [ ] Run sign-in and confirmation in Chrome at both viewports. The link page follows [Connect an AI assistant](client/connect.tsx) until step 2 of [AP1 #460](https://github.com/dream-num/open-workspace/issues/460) lands the consent page with Google's measures.
-- [ ] Apply the grant and the speaker's delegation with AP1 and AP2. Hand linked mentions to AP6 tasks and deliver their answers in Slack.
+- [ ] Run sign-in and consent in Chrome at both viewports.
+
+## AP8.4 Speaker grants and personal agent runs (AGP-060, AGP-090)
+
+- [x] Offer reply on the installation, with the speaker's chosen duration. Unlinking revokes its grant. A missing or unusable grant prompts the speaker privately (AGP-AT-09).
+- [x] Exercise two speakers in one thread, their own task histories and file links opened under each reader's access (AGP-AT-03). Reusable grants cover localized states, edits and answers. Missing models produce a private notice and failures use fixed text.
+
+### Not done
+
+- [ ] Replace the link page's temporary row and primary button with the client-core exports from [AP1 #453](https://github.com/dream-num/open-workspace/issues/453).
+- [ ] Pass the single-use delivery test once [AP2 #459](https://github.com/dream-num/open-workspace/issues/459) passes the root receipt to child send tasks.
+- [ ] Stream B adds the signed-in Identity task page and the waiting link. [Task page decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
 
 ## AP8.4 Scheduled team work (AGP-012, AGP-061)
 

@@ -42,6 +42,7 @@ import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/r
 import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
+import { CHAT_PLATFORM_REPOSITORY } from "@open-workspace/identity-server/chat-platform-repository";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
@@ -393,6 +394,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CHAT_PLATFORMS, chatPlatforms())
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
+    .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)

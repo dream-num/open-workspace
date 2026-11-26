@@ -648,6 +648,9 @@ importers:
       '@open-workspace/connector-nextcloud':
         specifier: workspace:*
         version: link:../../connectors/nextcloud
+      '@open-workspace/connector-slack':
+        specifier: workspace:*
+        version: link:../../connectors/slack
       '@open-workspace/connector-storage':
         specifier: workspace:*
         version: link:../../connectors/storage

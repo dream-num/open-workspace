@@ -1,6 +1,6 @@
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
-import { errorForChannel, isWorkspaceError } from "@open-workspace/core/errors";
+import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { continuation, createResultStore, textOf } from "./results.ts";
@@ -44,7 +44,8 @@ const sdk = () => Promise.all([
   import("@modelcontextprotocol/sdk/types.js"),
 ]);
 
-const failure = (message: string, id: unknown = null, code = -32000) => ({ jsonrpc: "2.0", error: { code, message }, id });
+const failure = (message: string, id: unknown = null, code = -32000, data?: ErrorBody) => ({ jsonrpc: "2.0", error: { code, message, ...(data && { data }) }, id });
+const signIn = (message: string) => failure(message, null, -32000, errorForChannel(new WorkspaceError("unauthenticated", message), "mcp"));
 const text = (value: string) => ({ type: "text" as const, text: value });
 
 /** The skills extension's id, as SEP-2640 has servers declare it. */
@@ -83,7 +84,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     const principal = await identify(request.raw);
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
-      return reply.code(401).send(failure("Sign in to download this result."));
+      return reply.code(401).send(signIn("Sign in to download this result."));
     }
     if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
     try {
@@ -101,7 +102,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
       const principal = await identify(request.raw);
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
-        return reply.code(401).send(failure(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
+        return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));
       }
       if (!principal.workspace) return reply.code(403).send(failure(NO_ORGANIZATION));
       const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };

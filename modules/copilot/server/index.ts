@@ -212,7 +212,7 @@ export const copilot: ServerModule = {
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
-    const work = createWork({ repository, registry, models, configuration, policy, agents, tasks, events, notifications, memberships });
+    const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships });
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);

@@ -133,7 +133,7 @@ async function world(options: Options = {}) {
   const taskStore = memoryTasks();
   const tasks = createTasks({ repository: taskStore, now });
   const agents = createAgents({ repository, configuration, policy, now });
-  const work = createWork({ repository, registry, models, configuration, policy, agents, tasks, events, notifications, now });
+  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, now });
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({

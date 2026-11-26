@@ -18,7 +18,6 @@ import type { GenerateResult, ModelService } from "@open-workspace/server-core/m
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { dayOf, isWorking, nextWorking, workingHours } from "./hours.ts";
-import type { Policy } from "./policy.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "./repository.ts";
 import { inverseOf } from "./undo.ts";
 import type { Agents } from "./workspace-agent.ts";
@@ -121,10 +120,9 @@ export interface BackgroundRuns {
 
 export interface WorkOptions {
   repository: CopilotRepository;
-  registry: Pick<CapabilityRegistry, "execute" | "definitions">;
+  registry: Pick<CapabilityRegistry, "execute" | "definitions" | "agentDecision">;
   models: ModelService;
   configuration: ConfigurationService;
-  policy: Pick<Policy, "explain">;
   agents: Pick<Agents, "acting" | "prepare">;
   tasks?: Tasks;
   events?: Events;

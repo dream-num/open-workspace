@@ -82,7 +82,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const row = main.getByRole("row").filter({ has: page.getByRole("link", { name: card.name }) });
       await expect(row.getByRole("link", { name: card.name, exact: true })).toHaveText(card.name);
       await expect(row.locator("img")).toHaveCount(0);
-      await main.getByRole("button", { name: "Kind", exact: true }).click();
+      const kindFilter = main.getByRole("button", { name: "Kind", exact: true });
+      await expect(kindFilter).toHaveCSS("width", "100px");
+      await expect(kindFilter).toHaveCSS("height", "32px");
+      await expect(kindFilter).toHaveCSS("font-weight", "500");
+      await kindFilter.click();
       await page.getByRole("menuitemradio", { name: "Agent", exact: true }).click();
       await expect(row).toContainText("Changed and held");
       await expect(row).toContainText(why);

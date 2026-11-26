@@ -285,7 +285,7 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Options | 24px card padding, 20px radio, 12px gap, 14px/20px hint | Read from the capture at 1440 wide, not from computed styles |
 | Radio rows | Minimum 48px target, 14px/22px label | Measured under Editing a row |
 
-The browser scenarios run at 1440×900 and 390×844. On a phone the console keeps its fixed navigation column beside the page, leaving little room for content. The catalog scrolls horizontally inside that space, the details cards stack, and the audience form uses the available width. The supplied Google captures are desktop references.
+The browser scenarios run at 1440×900 and 390×844. On a phone the production console keeps its 256px navigation column beside the page. At 390px the main region is 134px wide and its two 32px insets leave 70px for content. The catalog scrolls horizontally inside that space, the details cards stack, and the audience form uses the available width. The supplied Google captures are desktop references.
 
 ### Data, Chrome browser and Gemini reports
 

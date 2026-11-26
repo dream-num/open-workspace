@@ -46,7 +46,7 @@ type FilterValue = keyof typeof labels | "";
 function Filter({ title, options, value, onChange }: { title: string; options: (keyof typeof labels)[]; value: FilterValue; onChange: (value: FilterValue) => void }) {
   const t = useT();
   return <Menu.Root><Menu.Trigger className="cn-filter" data-active={Boolean(value)} aria-label={value ? title + ": " + t(labels[value]) : title}>
-    {value ? t(labels[value]) : title}<ChevronDown size={16}/>
+    {value ? t(labels[value]) : title}
   </Menu.Trigger><Menu.Portal><Menu.Positioner className="cn-menu-layer" align="start"><Menu.Popup className="cn-menu">
     <Menu.RadioGroup value={value} onValueChange={onChange}>
       <Menu.RadioItem closeOnClick value="">{title}</Menu.RadioItem>

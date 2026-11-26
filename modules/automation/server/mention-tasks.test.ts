@@ -1,16 +1,50 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentRunRequest } from "@open-workspace/server-core/agent-runs";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { mentionTaskCapabilities } from "@open-workspace/core/mention";
+import type { MentionTaskView } from "@open-workspace/core/mention-task";
+import type { AgentRunStartRequest } from "@open-workspace/server-core/agent-runs";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createEvents } from "@open-workspace/server-core/events";
 import { memoryOutbox } from "@open-workspace/server-core/events/repository";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { memoryAutomation } from "./memory.ts";
-import { startMentionDispatch } from "./mention-dispatch.ts";
+import { mentionReach, startMentionDispatch } from "./mention-dispatch.ts";
 import { mentionChanged, startMentionTasks } from "./mention-tasks.ts";
+import { mentionViews } from "./mention-view.ts";
 import { mentionableConnectors } from "./mentionable.ts";
 import type { Connector } from "./repository.ts";
+
+test("mention details and answers follow the reader and the current source", async () => {
+  const repository = memoryAutomation();
+  const registry = createRegistry();
+  const person: ExecutionContext = { workspace: "org", actor: { id: "ada", name: "Ada", kind: "person" },
+    channel: "mcp", requestId: "request", scopes: ["read", "write"] };
+  const app = { ...person, delegation: { client: "app", grant: "grant", name: "App" } };
+  const record = { id: "task", author: "ada", workspace: "org", conversation: "room", thread: "root", message: "root", connector: "outside",
+    files: [], reach: mentionReach("org", "root", []), state: "waiting_for_input" as const, waitReason: "grant" as const,
+    grantUrl: "/#/authorize", sequence: 0, createdAt: 0, grantExpiresAt: 100 };
+  await repository.addMentionTask(record);
+  let removed = false;
+  registry.register([{ definition: { id: "chat.message.get", module: "chat", version: 1, kind: "query", execution: "inline", effect: "none",
+    openWorld: false, idempotent: true, channels: ["mcp"], requires: { scopes: ["read"] }, description: "Read the source message.",
+    input: { type: "object" }, output: { type: "object" } }, run: () => ({ files: [], removed }) }]);
+  registry.register(mentionViews(repository, registry, undefined, async () => assert.fail("The app must not submit an answer"), () => undefined));
+  const read = async (caller: ExecutionContext) => await registry.execute(mentionTaskCapabilities.get, { id: record.id }, caller) as MentionTaskView;
+  assert.equal((await read(person)).grantUrl, record.grantUrl);
+  const privateView = await read(app);
+  assert.equal(privateView.grantUrl, undefined);
+  assert.equal(privateView.authorization_details, undefined);
+  assert.equal(privateView.canCancel, false);
+
+  await repository.updateMentionTask({ ...record, sequence: 1, waitReason: "input", remoteId: "remote", question: "Which tab?" }, record.sequence);
+  assert.equal((await read(app)).question, "Which tab?");
+  await assert.rejects(registry.execute(mentionTaskCapabilities.answer, { id: record.id, answer: "Summary" }, app), { code: "forbidden" });
+  removed = true;
+  assert.deepEqual(await read(person), { id: "task", conversation: "room", thread: "root", state: "waiting_for_input" });
+  await assert.rejects(registry.execute(mentionTaskCapabilities.answer, { id: record.id, answer: "Summary" }, person), { code: "forbidden" });
+});
 
 test("a mentioned tool receives the requesting member's admitted operations and posts its answer once", async () => {
   const repository = memoryAutomation();
@@ -32,7 +66,7 @@ test("a mentioned tool receives the requesting member's admitted operations and 
   registry.register([{ definition: { id: "chat.message.get", kind: "query", module: "chat", version: 1, channels: ["automation"], requires: { scopes: ["read"] },
     execution: "inline", effect: "none", idempotent: true, description: "Read the message as its author.", input: { type: "object" }, output: { type: "object" } },
     run: () => ({ id: "message", text: prompt, sender: { kind: "person", id: requester }, files: [] }) }]);
-  const requests: AgentRunRequest[] = [], posted: string[] = [];
+  const requests: AgentRunStartRequest[] = [], posted: string[] = [];
   const answer = "a".repeat(4095) + "\u{1f4c4}" + " report";
   const provider = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now: Date.now,
     credentials: undefined, grantDays: async () => 7,
@@ -43,7 +77,7 @@ test("a mentioned tool receives the requesting member's admitted operations and 
       requests.push(request);
       await report({ state: "running" });
       await report({ state: "completed", answer });
-    } }),
+    }, async answer() { assert.fail("This read does not ask for approval."); } }),
   });
   const input = { workspace: "org", conversation: "room", thread: "message", message: "message", connector: tool.id, requester };
   await provider.start(input);

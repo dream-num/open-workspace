@@ -65,9 +65,10 @@ export function startMentionTasks(deps: Dependencies) {
   async function save(previous: StoredMentionTask, fields: Partial<StoredMentionTask>, context: ExecutionContext) {
     const next = { ...previous, ...fields, sequence: previous.sequence + 1 } as StoredMentionTask;
     if (next.state !== "waiting_for_input") { delete next.waitReason; delete next.question; delete next.grantUrl; }
+    if (next.waitReason !== "input") delete next.askId;
     await repository.atomically(async store => {
       if (!await store.updateMentionTask(next, previous.sequence)) throw new RetryLater("The task changed while this attempt was running.", 0);
-      if (next.state !== previous.state || next.question !== previous.question || next.waitReason !== previous.waitReason) await announce(next, context);
+      if (next.state !== previous.state || next.question !== previous.question || next.askId !== previous.askId || next.waitReason !== previous.waitReason) await announce(next, context);
     });
     return next;
   }
@@ -166,14 +167,15 @@ export function startMentionTasks(deps: Dependencies) {
         const report = async (update: AgentRunUpdate) => {
           await active();
           if (update.state === "completed") { await finishAnswer(task, update.answer, context); return; }
-          if (update.state === "waiting_for_input") task = await save(task, { state: update.state, waitReason: "input", question: update.question }, context);
+          if (update.state === "waiting_for_input") task = await save(task, { state: update.state, waitReason: "input", question: update.question, askId: update.ask }, context);
           else if (update.state === "failed") throw new WorkspaceError("precondition_failed", update.reason);
           else if (update.state === "cancelled") { await tasks.cancel(task.id); throw new WorkspaceError("conflict", "The Workspace Agent cancelled the run."); }
           else if (task.state !== update.state) task = await save(task, { state: update.state }, context);
         };
         const allowed = new Set(connector.operations.filter(operation => operation.state === "allowed").map(operation => operation.name));
-        await runs.start({ task: task.id, prompt: source.text, connector: task.connector,
+        const stopped = await runs.start({ task: task.id, prompt: source.text, connector: task.connector,
           operations: (task.operations ?? []).filter(name => allowed.has(name)) }, context, report, signal);
+        if (stopped?.reason === "no_model") throw new WorkspaceError("not_configured", "No model is configured for the Workspace Agent.");
         if (!endedMention(await load(task.workspace, task.id))) throw new WorkspaceError("unavailable", "The Workspace Agent did not return a final state.");
         return;
       }
@@ -272,5 +274,5 @@ export function startMentionTasks(deps: Dependencies) {
       if (error instanceof RetryLater) throw new WorkspaceError("conflict", "The question changed. Read the task before answering again.");
       throw error;
     }
-  }) };
+  }, deps.runs) };
 }

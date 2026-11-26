@@ -410,6 +410,8 @@ export type StoredMentionTask = MentionTask & {
   dispatchStartedAt?: number;
   deadline?: number;
   question?: string;
+  /** Copilot's pending approval for an outside write. */
+  askId?: string;
   answer?: string;
   /** Drive content reads attributed to this task when it ended. */
   readFiles?: string[];

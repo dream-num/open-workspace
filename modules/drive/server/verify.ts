@@ -124,7 +124,7 @@ export function moveVerification(options: { repository: FilesRepository; access:
   };
   const definition: CapabilityDefinition = {
     id: "drive.move.verify", version: 1, module: "drive", kind: "query", effect: "none", idempotent: true, openWorld: false, execution: "inline",
-    acts: { act: "read", resource: "drive.file" },
+    acts: [{ act: "read", resource: "drive.file" }],
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
     leftOut: { automation: "A move is begun by the page or a program that holds the source's description; a flow has no source to describe, so it has nothing to compare." },
     description: "Proves a move of files to the workspace (ENT-004): give what the source held, each file's id, folder, name, kind, the SHA-256 of its bytes or snapshot and the rev of its snapshot, with the new ids the move gave to files whose own were taken. Answers, for each file, every difference from what Drive keeps, and whether there is none. Asking again changes nothing.",

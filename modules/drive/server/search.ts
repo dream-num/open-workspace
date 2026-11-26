@@ -139,7 +139,7 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
 /** `drive.file.search` as programs see it. The module adds what all its capabilities share and how it runs. */
 export const fileSearchDefinition = {
   id: "drive.file.search",
-  acts: { act: "reach", resource: "drive.file" },
+  acts: [{ act: "reach", resource: "drive.file" }],
   description: "Finds the caller's files by name and lists them in a stated order, page by page: their own and those shared with them, without Trash. Every piece of the question must begin a word of the name, as the name's own language cuts its words: Chinese, Japanese and Korean by their words, case and accents as each language compares them. Names are never changed; a hit by another spelling says so in matched. Without a question it lists everything, or one folder's content. The answer names the collation it sorted by. For the next page send nextCursor as cursor with the same question, sorting and collation; a cursor from another order, language or release of the sorting rules is refused with detail.reason cursor_expired, and the caller starts again without it.",
   input: {
     type: "object", additionalProperties: false,

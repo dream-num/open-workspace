@@ -368,21 +368,21 @@ export function uploadCapabilities(uploads: Uploads, repository: FilesRepository
   const base = { version: 1, module: "drive", channels: ["http", "mcp", "cli"], leftOut: flowsLeftOut, execution: "inline", openWorld: false } as const;
   const start: CapabilityDefinition = {
     ...base, id: "drive.upload.start", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: { act: "create", resource: "drive.upload", undo: "drive.upload.cancel" },
+    acts: [{ act: "create", resource: "drive.upload", undo: "drive.upload.cancel" }],
     description: "Starts sending a file in parts, for a file too large for one request or a network that breaks. Give the size and the SHA-256 of the whole file, and either a name and folder for a new file or the id of an uploaded file whose bytes it replaces. Answers the upload: send each part with HTTP PATCH to its url, with the header Upload-Offset and the bytes as application/offset+octet-stream; each part but the last is a multiple of partSize bytes. Each answer says the offset kept; after a break, ask drive.upload.get or HEAD the url for it and go on from there. When the last byte arrives the whole is checked against the size and SHA-256, and becomes the file once. An unfinished upload expires after a week.",
     input: { type: "object", additionalProperties: false, required: ["size", "sha256"], properties: startProperties },
     output: sessionSchema,
   };
   const get: CapabilityDefinition = {
     ...base, id: "drive.upload.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
-    acts: { act: "read", resource: "drive.upload" },
+    acts: [{ act: "read", resource: "drive.upload" }],
     description: "Says where an upload the caller started stands: how many bytes the server kept, which is where the next part starts, whether it is finished and which file it makes. Only its caller finds it.",
     input: { type: "object", additionalProperties: false, required: ["upload"], properties: { upload: uploadId } },
     output: sessionSchema,
   };
   const cancel: CapabilityDefinition = {
     ...base, id: "drive.upload.cancel", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: { act: "cancel", resource: "drive.upload" },
+    acts: [{ act: "cancel", resource: "drive.upload" }],
     description: "Gives up an upload the caller started: what was sent of it is removed and no file is made or changed. A finished upload's file stays. Answers the upload's id.",
     input: { type: "object", additionalProperties: false, required: ["upload"], properties: { upload: uploadId } },
     output: { type: "object", required: ["id", "cancelled"], properties: { id: { type: "string" }, cancelled: { type: "boolean" } } },

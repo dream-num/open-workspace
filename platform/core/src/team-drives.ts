@@ -81,35 +81,35 @@ const driveUpdate = shape({
 /** The HTTP capability route takes the same operation ids and arguments as MCP and the CLI. */
 export const teamDriveOperations = {
   create: {
-    id: "drive.drive.create", acts: { act: "create", resource: "drive.drive", undo: "drive.drive.delete" },
+    id: "drive.drive.create", acts: [{ act: "create", resource: "drive.drive", undo: "drive.drive.delete" }],
     input: shape({ name: nameSchema }, ["name"]), output: teamDriveSchema,
   },
   list: {
-    id: "drive.drive.list", acts: { act: "reach", resource: "drive.drive" },
+    id: "drive.drive.list", acts: [{ act: "reach", resource: "drive.drive" }],
     input: shape({ includeMemberCounts: { type: "boolean" } }, []), output: { type: "array", items: teamDriveSchema },
   },
   get: {
-    id: "drive.drive.get", acts: { act: "read", resource: "drive.drive" },
+    id: "drive.drive.get", acts: [{ act: "read", resource: "drive.drive" }],
     input: byId, output: teamDriveSchema,
   },
   update: {
-    id: "drive.drive.update", acts: { act: "manage_access", resource: "drive.drive", reaches: ["people"] },
+    id: "drive.drive.update", acts: [{ act: "manage_access", resource: "drive.drive", reaches: ["people"] }],
     input: driveUpdate, output: teamDriveSchema,
   },
   delete: {
-    id: "drive.drive.delete", acts: { act: "trash", resource: "drive.drive", undo: "drive.file.restore" },
+    id: "drive.drive.delete", acts: [{ act: "trash", resource: "drive.drive", undo: "drive.file.restore" }],
     input: byId, output: byId,
   },
   addMember: {
-    id: "drive.drive.member.add", acts: { act: "add_member", resource: "drive.drive", reaches: ["people"], undo: "drive.drive.member.remove" },
+    id: "drive.drive.member.add", acts: [{ act: "add_member", resource: "drive.drive", reaches: ["people"], undo: "drive.drive.member.remove" }],
     input: member, output: teamDriveSchema,
   },
   updateMember: {
-    id: "drive.drive.member.update", acts: { act: "change_role", resource: "drive.drive", reaches: ["people"] },
+    id: "drive.drive.member.update", acts: [{ act: "change_role", resource: "drive.drive", reaches: ["people"] }],
     input: member, output: teamDriveSchema,
   },
   removeMember: {
-    id: "drive.drive.member.remove", acts: { act: "remove_member", resource: "drive.drive" },
+    id: "drive.drive.member.remove", acts: [{ act: "remove_member", resource: "drive.drive" }],
     input: shape({ id: idSchema, userId: idSchema }, ["id", "userId"]), output: byId,
   },
 } as const satisfies Record<string, Pick<CapabilityDefinition, "acts" | "id" | "input" | "output">>;

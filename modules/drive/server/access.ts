@@ -340,31 +340,31 @@ export function accessCapabilities(authorization: Authorization): Capability[] {
   return [
     capability<{ id: string }>({
       ...read, id: "drive.access.get",
-      acts: { act: "read", resource: "drive.file" },
+      acts: [{ act: "read", resource: "drive.file" }],
       description: "Who has access to a file or folder: its owner, each grant with its role and whether it comes from a folder above, and the file's settings in effect with what limits them.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } }, output: accessSchema,
     }, ({ id: file }, context) => authorization.access(context, at(context, file))),
     capability<{ id: string }>({
       ...read, id: "drive.access.explain",
-      acts: { act: "read", resource: "drive.file" },
+      acts: [{ act: "read", resource: "drive.file" }],
       description: "Why the caller may or may not do each thing to a file: their role, where it comes from (owner, direct, group, everyone in the organization, a folder), and for each action what draws the line.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } }, output: explanationSchema,
     }, ({ id: file }, context) => authorization.explain(context, at(context, file))),
     capability<{ id: string; subject: { kind: string; id?: string }; role: Role }>({
       ...write, id: "drive.access.grant",
-      acts: { act: "share", resource: "drive.file", reaches: ["people"] },
+      acts: [{ act: "share", resource: "drive.file", reaches: ["people"] }],
       description: "Gives a person, a group or everyone in the organization a role on a file or folder, or changes the one they have. Adding people needs the file's setting for adding people; changing someone needs managing; nobody gives more than their own role.",
       input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: roleSchema } }, output: accessSchema,
     }, ({ id: file, subject: who, role }, context) => authorization.grant(context, at(context, file), subject(who), role)),
     capability<{ id: string; subject: { kind: string; id?: string } }>({
       ...write, id: "drive.access.revoke",
-      acts: { act: "revoke", resource: "drive.file" },
+      acts: [{ act: "revoke", resource: "drive.file" }],
       description: "Removes a grant given on the file itself. A grant on a folder above stays; remove it there. Needs managing, except for one's own.",
       input: { type: "object", required: ["id", "subject"], additionalProperties: false, properties: { id, subject: subjectSchema } }, output: accessSchema,
     }, ({ id: file, subject: who }, context) => authorization.revoke(context, at(context, file), subject(who))),
     capability<{ id: string; key: AccessSetting; value: Role; expectedVersion: number }>({
       ...write, id: "drive.access.settings.update",
-      acts: { act: "manage_access", resource: "drive.file", reaches: ["people"] },
+      acts: [{ act: "manage_access", resource: "drive.file", reaches: ["people"] }],
       description: "Changes a setting of a file or folder: who can see who has access, add people, copy content, take a copy out (download, print, export, duplicate) and comment. Within the folders' ceilings and the organization's policy, against the version it was read at.",
       input: {
         type: "object", required: ["id", "key", "value", "expectedVersion"], additionalProperties: false,

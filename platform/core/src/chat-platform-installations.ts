@@ -1,6 +1,6 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import { platformLinkSchema, platformManifestSchema, platformSpeakerSchema, platformSupportSchema } from "./chat-platform.ts";
-import { platformDelegationSchema, platformInstallationGrantSchema, type PlatformInstallationGrant } from "./chat-platform-grants.ts";
+import { platformDelegationSchema } from "./chat-platform-grants.ts";
 import type { EventDefinition } from "./event.ts";
 
 export const chatEventsRoute = "/workspace-api/chat-platforms/:platform/:installation/events";
@@ -11,13 +11,13 @@ export function chatEventsPath(platform: string, installation: string) {
 export const installationStates = ["pending", "active", "off"] as const;
 export type InstallationState = (typeof installationStates)[number];
 export interface ChatInstallation {
+  /** Also the dedicated OAuth client for consent to reply to mentions. */
   id: string;
   platform: string;
   installation: string;
   botUserId?: string;
   state: InstallationState;
   appName: string;
-  grantRequest?: PlatformInstallationGrant;
   manifest: Record<string, unknown>;
   requestUrl: string;
   verifiedAt?: number;
@@ -39,7 +39,7 @@ const time = { type: "integer" };
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)) =>
   ({ type: "object" as const, additionalProperties: false, properties, required });
 export const chatInstallationSchema = object({
-  id, platform: id, installation: id, botUserId: id, state, appName: id, grantRequest: platformInstallationGrantSchema, manifest: platformManifestSchema, requestUrl: id,
+  id, platform: id, installation: id, botUserId: id, state, appName: id, manifest: platformManifestSchema, requestUrl: id,
   verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time, signingSecretSet: flag, botTokenSet: flag, createdAt: time, updatedAt: time, createdBy: id,
 }, ["id", "platform", "installation", "state", "appName", "manifest", "requestUrl", "signingSecretSet", "botTokenSet", "createdAt", "updatedAt", "createdBy"]);
 

@@ -130,6 +130,9 @@ for (const engine of engines) {
     const saved = (id: string, delivery = mention.event_id) => ws.database.chatPlatforms.delivery(id, delivery);
     const challenge = { type: "url_verification", challenge: "test-challenge" };
     assert.equal((await send(first.path, challenge, "incorrect-test-key")).status, 401);
+    const malformed = await ws.server.app.inject({ method: "POST", url: first.path, payload: Buffer.from([0xff]),
+      headers: { "content-type": "application/json" } });
+    assert.equal(malformed.statusCode, 401);
     assert.deepEqual((await send(first.path, challenge)).body, { challenge: challenge.challenge });
     assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
     assert.equal((await send(first.path, mention)).status, 404);

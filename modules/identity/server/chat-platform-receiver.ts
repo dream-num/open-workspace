@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ServerContext } from "@open-workspace/server-core/module";
@@ -9,9 +10,9 @@ const bodyLimit = 1024 * 1024;
 export function serveChatPlatformEvents({ app }: ServerContext, { platforms, repository, events, secrets, now }: ChatPlatformServices) {
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser("*", { parseAs: "string", bodyLimit }, (_request, body, done) => done(null, body));
+    scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
     // The platform authenticates the exact body with the installation's signing secret, in place of a user session.
-    scope.post<{ Params: { platform: string; installation: string }; Body: string }>(chatEventsRoute, {
+    scope.post<{ Params: { platform: string; installation: string }; Body: Buffer }>(chatEventsRoute, {
       bodyLimit,
       schema: { summary: "Receive a signed chat platform event", tags: ["identity"],
         description: "Answers a signed setup challenge or acknowledges an event after its unique delivery claim and any mention hand-over have been committed.",
@@ -20,10 +21,12 @@ export function serveChatPlatformEvents({ app }: ServerContext, { platforms, rep
       const { platform, installation } = request.params;
       const registered = platforms.get(platform);
       if (!registered) return reply.code(404).send();
-      const delivery = { headers: request.headers, rawBody: request.body };
       const result = await repository.atomically(async store => {
         const row = await store.destination(platform, installation);
         if (!row || row.state === "off") return { status: 404 };
+        // A replacement character introduced by decoding would change the bytes the connector verifies.
+        if (!request.body || !isUtf8(request.body)) return { status: 401 };
+        const delivery = { headers: request.headers, rawBody: request.body.toString("utf8") };
         const secret = row.signingRef && await secrets.read(row.signingRef);
         const connector = registered.connect(row.botUserId);
         const at = now();

@@ -3,6 +3,8 @@ import type { CapabilityAct, CapabilityDefinition } from "@open-workspace/core/c
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GrantItem } from "@open-workspace/core/grant";
+import type { TaskReach } from "@open-workspace/core/task";
+export type { TaskReach } from "@open-workspace/core/task";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
@@ -25,21 +27,6 @@ export interface ResolvedResources { targets: ResourceRef[]; uses: ResourceUse[]
 
 export const missingGrant = (act?: string) => new WorkspaceError("forbidden", act ? "Approve the " + act + " act on this resource for the app." : "Approve this act on this resource for the app.",
   { detail: { resolution: "approve_yourself", ...(act && { act }) } });
-
-/** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
-export interface TaskReach {
-  capability: string;
-  confirmedInput?: string;
-  /** Private operation identity for idempotent reuse of a single-use item by the same task. */
-  operation?: { key: string; fingerprint: string; idempotencyKey?: string };
-  /** Which conditions applied when the capability was called. */
-  conditions?: Record<string, boolean>;
-  acts?: Pick<CapabilityAct, "act" | "resource">[];
-  channel: ExecutionContext["channel"];
-  items: readonly string[];
-  uses: ResourceUse[];
-  targets: ResourceRef[];
-}
 
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");

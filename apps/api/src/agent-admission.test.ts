@@ -17,17 +17,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   const fixture: ServerModule = {
     manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, APPS_REPOSITORY, TASKS] },
     start(_context, services) {
-      services.get(CAPABILITIES).registerGrantStore(services.get(APPS_REPOSITORY));
+      const registry = services.get(CAPABILITIES);
+      registry.registerGrantStore(services.get(APPS_REPOSITORY));
       tasks = services.get(TASKS);
       return { capabilities: [{
         definition: {
           id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
           description: "Processes a file as the caller.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
           acts: { act: "apfixture.file.process", resource: "drive.file" },
-          input: { type: "object", required: ["id"], properties: { id: { type: "string" } } }, output: { type: "number" },
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, thenRead: { type: "string" } } }, output: { type: "number" },
         },
         resources: (input, context) => [{ resource: { workspace: context.workspace, type: "drive.file", id: String(input.id) }, action: "edit" }],
-        run: () => ++effects,
+        async run(input, context) {
+          if (input.thenRead) await registry.execute("drive.file.read", { id: input.thenRead }, context);
+          return ++effects;
+        },
       }] };
     },
   };
@@ -138,6 +142,26 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await refuses("drive.file.read", { id }, "forbidden", "ask_resource_owner", service);
         assert.equal((await api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "viewer" }, owner)).status, 200);
         assert.equal((await call("drive.file.read", { id }, service)).ok, true);
+      });
+      await scenario("a service task cannot gain a resource shared after enqueue (AGP-071)", async () => {
+        const first = await file("First service resource", owner);
+        const later = await file("Later service resource", owner);
+        const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Worker " + channel, purpose: "Update the ledger", responsible: "owner" }, owner);
+        assert.equal(issued.status, 200);
+        const { account, credential } = issued.body as ServiceAccountIssue;
+        const tokens = await api.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret! });
+        assert.equal(tokens.status, 200);
+        const service = bearer(tokens.body.access_token);
+        const share = (id: string) => api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "editor" }, owner);
+        assert.equal((await share(first)).status, 200);
+        const queued = await call("apfixture.file.process", { id: first, thenRead: later }, service);
+        assert.equal(queued.ok, true, queued.value?.message);
+        assert.equal((await share(later)).status, 200);
+        assert.equal((await call("drive.file.read", { id: later }, service)).ok, true);
+        await tasks.tick();
+        await tasks.idle();
+        const task = await tasks.get(queued.value.id);
+        assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, 0]);
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
         const id = await file("Queued file", member);

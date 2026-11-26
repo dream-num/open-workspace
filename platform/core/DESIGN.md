@@ -56,7 +56,7 @@ Adapters can call `error.toBody()` and validate or describe its JSON with `error
 
 ## Chat platform installations (AP8.2)
 
-Public installation views expose whether each credential is set. The mention hand-over identifies its installation, platform speaker, conversation and delivery id. Its text stays in identity's delivery store.
+Public installation views expose credential presence, derived readiness, first verified contact, revocation details and the configuration an administrator can copy on every read. The mention hand-over identifies its installation, platform speaker, conversation and delivery id. Its text stays in identity's delivery store.
 
 The installation capabilities and events use the lowercase `identity.platform` namespace. [AP8 decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184875420).
 

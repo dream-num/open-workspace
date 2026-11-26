@@ -156,9 +156,16 @@ Creation returns a pending installation. The bot user id is optional until activ
 
 For account linking, migration 241 stores the address's SHA-256 digest, organization, platform speaker and expiry. The signed-in confirmation handler can consume the address and create the link in one repository transaction. Each organization sets `identity.platform.linkLifetimeMinutes`, with a ten-minute default. [RFC 6749 §4.1.2](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2).
 
+## Chat platform setup in Admin (AGP-091)
+
+[Chat platforms](client/ChatPlatforms.tsx) lists the registered platforms, every support flag and the current organization's installations. Creating one requires an app name and the destination ID the platform puts on its deliveries (the workspace ID for Slack). The page holds the manifest and public address returned by creation in memory for copying. A reopened detail uses the installation list.
+
+Credential inputs accept replacements and clear on submission. The response supplies the two presence flags, state and bot user ID. Only a connector without identification support gets a manual bot ID field. The page reads the list again on an installation change, on a live-channel reset and when the administrator refreshes the status. Removal asks for confirmation before calling the destructive capability.
+
 ## Open
 
-- AP8 currently requires an explicit administrator update to activate the installation. Should it activate automatically once both credentials and the bot user id are present?
+- AGP-091 requires Active after a signed challenge and bot identification. Which server change will record the answered challenge and publish the transition? The current view has no challenge time. The page reports the installation state and bot ID the server returns.
+- Should an installation detail be able to retrieve its generated manifest, app name and public request address after reload? Only creation returns the configuration today.
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)

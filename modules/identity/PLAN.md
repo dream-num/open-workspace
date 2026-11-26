@@ -89,6 +89,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] The HTTP and MCP tests exercise administrator setup, secret rotation and removal. Signed Slack fixtures exercise AGP-AT-09 through HTTP on both database implementations.
 
+## AP8.3 Chat platform setup (AGP-091)
+
+- [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
+- [x] Add [browser scenarios](../../tests/chat-platforms.spec.ts) at 1440×900 and 390×844 using a registry-injected connector and two organizations.
+- [ ] Verify both browser scenarios on a host that can start Chrome. Challenge-based activation needs the server change under [Open](DESIGN.md#open).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

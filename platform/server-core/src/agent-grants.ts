@@ -9,9 +9,9 @@ import type { ResourceUse } from "./capabilities.ts";
 
 /** The projection of the AP1 repository needed by admission. */
 export interface GrantStore {
-  grantItemsOf(person: string, workspace: string, app: string): Promise<GrantItem[]>;
-  touchGrantItem(id: string, at: number): Promise<boolean>;
-  atomically<T>(work: (store: GrantStore) => Promise<T>): Promise<T>;
+  items(context: ExecutionContext, at: number, operation?: string): Promise<GrantItem[]>;
+  consume(context: ExecutionContext, at: number, items: ReadonlyMap<string, Set<string>>, operation: string): Promise<void>;
+  bindTask(grant: string, operation: string, task: string): Promise<void>;
 }
 
 export interface AgentResources {
@@ -27,6 +27,8 @@ export const missingGrant = (act?: string) => new WorkspaceError("forbidden", ac
 export interface TaskReach {
   capability: string;
   confirmedInput?: string;
+  /** Private operation identity for idempotent reuse of a single-use item by the same task. */
+  operation?: { key: string; fingerprint: string; idempotencyKey?: string };
   /** Which conditions applied when the capability was called. */
   conditions?: Record<string, boolean>;
   channel: ExecutionContext["channel"];
@@ -67,20 +69,17 @@ export function checkServiceTaskTargets(targets: ResourceRef[], uses: ResourceUs
   }
 }
 
-export async function currentItems(store: GrantStore, context: GrantContext, at: number) {
-  const app = context.delegation;
-  if (!app) return [];
-  const items = await store.grantItemsOf(context.actor.id, context.workspace, app.client);
-  return items.filter(item => item.grant === app.grant && item.revokedAt === undefined && (item.expiresAt === undefined || item.expiresAt > at)
-    && (!context[itemCeiling] || context[itemCeiling].includes(item.id)));
+export async function currentItems(store: GrantStore, context: GrantContext, at: number, operation?: string) {
+  const items = await store.items(context, at, operation);
+  return items.filter(item => !context[itemCeiling] || context[itemCeiling].includes(item.id));
 }
 
 /** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
-  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean) {
+  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string) {
   if (!acts.length) return;
   if (!store || !covers) throw missingGrant(acts[0].act);
-  const items = await currentItems(store, context, clock());
+  const items = await currentItems(store, context, clock(), operation);
   const used = new Map<string, Set<string>>();
   for (const { act, resource } of acts) {
     const matching = targets.filter(target => target.type === resource);
@@ -99,18 +98,5 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
       used.set(found.id, required);
     }
   }
-  if (consume) await store.atomically(async transaction => {
-    // Lock each item through the update, then check for concurrent narrowing. A refusal rolls back every touch.
-    for (const id of [...used.keys()].sort()) {
-      if (!await transaction.touchGrantItem(id, clock())) throw missingGrant([...used.get(id)!][0]);
-    }
-    const app = context.delegation!;
-    const locked = await transaction.grantItemsOf(context.actor.id, context.workspace, app.client);
-    for (const [id, required] of used) {
-      const item = locked.find(entry => entry.id === id && entry.grant === app.grant);
-      for (const act of required) {
-        if (!item || item.confirm || !item.acts.includes(act)) throw missingGrant(act);
-      }
-    }
-  });
+  if (consume) await store.consume(context, clock(), used, operation!);
 }

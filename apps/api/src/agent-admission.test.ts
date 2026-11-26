@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
@@ -16,10 +15,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   let tasks: Tasks;
   let effects = 0;
   const fixture: ServerModule = {
-    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, APPS_REPOSITORY, TASKS, AUTHORIZATION] },
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
-      registry.registerGrantStore(services.get(APPS_REPOSITORY));
       tasks = services.get(TASKS);
       services.get(AUTHORIZATION).register({
         type: "models.use",

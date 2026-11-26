@@ -101,6 +101,7 @@ export class Picture {
 }
 
 export interface CapabilityRegistry {
+  bindTaskGrant(grant: string, operation: string, task: string): Promise<void>;
   recheckTask(context: ExecutionContext, reach: TaskReach): Promise<void>;
   registerGrantStore(store: GrantStore): void;
   registerAgentResources(resources: AgentResources): void;
@@ -275,6 +276,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
+    async bindTaskGrant(grant, operation, task) { await grants?.bindTask(grant, operation, task); },
     async recheckTask(caller, reach) {
       const entry = entries.get(reach.capability);
       if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
@@ -284,7 +286,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (context.delegation && context.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
         const acts = entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
-        await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false);
+        await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
       }
     },
     registerGrantStore(store) {
@@ -458,16 +460,21 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     await checkAccess(context, definition, uses);
     if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";
+    const previous = context[admittedReach]?.operation;
+    const inputFingerprint = delegated ? fingerprintOf(id, given) : undefined;
+    const grantOperation = !inputFingerprint ? undefined : context.taskId && previous?.fingerprint === inputFingerprint
+      && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey) ? previous
+      : { key: randomUUID(), fingerprint: inputFingerprint, idempotencyKey: context.idempotencyKey };
     if (delegated && grants && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
     }
     const grantCheck = async (consume: boolean) => {
-      if (delegated) await checkItems(grants, resources?.covers, context, acts, targets, now, consume);
+      if (delegated) await checkItems(grants, resources?.covers, context, acts, targets, now, consume, grantOperation?.key);
     };
     await grantCheck(false);
     if (agentCall(context)) {
       const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
-      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, ...(confirmedInput && { confirmedInput }) } };
+      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, operation: grantOperation, ...(confirmedInput && { confirmedInput }) } };
     }
     return { entry, capability, definition, given, callback, context, grantCheck };
   }

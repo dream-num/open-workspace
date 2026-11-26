@@ -3,8 +3,8 @@ import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-p
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
-import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 
 // Same limit as the automation callback (modules/automation/server/connections.ts).
@@ -61,7 +61,10 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, { platfo
         return { status: 200 };
       });
       // The address must already exist when the speaker receives it. Network I/O holds no database lock.
-      if (result.privateRequest && send) await send(result.row, result.privateRequest);
+      if (result.privateRequest && send) {
+        try { await send(result.row, result.privateRequest); }
+        catch { return reply.code(502).send(); } // A transport exception can contain the private request body.
+      }
       return reply.code(result.status).send(result.body);
     });
   });

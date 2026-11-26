@@ -93,6 +93,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 Register the grant service during Identity startup. Migration 245 binds a consumed single-use item to the operation and task allowed to resume it.
 
+## AP6 mention task credentials
+
+- [x] Issue and revoke through the shared on-use port, redeem once, authenticate the author through the connector, and honor the organization's lifetime (AGP-002, AGP-084).
+- [x] Exercise policy, resource access and live grants with an authenticated task principal on SQLite and PostgreSQL.
+- [ ] Enable task-aware HTTP and MCP calls once AP2 enforces the recorded reach and original grant-item ids. The named-file and replacement-item cases await #459.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

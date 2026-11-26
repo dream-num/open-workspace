@@ -78,7 +78,9 @@ export interface StoredTaskCredential extends TaskCredential {
 
 /** What a token stands for, as identifying a request needs it. */
 export interface TokenHolder {
-  kind: "access" | "refresh";
+  kind: "access" | "refresh" | "task-reference" | "task-access";
+  /** Present only for a mention's reference or the access token exchanged for it. */
+  task?: string;
   expiresAt: number;
   revokedAt?: number;
   grant: AppGrant;
@@ -231,6 +233,10 @@ export interface AppsRepository {
 
   /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */
   putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string): Promise<void>;
+  putTaskReference(id: string, grantId: string, task: string, now: number, expiresAt: number): Promise<void>;
+  /** Replace the hash and lifetime of a live, unused reference in one write. */
+  exchangeTaskReference(referenceId: string, tokenId: string, now: number, expiresAt: number): Promise<boolean>;
+  revokeTaskCredentials(workspace: string, task: string, now: number): Promise<void>;
   /** What a token stands for, by its hash, whether or not it is still good: the caller checks. */
   token(id: string): Promise<TokenHolder | undefined>;
   revokeToken(id: string, now: number): Promise<void>;

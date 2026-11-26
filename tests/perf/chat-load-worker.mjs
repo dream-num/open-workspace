@@ -66,12 +66,13 @@ for (let n = 0; n < rate * duration; n++) {
   const recipient = group * half + (sender + 1) % half;
   const id = randomUUID();
   const mention = "@" + users[recipient];
+  const ref = { kind: "person", id: users[recipient], resource: { workspace: "default", type: "chat.conversation", id: rooms[group] } };
   const launched = Date.now();
   const sample = { id, group, due, launched, flushed: null, sentAt: null, acknowledged: null, error: null };
   samples.push(sample);
   sends.push(capability(sender, "chat.message.send", {
     conversation: rooms[group], id, text: mention + " load " + n,
-    mentions: [{ user: users[recipient], start: 0, length: mention.length }],
+    mentions: [{ ref, start: 0, length: mention.length }],
   }, () => { sample.flushed = Date.now(); }).then(message => {
     sample.acknowledged = Date.now();
     sample.sentAt = message.sentAt;

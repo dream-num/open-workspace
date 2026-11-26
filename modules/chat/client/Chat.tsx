@@ -96,7 +96,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const message = await chatApi.message(data.conversation, data.message).catch(() => undefined);
     const view = (conversations ?? []).find((entry) => entry.id === data.conversation) ?? await chatApi.conversation(data.conversation).catch(() => undefined);
     if (!message || !view) return;
-    const shown = new Notification(view.kind === "space" ? `${message.sender.name} · ${nameOf(view, me, t)}` : message.sender.name, {
+    const sender = message.sender.kind === "app" ? `${message.sender.name} (${t("chat.appLabel")})` : message.sender.name;
+    const shown = new Notification(view.kind === "space" ? `${sender} · ${nameOf(view, me, t)}` : sender, {
       body: snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment")), tag: event.id,
     });
     shown.onclick = () => {

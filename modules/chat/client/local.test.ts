@@ -57,10 +57,12 @@ test("only the composing person in the same organization restores drafts and que
   assert.equal(chatStorage("acme", "ada").microphone.get(), "text");
 });
 
+const ref = (id: string) => ({ kind: "person" as const, id, resource: { workspace: "acme", type: "chat.conversation", id: "space" } });
+
 test("speech put into a draft keeps the mentions chosen before and after it (VOI-002, CHAT-011)", async () => {
   const { spokenInto } = await import("./mentions.ts");
-  const grace = { user: "grace", start: 0, length: 6 };
-  const bob = { user: "bob", start: 11, length: 4 };
+  const grace = { ref: ref("grace"), start: 0, length: 6 };
+  const bob = { ref: ref("bob"), start: 11, length: 4 };
   const draft = { text: "@Grace and @Bob", picked: [grace, bob] };
   // Said at the end, in the middle, and over a selection that held the second name.
   assert.deepEqual(spokenInto(draft, "@Grace and @Bob please review"), { text: "@Grace and @Bob please review", picked: [grace, bob] });
@@ -72,8 +74,8 @@ test("speech put into a draft keeps the mentions chosen before and after it (VOI
 
 test("a range from before the edit decides which identical mention survives", async () => {
   const { applyInput, editMessage, readDraft, replaceText } = await import("./mentions.ts");
-  const first = { user: "grace", start: 3, length: 4 };
-  const second = { user: "other", start: 8, length: 4 };
+  const first = { ref: ref("grace"), start: 3, length: 4 };
+  const second = { ref: ref("other"), start: 8, length: 4 };
   const draft = { text: "🎉 @Lee @Lee", picked: [first, second] };
   assert.deepEqual(applyInput(draft, draft.text, 7, { start: 3, end: 7, type: "insertFromPaste" }).picked, [second]);
   assert.deepEqual(applyInput(draft, "🎉 @Lee", 3, { start: 8, end: 8, type: "deleteWordBackward" }).picked, [{ ...second, start: 3 }]);
@@ -89,7 +91,7 @@ test("a range from before the edit decides which identical mention survives", as
 test("grouped undo and redo restore proven ranges; identical historical text cannot add an ambiguous identity", async () => {
   const { createInputHistory } = await import("./mentions.ts");
   const track = createInputHistory();
-  const selected = { text: "@Lee @Lee ", picked: [{ user: "first", start: 0, length: 4 }, { user: "second", start: 5, length: 4 }] };
+  const selected = { text: "@Lee @Lee ", picked: [{ ref: ref("first"), start: 0, length: 4 }, { ref: ref("second"), start: 5, length: 4 }] };
   let state: ComposerDraft = selected;
   for (const letter of "notes") {
     const at = state.text.length;
@@ -109,7 +111,7 @@ test("grouped undo and redo restore proven ranges; identical historical text can
 test("a long undo group preserves shared references without reviving one that an earlier edit removed", async () => {
   const { createInputHistory } = await import("./mentions.ts");
   const track = createInputHistory();
-  const picked = [{ user: "lee", start: 0, length: 4 }, { user: "jo", start: 5, length: 3 }];
+  const picked = [{ ref: ref("lee"), start: 0, length: 4 }, { ref: ref("jo"), start: 5, length: 3 }];
   const initial = { text: "@Lee @Jo ", picked };
   let draft = track(initial, initial.text, 8, "insertFromPaste", { start: 5, end: 8, type: "insertFromPaste" });
   for (let i = 0; i < 150; i++) {

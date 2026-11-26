@@ -141,12 +141,12 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const drive = fakeDrive();
   const { events, published, of } = fakeEvents();
   const provider = matrixProvider((workspace) => settings.matrix(workspace));
+  const registry = createRegistry({ checkOutputs: true });
   const chat = createChat({
-    repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
+    registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
     ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
   });
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
-  const registry = createRegistry({ checkOutputs: true });
   const search = chatSearch(chat, repository, provider);
   registry.register(chatCapabilities(chat, { search, settings, provider, repository, calls: options.calls }));
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });

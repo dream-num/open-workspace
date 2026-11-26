@@ -9,6 +9,9 @@ test("a mention names whom by id and where, and the schema and the check agree (
   const valid = new Ajv().compile(mentionRefSchema);
   assert.equal(valid(bob), true);
   assert.equal(isMentionRef(bob), true);
+  const connector: MentionRef = { ...bob, kind: "connector", id: "poll" };
+  assert.ok(valid(connector));
+  assert.ok(isMentionRef(connector));
   const { anchor: _anchor, ...whole } = bob;
   assert.equal(valid(whole), true, "a mention in the resource as a whole has no anchor");
   assert.equal(isMentionRef(whole), true);

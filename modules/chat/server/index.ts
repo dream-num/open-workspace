@@ -1,4 +1,10 @@
-import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, MESSAGE } from "@open-workspace/chat-contracts";
+import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
+import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import { CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
+import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { CALLS } from "@open-workspace/server-core/calls";
@@ -9,6 +15,7 @@ import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { chatPosts } from "./app-posts.ts";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
 import { chatCapabilities } from "./capabilities.ts";
@@ -34,12 +41,12 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CHAT_REPOSITORY, CONFIGURATION], optional: [MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS],
-    configuration: chatSettings, events: chatEvents,
+    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, MENTIONABLE, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS],
+    configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
     knowledge: { facts: [{ event: "chat.message.created", source: { resource: "chat.message", id: "message" }, relations: [
-      { type: "authorOf", from: { type: "Person", principal: "sender" }, to: { type: "Message", resource: "chat.message", id: "message" } },
+      { type: "authorOf", from: { actor: true }, to: { type: "Message", resource: "chat.message", id: "message" } },
       { type: "partOf", from: { type: "Message", resource: "chat.message", id: "message" }, to: { type: "Conversation", resource: "chat.conversation", id: "conversation" } },
     ] }] },
     // Voice (V3; docs/design/voice-input.md, section 8). Chat only declares the two uses: the models module's voice
@@ -59,19 +66,37 @@ export const chat: ServerModule = {
       description: "Writes down every voice message after it is sent, with a speech model, so that its readers read it and search finds it.",
     }],
   },
-  async start({ config, app }, services) {
+  async start({ config, app, isOn }, services) {
     const repository = services.get(CHAT_REPOSITORY);
     const settings = chatSettingsOf(services.get(CONFIGURATION));
     const events = services.find(EVENTS);
     const provider = matrixProvider((workspace) => settings.matrix(workspace));
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
     const rtc = services.find(CALLS);
+    const tasks = services.find(MENTION_TASKS);
     const service = createChat({
+      registry: services.find(CAPABILITIES), connectors: tasks ? services.find(MENTIONABLE) : undefined,
       repository, provider, settings, memberships: services.find(MEMBERSHIPS), documents: services.find(DOCUMENTS), authorization: services.find(AUTHORIZATION), events, calls: Boolean(rtc),
       // Turned off for the organization, a conversation offers its call disabled with the reason (R8, RAT-01).
       ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
+    });
+    // App posts and queued mentions enter through ports, outside the capability pipeline's module check.
+    async function admit(input: ChatPostTarget) {
+      if (await isOn(input.workspace)) return service.admitApp(input);
+    }
+    services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent }));
+    if (tasks) events?.subscribe({
+      name: "chat.mentionTasks", types: ["chat.mention.created"],
+      async handle(event) {
+        const { mention, author } = event.data as MentionCreated;
+        if (mention.kind !== "connector" || mention.anchor?.kind !== "message" || author.kind !== "person") return;
+        const message = await repository.message(event.workspace, mention.anchor.id);
+        if (!message || message.app || message.removedAt || message.sender !== author.id || message.conversation !== mention.resource.id) return;
+        const target = { workspace: event.workspace, conversation: message.conversation, thread: message.thread || message.id, connector: mention.id, requester: author.id };
+        if (await admit(target)) await tasks.start({ ...target, message: message.id });
+      },
     });
     registerChatAccess(services.find(AUTHORIZATION), repository, settings, service.rolesOf);
     const search = chatSearch(service, repository, provider);

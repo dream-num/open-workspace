@@ -1,4 +1,4 @@
-import type { ConversationKind, ConversationRole, MeetingCard, Mention } from "@open-workspace/chat-contracts";
+import type { ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention } from "@open-workspace/chat-contracts";
 
 /*
  * The message provider behind Chat (DESIGN, Layers; COM-08). It carries the workspace's conversations over as rooms,
@@ -13,6 +13,10 @@ export interface ProviderMessage {
   id: string;
   text: string;
   mentions: Mention[];
+  /** Only Chat marks a new, validated pick as eligible to publish a mention. */
+  picked?: true;
+  /** An app posts through the workspace service account and never holds a Matrix session. */
+  app?: { connector: string; name: string; requester: string; task?: string; state?: ChatTaskState };
   everyone: boolean;
   files: string[];
   meeting?: MeetingCard;
@@ -21,6 +25,10 @@ export interface ProviderMessage {
   /** A voice message: its recording in the provider's media store, and what a player draws of it (VOI-033). */
   voice?: ProviderVoice;
 }
+
+/** Person ids for membership, notifications and Matrix's user mentions. Other kinds have their own identity space. */
+export const mentionedPeople = (mentions: Mention[]) =>
+  [...new Set(mentions.filter(({ ref }) => ref.kind === "person").map(({ ref }) => ref.id))];
 
 /** A voice message's recording as the provider carries it. */
 export interface ProviderVoice {
@@ -59,7 +67,7 @@ export interface ChatProvider {
   setMembers(workspace: string, room: string, members: ProviderMember[]): Promise<void>;
   setRoom(workspace: string, room: string, details: { name?: string; description?: string }): Promise<void>;
   /** Sends a message as its sender. The same `transaction` sends it once, however often it is asked. */
-  send(workspace: string, room: string, sender: string, message: ProviderMessage, transaction: string): Promise<{ eventId: string; at: number }>;
+  send(workspace: string, room: string, sender: string, message: ProviderMessage, transaction: string): Promise<Extract<ProviderEvent, { type: "message" }>>;
   edit(workspace: string, room: string, sender: string, target: string, message: ProviderMessage, transaction: string): Promise<{ eventId: string; at: number }>;
   react(workspace: string, room: string, user: string, target: string, emoji: string, transaction: string): Promise<{ eventId: string; at: number }>;
   /** Finish a pending edit transaction during retention: an existing edit wins, otherwise an empty replacement does. */

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+export { send as sendOutside } from "./outside.ts";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
 import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
 
@@ -315,7 +316,7 @@ export function automationRepositoryContract(name: string, make: () => Automatio
     const store = await make();
     const connector = (id: string, change: Partial<Connector> = {}): Connector => ({
       id, workspace: "default", name: `Service ${id}`, address: "https://mcp.example.com/mcp", signIn: { kind: "oauth", clientId: "workspace" }, clientSecretRef: "secret-1",
-      audience: { everyone: false, people: [], groups: ["sales"] }, data: { kinds: ["*"], private: false, region: "eu-west" }, enabled: true,
+      kind: "mcp", audience: { everyone: false, people: [], groups: ["sales"], places: [] }, data: { kinds: ["*"], private: false, region: "eu-west" }, enabled: true,
       operations: [{ name: "list_opportunities", description: "Lists opportunities.", input: { type: "object" }, reads: true, state: "allowed", seenAt: 100 }],
       version: 1, createdAt: 100, changedAt: 100, changedBy: "hedy", ...change,
     });

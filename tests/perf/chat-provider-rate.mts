@@ -64,26 +64,27 @@ function providerUsage() {
 }
 
 try {
-  let oldRoom: string | undefined;
+  let oldRoom: { id: string; room: string } | undefined;
   if (process.env.CHAT_NATIVE_HISTORY_DB) {
     const dbPath = process.env.CHAT_NATIVE_HISTORY_DB;
     assert.equal(readFileSync(join(dirname(dbPath), "chat-history-fixture.txt"), "utf8"), "CAT-27 deep history v1\n");
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      const row = db.prepare("SELECT room_id, last_position FROM chat_conversations WHERE workspace_id = ? AND name = ?").get(workspace, "Deep history");
+      const row = db.prepare("SELECT id, room_id, last_position FROM chat_conversations WHERE workspace_id = ? AND name = ?").get(workspace, "Deep history");
       assert.equal(row?.last_position, 100_001);
-      oldRoom = String(row.room_id);
+      oldRoom = { id: String(row.id), room: String(row.room_id) };
       users.splice(0, 2, "writer", "reader");
     } finally { db.close(); }
   }
-  const rooms: string[] = [];
+  const rooms: { id: string; room: string }[] = [];
   for (let group = 0; group < 2; group++) {
     const members = users.slice(group*size,(group+1)*size).map((user, i) => ({ user, name: user, role: i === 0 ? "manager" as const : "member" as const }));
     if (group === 0 && oldRoom) {
-      await provider.setMembers(workspace, oldRoom, members);
+      await provider.setMembers(workspace, oldRoom.room, members);
       rooms.push(oldRoom);
     } else {
-      rooms.push(await provider.createRoom(workspace, { id: randomUUID(), kind: "space", name: "Transport control " + group }, members));
+      const id = randomUUID();
+      rooms.push({ id, room: await provider.createRoom(workspace, { id, kind: "space", name: "Transport control " + group }, members) });
     }
   }
   const identities: { access_token: string; user_id: string }[] = [];
@@ -105,9 +106,10 @@ try {
     const launch = Date.now();
     launches.push(launch);
     let write: number;
+    const ref = { kind: "person", id: users[recipient], resource: { workspace, type: "chat.conversation", id: rooms[group].id } };
     const body = { msgtype: "m.text", body: mention + " load " + n, "m.mentions": { user_ids: [identities[recipient].user_id] },
-      [RECORD]: { id, mentions: [{ user: users[recipient], start: 0, length: mention.length }], everyone: false, files: [] } };
-    sent.push(matrix("PUT", "/rooms/" + encodeURIComponent(rooms[group]) + "/send/m.room.message/" + id, body, identities[sender].access_token,
+      [RECORD]: { id, mentions: [{ ref, start: 0, length: mention.length }], everyone: false, files: [] } };
+    sent.push(matrix("PUT", "/rooms/" + encodeURIComponent(rooms[group].room) + "/send/m.room.message/" + id, body, identities[sender].access_token,
       () => {
         write = Date.now();
         writes.push(write - launch);
@@ -152,7 +154,7 @@ try {
       assert.equal(pending.size, size, "Every sender in this room should confirm one event");
       let cursor: string | undefined;
       for (let page = 0; page < 30 && pending.size; page++) {
-        const path = new URL(`/_matrix/client/v3/rooms/${encodeURIComponent(rooms[group])}/messages`, base);
+        const path = new URL(`/_matrix/client/v3/rooms/${encodeURIComponent(rooms[group].room)}/messages`, base);
         path.search = new URLSearchParams({ dir: "b", limit: "100", ...(cursor ? { from: cursor } : {}) }).toString();
         const response = await fetch(path, { headers: { authorization: "Bearer " + identities[group * size].access_token }, signal: AbortSignal.timeout(30_000) });
         assert.equal(response.status, 200);

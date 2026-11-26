@@ -1,8 +1,9 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-timeline.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { WAVEFORM_BARS, WAVEFORM_MAX } from "@open-workspace/chat-contracts";
-import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderState, ProviderVoice } from "../provider.ts";
+import { chatTaskStates, WAVEFORM_BARS, WAVEFORM_MAX } from "@open-workspace/chat-contracts";
+import { isMentionRef } from "@open-workspace/core/mention";
+import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderState, type ProviderVoice } from "../provider.ts";
 
 /*
  * The Matrix provider (decisions 0006 and 0039): an organization's conversations carried by a homeserver of its own,
@@ -16,7 +17,7 @@ import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, Prov
  * - Rooms are private, by invitation, with history visible from joining (`joined`) and guest access forbidden. Managers
  *   have power 50, which inviting, removing, redacting and changing the room's state need; members and guests 0.
  * - A message carries the workspace's own record of it under `org.openworkspace.message`: its id, its mentions by
- *   person, its files and meeting card. Threads are `m.thread` relations, edits `m.replace`, reactions `m.annotation`.
+ *   reference, its files and meeting card. Threads are `m.thread` relations, edits `m.replace`, reactions `m.annotation`.
  * - What happened is read as the service account's sync, which a checkpoint in the workspace database resumes.
  * - A voice message is an `m.audio` event with the voice flag and waveform other Matrix clients read (MSC3245,
  *   MSC1767); its recording is in the homeserver's media store, the one kind of bytes Chat keeps there (decision
@@ -72,6 +73,15 @@ function token(settings: MatrixSettings, subject: string) {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const body = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: subject, iss: settings.issuer, aud: settings.audience, exp: Math.floor(Date.now() / 1000) + TOKEN_SECONDS })}`;
   return `${body}.${createHmac("sha256", settings.jwtKey).update(body).digest("base64url")}`;
+}
+
+/** Matrix may reorder object keys in canonical JSON. Bind a pick to the exact draft, author, room and logical message. */
+function pickProof(key: string, workspace: string, room: string, sender: string, message: ProviderMessage) {
+  const data = ["chat.mention.pick.v1", workspace, room, sender, message.id, message.root, message.text,
+    message.mentions, message.files, message.everyone, message.meeting];
+  const ordered = (_key: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) : value;
+  return createHmac("sha256", key).update(JSON.stringify(data, ordered)).digest("base64url");
 }
 
 interface Session { userId: string; url: string; accessToken: string; http: { authedRequest<T>(method: string, path: string, query?: Record<string, string>, body?: unknown, options?: { prefix?: string; abortSignal?: AbortSignal }): Promise<T> } }
@@ -166,7 +176,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
 
   const service = (workspace: string) => servicePart(workspace);
   /** Whether a Matrix account is the organization's service account, which alone writes transcripts. */
-  const isService = (workspace: string, sender: string) => /^@([^:]+):/.exec(sender)?.[1] === servicePart(workspace);
+  const isService = async (workspace: string, sender: string) => sender === await matrixId(workspace, service(workspace));
   const person = (workspace: string, user: string) => personPart(workspace, user);
   async function matrixId(workspace: string, subject: string) { return (await session(workspace, subject)).userId; }
   /** The workspace's person a Matrix account is, or undefined for the service account and anyone else. */
@@ -191,9 +201,10 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
   const levelOf = (role: ProviderMember["role"]) => role === "manager" ? 50 : 0;
   const room = (id: string) => `/rooms/${encodeURIComponent(id)}`;
 
-  function contentOf(message: ProviderMessage, mentionIds: string[]) {
+  function contentOf(message: ProviderMessage, mentionIds: string[], proof?: string) {
     const record = {
-      id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files, ...(message.meeting ? { meeting: message.meeting } : {}),
+      id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files,
+      ...(proof ? { pickProof: proof } : {}), ...(message.app ? { app: message.app } : {}), ...(message.meeting ? { meeting: message.meeting } : {}),
     };
     const thread = message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {};
     const mentions = { "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) } };
@@ -234,14 +245,14 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const voice = voiceOf(content, record);
     return {
       // What another client put in a voice message's body is a file's name, not what was said.
-      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions : [],
+      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions.filter((mention) => isMentionRef(mention?.ref)) : [],
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
       ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
     };
   }
 
   /** What a Matrix event is to the workspace, or undefined for what it does not follow: state, receipts, others' types. */
-  function eventOf(workspace: string, roomId: string, event: MatrixEventJson): ProviderEvent | undefined {
+  async function eventOf(workspace: string, roomId: string, event: MatrixEventJson): Promise<ProviderEvent | undefined> {
     const base = { room: roomId, eventId: event.event_id, at: event.origin_server_ts, sender: userOf(workspace, event.sender) };
     if (event.state_key !== undefined) return undefined;
     const relates = event.content["m.relates_to"] as { rel_type?: string; event_id?: string; key?: string } | undefined;
@@ -255,19 +266,30 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     if (event.type !== "m.room.message") return undefined;
     if (relates?.rel_type === TRANSCRIPT) {
       // Only the workspace writes transcripts; the same relation from anyone else is neither a transcript nor a message.
-      if (!relates.event_id || !isService(workspace, event.sender) || typeof event.content.body !== "string") return undefined;
+      if (!relates.event_id || !await isService(workspace, event.sender) || typeof event.content.body !== "string") return undefined;
       const record = (event.content[RECORD] ?? {}) as { id?: unknown; language?: unknown };
       return {
         ...base, type: "transcript", target: relates.event_id, ...(typeof record.language === "string" ? { language: record.language } : {}),
         message: { id: typeof record.id === "string" ? record.id : idOfEvent(relates.event_id), text: event.content.body, mentions: [], everyone: false, files: [] },
       };
     }
-    if (relates?.rel_type === "m.replace" && relates.event_id) {
-      const message = messageOf(relates.event_id, (event.content["m.new_content"] ?? {}) as Record<string, unknown>);
-      return message ? { ...base, type: "edit", target: relates.event_id, message } : undefined;
+    const target = relates?.rel_type === "m.replace" ? relates.event_id : undefined;
+    const content = target ? (event.content["m.new_content"] ?? {}) as Record<string, unknown> : event.content;
+    const message = messageOf(target ?? event.event_id, content, relates?.rel_type === "m.thread" ? relates.event_id : undefined);
+    if (!message) return undefined;
+    const record = content[RECORD] as { app?: ProviderMessage["app"]; pickProof?: unknown } | undefined;
+    const app = record?.app;
+    if (app && await isService(workspace, event.sender) && typeof app.connector === "string" && typeof app.requester === "string"
+        && typeof app.name === "string" && (app.task === undefined || typeof app.task === "string")
+        && (app.state === undefined || (app.task && chatTaskStates.includes(app.state)))) {
+      message.app = app;
+      base.sender = app.connector;
+    } else if (!target && base.sender && typeof record?.pickProof === "string" && record.pickProof.length === 43) {
+      const expected = pickProof((await settings(workspace)).jwtKey, workspace, roomId, event.sender, message);
+      const supplied = Buffer.from(record.pickProof);
+      if (supplied.length === expected.length && timingSafeEqual(supplied, Buffer.from(expected))) message.picked = true;
     }
-    const message = messageOf(event.event_id, event.content, relates?.rel_type === "m.thread" ? relates.event_id : undefined);
-    return message ? { ...base, type: "message", message } : undefined;
+    return target ? { ...base, type: "edit", target, message } : { ...base, type: "message", message };
   }
 
   async function powerLevels(workspace: string, roomId: string, members: ProviderMember[]) {
@@ -336,18 +358,22 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       if (details.description !== undefined) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.topic/`, { topic: details.description });
     },
     async send(workspace, roomId, sender, message, transaction) {
-      const mentionIds = await Promise.all([...new Set(message.mentions.map((mention) => mention.user))].map((user) => matrixId(workspace, person(workspace, user))));
-      const content = contentOf(message, mentionIds);
-      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT",
-        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, content);
-      const at = Date.now();
-      remember(`${workspace}\u0000${answer.event_id}`, { room: roomId, eventId: answer.event_id, at, sender, type: "message", message });
-      return { eventId: answer.event_id, at };
+      const mentionIds = await Promise.all(mentionedPeople(message.mentions).map((user) => matrixId(workspace, person(workspace, user))));
+      const subject = message.app ? service(workspace) : person(workspace, sender);
+      const proof = message.picked && !message.app
+        ? pickProof((await settings(workspace)).jwtKey, workspace, roomId, await matrixId(workspace, subject), message) : undefined;
+      const answer = await call<{ event_id: string }>(workspace, subject, "PUT",
+        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, contentOf(message, mentionIds, proof));
+      // A concurrent retry can get the first writer's event id even when it sent different content.
+      const written = (await provider.read(workspace, roomId, [answer.event_id])).get(answer.event_id);
+      if (written?.type !== "message" || written.room !== roomId) throw new WorkspaceError("conflict", "The sent message is no longer available.");
+      return written;
     },
     async edit(workspace, roomId, sender, target, message, transaction) {
-      const mentionIds = await Promise.all([...new Set(message.mentions.map((mention) => mention.user))].map((user) => matrixId(workspace, person(workspace, user))));
+      const mentionIds = await Promise.all(mentionedPeople(message.mentions).map((user) => matrixId(workspace, person(workspace, user))));
       const { "m.relates_to": _thread, ...replacement } = contentOf(message, mentionIds) as Record<string, unknown>;
-      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT", `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
+      const subject = message.app ? service(workspace) : person(workspace, sender);
+      const answer = await call<{ event_id: string }>(workspace, subject, "PUT", `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
         msgtype: "m.text", body: `* ${message.text}`, "m.new_content": replacement, "m.relates_to": { rel_type: "m.replace", event_id: target },
       });
       const at = Date.now();
@@ -363,7 +389,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     async settleEdit(workspace, roomId, sender, target, transaction) {
       // Matrix makes a PUT idempotent on (device, endpoint, transaction). If an edit was interrupted before Matrix
       // accepted it, this harmless replacement takes its place. A delayed writer therefore cannot add text after cleanup.
-      const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT",
+      const subject = transaction.startsWith("app-edit-") ? service(workspace) : person(workspace, sender);
+      const answer = await call<{ event_id: string }>(workspace, subject, "PUT",
         `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
           msgtype: "m.notice", body: "", "m.new_content": { msgtype: "m.notice", body: "" },
           "m.relates_to": { rel_type: "m.replace", event_id: target },
@@ -439,7 +466,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
         await Promise.all(missing.slice(start, start + 16).map(async (id) => {
           try {
             const event = await call<MatrixEventJson>(workspace, service(workspace), "GET", `${room(roomId)}/event/${encodeURIComponent(id)}`);
-            const read = eventOf(workspace, roomId, event) ?? null;
+            const read = await eventOf(workspace, roomId, event) ?? null;
             remember(`${workspace}\u0000${id}`, read);
             if (read) found.set(id, read);
           } catch (error) {
@@ -487,7 +514,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
           call<HistoryPage<MatrixEventJson>>(workspace, service(workspace), "GET", `${room(roomId)}/messages`, undefined,
             { dir: "b", from, to, limit: "200" }, { abortSignal: signal }));
         for (const event of timeline) {
-          const read = eventOf(workspace, roomId, event);
+          const read = await eventOf(workspace, roomId, event);
           if (read) events.push(read);
         }
       }

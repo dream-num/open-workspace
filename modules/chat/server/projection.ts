@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { CONVERSATION } from "@open-workspace/chat-contracts";
+import { mentionKey } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
-import type { ProviderEvent } from "./provider.ts";
+import { mentionedPeople, type ProviderEvent } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
 import { admitsGuests, notificationReason } from "./rules.ts";
 
@@ -51,10 +53,13 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     if (await store.hasMessage(workspace, event.message.id, event.eventId)) return undefined;
     const root = event.message.root ? await store.messageByEvent(workspace, event.message.root) : undefined;
     const thread = root && !root.thread ? root.id : root?.thread ?? "";
-    const sender = event.sender ?? "";
+    const app = event.message.app;
+    const sender = app?.connector ?? event.sender ?? "";
+    if (app) context = { ...context, actor: { id: sender, name: app.name, kind: "service" }, taskId: app.task };
+    else if (sender && context.actor.kind === "system") context = { ...context, actor: { id: sender, name: sender, kind: "person" } };
     const follows = thread ? await store.followers(workspace, conversation.id, thread) : [];
     const rootMessage = thread ? (root?.id === thread ? root : await store.message(workspace, thread)) : undefined;
-    const mentioned = [...new Set(event.message.mentions.map(mention => mention.user))];
+    const mentioned = mentionedPeople(event.message.mentions);
     const selected = conversation.kind === "space" && !event.message.everyone
       ? [...mentioned, ...(thread ? [sender, rootMessage?.sender ?? "", ...follows.filter(follow => follow.following).map(follow => follow.user)] : [])]
       : undefined;
@@ -67,6 +72,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const mentions = mentioned.filter((user) => memberIds.has(user));
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
+      ...(app ? { app: { name: app.name, requester: app.requester, task: app.task, state: app.state } } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
@@ -76,14 +82,14 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ...conversation, ...(thread ? {} : { lastPosition: position }), lastActivityAt: Math.max(conversation.lastActivityAt, event.at), changedAt: deps.now(),
     });
     // Whoever writes has read up to what they wrote (Google Chat marks a conversation read when you send).
-    if (sender) {
+    if (sender && !app) {
       await store.putRead({ workspace, conversation: conversation.id, user: sender, thread, position, at: deps.now() });
       await store.readNotifications(workspace, sender, conversation.id, thread, position, deps.now());
     }
     // Following (CHAT-022): the root's author, whoever replies and whoever is mentioned in a thread follow it, unless
     // they chose not to.
     if (thread) {
-      for (const user of new Set([rootMessage?.sender, sender, ...mentions].filter((user): user is string => Boolean(user) && memberIds.has(user!)))) {
+      for (const user of new Set([rootMessage?.app ? undefined : rootMessage?.sender, app ? undefined : sender, ...mentions].filter((user): user is string => Boolean(user) && memberIds.has(user!)))) {
         if (!follows.some((follow) => follow.user === user)) {
           const follow = { workspace, conversation: conversation.id, thread, user, following: true, at: deps.now() };
           await store.putFollow(follow);
@@ -94,7 +100,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     await publish("chat.message.created", { conversation: conversation.id, message: message.id, thread: thread || null, sender }, conversation.id);
     // Who is told (CHAT-032), checked against who belongs now (CHAT-034).
     for (const member of members) {
-      if (member.user === sender || !roles.has(member.user)) continue;
+      if ((!app && member.user === sender) || !roles.has(member.user)) continue;
       if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;
       const reason = notificationReason({
         kind: conversation.kind, notify: member.notify, muted: member.muted, reply: Boolean(thread),
@@ -107,15 +113,33 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
     }
+    if (!app && sender && event.message.picked) {
+      const seen = new Set<string>();
+      for (const { ref } of event.message.mentions) {
+        if (ref.resource.type !== CONVERSATION || ref.resource.workspace !== workspace || ref.resource.id !== conversation.id
+          || ref.anchor?.kind !== "message" || ref.anchor.id !== message.id || (ref.kind === "person" && !mentions.includes(ref.id))) continue;
+        if (conversation.encrypted && ref.kind === "connector") continue;
+        const key = mentionKey(ref);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        await publish("chat.mention.created", { mention: ref, author: { kind: "person", id: sender }, readable: ref.kind === "person" && roles.has(ref.id) }, conversation.id);
+      }
+    }
     return message;
   }
   if (event.type === "edit") {
     const target = await store.messageByEvent(workspace, event.target);
     // A voice message's text is its transcript, which only the workspace writes: an edit of one changes nothing.
     if (!target || target.voice || target.editEvent === event.eventId || target.removedAt || (target.editedAt ?? 0) > event.at) return undefined;
+    const app = event.message.app;
+    if (target.conversation !== conversation.id) return undefined;
+    if (target.app) {
+      if (!app || app.connector !== target.sender || app.requester !== target.app.requester || app.task !== target.app.task
+        || (await store.editState(workspace, target.id))?.retaining) return undefined;
+    } else if (app || event.sender !== target.sender) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
     const edited: StoredMessage = {
-      ...target, editedAt: event.at, editEvent: event.eventId, mentions: [...new Set(event.message.mentions.map((mention) => mention.user))].filter((user) => memberIds.has(user)),
+      ...target, ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
     };
     await store.putMessage(edited);

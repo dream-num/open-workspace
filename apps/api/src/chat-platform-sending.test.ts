@@ -43,7 +43,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", transport:
       }
       return { capabilities: [{
         definition: {
-          id: "sendfixture.reply.send", module: "sendfixture", version: 1, kind: "command", effect: "write", execution: "inline",
+          id: "sendfixture.reply.send", acts: [{ act: "reply", resource: "test.fixture" }], module: "sendfixture", version: 1, kind: "command", effect: "write", execution: "inline",
           channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] }, openWorld: false, idempotent: false,
           description: "Send a fixed test reply through the registered sender and return its task or unsupported feature.",
           input: { type: "object", required: ["id"], properties: { id: { type: "string" }, directMessage: { type: "boolean" } }, additionalProperties: false },

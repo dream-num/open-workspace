@@ -40,6 +40,16 @@ test("a capability without a schema of its input or output is refused", () => {
   assert.deepEqual(capabilityProblems(definition({ output: { type: "array" } })), ["notes.note.add: the output is a list: say what its items are"]);
 });
 
+test("acts is a nonempty list and a condition names a declared input field", () => {
+  const add = { act: "add", resource: "note" };
+  const problems = acts => capabilityProblems(definition({ acts }));
+  assert.deepEqual(problems([add, { ...add, when: "text" }]), []);
+  for (const invalid of [add, [], [add, { act: "edit" }], [add, { ...add, when: false }]]) {
+    assert.match(problems(invalid).join("\n"), /invalid acts declaration/);
+  }
+  assert.deepEqual(problems([add, { ...add, when: "toString" }]), ['notes.note.add: acts.when "toString" must name a declared input property']);
+});
+
 test("a description that is little more than a name is refused", () => {
   assert.match(capabilityProblems(definition({ description: "Adds a note." })).join("\n"), /notes\.note\.add: the description has 12 characters; it needs at least 80/);
   assert.equal(capabilityProblems(definition({ description: undefined })).length, 1);

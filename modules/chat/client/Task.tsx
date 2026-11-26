@@ -95,7 +95,8 @@ export function ThreadTaskStatus({ conversation, task, me, onCancel }: {
 }) {
   const t = useT();
   return <TaskStatus state={task.state} canCancel={task.requester === me && task.canCancel} onCancel={() => onCancel(task.task)}>
-    <a href={`#/chat/${encodeURIComponent(conversation)}/task/${encodeURIComponent(task.task)}`}>{t("chat.task.open")}</a>
+    <a href={`#/chat/${encodeURIComponent(conversation)}/task/${encodeURIComponent(task.task)}`}>
+      {task.state === "completed" ? t("chat.task.viewAnswer") : t("chat.task.open")}</a>
     {task.state === "waiting_for_input" && task.requester === me && <ThreadGrant id={task.task} conversation={conversation} me={me}/>}
   </TaskStatus>;
 }

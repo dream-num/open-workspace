@@ -11,9 +11,6 @@ test("sqlite: the browser chat platform and link seed are available only on the 
     const platforms = await ws.capability(ops.platforms.id, {}, who);
     assert.equal(platforms.status, 200);
     assert.equal(platforms.body.some((entry: { platform: string }) => entry.platform === "test-chat"), testing);
-    const seed = await ws.call("POST", "/workspace-api/testing/chat-platform-link",
-      { hash: createHash("sha256").update("fixture address").digest("hex") }, who);
-    assert.equal(seed.status, testing ? 200 : 404);
     const made = await ws.capability(ops.create.id, { platform: "test-chat", installation: "test-team" }, who);
     assert.equal(made.status, testing ? 200 : 404);
     if (testing) {
@@ -22,5 +19,8 @@ test("sqlite: the browser chat platform and link seed are available only on the 
       assert.equal(saved.body.state, "active");
       assert.equal((await ws.capability(ops.create.id, { platform: "slack", installation: "test-team" }, who)).status, 503);
     }
+    const seed = await ws.call("POST", "/workspace-api/testing/chat-platform-link",
+      { hash: createHash("sha256").update("fixture address").digest("hex"), installation: made.body.installation?.id ?? "missing" }, who);
+    assert.equal(seed.status, testing ? 200 : 404);
   }
 });

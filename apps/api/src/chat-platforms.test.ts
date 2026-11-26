@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities as ops, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -239,7 +241,17 @@ for (const engine of engines) {
     assert.deepEqual(await handovers("default"), []);
     assert.deepEqual(await handovers("second"), []);
 
-    assert.ok(await ws.database.chatPlatforms.createLink("default", { platform: "slack", workspace: mention.team_id, user: mention.event.user }, "first-admin", Date.now()));
+    const address = randomBytes(32).toString("base64url"), hash = createHash("sha256").update(address).digest("hex");
+    assert.ok(await ws.database.chatPlatforms.issueLinkAddress(hash, { organization: "default",
+      speaker: { platform: "slack", workspace: mention.team_id, user: mention.event.user }, expiresAt: Date.now() + 600_000 }));
+    await ws.database.platformGrants.bindAddress(hash, first.id);
+    const preview = await ws.call("POST", routes.platformLinkRequest, { token: address }, admin);
+    assert.equal(preview.status, 200);
+    const granted = await ws.call("POST", routes.platformLinkConfirm, { token: address, selected: [{ index: 0, duration: "P1D" }] },
+      { ...admin, "if-match": String(preview.headers.etag) });
+    assert.equal(granted.status, 204);
+    const grant = await ws.database.apps.grantOf("default", "first-admin", first.id);
+    assert.ok(grant);
     const results = await Promise.all([send(first.path, mention), send(first.path, mention, testSecret, true)]);
     assert.deepEqual(results.map(result => result.status), [200, 200]);
     assert.equal((await send(first.path, mention, testSecret, true)).status, 200);
@@ -248,7 +260,8 @@ for (const engine of engines) {
     assert.equal(kept.mention?.text, mention.event.text);
     const events = await handovers("default");
     assert.equal(events.length, 1);
-    assert.deepEqual(events[0].data, { installation: mention.team_id, speaker: kept.mention.speaker, conversation: mention.event.channel, deliveryId: mention.event_id, account: "first-admin" });
+    assert.deepEqual(events[0].data, { installation: mention.team_id, speaker: kept.mention.speaker, conversation: mention.event.channel, deliveryId: mention.event_id, account: "first-admin",
+      delegation: { client: first.id, grant: grant.id, name: preview.body.app.name } });
     assert.ok(!JSON.stringify(events).includes(mention.event.text));
 
     await change(first.id, { signingSecret: rotated }, admin);

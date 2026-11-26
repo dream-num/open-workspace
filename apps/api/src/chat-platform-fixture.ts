@@ -4,13 +4,26 @@ import type { ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 
 const address = "https://chat-platform.invalid/api";
-const request = (): PlatformRequest => ({ kind: "request", method: "POST", url: address, authorization: "bearer", headers: {}, body: "{}" });
+const request = (body: object = {}): PlatformRequest => ({ kind: "request", method: "POST", url: address, authorization: "bearer", headers: {}, body: JSON.stringify(body) });
 
-/** The shared browser server accepts signed challenges and keeps all fixture sends in process. */
+/** The testing server verifies signed deliveries and keeps all fixture sends in process. */
 export const browserChatPlatform: ChatPlatform = {
-  platform: "test-chat", supports: slackSupport, installation: () => undefined,
-  connect: () => ({ ...slackConnector(), platform: "test-chat", identify: request, answer: request, private: request, state: request,
-    manifest: ({ appName, requestUrl }) => ({ appName, requestUrl }) }),
+  platform: "test-chat", supports: slackSupport,
+  installation(delivery) {
+    const event = slackConnector("test-bot").read(delivery);
+    return event.kind === "mention" ? event.mention.installation : undefined;
+  },
+  connect(bot) {
+    const connector = slackConnector(bot);
+    return { ...connector, platform: "test-chat", identify: request, answer: reply => request(reply),
+      private: (target, speaker, text) => request({ ...target, speaker, text }), state: request,
+      read(delivery) {
+        const event = connector.read(delivery);
+        if (event.kind === "mention") event.mention.speaker.platform = "test-chat";
+        return event;
+      },
+      manifest: ({ appName, requestUrl }) => ({ appName, requestUrl }) };
+  },
 };
 
 export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedOutsideTransport {

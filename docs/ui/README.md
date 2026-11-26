@@ -209,9 +209,9 @@ The VS Code example is JSON for the client's workspace `mcp.json`. The Claude Co
 
 ## Linking a chat account
 
-The [confirmation page](../../modules/identity/client/PlatformLinkPage.tsx) uses the product bar and the outlined card from Connect an AI assistant. The first row names the platform, team and user from the private address. The second names the signed-in account and organization. The final row has the confirmation button. A used or expired address shows the explanation in place of the card.
+The [chat consent page](../../modules/identity/client/PlatformLinkPage.tsx) follows [the Google consent reference](sign-in.md#an-app-asking-for-access). The account column identifies the signed-in person, organization and outside speaker. The permission column names the bot, shows unchecked items and offers a duration for each selected item. Cancel ends the review. The primary action links the accounts and grants the selection.
 
-The page uses the same stylesheet as the reference above. Its 720 px maximum column and 16 px side padding give a 688 px card at 1440 px and a 358 px card at 390 px. The heading uses 28/36 px type, the card has an 8 px radius and its rows have 16 px vertical and 24 px horizontal padding. These are the existing card's measures. The new page has not been measured independently in Chrome.
+The consent stylesheet gives the card a 1040px maximum width, 28px radius and 36px padding. Its two 460px columns have a 48px gap at 1440px. Permission rows have an 81px minimum height and the primary button has a 40px minimum height. At 390px the columns stack with 24px side padding. These values come from the existing consent skin. Browser verification at 1440×900 and 390×844 is pending.
 
 ## Account security
 

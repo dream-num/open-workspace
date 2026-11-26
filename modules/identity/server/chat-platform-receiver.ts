@@ -63,11 +63,11 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
           ...(link ? { outcome: "mention", state: "handed", mention } : { outcome: "not_linked", state: "ignored" }) });
         if (claimed && link) {
+          await chat.grants!.bindDelivery(row.id, deliveryId, link.delegation.grant);
           await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id }, chatPlatformEvents.mention.type,
-            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account,
-              ...(link.delegation && { delegation: link.delegation }) }, { subject: row.id });
-        } else if (claimed && config.url && connector.supports.privateReplies) {
-          const privateRequest = await privateLinkRequest(store, connector, row.workspace, mention, config.url, at, settings, localization);
+            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, ...link }, { subject: row.id });
+        } else if (claimed && chat.grants && config.url && connector.supports.privateReplies) {
+          const privateRequest = await privateLinkRequest(store, chat.grants, connector, row, mention, config.url, at, settings, localization);
           if (privateRequest) return { status: 200, row, privateRequest };
         }
         return { status: 200 };

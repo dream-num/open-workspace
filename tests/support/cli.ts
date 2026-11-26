@@ -2,7 +2,7 @@ import { execSync, spawn } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { PAGE, visit } from "./accounts";
+import { organizationDetails, PAGE, visit } from "./accounts";
 
 /** Install the checked-out, private package into an isolated profile without fetching or publishing packages. */
 export function installCli(home: string) {
@@ -13,7 +13,7 @@ export function installCli(home: string) {
   symlinkSync(resolve("apps/cli/node_modules"), join(source, "node_modules"), "junction");
   const installation = join(home, "installation");
   mkdirSync(installation);
-  execSync("npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock ../source", { cwd: installation, stdio: "pipe" });
+  execSync("npm install --prefix . --offline --ignore-scripts --no-audit --no-fund --no-package-lock ../source", { cwd: installation, stdio: "pipe" });
   accessSync(join(installation, "node_modules/.bin", process.platform === "win32" ? "open-workspace.cmd" : "open-workspace"), constants.F_OK);
 }
 
@@ -35,7 +35,7 @@ export function cli(home: string, ...args: string[]) {
 }
 
 export async function signInCli(home: string, page: Page) {
-  const login = cli(home, "login");
+  const login = cli(home, "login", "--authorization-details", organizationDetails);
   await expect.poll(() => /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())?.[1], { timeout: 20_000 }).toBeTruthy();
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())![1];
   expect(login.output()).toContain(`${PAGE}/#/device`);

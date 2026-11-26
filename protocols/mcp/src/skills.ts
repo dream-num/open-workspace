@@ -89,7 +89,7 @@ export function skillCapabilities(skills: Skill[], version: string): Capability[
   } } as const;
   return [{
     definition: {
-      ...base, id: "workspace.skills.list",
+      ...base, id: "workspace.skills.list", acts: { act: "read", resource: "workspace.skill" },
       description: "Lists the skills this server gives agents: how to work in the workspace (core), with sheets and with documents. Each has its name, what it is for and the server version it is written for; workspace.skills.get reads one.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: summary },
@@ -97,7 +97,7 @@ export function skillCapabilities(skills: Skill[], version: string): Capability[
     run: () => skills.map(({ name, description }) => ({ name, description, version, uri: skillUri(name) })),
   }, {
     definition: {
-      ...base, id: "workspace.skills.get",
+      ...base, id: "workspace.skills.get", acts: { act: "read", resource: "workspace.skill" },
       description: "Reads one skill, written for this server's version: the way to work in the workspace (core), with sheets or with documents, as Markdown. Read core before the first change.",
       input: { type: "object", required: ["name"], examples: [{ name: "core" }], additionalProperties: false, properties: { format: { enum: ["http", "cli", "mcp"] }, name: { type: "string", description: "The skill's name, such as core.", examples: ["core"] } } },
       output: { type: "object", required: [...summary.required, "text"], properties: { ...summary.properties, text: { type: "string", description: "The skill, as Markdown with its frontmatter." } } },

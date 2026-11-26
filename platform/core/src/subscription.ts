@@ -191,6 +191,7 @@ const byId = { type: "object", additionalProperties: false, required: ["id"], pr
 export const subscriptionCapabilities = {
   create: {
     ...command, id: "workspace.subscription.create", oneTimeResult: true, effect: "external", idempotent: false, openWorld: true,
+    acts: { act: "create", resource: "workspace.subscription", reaches: ["outside"], undo: "workspace.subscription.delete" },
     description: "Subscribes an address to kinds of event, optionally only those about one resource, such as the files made in a folder. Each event is POSTed to the address in the CloudEvents envelope, signed by Standard Webhooks (webhook-id, webhook-timestamp, webhook-signature), at least once, as long as the subscriber may read what it is about. Apps subscribe for the person who gave them access; otherwise only the organization's administrators subscribe. Answers the subscription with its secret, shown this once.",
     input: {
       type: "object", additionalProperties: false, required: ["address", "types"],
@@ -199,7 +200,7 @@ export const subscriptionCapabilities = {
     output: withSecret,
   },
   list: {
-    ...query, id: "workspace.subscription.list",
+    ...query, id: "workspace.subscription.list", acts: { act: "read", resource: "workspace.subscription" },
     description: "The subscriptions the caller may see, newest first: an app's own, or every one of the organization for its administrators, each with where it stands. Callbacks are subscriptions of the kind callback. The response is an array. Omit before on the first call, then use the last subscription's id as before.",
     input: {
       type: "object", additionalProperties: false,
@@ -209,12 +210,13 @@ export const subscriptionCapabilities = {
     output: { type: "array", items: subscriptionSchema },
   },
   get: {
-    ...query, id: "workspace.subscription.get",
+    ...query, id: "workspace.subscription.get", acts: { act: "read", resource: "workspace.subscription" },
     description: "One subscription: its address, its kinds of event and resource, whether it is active or paused and why, and how its last deliveries went.",
     input: byId, output: subscriptionSchema,
   },
   update: {
     ...command, id: "workspace.subscription.update", effect: "external", idempotent: true, openWorld: true,
+    acts: { act: "edit", resource: "workspace.subscription", reaches: ["outside"] },
     description: "Changes a subscription's address, kinds of event, resource or description, or pauses and resumes it. Resuming one that was paused delivers what happens from then on; read what it missed with workspace.event.list from its last delivered event.",
     input: {
       type: "object", additionalProperties: false, required: ["id"],
@@ -227,17 +229,20 @@ export const subscriptionCapabilities = {
   },
   delete: {
     ...command, id: "workspace.subscription.delete", effect: "destructive", idempotent: true,
+    acts: { act: "delete", resource: "workspace.subscription" },
     description: "Deletes a subscription and its log of deliveries. What it had not been delivered yet is not sent.",
     input: byId,
     output: { type: "object", required: ["id", "deleted"], properties: { id: { type: "string" }, deleted: { type: "boolean" } } },
   },
   rotate: {
     ...command, id: "workspace.subscription.rotate", oneTimeResult: true, effect: "write", idempotent: false,
+    acts: { act: "rotate", resource: "workspace.subscription" },
     description: "Gives a subscription a new secret and answers it, this once. For a day afterwards deliveries carry a signature with the previous secret as well, so the receiver can change over.",
     input: byId, output: withSecret,
   },
   test: {
     ...command, id: "workspace.subscription.test", effect: "external", idempotent: false, execution: "task", openWorld: true,
+    acts: { act: "test_connection", resource: "workspace.subscription", reaches: ["outside"] },
     description: `Sends one test delivery to a subscription's address, signed like the others, with an event of the type ${TEST_EVENT} that no other subscriber receives. Runs as a task: its output says whether the address took it, with the HTTP status. The log of deliveries keeps it too.`,
     input: byId,
     output: {
@@ -246,7 +251,7 @@ export const subscriptionCapabilities = {
     },
   },
   deliveries: {
-    ...query, id: "workspace.delivery.list",
+    ...query, id: "workspace.delivery.list", acts: { act: "read", resource: "workspace.delivery" },
     description: "A subscription's log of delivery attempts, newest first: which event, which attempt, when, the HTTP status, how long it took, and when it is tried again. Kept for 30 days. The response is an array. Omit before on the first call, then use the last attempt's id as before.",
     input: {
       type: "object", additionalProperties: false, required: ["subscription"],
@@ -256,7 +261,7 @@ export const subscriptionCapabilities = {
     output: { type: "array", items: deliverySchema },
   },
   events: {
-    ...query, id: "workspace.event.list",
+    ...query, id: "workspace.event.list", acts: { act: "read", resource: "workspace.event" },
     description: "Reads the organization's events from a cursor, oldest first, as the caller may read them: after the event named, or from the start of what the organization keeps (7 days unless its administrators set otherwise, at most 15). Narrow it to a subscription's kinds and resource, or to kinds of event. When more is true, keep the filters and send the response's cursor as after, even if events is empty. An expired cursor returns precondition_failed. Omit after to read again from the beginning of retained events.",
     input: {
       type: "object", additionalProperties: false,

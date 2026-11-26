@@ -195,6 +195,7 @@ const tokenSchema = {
 export const clusterCapabilities = {
   get: {
     ...base, id: "workspace.cluster.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "workspace.cluster" },
     description: "Reads the cluster this workspace runs on: its id, the version and features every machine must have, the fingerprint of its certificate authority, whether its stores can be shared, and every machine of its roster with roles, address, version, state, load and last heartbeat. For the deployment's administrators.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: {
@@ -209,6 +210,7 @@ export const clusterCapabilities = {
   },
   createToken: {
     ...base, id: "workspace.cluster.token.create", kind: "command", effect: "write", idempotent: false, oneTimeResult: true, requires: { scopes: ["write"] },
+    acts: { act: "create", resource: "workspace.token", undo: "workspace.cluster.token.revoke" },
     description: "Makes a token a new machine joins the cluster with, for the roles named: open-workspace join <address> --token <token>. The token is shown once; it lives an hour and is used once unless said otherwise. For the deployment's administrators.",
     input: {
       type: "object", additionalProperties: false, required: ["roles"],
@@ -223,24 +225,28 @@ export const clusterCapabilities = {
   },
   listTokens: {
     ...base, id: "workspace.cluster.token.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "workspace.token" },
     description: "Lists the cluster's join tokens, newest first, each with its roles, maker, expiry, uses left and whether it can still be used. Never the tokens themselves. For the deployment's administrators.",
     input: { type: "object", additionalProperties: false, properties: { limit: { type: "integer", minimum: 1, maximum: 200 } } },
     output: { type: "array", items: tokenSchema },
   },
   revokeToken: {
     ...base, id: "workspace.cluster.token.revoke", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: { act: "revoke", resource: "workspace.token" },
     description: "Revokes a join token so that no machine can join with it any more. Machines that joined with it stay. For the deployment's administrators.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
     output: tokenSchema,
   },
   removeNode: {
     ...base, id: "workspace.cluster.node.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: { act: "remove_member", resource: "workspace.node" },
     description: "Removes a machine from the cluster while it runs: its certificate is revoked, the other machines refuse it at once, the tasks it held go back to the queues for others, and it stops at its next heartbeat. It must join again with a new token to come back. For the deployment's administrators.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
     output: nodeSchema,
   },
   enable: {
     ...base, id: "workspace.cluster.enable", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: { act: "enable", resource: "workspace.cluster" },
     description: "Turns this one-machine installation into the first machine of a cluster (open-workspace cluster enable). It checks that the PostgreSQL database, the S3-compatible object store and the bus named answer, that the database holds no other workspace, that nothing kept here cannot move, and that this machine's environment does not set other stores; with check it stops there and answers the checks. Otherwise the server moves the data, the files and the settings to those stores the next time it starts, and becomes the cluster's first machine, ready for tokens; on the command line, with the server stopped, the move is made at once. Answers the checks, what happens next and, once moved, the cluster and this machine. For the deployment's administrators.",
     input: {
       type: "object", additionalProperties: false,

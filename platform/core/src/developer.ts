@@ -29,6 +29,7 @@ const admin = { ...common, module: "identity", administrative: true, channels: [
 export const developerCapabilities = {
   events: {
     ...common, id: "workspace.eventtype.list", module: "workspace", kind: "query", effect: "none", requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "workspace.catalog" },
     channels: ["http", "mcp", "cli"], leftOut: { automation: "Lists the event types a flow can start from for the people and programs that define it." },
     description: "Lists the event types declared by this installation with their version, data schema, resource type and whether their module is enabled in the current organization.",
     input: { type: "object", additionalProperties: false, properties: { module: { ...id, description: "Only the events of this module." } } },

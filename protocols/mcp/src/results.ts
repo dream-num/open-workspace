@@ -86,6 +86,7 @@ export function createResultStore(store: IdempotencyRepository = memoryIdempoten
 export function resultCapabilities(registry: () => CapabilityRegistry, results: ReturnType<typeof createResultStore>): Capability[] {
   const definition: CapabilityDefinition = {
     id: "workspace.result.continue", version: 1, module: "workspace", kind: "query", effect: "none", idempotent: true, openWorld: false,
+    acts: { act: "read", resource: "workspace.result" },
     execution: "inline", channels: ["mcp"], requires: { scopes: ["read"] }, toolsets: ["core"],
     leftOut: {
       http: "Over HTTP an answer comes whole; only MCP cuts answers to fit an agent's context.",

@@ -29,6 +29,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { startConnectors, type Connectors } from "./connectors.ts";
+import type { OutsideTransport } from "./outside.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { flowHandover } from "./handover.ts";
@@ -206,7 +207,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
 
 const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
 
-export const automation: ServerModule = {
+export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
     id: "automation", version: "0.4.0", platform: PLATFORM_API, requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
@@ -252,7 +253,7 @@ export const automation: ServerModule = {
     }) : undefined;
     // Connectors to outside MCP servers and the connections through them (X8), for flows, Copilot and the agent.
     const connectors: Connectors | undefined = secrets && documents ? startConnectors({
-      repository, secrets, events, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
+      repository, secrets, events, transport, now, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
         peopleAdd: (workspace) => value<boolean>(PEOPLE_ADD_SERVERS, workspace),
         // The models module declares the policy on kinds of data; without it nothing is held back by that policy.
@@ -408,4 +409,6 @@ export const automation: ServerModule = {
       ],
     };
   },
-};
+});
+
+export const automation = automationModule();

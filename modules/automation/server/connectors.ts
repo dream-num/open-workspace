@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { FlowDocument } from "@open-workspace/automation-contracts";
 import {
   CONNECTIONS_PAGE, connectorCalls, connectorEvents, connectorOperations, SIGNED_IN_ROUTE,
-  type ConnectorConnectionView, type ConnectorOperation, type ConnectorSignIn, type ConnectorView, type OfferedConnector, type OrganizationUsers, type UsableOperation,
+  type ConnectorConnectionView, type ConnectorKind, type ConnectorOperation, type ConnectorSignIn, type ConnectorView, type OfferedConnector, type OrganizationUsers, type UsableOperation,
 } from "@open-workspace/automation-contracts/connectors";
 import { administers } from "@open-workspace/core/organization";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
@@ -18,6 +19,7 @@ import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import { dataKinds, notAllowed } from "./kinds.ts";
+import { agentCardRules, fetchAgentCard } from "./agent-card.ts";
 import { createMcpClient, fingerprint, oauthSdk, SignInNeeded, type ListedTool, type Presented } from "./mcp-client.ts";
 import type { OutsideTransport } from "./outside.ts";
 import type { AutomationRepository, Connector, ConnectorLink, DocumentRun } from "./repository.ts";
@@ -79,9 +81,10 @@ export interface ConnectorsOptions {
 
 type Allowing = { allow?: string[]; disallow?: string[] };
 type ConnectorInput = {
-  name: string; description?: string | null; address: string; signIn: ConnectorSignIn; clientSecret?: string | null;
+  kind?: ConnectorKind; name?: string; description?: string | null; address: string; signIn?: ConnectorSignIn; clientSecret?: string | null;
   audience?: Partial<Connector["audience"]>; data?: Partial<Connector["data"]>; enabled?: boolean;
 } & Allowing;
+type ConnectorUpdate = Partial<ConnectorInput> & { id: string; expectedVersion: number; review?: "allowed" };
 type CallInput = { connector: string; operation: string; arguments?: Record<string, unknown>; connection?: string };
 type Kind = "read" | "write";
 /** What made a call: a flow's run, or a conversation or work of the person's agent. */
@@ -122,6 +125,7 @@ export function startConnectors(options: ConnectorsOptions) {
   }
   /** Whether a connector is offered to a person: their own server, or an audience they are in (AGF-024, AGF-025). */
   async function offeredTo(connector: Connector, person: string) {
+    if (connector.kind === "agent" && connector.review !== "allowed") return false;
     if (connector.addedBy) return connector.addedBy.id === person;
     const { audience } = connector;
     return audience.everyone || audience.people.includes(person) || await inGroups(connector.workspace, person, audience.groups);
@@ -135,9 +139,11 @@ export function startConnectors(options: ConnectorsOptions) {
   // Views: never a secret.
   const waitingOf = (connector: Connector) => connector.operations.filter((operation) => operation.state === "new" || operation.state === "changed").length;
   async function connectorView(connector: Connector): Promise<ConnectorView> {
-    const { workspace, clientSecretRef, ...shown } = connector;
+    const { workspace, clientSecretRef, allowedCard: _allowed, ...shown } = connector;
     const people = (await repository.connectorLinks(workspace, { connector: connector.id })).filter((link) => link.kind === "personal" && link.state !== "pending").length;
-    return { ...shown, kind: "mcp", clientSecretSet: Boolean(clientSecretRef && await secrets.read(clientSecretRef)), people, waiting: waitingOf(connector) };
+    return { ...shown, kind: connector.kind ?? "mcp", audience: { ...connector.audience, places: connector.audience.places ?? [] },
+      clientSecretSet: Boolean(clientSecretRef && await secrets.read(clientSecretRef)), people,
+      waiting: connector.kind === "agent" ? Number(connector.review !== "allowed") : waitingOf(connector) };
   }
   function linkView(link: ConnectorLink): ConnectorConnectionView {
     return {
@@ -284,6 +290,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
   /** Which connection a call goes through, and with whom it is checked (AGF-027). */
   async function route(connector: Connector, context: ExecutionContext, given: string | undefined, flow?: string): Promise<ConnectorLink | undefined> {
+    if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector has no MCP operations.");
     const actor = context.actor;
     if (given) {
       const link = await repository.connectorLink(context.workspace, given);
@@ -516,10 +523,35 @@ export function startConnectors(options: ConnectorsOptions) {
   };
 
   // Adding and changing a connector, by an administrator or, for their own server, a person.
-  async function checkedAddress(address: string) {
-    const checked = new URL(await checkAddress(address.trim(), await options.rules()));
-    if (checked.hash) throw new WorkspaceError("invalid_input", "An MCP server's address takes no fragment.");
+  async function checkedAddress(address: string, kind: ConnectorKind) {
+    const checked = new URL(await checkAddress(address.trim(), kind === "agent" ? agentCardRules : await options.rules()));
+    if (checked.hash) throw new WorkspaceError("invalid_input", "A connector's address takes no fragment.");
     return checked.toString();
+  }
+
+  function checkAgentInput(input: Partial<ConnectorInput>) {
+    if ((input.signIn && input.signIn.kind !== "none") || input.clientSecret != null || input.allow || input.disallow) {
+      throw new WorkspaceError("invalid_input", "An agent connector takes a public card, with no sign-in, secret or MCP tools.");
+    }
+  }
+
+  async function saveUpdate(current: Connector, next: Connector, context: ExecutionContext, change: "updated" | "refreshed" | "held", fields: string[], operations?: string[]) {
+    await repository.atomically(async (store) => {
+      if (!await store.putConnector(next, current.version)) throw new WorkspaceError("conflict", `The connector ${current.name} was changed meanwhile. Read it again before saving.`);
+      await events.publish(context, connectorEvents.changed.type, { connector: next.id, change, fields, ...(operations?.length ? { operations } : {}), by: context.actor.id }, { subject: next.id });
+    });
+  }
+
+  /** A refresh compares only the published fields. A move also changes what the administrator is trusting. */
+  async function refreshCard(current: Connector, next: Connector) {
+    const card = await fetchAgentCard(next.address, now, options.transport);
+    next.card = card;
+    next.health = { at: card.fetchedAt, ok: true };
+    if (next.name === current.card?.name) next.name = card.name;
+    if (current.address === next.address && isDeepStrictEqual({ ...current.card, fetchedAt: card.fetchedAt }, card)) return false;
+    if (current.review === "allowed") next.allowedCard = current.card;
+    next.review = "changed";
+    return current.review !== "changed";
   }
   function checkedSignIn(signIn: ConnectorSignIn): ConnectorSignIn {
     if (signIn.kind === "oauth") {
@@ -542,22 +574,28 @@ export function startConnectors(options: ConnectorsOptions) {
   }
 
   async function add(input: ConnectorInput & { key?: string }, context: ExecutionContext, own: boolean): Promise<Connector> {
-    const name = input.name.trim();
+    const kind = input.kind ?? "mcp";
+    if (kind === "agent") {
+      if (own) throw new WorkspaceError("forbidden", "Only administrators add agent connectors.");
+      checkAgentInput(input);
+    } else if (!input.name?.trim() || !input.signIn) throw new WorkspaceError("invalid_input", "An MCP connector needs a name and sign-in.");
+    const address = await checkedAddress(input.address, kind);
+    const card = kind === "agent" ? await fetchAgentCard(address, now, options.transport) : undefined;
+    const name = input.name?.trim() ?? card?.name;
     if (!name) throw new WorkspaceError("invalid_input", "A connector needs a name.");
-    const address = await checkedAddress(input.address);
-    const signIn = checkedSignIn(input.signIn);
-    const listed = await firstTools(address, signIn, own ? input.key : undefined);
+    const signIn = checkedSignIn(input.signIn ?? { kind: "none" });
+    const listed = card ? [] : await firstTools(address, signIn, own ? input.key : undefined);
     const { operations } = merged([], listed, true, input.allow ?? []);
     const clientSecretRef = input.clientSecret?.trim() && signIn.kind === "oauth" ? await secrets.write(input.clientSecret.trim()) : undefined;
     const at = now();
     const connector: Connector = {
       id: `ct${randomBytes(6).toString("hex")}`, workspace: context.workspace, name, ...(input.description?.trim() ? { description: input.description.trim() } : {}), address, signIn,
-      ...(clientSecretRef ? { clientSecretRef } : {}),
-      audience: own ? { everyone: false, people: [context.actor.id], groups: [] } : { everyone: input.audience?.everyone ?? false, people: unique(input.audience?.people), groups: unique(input.audience?.groups) },
+      kind, ...(card ? { card, review: "waiting" } : {}), ...(clientSecretRef ? { clientSecretRef } : {}),
+      audience: own ? { everyone: false, people: [context.actor.id], groups: [], places: [] } : { everyone: input.audience?.everyone ?? false, people: unique(input.audience?.people), groups: unique(input.audience?.groups), places: input.audience?.places ?? [] },
       // Unless an administrator narrows it, a connector may be sent any kind of data; the residency policy still holds.
       operations, data: { kinds: input.data?.kinds ? unique(input.data.kinds) : ["*"], private: input.data?.private ?? false, ...(input.data?.region?.trim() ? { region: input.data.region.trim() } : {}) },
       enabled: input.enabled ?? true, ...(own ? { addedBy: { id: context.actor.id, name: context.actor.name } } : {}),
-      health: { at, ok: true, tools: listed.length }, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
+      health: { at, ok: true, ...(card ? {} : { tools: listed.length }) }, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
     };
     try {
       await repository.atomically(async (store) => {
@@ -573,7 +611,7 @@ export function startConnectors(options: ConnectorsOptions) {
     return connector;
   }
 
-  async function change(input: Partial<ConnectorInput> & { id: string; expectedVersion: number }, context: ExecutionContext, own: boolean): Promise<Connector> {
+  async function change(input: ConnectorUpdate, context: ExecutionContext, own: boolean): Promise<Connector> {
     const current = await found(context.workspace, input.id);
     if (own && current.addedBy?.id !== context.actor.id) throw new WorkspaceError("not_found", `There is no server ${input.id} of yours.`);
     if (current.version !== input.expectedVersion) {
@@ -581,9 +619,13 @@ export function startConnectors(options: ConnectorsOptions) {
     }
     const next: Connector = { ...current, version: current.version + 1, changedAt: now(), changedBy: context.actor.id };
     const fields = Object.keys(input).filter((key) => key !== "id" && key !== "expectedVersion");
+    const kind = current.kind ?? "mcp";
+    if (input.kind && input.kind !== kind) throw new WorkspaceError("invalid_input", "Add a separate connector for a different protocol.");
+    if (kind === "agent") checkAgentInput(input);
+    else if (input.review) throw new WorkspaceError("invalid_input", "Only agent connectors have a card to review.");
     if (input.name !== undefined) { if (!input.name.trim()) throw new WorkspaceError("invalid_input", "A connector needs a name."); next.name = input.name.trim(); }
     if (input.description !== undefined) { if (input.description?.trim()) next.description = input.description.trim(); else delete next.description; }
-    if (input.address !== undefined) next.address = await checkedAddress(input.address);
+    if (input.address !== undefined) next.address = await checkedAddress(input.address, kind);
     if (input.signIn !== undefined) next.signIn = checkedSignIn(input.signIn);
     let sealed: string | undefined;
     if (input.clientSecret !== undefined) {
@@ -595,7 +637,7 @@ export function startConnectors(options: ConnectorsOptions) {
       throw new WorkspaceError("invalid_input", "A connector that moves to another address needs its client secret again: a kept secret is sent only where it was given for.");
     }
     if (!own) {
-      if (input.audience !== undefined) next.audience = { everyone: input.audience.everyone ?? current.audience.everyone, people: input.audience.people ? unique(input.audience.people) : current.audience.people, groups: input.audience.groups ? unique(input.audience.groups) : current.audience.groups };
+      if (input.audience !== undefined) next.audience = { everyone: input.audience.everyone ?? current.audience.everyone, people: input.audience.people ? unique(input.audience.people) : current.audience.people, groups: input.audience.groups ? unique(input.audience.groups) : current.audience.groups, places: input.audience.places ?? current.audience.places ?? [] };
       if (input.data !== undefined) {
         const region = input.data.region !== undefined ? input.data.region.trim() : current.data.region;
         next.data = { kinds: input.data.kinds ? unique(input.data.kinds) : current.data.kinds, private: input.data.private ?? current.data.private, ...(region ? { region } : {}) };
@@ -605,13 +647,17 @@ export function startConnectors(options: ConnectorsOptions) {
     if (input.allow || input.disallow) next.operations = decided(next.operations, input);
     // Moving it elsewhere ends the connections through it: their sign-ins were given for the other server.
     const moved = next.address !== current.address || JSON.stringify(next.signIn) !== JSON.stringify(current.signIn);
+    let held = false;
+    if (kind === "agent" && moved) {
+      if (input.review) throw new WorkspaceError("invalid_input", "Read the card at its new address before allowing it.");
+      held = await refreshCard(current, next);
+      fields.push("card", "review");
+    } else if (input.review === "allowed") {
+      next.review = "allowed";
+      delete next.allowedCard;
+    }
     try {
-      const kept = await repository.atomically(async (store) => {
-        if (!await store.putConnector(next, current.version)) return false;
-        await events.publish(context, connectorEvents.changed.type, { connector: next.id, change: "updated", fields, ...(input.allow?.length ? { operations: input.allow } : {}), by: context.actor.id }, { subject: next.id });
-        return true;
-      });
-      if (!kept) throw new WorkspaceError("conflict", `The connector ${current.name} was changed meanwhile. Read it again before saving.`);
+      await saveUpdate(current, next, context, held ? "held" : "updated", fields, input.allow);
     } catch (error) {
       await forget(sealed);
       throw error;
@@ -650,6 +696,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
   /** Starts a sign-in, or connects with a key at once. */
   async function connectWith(connector: Connector, context: ExecutionContext, input: { key?: string; connection?: string; returnTo?: string }) {
+    if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector takes no sign-in.");
     let link: ConnectorLink | undefined;
     if (input.connection) {
       administering(context);
@@ -768,7 +815,7 @@ export function startConnectors(options: ConnectorsOptions) {
     const offered: UsableOperation[] = [];
     const links = await repository.connectorLinks(context.workspace);
     for (const connector of await repository.connectors(context.workspace)) {
-      if (!connector.enabled) continue;
+      if (!connector.enabled || connector.kind === "agent") continue;
       const through: ConnectorLink[] = [];
       if (await offeredTo(connector, context.actor.id)) {
         const own = links.find((link) => link.connector === connector.id && link.person?.id === context.actor.id && link.state === "connected");
@@ -799,6 +846,7 @@ export function startConnectors(options: ConnectorsOptions) {
       const organization: { id: string; name: string }[] = [];
       for (const link of links) if (link.connector === connector.id && link.kind === "organization" && link.state === "connected" && await namedOn(link, context.actor.id)) organization.push({ id: link.id, name: link.name ?? link.id });
       connectors.push({
+        kind: connector.kind ?? "mcp", places: connector.audience.places ?? [], ...(connector.card ? { card: connector.card } : {}),
         id: connector.id, name: connector.name, ...(connector.description ? { description: connector.description } : {}), signIn: connector.signIn.kind, own: Boolean(connector.addedBy), enabled: connector.enabled,
         operations: connector.operations.filter((operation) => operation.state === "allowed").map((operation) => ({ name: operation.name, ...(operation.title ? { title: operation.title } : {}), ...(operation.description ? { description: operation.description } : {}), reads: operation.reads })),
         ...(own ? { connection: { id: own.id, state: own.state, ...(own.reason ? { reason: own.reason } : {}), ...(own.serviceApproval ? { serviceApproval: true } : {}), ...(own.account ? { account: own.account } : {}), ...(own.connectedAt !== undefined ? { connectedAt: own.connectedAt } : {}), uses: own.uses } } : {}),
@@ -829,18 +877,18 @@ export function startConnectors(options: ConnectorsOptions) {
   const capabilities: Capability[] = [
     capability<Record<string, never>>({
       ...look, id: ops.adminList.id, input: ops.adminList.input, output: ops.adminList.output,
-      description: "The organization's connectors to outside MCP servers, for its administrators: each with its address and sign-in, who it is offered to, the tools read from the server as operations (allowed, off, new or changed since allowed, gone) with which read and which write, what may be sent to it, how many people connected, and the servers people added for themselves. A secret is only said to be set.",
+      description: "Lists the organization's connectors for administrators. An agent has its public card, review state, audience and places. An MCP server has its sign-in, audience, data policy, operations with their review states, and connection count. Secrets are only said to be set.",
     }, async (_input, context) => {
       administering(context);
       return Promise.all((await repository.connectors(context.workspace)).map(connectorView));
     }),
     capability<ConnectorInput>({
       ...manage, effect: "external", openWorld: true, id: ops.adminCreate.id, input: ops.adminCreate.input, output: ops.adminCreate.output,
-      description: "Adds an outside MCP server as a connector: its https address, how people sign in to it (OAuth with the client the service registered for this workspace, a key, or none), who it is offered to, what may be sent to it, and the operations to allow by name. Reads the server's tools at once where it lists them without a sign-in; otherwise they are read at the first connection. Every tool starts off unless allowed.",
+      description: "Adds an outside agent by its public https address and holds its A2A card for review. For an MCP server, give its name, address, sign-in and operations to allow by name. Public tools are read at once and other tools at the first connection. The audience and places govern who may discover a connector and where it may be mentioned.",
     }, async (input, context) => { administering(context); return connectorView(await add(input, context, false)); }),
-    capability<Partial<ConnectorInput> & { id: string; expectedVersion: number }>({
-      ...manage, idempotent: true, id: ops.adminUpdate.id, input: ops.adminUpdate.input, output: ops.adminUpdate.output,
-      description: "Changes a connector against the version it was read at: its name, address, sign-in, client secret, audience, what may be sent to it, whether it is on, and which operations are allowed (allow, disallow by name). Allowing a new or changed operation lets the runs that waited for it go on. Narrowing the audience ends the connections of the people left out; turning it off stops every call with the reason.",
+    capability<ConnectorUpdate>({
+      ...manage, openWorld: true, idempotent: true, id: ops.adminUpdate.id, input: ops.adminUpdate.input, output: ops.adminUpdate.output,
+      description: "Changes a connector at its expectedVersion, including its audience, places and enabled state. Set review to allowed to admit the agent card at that version. Changing its address reads the new card and requires another review. For MCP servers, allow or disallow operations by name and manage sign-in. Narrowing the audience ends personal connections for people left out.",
     }, async (input, context) => {
       administering(context);
       const changed = await change(input, context, false);
@@ -863,10 +911,16 @@ export function startConnectors(options: ConnectorsOptions) {
     }),
     capability<{ id: string }>({
       ...manage, effect: "external", openWorld: true, id: ops.adminRefresh.id, input: ops.adminRefresh.input, output: ops.adminRefresh.output,
-      description: "Reads a connector's tools from its server again, through the organization's connection to it, or the administrator's own, or without a sign-in: tools the server added or changed since are held until allowed, and the connector's health records how it went. Sends nothing of the organization.",
+      description: "Reads an agent's public card again, or an MCP server's tools through an available connection. A change to the card or a new or changed tool is held until an administrator approves it. Agent discovery sends no credentials or workspace data.",
     }, async ({ id }, context) => {
       administering(context);
       let connector = await found(context.workspace, id);
+      if (connector.kind === "agent") {
+        const next = { ...connector, version: connector.version + 1, changedBy: context.actor.id, changedAt: now() };
+        const held = await refreshCard(connector, next);
+        await saveUpdate(connector, next, context, held ? "held" : "refreshed", ["card", "review"]);
+        return { ok: true, connector: await connectorView(next) };
+      }
       const links = await repository.connectorLinks(context.workspace, { connector: id });
       const through = links.find((link) => link.kind === "organization" && link.state === "connected") ?? links.find((link) => link.person?.id === context.actor.id && link.state === "connected");
       try {
@@ -896,6 +950,7 @@ export function startConnectors(options: ConnectorsOptions) {
       administering(context);
       const connector = await found(context.workspace, input.connector);
       if (!input.name.trim()) throw new WorkspaceError("invalid_input", "An organization's connection needs a name.");
+      if (connector.kind === "agent") throw new WorkspaceError("invalid_input", "An agent connector takes no integration account.");
       if (input.key && connector.signIn.kind !== "key") throw new WorkspaceError("invalid_input", `${connector.name} is not signed in to with a key${connector.signIn.kind === "oauth" ? ": sign the integration account in with automation.connector.connect" : ""}.`);
       const secretRef = input.key?.trim() ? await secrets.write(JSON.stringify({ key: input.key.trim() })) : undefined;
       const at = now();
@@ -954,7 +1009,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
     capability<Record<string, never>>({
       ...personal, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: ops.list.id, input: ops.list.input, output: ops.list.output,
-      description: "The connectors offered to the caller, for Settings › Connections: each with how one signs in, the operations allowed with which read and which write, the caller's own connection with its state, the account and where it was used, and the organization's connections the caller may use too; and whether the organization lets people add MCP servers of their own.",
+      description: "Lists connectors offered to the caller. An enabled, reviewed agent is offered with its card and places to members of its audience. MCP servers include sign-in, allowed operations, the caller's connection and its uses, and available organization connections. Also says whether people may add their own MCP servers.",
     }, (_input, context) => offered(context)),
     capability<{ connector: string; key?: string; connection?: string; returnTo?: string }>({
       ...personal, kind: "command", effect: "write", openWorld: true, idempotent: false, requires: { scopes: ["write"] }, id: ops.connect.id, input: ops.connect.input, output: ops.connect.output,

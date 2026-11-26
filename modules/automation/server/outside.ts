@@ -57,7 +57,8 @@ export const send: OutsideTransport = (outgoing) => new Promise((resolve, reject
   if (refused) { reject(new Unreachable(refused)); return; }
   const slow = () => new Unreachable(`The service did not answer within ${Math.round(outgoing.timeoutMs / 1000)} seconds.`);
   const made = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
-    method: outgoing.method, lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs, signal: outgoing.signal,
+    // Reusing a pooled socket would skip this request's address check.
+    method: outgoing.method, agent: false, lookup: guardedLookup(outgoing.rules), timeout: outgoing.timeoutMs, signal: outgoing.signal,
     headers: { ...outgoing.headers, ...(outgoing.body !== undefined ? { "content-length": String(Buffer.byteLength(outgoing.body)) } : {}), "user-agent": "OpenWorkspace-Flows/1.0" },
   }, (response: IncomingMessage) => {
     const chunks: Buffer[] = [];

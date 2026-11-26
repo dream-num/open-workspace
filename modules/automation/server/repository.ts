@@ -4,7 +4,7 @@ import type {
 } from "@open-workspace/automation-contracts/connections";
 import type { FlowStepWait } from "@open-workspace/automation-contracts";
 import type {
-  ConnectionUses, ConnectorAudience, ConnectorConnectionState, ConnectorData, ConnectorHealth, ConnectorOperation, ConnectorSignIn, OrganizationUsers,
+  AgentCard, CardReview, ConnectionUses, ConnectorAudience, ConnectorConnectionState, ConnectorData, ConnectorHealth, ConnectorKind, ConnectorOperation, ConnectorSignIn, OrganizationUsers,
 } from "@open-workspace/automation-contracts/connectors";
 import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable";
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
@@ -237,6 +237,11 @@ export interface Connection {
 
 /** An MCP server the organization's people, flows and agents may reach. */
 export interface Connector {
+  kind: ConnectorKind;
+  card?: AgentCard;
+  review?: CardReview;
+  /** The last approved card, retained while its replacement waits for review. */
+  allowedCard?: AgentCard;
   id: string;
   workspace: string;
   name: string;

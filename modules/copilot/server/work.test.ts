@@ -57,7 +57,7 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
   let clock = TUESDAY_10;
@@ -72,6 +72,7 @@ async function world(options: Options = {}) {
     create.acts = [{ act: "create", resource, undo: remove.id }];
     remove.input = { type: "object", properties: { [key]: { type: "string" } }, required: [key] };
   }
+  definitions.push(...options.definitions ?? []);
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
   const holds = new Map<string, Promise<void>>();
@@ -155,7 +156,7 @@ async function world(options: Options = {}) {
   const waiting = async () => Promise.all((await tasks.list({ workspace: "acme", queue: QUEUE, states: ["queued", "waiting"], limit: 100 })).map(async (task) => (await taskStore.get(task.id))!));
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
-    repository, configuration, work, runs, agent, definitions, executed, holds, calls, told, published, subscribers, tasks, handTask, waiting, choose,
+    repository, configuration, work, runs, agent, executed, holds, calls, told, published, subscribers, tasks, handTask, waiting, choose,
     set script(next: typeof script) { script = next; },
     set down(value: boolean) { down = value; },
     at(value: number | string) { clock = typeof value === "number" ? value : Date.parse(value); },
@@ -351,13 +352,12 @@ test("its person undoes a calendar block and a to-do the agent made; both are go
 });
 
 test("undo of a copy uses the declared command on the copy and requires its returned id", async () => {
-  const { work, definitions } = await world();
   const copy = definitionOf("drive.file.copy", "write");
   const remove = definitionOf("drive.file.trash", "write");
   copy.input = { type: "object", properties: { id: { type: "string" }, duplicate: { type: "boolean" } } };
   copy.acts = [{ act: "copy", resource: "drive.file", undo: remove.id }];
   remove.input = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
-  definitions.push(copy, remove);
+  const { work } = await world({ definitions: [copy, remove] });
   const entry = { capability: copy.id, effect: copy.effect, outcome: "done", source: { kind: "person" }, input: { id: "original" } } as const;
   assert.equal((await work.record(ada, entry))?.undo.available, false);
   const copied = await work.record(ada, { ...entry, output: { id: "copy" } });

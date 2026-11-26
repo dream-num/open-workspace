@@ -150,8 +150,6 @@ test("Agent card discovery and admission through HTTP and MCP", async (t) => {
     stub.answer(revised);
     const changed = (await ok(refresh, { id })).connector;
     assert.deepEqual([changed.review, changed.card.skills[0].description.length], ["changed", 500]);
-    const stored = await server.database.automation.connector("default", id);
-    assert.deepEqual(stored?.allowedCard?.skills, [skill]);
     assert.deepEqual(await list(ada), []);
     stub.answer({ name: "Incomplete" });
     assert.equal((await call(refresh, { id })).error, "not_configured");

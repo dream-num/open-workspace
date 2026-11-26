@@ -240,8 +240,6 @@ export interface Connector {
   kind: ConnectorKind;
   card?: AgentCard;
   review?: CardReview;
-  /** The last approved card, retained while its replacement waits for review. */
-  allowedCard?: AgentCard;
   id: string;
   workspace: string;
   name: string;

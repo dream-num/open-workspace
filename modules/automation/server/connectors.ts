@@ -139,7 +139,7 @@ export function startConnectors(options: ConnectorsOptions) {
   // Views: never a secret.
   const waitingOf = (connector: Connector) => connector.operations.filter((operation) => operation.state === "new" || operation.state === "changed").length;
   async function connectorView(connector: Connector): Promise<ConnectorView> {
-    const { workspace, clientSecretRef, allowedCard: _allowed, ...shown } = connector;
+    const { workspace, clientSecretRef, ...shown } = connector;
     const people = (await repository.connectorLinks(workspace, { connector: connector.id })).filter((link) => link.kind === "personal" && link.state !== "pending").length;
     return { ...shown,
       clientSecretSet: Boolean(clientSecretRef && await secrets.read(clientSecretRef)), people,
@@ -549,7 +549,6 @@ export function startConnectors(options: ConnectorsOptions) {
     next.health = { at: card.fetchedAt, ok: true };
     if (next.name === current.card?.name) next.name = card.name;
     if (current.address === next.address && isDeepStrictEqual({ ...current.card, fetchedAt: card.fetchedAt }, card)) return false;
-    if (current.review === "allowed") next.allowedCard = current.card;
     next.review = "changed";
     return current.review !== "changed";
   }
@@ -654,7 +653,6 @@ export function startConnectors(options: ConnectorsOptions) {
       fields.push("card", "review");
     } else if (input.review === "allowed") {
       next.review = "allowed";
-      delete next.allowedCard;
     }
     try {
       await saveUpdate(current, next, context, held ? "held" : "updated", fields, input.allow);

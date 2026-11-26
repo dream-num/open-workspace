@@ -176,6 +176,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const target = { workspace: "default", type: "drive.file", id: inside };
         credentials.set(token, { task, grant, reach: { capability: read, channel, targets: [target], uses: [{ resource: target, action: "read" }], items: [item] } });
         const headers = bearer(token);
+        if (channel === "mcp") {
+          const hello = await api.mcp("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "Connector", version: "1" } }, headers);
+          assert.equal(hello.body.result.serverInfo.name, "open-workspace");
+          assert.ok(Array.isArray((await api.mcp("tools/list", {}, headers)).body.result.tools));
+        }
+        assert.equal((await api.call("GET", "/workspace-api/files", undefined, headers)).status, 401);
         const result = await call(read, { id: inside }, headers);
         assert.equal(result.ok, true, result.value?.message);
         await refuses(read, { id: outside }, "forbidden", "approve_yourself", headers);

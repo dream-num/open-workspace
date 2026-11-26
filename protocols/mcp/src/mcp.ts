@@ -51,6 +51,8 @@ const text = (value: string) => ({ type: "text" as const, text: value });
 /** The skills extension's id, as SEP-2640 has servers declare it. */
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 /** The idempotency keys a tool takes, as the HTTP header does. */
+// A connector needs the MCP handshake and catalog to call tools. Execution still verifies its task reach.
+const taskMethods = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "tools/call"]);
 const KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
 
 export interface McpOptions {
@@ -82,7 +84,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   const address = page?.origin ?? new URL(config.url ?? `http://localhost:${config.port}`).origin;
   app.get<{ Params: { ticket: string } }>(`${routes.mcp}/downloads/:ticket`, { schema: { hide: true } }, async (request, reply) => {
     if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
-    const principal = await identify(request.raw);
+    const principal = await identify(request.raw) ?? await identifyTaskCredential(options.taskCredentials, request.headers.authorization);
     if (!principal) {
       if (challenge) reply.header("WWW-Authenticate", challenge);
       return reply.code(401).send(signIn("Sign in to download this result."));
@@ -101,7 +103,8 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
     app.post<{ Querystring: { toolsets?: string }; Params: { toolset?: string } }>(url, { bodyLimit: WHOLE_FILE, schema }, async (request, reply) => {
       if (!request.headers.host || !hosts.includes(request.headers.host)) return reply.code(403).send(failure("This Host is not allowed."));
       const message = (request.body ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
-      const principal = await identify(request.raw) ?? (message.method === "tools/call" ? await identifyTaskCredential(options.taskCredentials, request.headers.authorization) : undefined);
+      const principal = await identify(request.raw) ?? (typeof message.method === "string" && taskMethods.has(message.method)
+        ? await identifyTaskCredential(options.taskCredentials, request.headers.authorization) : undefined);
       if (!principal) {
         if (challenge) reply.header("WWW-Authenticate", challenge);
         return reply.code(401).send(signIn(challenge ? "Sign in through the workspace's authorization server: its address is in WWW-Authenticate." : "Sign in to use the workspace."));

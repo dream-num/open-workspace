@@ -3,6 +3,7 @@ import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
@@ -492,7 +493,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       output = resumed ? resumed.output : await capability.run(given as Record<string, unknown>, context, signal);
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
-      if (error instanceof WorkspaceError) throw error;
+      if (error instanceof WorkspaceError) {
+        if (error.code === "forbidden" && definition.administrative && !administers(context.role) && !context.scopes.includes("admin") && !error.toBody().detail) {
+          throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_admin" } });
+        }
+        throw error;
+      }
       // The catalog's rules refuse what would break it: a folder into itself, a save over someone else's.
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));

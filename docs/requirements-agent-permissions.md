@@ -222,6 +222,7 @@ The owner accepted the statement of 2026-11-26 and the lead's review, with these
 7. Undo is offered only for capabilities that declare it (AGP-024, AGP-042).
 8. Worktrees cover every kind of document but PDF, which the SDK does not branch (AGP-050).
 9. A shared bot links each speaker once and sends a signed statement of who spoke with that person's delegation (AGP-060). Which chat platforms come first is still to be named.
+13. Nothing is kept for compatibility before the first release: the coarse consent of decision 0056 is replaced by grants (AGP-023) and removed, and people connect their apps again.
 10. A folder's grant covers what is added to it later, while it is inside (AGP-022).
 11. A request goes to the owner, any one of a shared drive's managers, then the administrators (AGP-033).
 12. Durations take the defaults of AGP-032 as settings.

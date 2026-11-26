@@ -41,12 +41,18 @@ export function ConnectorState({ connector }: { connector: ConnectorView }) {
   return <span className="cn-status" data-state={state}>{t(labels[state])}</span>;
 }
 
-function Filter({ title, options, value, onChange }: { title: string; options: (keyof typeof labels)[]; value: string; onChange: (value: string) => void }) {
+type FilterValue = keyof typeof labels | "";
+
+function Filter({ title, options, value, onChange }: { title: string; options: (keyof typeof labels)[]; value: FilterValue; onChange: (value: FilterValue) => void }) {
   const t = useT();
-  return <select className="cn-filter" aria-label={title} value={value} onChange={(event) => onChange(event.target.value)}>
-    <option value="">{title}</option>
-    {options.map((key) => <option key={key} value={key}>{t(labels[key])}</option>)}
-  </select>;
+  return <Menu.Root><Menu.Trigger className="cn-filter" data-active={Boolean(value)} aria-label={value ? title + ": " + t(labels[value]) : title}>
+    {value ? t(labels[value]) : title}<ChevronDown size={16}/>
+  </Menu.Trigger><Menu.Portal><Menu.Positioner className="cn-menu-layer" align="start"><Menu.Popup className="cn-menu">
+    <Menu.RadioGroup value={value} onValueChange={onChange}>
+      <Menu.RadioItem value="">{title}</Menu.RadioItem>
+      {options.map((key) => <Menu.RadioItem key={key} value={key}>{t(labels[key])}</Menu.RadioItem>)}
+    </Menu.RadioGroup>
+  </Menu.Popup></Menu.Positioner></Menu.Portal></Menu.Root>;
 }
 
 export function ConnectorCatalog({ connectors, tools, turn }: {
@@ -54,9 +60,9 @@ export function ConnectorCatalog({ connectors, tools, turn }: {
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("");
-  const [audience, setAudience] = useState("");
-  const [state, setState] = useState("");
+  const [kind, setKind] = useState<FilterValue>("");
+  const [audience, setAudience] = useState<FilterValue>("");
+  const [state, setState] = useState<FilterValue>("");
   const words = query.trim().toLowerCase();
   const rows = connectors.filter((c) => (!kind || kind === c.kind) && (!audience || audience === audienceKind(c.audience))
     && (!state || state === stateOf(c)) && (c.name.toLowerCase().includes(words) || c.address.toLowerCase().includes(words)));
@@ -73,13 +79,11 @@ export function ConnectorCatalog({ connectors, tools, turn }: {
         <thead><tr>{["flows.mine.name", "flows.connectors.kind", "flows.connectors.addressColumn", "flows.connectors.audience", "flows.connectors.places", "flows.connectors.state", "flows.admin.actions"].map((key) => <th key={key} scope="col">{t(key)}</th>)}</tr></thead>
         <tbody>{rows.map((c) => <tr key={c.id}>
           <td><a href={connectorHref(c.id)}>{c.name}</a>
-            {c.kind === "mcp" && <><span className="fl-conn-sub">{t(`flows.connectors.signInKind.${c.signIn.kind}`)}</span>
-              {c.operations.filter((op) => op.state === "allowed").map((op) => <code className="fl-conn-sub" key={op.name}>{op.name}</code>)}
-              {c.waiting > 0 && <span className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</span>}</>}
+            {c.kind === "mcp" && <code className="cn-tool-summary fl-conn-sub">{c.operations.filter((op) => op.state === "allowed").map((op) => op.name).join(", ")}</code>}
           </td>
-          <td>{t(labels[c.kind])}</td><td><span className="cn-address" title={c.address}>{c.address}</span></td>
+          <td>{t(labels[c.kind])}{c.kind === "mcp" && <small className="fl-conn-sub">{t(`flows.connectors.signInKind.${c.signIn.kind}`)}</small>}</td><td><span className="cn-address" title={c.address}>{c.address}</span></td>
           <td><AudienceLabel audience={c.audience}/></td><td>{t(c.audience.places.includes("chat") ? "flows.connectors.chat" : "flows.connectors.noPlaces")}</td>
-          <td><ConnectorState connector={c}/>{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
+          <td><ConnectorState connector={c}/>{c.waiting > 0 && <small className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</small>}{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
             {c.health?.ok === false && <small className="fl-conn-sub">{c.health.message}</small>}</td>
           <td><Menu.Root><Menu.Trigger className="cn-menu-trigger">{t("flows.admin.actions")} <ChevronDown size={16}/></Menu.Trigger>
             <Menu.Portal><Menu.Positioner className="cn-menu-layer" align="end"><Menu.Popup className="cn-menu">

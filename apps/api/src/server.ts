@@ -96,6 +96,7 @@ import { serveLive } from "./live.ts";
 import { errorFields, fastifyLogger, observeRequests, REQUEST_ID, ROUTE, silent, type Logger, type Routed } from "./logs.ts";
 import { collaborationChanges, collaborationRooms, createMetrics, processMetrics, serveMetrics, socketCounter, workspaceMetrics } from "./metrics.ts";
 import { collaborationOf } from "@open-workspace/server-core/cluster/gateway";
+import { platformTaskPages } from "./chat-platform-task-page.ts";
 import { installed, serviceLabels } from "./modules.ts";
 
 /*
@@ -209,7 +210,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const setup = config.auth === "local"
     ? await installationSignIn(config, database.accounts, installation)
       .catch(async (error: unknown) => { await closeData(); throw error; }) : undefined;
-  const accounts = accountModules(setup?.sessions);
+  // The private page of a chat platform task reads the task store itself, so it is put together here (AGP-090).
+  // A test that answers the task with an agent of its own passes a module of the same id, which stands in for it.
+  const taskPages = platformTaskPages(database);
+  const accounts = [...accountModules(setup?.sessions), ...(available.some(module => module.manifest.id === taskPages.manifest.id) ? [] : [taskPages])];
   const hasAccounts = config.auth !== "local" || Boolean(setup);
   const all = [...available, ...accounts];
   const wrong = manifestProblems(all);

@@ -8,8 +8,6 @@ import { chatPlatformCapabilities as ops } from "@open-workspace/core/chat-platf
 import { platformTaskCapabilities as taskOps } from "@open-workspace/core/chat-platform-runs";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
-import { platformTaskPages } from "./chat-platform-task-page.ts";
-import { installed } from "./modules.ts";
 import { accountsServer } from "./testing.ts";
 
 test("sqlite: the browser chat platform and link seed are available only on the testing server", async t => {
@@ -38,8 +36,7 @@ for (const testing of [false, true]) test(`sqlite: the private task page module 
   const directory = await mkdtemp(join(tmpdir(), "platform-task-page-"));
   const database = await openWorkspaceDatabase("sqlite", { directory });
   try {
-    const ws = await accountsServer(t, { WORKSPACE_TESTING: testing ? "1" : "0", WORKSPACE_DATA: directory },
-      [...installed, platformTaskPages(database)]);
+    const ws = await accountsServer(t, { WORKSPACE_TESTING: testing ? "1" : "0", WORKSPACE_DATA: directory });
     const owner = await ws.person("fixture-owner", "owner");
     const seed = (installation: string) => ws.call("POST", "/workspace-api/testing/chat-platform-task", { installation }, owner);
     assert.equal((await seed("missing")).status, testing ? 409 : 404);

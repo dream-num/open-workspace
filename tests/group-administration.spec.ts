@@ -5,6 +5,8 @@ import { api, call, closeAccounts, prepareAccounts, visit } from "./support/acco
 const key = "copilot.agentExternalActions";
 const directory = "#/admin/p/organization.groups";
 async function fitsNarrowScreen(page: Page) {
+  // The page learns of the new width from a media query's event, a moment after the window changed.
+  await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
   const widths = await page.evaluate(() => [document.documentElement, document.querySelector("main")!].map((element) => ({
     viewport: element.clientWidth, content: element.scrollWidth,
   })));

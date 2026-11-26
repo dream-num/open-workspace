@@ -1,10 +1,11 @@
 import { sqliteMeet } from "../sqlite/meet.ts";
 import { postgresMeet } from "../postgres/meet.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test, type TestContext } from "node:test";
+import { removeTestDirectory } from "../testing/directory.ts";
+import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
@@ -51,9 +52,12 @@ async function targetDatabase() {
 }
 after(async () => { await (await server)?.stop(); });
 
-async function seeded(context: TestContext) {
+const directories: string[] = [];
+after(() => { for (const directory of directories) removeTestDirectory(directory); });
+
+async function seeded() {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  directories.push(directory);
   const database = openDatabase(directory, workspaceMigrations);
   const files = sqliteFiles(database);
   const accounts = sqliteAccounts(database);
@@ -258,7 +262,7 @@ function expectedTables() {
 }
 
 test("sqlite: the source of a move contains the expected rows in each table", async context => {
-  const { directory, now } = await seeded(context);
+  const { directory, now } = await seeded();
   const source = openDatabase(directory, workspaceMigrations);
   context.after(() => source.close());
   const counts = workspaceTables.map(table => {
@@ -275,7 +279,7 @@ test("sqlite: the source of a move contains the expected rows in each table", as
 });
 
 test("a moved installation reads the same in PostgreSQL, and every table has its rows", async (context) => {
-  const { directory, now } = await seeded(context);
+  const { directory, now } = await seeded();
   const url = await targetDatabase();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, expectedTables());
@@ -371,15 +375,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
 });
 
-test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {
-  const { directory } = await seeded(context);
+test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {
+  const { directory } = await seeded();
   const url = await targetDatabase();
   await moveToPostgres({ directory, url });
   await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in files\)/);
 });
 
 test("collaborative documents the SDK keeps stop the move, before anything is written", async (context) => {
-  const { directory } = await seeded(context);
+  const { directory } = await seeded();
   const sdk = new Database(join(directory, "collaboration.sqlite"));
   sdk.exec("CREATE TABLE collaboration_units (unit_id TEXT PRIMARY KEY); INSERT INTO collaboration_units VALUES ('doc')");
   sdk.close();
@@ -392,6 +396,6 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
 
 test("a data directory without a workspace says so", async (context) => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  context.after(() => removeTestDirectory(directory));
   await assert.rejects(moveToPostgres({ directory, url: await targetDatabase() }), /There is no workspace.sqlite/);
 });

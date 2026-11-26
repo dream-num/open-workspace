@@ -5,7 +5,7 @@
 //
 //   node scripts/licenses.mjs                      checks every package installed, development tools included
 //   node scripts/licenses.mjs --notices <file>     also writes the notices of the packages a deployment runs with
-import { execFileSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -92,7 +92,8 @@ export function audit(listing) {
 }
 
 function list(root, production) {
-  const text = execFileSync("pnpm", ["licenses", "list", "--json", ...(production ? ["--prod"] : [])], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  // On Windows pnpm is a .cmd file, which Node starts only through a shell; the command is fixed words, given whole.
+  const text = execSync(`pnpm licenses list --json${production ? " --prod" : ""}`, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return JSON.parse(text);
 }
 

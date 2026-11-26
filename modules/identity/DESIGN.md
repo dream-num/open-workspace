@@ -218,7 +218,7 @@ Credential inputs accept replacements and clear on submission. The response supp
 
 ### A. A person's delegation to the installation (AGP-060)
 
-Each installation registers its own OAuth `AppClient`. The client id belongs to the installation. The account link belongs to the organization and the verified `PlatformSpeaker` (platform, team, user). Resolve the `AppGrant` by **organization, linked account and this installation's client id**. Two installations in the same outside team can therefore request different items. An unlink ends the affected installation grants and their items in the same transaction. Any other link relying on the revoked standing must ask for consent again.
+When it is created, each installation registers its own OAuth `AppClient`. The client id belongs to the installation. The account link belongs to the organization and the verified `PlatformSpeaker` (platform, team, user). Resolve the `AppGrant` by **organization, linked account and this installation's client id**. Two installations in the same outside team can therefore request different items. An unlink ends the affected installation grants and their items in the same transaction. Any other link relying on the revoked standing must ask for consent again.
 
 - Registration uses `routes.oauthRegister` in `modules/identity/server/apps.ts` or the Identity-owned `AppsRepository.putClient(AppClient)`. `APPS_REPOSITORY`, `grantOf`, `putGrant`, `grant` and `grantItems` are in `modules/identity/server/apps-repository.ts`. The OAuth consent handler's `grantTo` creates or reuses the parent. Keep grant lifetimes and independently revocable items in AP1's tables.
 - The base `AuthorizationDetail` requests `reply` on the installation's own `identity.app` client id. Its use is confined to a verified stored mention by this speaker, in that mention's conversation and thread. Additional installation requests are explicit `AuthorizationDetail[]`. They go through the same catalog validation as OAuth's `authorization_details`. A must declare the reply act on the capability performing it, supply its resource and register or reuse its authorization resolver before offering this item. The tuple identifying the delivery determines the destination on the server.
@@ -240,11 +240,11 @@ The schedule names the local installation, conversation and the service account 
 
 | Stream | Server, database and tests |
 | --- | --- |
-| A | `chat-platform-grants.ts`, the receiver, existing link, installation and consent files. Extend the already bound `CHAT_PLATFORM_REPOSITORY` / `ChatPlatformRepository` and its two `chat-platforms.ts` drivers for installation-specific data. Use `APPS_REPOSITORY` for grant items. Own `schema/chat-platform-grants.ts` (242) and the existing link tests. |
+| A | `chat-platform-grants.ts`, the receiver, existing link and consent files, and the installation grant provisioning hook. Use the bound `PLATFORM_GRANT_REPOSITORY` and its two `chat-platform-grants.ts` drivers for installation-specific data. Use `APPS_REPOSITORY` for grant items. Own `schema/chat-platform-grants.ts` (242) and the existing link tests. |
 | B | `chat-platform-agent-runs.ts`, `chat-platform-agent-runs-port.ts` and new `chat-platform-agent-runs.test.ts` cases. Read the existing delivery and use the task queue. No new repository is assigned. Ask before using 244. |
-| C | `chat-platform-schedules.ts`, a new schedule repository and its SQLite/PostgreSQL drivers, `schema/chat-platform-schedules.ts` (243) and new schedule tests. C alone adds the schedule repository export, its database property and driver factories in `platform/database/src/open.ts`, and its binding in `apps/api/src/server.ts`. |
+| C | `chat-platform-schedules.ts`, a new schedule repository and its SQLite/PostgreSQL drivers, `schema/chat-platform-schedules.ts` (243) and new schedule tests. Fill the bound `PLATFORM_SCHEDULE_REPOSITORY` and both `chat-platform-schedules.ts` drivers. |
 
-The registration hooks own their optional service lists. The receiver and the link page receive the apps repository and Identity's current-principal resolver through the chat services. B and C use the established sender entry points without editing the sender. The shared API server and database need no additional binding for A or B.
+The registration hooks own their optional service lists. The receiver and the link page receive the apps repository and Identity's current-principal resolver through the chat services. B and C use the established sender entry points without editing the sender. The API binds `database.platformGrants` and `database.platformSchedules` on both engines. A and C fill their own interfaces and factories. B uses the stored delivery and task queue.
 
 ### Open
 

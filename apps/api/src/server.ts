@@ -42,6 +42,8 @@ import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/r
 import { accountModules } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
+import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-platform-grants-repository";
+import { PLATFORM_SCHEDULE_REPOSITORY } from "@open-workspace/identity-server/chat-platform-schedules-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
@@ -404,6 +406,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CHAT_PLATFORMS, platforms)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
+    .bind(PLATFORM_GRANT_REPOSITORY, database.platformGrants)
+    .bind(PLATFORM_SCHEDULE_REPOSITORY, database.platformSchedules)
     .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)

@@ -22,7 +22,7 @@ export const skinClasses: readonly string[] = [
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
   "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
   "file-cover-icon", "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "labeled", "list", "me", "menus-hidden", "message", "move-list",
-  "move-place", "nested", "open", "ow-colors", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-menu",
+  "move-place", "nested", "open", "ow-checkbox", "ow-colors", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-menu",
   "ow-menu-arrow", "ow-menu-item", "ow-menu-mark", "ow-menu-separator", "ow-menubar", "ow-menubar-button", "ow-mirror",
   "ow-mode", "ow-mode-item", "ow-panel", "ow-panel-body", "ow-panel-button", "ow-panel-close", "ow-panel-head",
   "ow-popover-custom", "ow-popover-reset", "ow-popup", "ow-search", "ow-search-path", "ow-search-results", "ow-split",

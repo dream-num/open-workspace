@@ -9,6 +9,7 @@ import { homeApp } from "./apps";
 import { getLocale, useT } from "./i18n";
 import { ProductIcon } from "./shell";
 import { embedded, UserText } from "./text";
+import { Checkbox } from "./ui/Checkbox";
 import { CircleAlert, FileText, Folder, Info, ShieldCheck } from "./ui/icons";
 
 /*
@@ -191,8 +192,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
             {items ? <>
               <div className="consent-notice"><Info size={20}/><p>{t("workspace.grantNotice")}</p></div>
               <h2>{selectHeading[0]}<strong><UserText>{asked.app.name}</UserText></strong>{selectHeading[1]}</h2>
-              <label className="sign-in-check"><input type="checkbox" disabled={busy} checked={count === items.length}
-                ref={node => { if (node) node.indeterminate = count > 0 && count < items.length; }}
+              <label className="sign-in-check"><Checkbox disabled={busy} checked={count === items.length} indeterminate={count > 0 && count < items.length}
                 onChange={event => setSelected(event.target.checked ? items.map((item, i) => selected[i] ?? item.duration) : items.map(() => undefined))}/>
                 {t("workspace.grantSelectAll")}
               </label>
@@ -219,7 +219,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
                         </select>
                       </label>}
                     </div>
-                    <input id={`grant-${index}`} type="checkbox" checked={Boolean(selected[index])} disabled={busy}
+                    <Checkbox id={`grant-${index}`} checked={Boolean(selected[index])} disabled={busy}
                       onChange={event => choose(index, event.target.checked ? duration : undefined)}/>
                   </li>;
                 })}

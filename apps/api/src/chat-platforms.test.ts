@@ -135,7 +135,9 @@ for (const engine of engines) {
     const key = made.installation.id;
     assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
-    assert.equal((await mcp(ops.remove.id, { id: key })).removed, true);
+    const refused = await ws.mcp("tools/call", { name: toolName(ops.remove.id), arguments: { id: key } }, agent.headers);
+    assert.equal(refused.body.result.structuredContent.detail.resolution, "approve_yourself");
+    assert.equal((await call(ops.remove.id, { id: key })).body.removed, true);
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
     assert.equal(events.length, 9);
     const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });

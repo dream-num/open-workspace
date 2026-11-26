@@ -176,7 +176,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const all = await mcp(ops.adminList.id);
     assert.equal(all.length, 2);
     assert.deepEqual(all, (await http(ops.adminList.id, ada)).body);
-    assert.deepEqual(await mcp(ops.remove.id, { speaker }), { removed: true });
+    const refused = await ws.mcp("tools/call", { name: toolName(ops.remove.id), arguments: { speaker } }, program.headers);
+    assert.equal(refused.body.result.structuredContent.detail.resolution, "approve_yourself");
+    assert.deepEqual((await http(ops.remove.id, ada, { speaker })).body, { removed: true });
     assert.deepEqual((await http(ops.remove.id, ada, { speaker })).body, { removed: false });
     assert.deepEqual((await http(ops.remove.id, grace, { speaker: gracePreview.body.speaker })).body, { removed: true });
     await deliver("after-revocation");

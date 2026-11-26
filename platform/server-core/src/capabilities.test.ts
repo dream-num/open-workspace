@@ -41,8 +41,10 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
     note({ definition: definition({ id: "Notes.Add" }) }),
     note({ definition: definition({ id: "other.note.add" }) }),
     note({ definition: definition({ kind: "query" }) }),
+    note({ definition: definition({ acts: [{ act: "add", resource: "note", undo: "missing-identifier" }] }) }),
     note({ definition: definition({ input: { type: "object", properties: { text: { type: "text" } } } }) }),
   ]), (error: Error) => {
+    assert.match(error.message, /invalid acts declaration/);
     assert.match(error.message, /Notes\.Add: an id is <module>\.<noun>\.<verb> in lower case/);
     assert.match(error.message, /other\.note\.add: the id must start with its module, notes/);
     assert.match(error.message, /a query changes nothing, so its effect is none/);
@@ -51,6 +53,17 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
   });
   registry.register([note()]);
   assert.throws(() => registry.register([note()]), /notes\.note\.add: registered twice/);
+});
+
+test("a capability declares a nonempty list of acts conditioned on its own input properties", async () => {
+  const registry = createRegistry();
+  const add = { act: "add", resource: "note" };
+  const tint = { act: "edit", resource: "note", when: "color" };
+  const register = (acts: CapabilityDefinition["acts"]) => registry.register([note({ definition: definition({ acts }) })]);
+  assert.throws(() => register([]), /invalid acts declaration/);
+  assert.throws(() => register([add, { ...tint, when: "toString" }]), /acts.when "toString" must name a declared input property/);
+  register([add, tint]);
+  assert.deepEqual((await registry.catalog(person()))[0].acts, [add, tint]);
 });
 
 test("each stage refuses with its own code", async () => {

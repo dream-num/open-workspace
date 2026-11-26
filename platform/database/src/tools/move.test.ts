@@ -85,6 +85,8 @@ async function seeded(context: TestContext) {
   await apps.putClient({ id: "app", name: "Notes app", redirectUris: ["http://127.0.0.1/callback"], createdAt: now });
   await apps.setPolicy("default", "app", "trusted", "u-ada", now);
   await apps.putGrant({ id: "grant", workspace: "default", userId: "u-ada", clientId: "app", scopes: ["read"], createdAt: now });
+  await apps.putGrantItem({ id: "item", grant: "grant", acts: ["drive.file.read"], resource: { kind: "drive.file", id: "sheet" },
+    confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now }, true);
   await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
   await apps.putToken("token", "grant", "access", now, now + 1000);
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
@@ -199,7 +201,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
-    { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_codes", rows: 1 },
+    { table: "oauth_clients", rows: 2 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 2 }, { table: "oauth_grant_items", rows: 1 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
@@ -272,6 +274,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await accounts.isAdministrator("u-ada"), true);
   const appsMoved = postgresApps(target);
   assert.deepEqual(await appsMoved.token("token"), await sqliteApps(source).token("token"));
+  assert.deepEqual(await appsMoved.grantItems("grant"), await sqliteApps(source).grantItems("grant"));
+  assert.equal(await appsMoved.touchGrantItem("item", now + 1), true);
+  assert.equal(await appsMoved.touchGrantItem("item", now + 2), false);
   assert.equal(await appsMoved.policy("default", "app"), "trusted");
   // The service account moves with its credential's hash, and a token still knows the credential it was made with.
   assert.deepEqual(await appsMoved.serviceAccount("sa"), await sqliteApps(source).serviceAccount("sa"));

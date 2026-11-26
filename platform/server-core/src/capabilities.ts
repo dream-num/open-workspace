@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionProblems, CAPABILITY_ID, capabilityActsSchema, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -231,8 +231,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   function problems(definition: CapabilityDefinition) {
     const found: string[] = [];
     const { id, module } = definition;
-    if (definition.acts !== undefined && !validActs(definition.acts)) {
-      found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
+    if (definition.acts !== undefined) {
+      if (validActs(definition.acts)) found.push(...actConditionProblems(definition.acts, definition.input).map(problem => `${id}: ${problem}`));
+      else found.push(`${id}: invalid acts declaration: ${ajv.errorsText(validActs.errors)}`);
     }
     if (!CAPABILITY_ID.test(id)) found.push(`${id}: an id is <module>.<noun>.<verb> in lower case`);
     if (!id.startsWith(`${module}.`)) found.push(`${id}: the id must start with its module, ${module}`);

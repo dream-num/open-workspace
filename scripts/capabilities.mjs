@@ -18,7 +18,8 @@
 // Usage: node --experimental-strip-types scripts/capabilities.mjs [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
-import { capabilityActsSchema } from "../platform/core/src/capability.ts";
+import { actConditionProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
+import { isFixtureGrantResourceKind } from "../platform/core/src/grant.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -63,9 +64,16 @@ function outputProblems(schema) {
 const validActs = new Ajv().compile(capabilityActsSchema);
 
 /** Every rule one capability's definition breaks, each starting with its id. */
-export function capabilityProblems(definition) {
+export function capabilityProblems(definition, testing = false) {
   const found = [];
-  if (definition.acts !== undefined && !validActs(definition.acts)) found.push("the acts declaration must describe an act and its resource kind");
+  if (definition.acts !== undefined) {
+    if (validActs(definition.acts)) {
+      found.push(...actConditionProblems(definition.acts, definition.input));
+      for (const { resource } of definition.acts) {
+        if (testing !== true && isFixtureGrantResourceKind(resource)) found.push(`${resource} requires a module manifest marked testing`);
+      }
+    } else found.push(`invalid acts declaration: ${validActs.errors.map(error => error.message).join(", ")}`);
+  }
   const { kind, effect, idempotent, openWorld } = definition;
   found.push(...fieldProblems(definition.input, "the input"));
   found.push(...outputProblems(definition.output));
@@ -136,6 +144,16 @@ export async function loadCatalog(extra = []) {
       return {};
     },
   };
+  // The registry keeps definitions, so remember which ones a testing module actually contributed at startup.
+  const fixtureCapabilities = new Set();
+  const modules = extra.map(module => module.manifest.testing === true ? {
+    ...module,
+    async start(context, services) {
+      const running = await module.start(context, services);
+      for (const { definition } of running.capabilities ?? []) fixtureCapabilities.add(definition.id);
+      return running;
+    },
+  } : module);
   const data = mkdtempSync(join(tmpdir(), "workspace-capabilities-"));
   try {
     // Accounts on, so that the capabilities only a workspace with accounts has are read too. Nothing is asked of the
@@ -143,9 +161,10 @@ export async function loadCatalog(extra = []) {
     const server = await compose(readConfig({
       WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: "http://127.0.0.1:4999", WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9",
       WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
-    }), [...installed, ...extra, reader]);
+      WORKSPACE_TESTING: extra.some(module => module.manifest.testing === true) ? "1" : "0",
+    }), [...installed.filter(module => !module.manifest.testing), ...modules, reader]);
     try {
-      return { capabilities: registry.definitions(), events: events.definitions() };
+      return { capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions() };
     } finally {
       await server.close();
     }
@@ -165,7 +184,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error(`The server did not start, so its capabilities could not be checked:\n  ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   }
-  const problems = [...catalog.capabilities.flatMap(capabilityProblems), ...catalog.events.flatMap(eventProblems)];
+  const problems = [
+    ...catalog.capabilities.flatMap(definition => capabilityProblems(definition, catalog.fixtureCapabilities.has(definition.id))),
+    ...catalog.events.flatMap(eventProblems),
+  ];
   if (problems.length) {
     console.error(`${problems.length} rule${problems.length === 1 ? " is" : "s are"} broken by capabilities or events, which programs and agents need described (docs/requirements-agent-friendly.md, AGF-011):\n  ${problems.join("\n  ")}`);
     process.exit(1);

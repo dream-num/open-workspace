@@ -17,6 +17,7 @@ Needs: W6.1.
 
 1. Forms from schemas; a module's contribution appears by registration. Done: the console in `client/`, tested by `tests/admin.spec.ts`
 2. The members and groups pages of `modules/organization`. Waits for W4
+3. Compact navigation and full-page contributed tasks (#462). Implemented in the Admin shell. `tests/admin.spec.ts` covers the drawer, focus and available page width at 390×844. `tests/agent-connectors.spec.ts` covers the shell’s back link from both audience entry points at phone and desktop widths.
 
 Proves: AT-39, AT-40.
 

@@ -1,4 +1,6 @@
+import type { JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { chatTaskStates, type ChatTaskState } from "@open-workspace/core/mention-task";
 import type { Mention } from "./text.ts";
 
 /*
@@ -38,6 +40,40 @@ export const CONVERSATION_SUBJECT = "chat.conversation";
 
 /** A person as Chat shows them. A guest of the organization is `external`, labeled so wherever their name appears (CHAT-063). */
 export interface ChatPerson { id: string; name: string; email?: string; picture?: string; external?: boolean }
+
+const personProperties = {
+  id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" },
+  external: { type: "boolean", description: "A guest of the organization." },
+};
+export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
+
+/** An app's sender id is its connector id. A person keeps their directory profile. */
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string };
+export const chatAuthorSchema: JsonSchema = {
+  oneOf: [
+    { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
+    { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
+      properties: { kind: { const: "app" }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+  ],
+};
+
+/** What the caller may see about a connector offered in this conversation's picker. */
+export interface ChatConnector { id: string; name: string; kind: "agent" | "mcp"; description: string }
+export const chatConnectorSchema: JsonSchema = {
+  type: "object", required: ["id", "name", "kind", "description"], additionalProperties: false,
+  properties: { id: { type: "string" }, name: { type: "string" }, kind: { enum: ["agent", "mcp"] },
+    description: { type: "string", description: "One line approved for the picker." } },
+};
+
+export { chatTaskStates, type ChatTaskState };
+
+/** The task id opens its view. Only the requester may cancel, while the task can still be cancelled. */
+export interface ThreadTask { task: string; state: ChatTaskState; requester: string; canCancel: boolean }
+export const threadTaskSchema: JsonSchema = {
+  type: "object", required: ["task", "state", "requester", "canCancel"], additionalProperties: false,
+  properties: { task: { type: "string" }, state: { enum: [...chatTaskStates] }, requester: { type: "string" },
+    canCancel: { type: "boolean", description: "Whether this reader can cancel the task now." } },
+};
 
 /** A Drive file in a message, as Drive resolves it for the reader (CHAT-040). A restricted card says nothing of the file. */
 export interface FileCard {
@@ -161,11 +197,13 @@ export interface ChatMessage {
   thread?: string;
   /** The order of messages in the organization: later is larger. */
   position: number;
-  sender: ChatPerson;
+  sender: ChatAuthor;
   /** The server's time it was written (G7). */
   sentAt: number;
   text: string;
   mentions: Mention[];
+  /** Present on the thread's state message for a task (CHAT-102). */
+  task?: ThreadTask;
   everyone: boolean;
   files: FileCard[];
   meeting?: MeetingCard;
@@ -228,6 +266,8 @@ export interface ConversationView {
   description?: string;
   /** The members, up to 50, the caller first: enough to name the conversation and offer mentions. */
   people: ChatPerson[];
+  /** Empty when connector tasks are unavailable. */
+  mentionableConnectors: ChatConnector[];
   memberCount: number;
   role: ConversationRole;
   /** Whether a guest is a member: the list and the conversation's top say so (CHAT-063). */
@@ -248,7 +288,7 @@ export interface ConversationView {
   createdAt: number;
   lastActivityAt: number;
   /** The latest message of the main timeline; `voice` when it is a voice message, whose snippet is empty until its transcript is ready. */
-  last?: { id: string; sender: ChatPerson; sentAt: number; snippet: string; voice?: boolean };
+  last?: { id: string; sender: ChatAuthor; sentAt: number; snippet: string; voice?: boolean };
   may: ConversationPermissions;
   history: { member: HistoryPolicy; guest: HistoryPolicy };
   /** The longest voice message that may be sent here, in seconds (VOI-008). */

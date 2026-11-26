@@ -31,6 +31,7 @@
     "./recorder-service": "./src/recorder-service.ts",
     "./meeting-code": "./src/meeting-code.ts",
     "./mention": "./src/mention.ts",
+    "./mention-task": "./src/mention-task.ts",
     "./license": "./src/license.ts",
     "./live": "./src/live.ts",
     "./localization": "./src/localization.ts",

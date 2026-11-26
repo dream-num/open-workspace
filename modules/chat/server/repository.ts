@@ -1,4 +1,4 @@
-import type { ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -17,6 +17,7 @@ export interface StoredConversation {
   description?: string;
   /** The provider's room, once it was made there. */
   room?: string;
+  encrypted?: boolean;
   allowsGuests: boolean;
   discoverable: boolean;
   settings: SpaceSettings;
@@ -72,13 +73,18 @@ export interface StoredMessage {
   position: number;
   /** The thread's root, or "" for the main timeline. */
   thread: string;
+  /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
+  app?: { name: string; requester: string; task?: string; state?: ChatTaskState };
+  /** Highest task state sequence projected from the provider. */
+  stateSequence?: number;
   sentAt: number;
   editedAt?: number;
   /** The provider's event that holds the text in effect: after an edit, or a voice message's transcript. */
   editEvent?: string;
   removedAt?: number;
   removedBy?: "author" | "manager" | "administrator" | "retention";
+  /** Personal notifications index. The provider keeps the full references and ranges with the text. */
   mentions: string[];
   everyone: boolean;
   files: string[];

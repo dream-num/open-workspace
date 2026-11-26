@@ -138,6 +138,18 @@ export interface TaskCredential {
   scopes: ("read" | "write")[];
 }
 
+export const TASK_TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
+export const TASK_REFERENCE_TOKEN_TYPE = "https://github.com/dream-num/open-workspace#task-reference";
+
+/** The task grant at routes.oauthToken. A used or expired reference, or one for an ended task, yields invalid_grant. */
+export interface TaskTokenExchange {
+  grant_type: typeof TASK_TOKEN_EXCHANGE;
+  /** The one-use reference from the A2A message, valid for ten minutes. */
+  subject_token: string;
+  /** RFC 8693's URI identifying the type of the task reference. */
+  subject_token_type: typeof TASK_REFERENCE_TOKEN_TYPE;
+}
+
 /**
  * Whoever a request acts for, and what it may do. A person signs in; an agent is a program with an account of
  * its own; a service is a service account, an organization's own caller that works for no person (decision 0056).

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { TranslatedMention } from "@open-workspace/core/translation";
 import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService, TranslateInput } from "@open-workspace/server-core/models";
@@ -21,7 +22,7 @@ const as = (id: string, workspace = "default"): ExecutionContext => ({
   workspace, actor: { id, name: id, kind: "person" }, role: "member", scopes: ["read", "write"], channel: "http", requestId: id,
 });
 
-interface Message { id: string; text: string; sender: string; mentions?: { user: string; start: number; length: number }[]; removed?: boolean }
+interface Message { id: string; text: string; sender: string; mentions?: TranslatedMention[]; removed?: boolean }
 function chat(messages: Message[], readers: Record<string, string[]>, encrypted = false) {
   const byId = new Map(messages.map((message) => [message.id, message]));
   return {
@@ -93,19 +94,20 @@ test("a message in another language is translated for its reader, one in theirs 
 });
 
 test("mentions, links and code are kept as written and the mentions are placed in the translation", async () => {
-  const text = "Bonjour @Grace Hopper, voici le plan https://example.com/plan et `npm test` pour nous.";
-  const mentions = [{ user: "grace", start: 8, length: 13 }];
+  const text = "Bonjour @Planning Bot, voici le plan https://example.com/plan et `npm test` pour nous.";
+  const ref = { kind: "connector" as const, id: "planner", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m1" } };
+  const mentions = [{ ref, start: 8, length: 13 }];
   const { terms, prose } = protectedPieces(text, mentions);
-  assert.deepEqual(terms.map((term) => term.source), ["@Grace Hopper", "https://example.com/plan", "`npm test`"]);
+  assert.deepEqual(terms.map((term) => term.source), ["@Planning Bot", "https://example.com/plan", "`npm test`"]);
   assert.ok(terms.every((term) => term.source === term.target));
   assert.equal(detectLanguage(prose), "fr");
-  assert.deepEqual(placeMentions(text, "en: " + text, mentions), [{ user: "grace", start: 12, length: 13 }]);
+  assert.deepEqual(placeMentions(text, "en: " + text, mentions), [{ ref, start: 12, length: 13 }]);
   const room = chat([{ id: "m1", text, sender: "ada", mentions }], { room: ["ada", "grace"] });
   const { calls, models } = translatorStub();
   const result = await messageTranslator({ registry: room.registry, models }).one({ conversation: "room", message: "m1" }, { ...english, terms: [{ source: "plan", target: "plan" }] }, as("grace"));
-  assert.deepEqual(result.mentions, [{ user: "grace", start: 12, length: 13 }]);
+  assert.deepEqual(result.mentions, [{ ref, start: 12, length: 13 }]);
   assert.equal(result.from, "fr");
-  assert.deepEqual(calls[0].terms?.map((term) => term.source), ["plan", "@Grace Hopper", "https://example.com/plan", "`npm test`"]);
+  assert.deepEqual(calls[0].terms?.map((term) => term.source), ["plan", "@Planning Bot", "https://example.com/plan", "`npm test`"]);
 });
 
 test("an end-to-end encrypted conversation is never sent to a translator", async () => {

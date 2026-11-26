@@ -1,25 +1,21 @@
+/*
+ * Admin › Apps › Connections governs outside MCP servers and their tools (X8, AGF-022 to AGF-025 and AGF-028)
+ * and outside agents, their review, audience and places (AGP-081 to AGP-083). The Agent access management
+ * comparison is in docs/ui/admin.md. Agent claims are rendered as text, and no picture is loaded from their address.
+ */
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Menu } from "@base-ui/react/menu";
 import type { ConnectorConnectionView, ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { formatWhen } from "@open-workspace/client-core/model";
+import { useT } from "@open-workspace/client-core/i18n";
+import type { AdminPageProps } from "@open-workspace/client-core/admin";
+import { ConnectorPage } from "./ConnectorPage";
+import { ConnectorCatalog, connectorHref } from "./ConnectorCatalog";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { Check, Pencil, Plus, RotateCw, Trash2, Users } from "@open-workspace/client-core/ui/icons";
+import { Check, Plus } from "@open-workspace/client-core/ui/icons";
 import { useLoaded } from "./api";
 import "./flows.css";
 import "./connectors.css";
-
-/*
- * Admin › Apps › Connections (X8; AGF-022 to AGF-025, AGF-028): the organization's connectors to outside MCP servers.
- * An administrator adds a server, reads its tools, allows them one by one as reads and writes, and sees the tools the
- * server added or changed waiting to be allowed again; offers a connector to people and groups, who connect with
- * their own accounts; makes the organization's connections with an integration account; sees how many people
- * connected and turns one person's connection, or a server a person added, off; and decides whether people may add
- * servers of their own. A token is never shown. Every action is a capability of the automation module.
- *
- * No Google page was measured for this: it is laid out as the console's own tables and dialogs are, like Connections
- * for flows (docs/ui/flows.md, "Connections").
- */
 
 interface Member { userId: string; name: string }
 interface Group { id: string; name: string }
@@ -49,9 +45,16 @@ function Dialog({ title, action, onClose, onSubmit, disabled, children }: { titl
   </Modal>;
 }
 
-export default function AdminConnectors() {
+export default function AdminConnectors({ route }: AdminPageProps) {
+  if (route) {
+    const [id, page, from] = route.split("/");
+    return <ConnectorPage key={id} id={id} audience={page === "audience"} fromList={from === "list"}/>;
+  }
+  return <ConnectorList/>;
+}
+
+function ConnectorList() {
   const t = useT();
-  const locale = useLocale();
   const connectors = useLoaded(() => callCapability<ConnectorView[]>("automation.admin.connector.list", {}), []);
   const setting = useLoaded(async () => (await callCapability<Setting[]>("admin.setting.list", { scope: "organization" })).find((entry) => entry.key === PEOPLE_ADD), []);
   const [editing, setEditing] = useState<ConnectorView | "new">();
@@ -73,15 +76,24 @@ export default function AdminConnectors() {
   const organizations = all.filter((connector) => !connector.addedBy);
   const added = all.filter((connector) => connector.addedBy);
   const waiting = all.flatMap((connector) => connector.operations.filter((operation) => operation.state === "new" || operation.state === "changed").map((operation) => ({ connector, operation })));
-  const audience = (connector: ConnectorView) => connector.audience.everyone ? t("flows.connections.everyone")
-    : t("flows.connections.some", { people: String(connector.audience.people.length), groups: String(connector.audience.groups.length) });
-
-  return <section className="fl-admin">
-    <h1>{t("flows.connectors.adminTitle")}</h1>
-    <p className="ad-lead">{t("flows.connectors.adminLead")} <a href="#/admin/automation.connections">{t("flows.connectors.forFlows")}</a></p>
+  return <section className="fl-admin cn-admin">
+    <nav className="cn-crumb"><a href="#/admin/p/console.apps">{t("flows.connectors.apps")}</a><span aria-hidden="true">›</span>{t("flows.connectors.adminTitle")}</nav>
+    <header className="cn-heading"><div><h1>{t("flows.connectors.adminTitle")}</h1>
+      <p className="ad-lead">{t("flows.connectors.reviewLead")}</p></div>
+      <button type="button" className="ad-button" onClick={() => setEditing("new")}><Plus size={18}/>{t("flows.connectors.addConnector")}</button>
+    </header>
     {problem && <p className="ad-error" role="alert">{problem}</p>}
     {connectors.error ? <p className="ad-error" role="alert">{errorText(connectors.error)}</p> : null}
 
+    {!connectors.value ? !connectors.error && <p role="status">{t("flows.loading")}</p> :
+      <ConnectorCatalog connectors={organizations} turn={turn} mcpActions={(connector) => <>
+        <Menu.Item disabled={reading !== undefined} onClick={() => void refresh(connector)}>{t("flows.activity.refresh")}</Menu.Item>
+        <Menu.Item onClick={() => setPeople(connector)}>{t("flows.connectors.people")}</Menu.Item>
+        <Menu.Item onClick={() => setEditing(connector)}>{t("flows.connections.edit")}</Menu.Item>
+        <Menu.Item onClick={() => setRemoving(connector)}>{t("flows.connections.remove")}</Menu.Item>
+      </>}/>}
+    <div className="cn-mcp-settings">
+    <a href="#/admin/automation.connections">{t("flows.connectors.forFlows")}</a>
     <label className="fl-conn-check">
       <input type="checkbox" checked={mayAdd} disabled={!setting.value}
         onChange={(event) => void act(() => callCapability("admin.setting.change", { key: PEOPLE_ADD, value: event.target.checked, expectedVersion: setting.value?.own?.version ?? 0 }))}/>
@@ -102,34 +114,6 @@ export default function AdminConnectors() {
         </tr>)}</tbody>
       </table>}
 
-    <div className="fl-conn-heading">
-      <h2 id="cn-list">{t("flows.connectors.connectors")}</h2>
-      <button type="button" className="ad-button primary fl-conn-icon-button" onClick={() => setEditing("new")}><Plus size={18}/>{t("flows.connectors.addConnector")}</button>
-    </div>
-    {!connectors.value ? !connectors.error && <p className="ad-message" role="status">{t("flows.loading")}</p>
-      : !organizations.length ? <p className="ad-message">{t("flows.connectors.none")}</p>
-      : <table className="ad-table fl-conn-table" aria-labelledby="cn-list">
-        <thead><tr><th>{t("flows.mine.name")}</th><th>{t("flows.connectors.signIn")}</th><th>{t("flows.connections.operations")}</th><th>{t("flows.connectors.offeredTo")}</th><th>{t("flows.connectors.connected")}</th><th>{t("flows.admin.status")}</th><th><span className="ad-hidden">{t("flows.admin.actions")}</span></th></tr></thead>
-        <tbody>{organizations.map((connector) => <tr key={connector.id} className={connector.enabled ? undefined : "fl-conn-off"}>
-          <td><strong>{connector.name}</strong><span className="fl-conn-sub">{connector.address}</span></td>
-          <td>{t(`flows.connectors.signInKind.${connector.signIn.kind}`)}</td>
-          <td>{connector.operations.filter((operation) => operation.state === "allowed").map((operation) => <code key={operation.name} className="ad-code fl-conn-operation" title={t(operation.reads ? "flows.connectors.reads" : "flows.connectors.writes")}>{operation.name}</code>)}
-            {connector.waiting > 0 && <span className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(connector.waiting) })}</span>}</td>
-          <td>{audience(connector)}</td>
-          <td>{connector.people}</td>
-          <td>{!connector.enabled ? <span className="ad-status not_loaded">{t("flows.editor.off")}</span>
-            : connector.health && !connector.health.ok ? <span className="fl-conn-problem"><span className="ad-status refused">{t("flows.connections.failing")}</span>{connector.health.message}</span>
-            : <span className="ad-status" title={connector.health ? formatWhen(connector.health.at, locale) : undefined}>{t("flows.connections.working")}</span>}</td>
-          <td className="fl-conn-actions">
-            <button type="button" className="ad-button fl-conn-icon-button" disabled={reading !== undefined} aria-label={t("flows.connectors.refreshNamed", { name: connector.name })} onClick={() => void refresh(connector)}>
-              <RotateCw size={16}/>{reading === connector.id ? t("flows.connections.testing") : t("flows.connectors.refresh")}</button>
-            <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connectors.peopleNamed", { name: connector.name })} title={t("flows.connectors.people")} onClick={() => setPeople(connector)}><Users size={16}/></button>
-            <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connections.editName", { name: connector.name })} title={t("flows.connections.edit")} onClick={() => setEditing(connector)}><Pencil size={16}/></button>
-            <button type="button" className="ad-button fl-conn-icon" aria-label={t("flows.connections.removeName", { name: connector.name })} title={t("flows.connections.remove")} onClick={() => setRemoving(connector)}><Trash2 size={16}/></button>
-          </td>
-        </tr>)}</tbody>
-      </table>}
-
     <h2 id="cn-added">{t("flows.connectors.addedTitle")}</h2>
     {!added.length ? <p className="ad-message">{t("flows.connectors.noneAdded")}</p>
       : <table className="ad-table fl-conn-table" aria-labelledby="cn-added">
@@ -144,6 +128,7 @@ export default function AdminConnectors() {
         </tr>)}</tbody>
       </table>}
 
+    </div>
     {editing && <ConnectorForm connector={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} onDone={reload}/>}
     {people && <ConnectionsDialog connector={people} onClose={() => { setPeople(undefined); reload(); }}/>}
     {removing && <Dialog title={t("flows.connections.removeTitle", { name: removing.name })} action={t("flows.connections.remove")} onClose={() => setRemoving(undefined)}
@@ -156,6 +141,7 @@ export default function AdminConnectors() {
 /** Adding a connector, or changing one: where it is, how people sign in, who it is offered to, and which tools are allowed. */
 function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorView; onClose: () => void; onDone: () => void }) {
   const t = useT();
+  const [protocol, setProtocol] = useState<ConnectorView["kind"]>(connector?.kind ?? "mcp");
   const [name, setName] = useState(connector?.name ?? "");
   const [address, setAddress] = useState(connector?.address ?? "");
   const [kind, setKind] = useState(connector?.signIn.kind ?? "oauth");
@@ -178,6 +164,12 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
   const toggle = (list: string[], id: string) => list.includes(id) ? list.filter((each) => each !== id) : [...list, id];
   const tools = connector?.operations.filter((operation) => operation.state !== "gone") ?? [];
   const submit = async () => {
+    if (protocol === "agent") {
+      const added = await callCapability<ConnectorView>("automation.admin.connector.create", { kind: "agent", address: address.trim() });
+      onDone();
+      location.hash = connectorHref(added.id);
+      return;
+    }
     const signIn = kind === "oauth" ? { kind, clientId: clientId.trim(), ...(scope.trim() ? { scope: scope.trim() } : {}) } : { kind };
     const fields = { name: name.trim(), address: address.trim(), signIn, audience: { everyone, people: chosenPeople, groups: chosenGroups }, data: { private: own, region: region.trim() }, enabled, ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}) };
     if (!connector) await callCapability("automation.admin.connector.create", fields);
@@ -191,8 +183,14 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
     onDone();
   };
   return <Dialog title={connector ? t("flows.connections.editTitle", { name: connector.name }) : t("flows.connectors.addConnector")} action={connector ? t("flows.connections.save") : t("flows.connectors.add")}
-    disabled={!name.trim() || !address.trim() || (kind === "oauth" && !clientId.trim())} onClose={onClose} onSubmit={submit}>
-    {!connector && <p>{t("flows.connectors.addConnectorLead")}</p>}
+    disabled={!address.trim() || (protocol === "mcp" && (!name.trim() || (kind === "oauth" && !clientId.trim())))} onClose={onClose} onSubmit={submit}>
+    {!connector && <>
+      <label className="fl-conn-field">{t("flows.connectors.kind")}<select value={protocol} onChange={(event) => setProtocol(event.target.value as typeof protocol)}>
+        <option value="mcp">{t("flows.connectors.mcp")}</option><option value="agent">{t("flows.connectors.agent")}</option>
+      </select></label>
+      <p>{t(protocol === "agent" ? "flows.connectors.agentAddLead" : "flows.connectors.addConnectorLead")}</p>
+    </>}
+    {protocol === "agent" ? <label className="fl-conn-field">{t("flows.connectors.agentAddress")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label> : <>
     <label className="fl-conn-field">{t("flows.mine.name")}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.address")}<input type="url" value={address} onChange={(event) => setAddress(event.target.value)}/></label>
     <label className="fl-conn-field">{t("flows.connectors.signIn")}
@@ -227,6 +225,7 @@ function ConnectorForm({ connector, onClose, onDone }: { connector?: ConnectorVi
       <label className="fl-conn-field">{t("flows.connections.region")}<input value={region} maxLength={80} onChange={(event) => setRegion(event.target.value)}/></label>
     </fieldset>
     <label className="fl-conn-check"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)}/>{t("flows.connections.enabled")}</label>
+    </>}
   </Dialog>;
 }
 

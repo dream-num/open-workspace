@@ -4,6 +4,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
+import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import { memoryAudit } from "./audit.ts";
 import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
@@ -34,6 +35,31 @@ test("a call runs with the context it was given, and answers with the output", a
   registry.register([note({ run: (input, context) => { seen = context; return { id: `for ${input.text}` }; } })]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "hello" }, person()), { id: "for hello" });
   assert.deepEqual(seen, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
+});
+
+test("a mention task carries its queue reach and a reason only while waiting (AGP-071, CHAT-102)", async () => {
+  const registry = createRegistry();
+  registry.register([note({ definition: definition({ input: mentionTaskSchema }) })]);
+  const root = { workspace: "default", type: "chat.message", id: "root" };
+  const file = { workspace: "default", type: "drive.file", id: "sheet" };
+  const task: MentionTask = {
+    id: "task", workspace: "default", conversation: "room", thread: root.id, message: "reply",
+    author: "ada", connector: "app", files: [file.id], state: "queued",
+    reach: { capability: "notes.note.add", channel: "mcp", items: ["grant-item"],
+      targets: [root, file], uses: [{ resource: file, action: "read" }] },
+  };
+  const submit = (input: Record<string, unknown>) => registry.execute("notes.note.add", input, person());
+  for (const state of chatTaskStates) {
+    await submit({ ...task, state, ...(state === "waiting_for_input" && { waitReason: "grant" }) });
+  }
+  await submit({ ...task, state: "waiting_for_input", waitReason: "input" });
+  for (const invalid of [
+    { state: "retrying" }, { state: "waiting_for_input" }, { waitReason: "grant" },
+    { reach: { ...task.reach, items: undefined } }, { reach: { ...task.reach, targets: [file.id] } },
+    { reach: { ...task.reach, uses: [{ resource: file }] } },
+  ]) {
+    assert.equal((await refusal(submit({ ...task, ...invalid }))).code, "invalid_input");
+  }
 });
 
 test("the catalog refuses a capability that breaks its rules, with every reason", () => {

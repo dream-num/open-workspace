@@ -684,14 +684,14 @@ export const files: ServerModule = {
       }),
       capability<{ id: string }>({
         ...command, id: "drive.file.trash", idempotent: true,
-        acts: [{ act: "trash", resource: "drive.file", undo: "drive.file.restore" }],
+        acts: [{ act: "trash", resource: "drive.file" }],
         description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and drive.file.restore brings it back.",
         input: { type: "object", required: ["id"], properties: { id } },
         output: fileEntrySchema,
       }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: Date.now() }))),
       capability<{ id: string }>({
         ...command, id: "drive.file.restore", idempotent: true,
-        acts: [{ act: "restore", resource: "drive.file", undo: "drive.file.trash" }],
+        acts: [{ act: "restore", resource: "drive.file" }],
         description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
         input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
         output: fileEntrySchema,

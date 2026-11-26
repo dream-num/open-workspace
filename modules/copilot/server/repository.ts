@@ -152,7 +152,7 @@ export interface CopilotRepository {
   run(workspace: string, id: string): Promise<StoredRun | undefined>;
   /** A conversation's runs, the first first. */
   runs(workspace: string, session: string, user: string): Promise<StoredRun[]>;
-  /** Runs left running or waiting, in every organization: after a restart nothing runs them any more. */
+  /** Runs recorded as running or waiting in any organization, including runs live in another process. */
   unfinished(): Promise<StoredRun[]>;
   /** Removes an organization's conversations not touched since `before`, with their runs. Answers how many. */
   purge(workspace: string, before: number): Promise<number>;

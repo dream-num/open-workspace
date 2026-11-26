@@ -220,6 +220,7 @@ export const copilot: ServerModule = {
     services.provide(SKILLS, skills.port);
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
+      tasks, approvalsInProcess: config.roles.includes("api"), taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, time: services.find(TIME) ?? createTimeService(),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {
@@ -264,7 +265,7 @@ export const copilot: ServerModule = {
       sweeping = setInterval(() => void work.sweep().catch(() => undefined), 15 * 60_000);
       sweeping.unref?.();
     }
-    // Runs live in the process that started them: what a stopped process left running has ended.
+    // Reconcile terminal queue tasks without interrupting another worker's live runs.
     if (config.worker !== "only") await runs.recover();
 
     // The panel follows a run as server-sent events, from the last one it had: a page that went away and comes back

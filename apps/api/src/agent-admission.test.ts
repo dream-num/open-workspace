@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -15,11 +16,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   let tasks: Tasks;
   let effects = 0;
   const fixture: ServerModule = {
-    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, APPS_REPOSITORY, TASKS] },
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, APPS_REPOSITORY, TASKS, AUTHORIZATION] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
       registry.registerGrantStore(services.get(APPS_REPOSITORY));
       tasks = services.get(TASKS);
+      services.get(AUTHORIZATION).register({
+        type: "models.use",
+        resolve: async (_workspace, ids) => new Map(ids.filter(id => id === "apfixture.summary").map(id => [id, { owner: "member", parents: [] }])),
+      });
       return { capabilities: [{
         definition: {
           id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
@@ -32,6 +37,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           if (input.thenRead) await registry.execute("drive.file.read", { id: input.thenRead }, context);
           return ++effects;
         },
+      }, {
+        definition: {
+          id: "apfixture.file.summarize", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "inline", idempotent: false,
+          description: "Summarizes input for a file and optionally shares the result.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
+          acts: [{ act: "read", resource: "office.input" }, { act: "edit", resource: "drive.file" }, { act: "spend", resource: "models.use" },
+            { act: "share", resource: "drive.file", when: "share" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, share: { type: "boolean" } } }, output: { type: "boolean" },
+        },
+        resources: (input, { workspace }) => [{ resource: { workspace, type: "drive.file", id: String(input.id) }, action: "edit" },
+          { resource: { workspace, type: "models.use", id: "apfixture.summary" }, action: "read" }],
+        run: () => true,
       }] };
     },
   };
@@ -55,9 +71,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       assert.equal(response.status, 200);
       return response.body.id as string;
     };
-    const add = async (resource: string, act = "drive.file.read") => {
+    const add = async (resource: string, act = "drive.file.read", kind = "drive.file") => {
       const id = randomUUID();
-      await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind: "drive.file", id: resource },
+      await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind, id: resource },
         source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" });
       return id;
     };
@@ -162,6 +178,22 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await tasks.idle();
         const task = await tasks.get(queued.value.id);
         assert.deepEqual([task?.state, task?.error?.detail, effects], ["failed", { resolution: "ask_resource_owner" }, 0]);
+      });
+      await scenario("all selected stored acts must hold, including model spending (AGP-011)", async () => {
+        const id = await file("Summary", member);
+        const summarize = "apfixture.file.summarize";
+        await add(id, "edit");
+        const spend = await refuses(summarize, { id }, "forbidden", "approve_yourself");
+        assert.equal(spend.act, "spend");
+        const item = await add("apfixture.summary", "spend", "models.use");
+        try {
+          const share = await refuses(summarize, { id, share: true }, "forbidden", "approve_yourself");
+          assert.equal(share.act, "share");
+          assert.equal((await api.database.apps.grantItems(grant)).find(entry => entry.id === item)?.usedAt, undefined);
+          assert.equal((await call(summarize, { id, share: false })).value, true);
+          await add(id, "share");
+          assert.equal((await call(summarize, { id, share: true })).value, true);
+        } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {
         const id = await file("Queued file", member);

@@ -4,10 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import { resetPreferences, setLanguage } from "./support/localization";
 
 const iconUrl = "https://icons.example/research.png";
 const card = {
-  name: "Research assistant", description: "<b>Research notes</b>", version: "2.0", iconUrl,
+  name: "<img src=x onerror=alert(1)>", description: "<b>Research notes</b>", version: "2.0", iconUrl,
   provider: { organization: "Research team", url: "https://research.example" },
   supportedInterfaces: [{ url: "https://agents.example/research", protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
   capabilities: {}, defaultInputModes: ["text/plain"], defaultOutputModes: ["text/plain"],
@@ -53,7 +54,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(main.getByRole("heading", { name: card.name })).toBeVisible();
     await expect(main.getByText("Waiting for review", { exact: true })).toBeVisible();
     await expect(main.getByText(card.description, { exact: true })).toBeVisible();
-    await expect(main.locator("dd b, dd img, dd a")).toHaveCount(0);
+    await expect(main.locator("h1 img, dd b, dd img, dd a")).toHaveCount(0);
     const id = new URL(page.url()).hash.split("/").pop()!;
     const api = origin + "/workspace-api/capabilities/automation.admin.connector.";
     try {
@@ -79,10 +80,34 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(main.getByRole("status")).toHaveText(why);
       await main.getByRole("link", { name: "Connections", exact: true }).click();
       const row = main.getByRole("row").filter({ has: page.getByRole("link", { name: card.name }) });
+      await expect(row.getByRole("link", { name: card.name, exact: true })).toHaveText(card.name);
+      await expect(row.locator("img")).toHaveCount(0);
+      await main.getByRole("button", { name: "Kind", exact: true }).click();
+      await page.getByRole("menuitemradio", { name: "Agent", exact: true }).click();
       await expect(row).toContainText("Changed and held");
       await expect(row).toContainText(why);
       await row.getByRole("button", { name: "Actions" }).click();
-      await page.getByRole("menuitem", { name: "View details" }).click();
+      const menu = page.getByRole("menu");
+      const entries = menu.locator('[role="menuitem"], [role="separator"]');
+      await expect(entries).toHaveText(["Change audience", "View details", "", "Turn off"]);
+      await expect(entries.nth(2)).toHaveRole("separator");
+      await menu.getByRole("menuitem", { name: "Turn off" }).click();
+      await expect(row.getByRole("cell", { name: "Off", exact: false })).toContainText("Off");
+      await row.getByRole("button", { name: "Actions" }).click();
+      await expect(entries).toHaveText(["Change audience", "View details", "", "Turn on"]);
+      await menu.getByRole("menuitem", { name: "Turn on" }).click();
+      await expect(row).toContainText("Changed and held");
+
+      for (const choice of ["Nobody", "Chosen people and groups"]) {
+        await row.getByRole("button", { name: "Actions" }).click();
+        await menu.getByRole("menuitem", { name: "Change audience" }).click();
+        await main.getByRole("radio", { name: choice }).check();
+        if (choice === "Chosen people and groups") await main.getByRole("checkbox", { name: "Local user" }).check();
+        await main.getByRole("button", { name: "Save" }).click();
+        await expect(row.getByRole("cell", { name: choice === "Nobody" ? "Nobody" : "1 people, 0 groups", exact: true })).toBeVisible();
+      }
+      await row.getByRole("button", { name: "Actions" }).click();
+      await menu.getByRole("menuitem", { name: "View details" }).click();
       await expect(main.getByRole("status")).toHaveText(why);
       await expect(main.getByText("3.0", { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
@@ -92,3 +117,20 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     }
   });
 }
+
+test("shows the Connections catalog and Add agent dialog in Chinese", async ({ page, request }) => {
+  await setLanguage(request, "zh-CN");
+  try {
+    await page.goto("/#/admin/p/automation.connectors");
+    const main = page.getByRole("main");
+    await expect(main.getByText("还没有连接器。")).toBeVisible();
+    await expect(main).not.toContainText(/\b(?!MCP\b)[a-z]+\b/i);
+    await main.getByRole("button", { name: "添加连接器" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("类型").selectOption("agent");
+    await expect(dialog.getByLabel("智能体地址")).toBeVisible();
+    expect((await dialog.innerText()).replaceAll("MCP", "")).not.toMatch(/[a-z]/i);
+  } finally {
+    await resetPreferences({ request });
+  }
+});

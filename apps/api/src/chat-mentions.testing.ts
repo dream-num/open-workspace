@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Connector } from "@open-workspace/automation-server/repository";
+import { AUTOMATION_REPOSITORY, type Connector } from "@open-workspace/automation-server/repository";
+import { mentionableConnectors } from "@open-workspace/automation-server/testing";
 import { toolName } from "@open-workspace/core/capability";
 import { CHAT_POSTS, type ChatPosts } from "@open-workspace/server-core/chat-posts";
 import { MENTION_TASKS, type MentionTasks } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -46,9 +48,19 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
       return {};
     },
   };
-  const modules = installed.filter((module) => withTasks || module.manifest.id !== "automation");
+  // Exercise Chat's optional handoff in both orders, with the real connector directory and a recording task provider.
+  const directoryFixture: ServerModule = {
+    manifest: { id: "connectorfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
+      requires: [AUTOMATION_REPOSITORY, MEMBERSHIPS], provides: [MENTIONABLE] },
+    start(host, services) {
+      services.provide(MENTIONABLE, mentionableConnectors(services.get(AUTOMATION_REPOSITORY), services.get(MEMBERSHIPS), host.isOn));
+      return {};
+    },
+  };
+  const modules = installed.filter((module) => module.manifest.id !== "automation");
+  if (withTasks) modules.push(directoryFixture);
   const server = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",automation,directoryfixture" : ""),
+    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",connectorfixture,directoryfixture" : ""),
     WORKSPACE_TESTING: "1", WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,

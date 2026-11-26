@@ -165,7 +165,7 @@ const adminCommand = { ...admin, kind: "command", effect: "write", idempotent: f
 
 export const catalogCapabilities = {
   list: {
-    ...adminQuery, id: "localization.catalog.list", acts: { act: "read", resource: "localization.catalog" },
+    ...adminQuery, id: "localization.catalog.list", acts: [{ act: "read", resource: "localization.catalog" }],
     description: "Lists the interface languages for the calling administrator's organization: whether the release translates each completely, partly or not yet, how the deployment provides language packs, and the organization's current published pack of each language with its version.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: {
@@ -180,7 +180,7 @@ export const catalogCapabilities = {
     },
   },
   get: {
-    ...adminQuery, id: "localization.catalog.get", acts: { act: "read", resource: "localization.catalog" },
+    ...adminQuery, id: "localization.catalog.get", acts: [{ act: "read", resource: "localization.catalog" }],
     description: "Reads the organization's language pack of one language: its current version, or the version asked for, with its texts by message id and every published version of the pack, newest first. Answers not_found when the organization has published none.",
     input: { type: "object", additionalProperties: false, required: ["locale"], properties: { locale: localeTagSchema, version } },
     output: {
@@ -189,7 +189,7 @@ export const catalogCapabilities = {
     },
   },
   validate: {
-    ...adminQuery, id: "localization.catalog.validate", acts: { act: "read", resource: "localization.catalog" },
+    ...adminQuery, id: "localization.catalog.validate", acts: [{ act: "read", resource: "localization.catalog" }],
     description: "Checks a language pack without publishing it, as publishing would: the language and the deployment's mode, each message id, ICU syntax, arguments equal to the source's, no markup, and the glossary's terms. Problems refuse a pack; warnings, such as a glossary term not used, do not.",
     input: { type: "object", additionalProperties: false, required: ["locale", "entries"], properties: draft },
     output: {
@@ -202,7 +202,7 @@ export const catalogCapabilities = {
   },
   publish: {
     ...adminCommand, id: "localization.catalog.publish",
-    acts: { act: "publish", resource: "localization.catalog", reaches: ["people"], undo: "localization.catalog.rollback" },
+    acts: [{ act: "publish", resource: "localization.catalog", reaches: ["people"], undo: "localization.catalog.rollback" }],
     description: "Publishes a new version of the organization's language pack for one language, replacing the version named by expectedVersion (zero for the first). Its texts show to the organization's members at once, before the release's own. A pack with problems is refused with them; an older expectedVersion is refused as a conflict. Publishes localization.catalog.published.",
     input: {
       type: "object", additionalProperties: false, required: ["locale", "entries", "expectedVersion"],
@@ -212,7 +212,7 @@ export const catalogCapabilities = {
   },
   rollback: {
     ...adminCommand, id: "localization.catalog.rollback",
-    acts: { act: "restore", resource: "localization.catalog", reaches: ["people"] },
+    acts: [{ act: "restore", resource: "localization.catalog", reaches: ["people"] }],
     description: "Publishes the texts of an earlier version of the organization's language pack again, as a new version that records which one it restores. expectedVersion names the current version; an older one is refused as a conflict. Publishes localization.catalog.published.",
     input: {
       type: "object", additionalProperties: false, required: ["locale", "version", "expectedVersion"],
@@ -222,7 +222,7 @@ export const catalogCapabilities = {
   },
   texts: {
     id: "localization.catalog.texts", version: 1, module: "localization", kind: "query", effect: "none", idempotent: true, execution: "inline",
-    acts: { act: "read", resource: "localization.catalog" },
+    acts: [{ act: "read", resource: "localization.catalog" }],
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] }, openWorld: false,
     leftOut: { automation: "These are the texts the page shows in the organization's language; a flow draws no page and has nothing to show them in." },
     description: "Reads the texts the caller's organization published for one interface language, the version their localization context names in catalogRevision, by message id with the English source each was written for. Any member may read them; they are what the page shows.",

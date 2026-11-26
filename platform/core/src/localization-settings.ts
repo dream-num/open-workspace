@@ -97,12 +97,12 @@ const command = { ...common, kind: "command", effect: "write", requires: { scope
 
 export const localizationPreferencesCapabilities = {
   get: {
-    ...query, id: "localization.preferences.get", acts: { act: "read", resource: "localization.preferences" },
+    ...query, id: "localization.preferences.get", acts: [{ act: "read", resource: "localization.preferences" }],
     description: "Shows the caller's effective language, formats and time zone, their own settings and versions, and which interface languages the organization allows.",
     input: readInput, output: viewSchema,
   },
   update: {
-    ...command, id: "localization.preferences.update", acts: { act: "edit", resource: "localization.preferences" },
+    ...command, id: "localization.preferences.update", acts: [{ act: "edit", resource: "localization.preferences" }],
     description: "Saves the caller's language and region preferences in the current organization as one change. Each field gives the version that was read. A conflict, lock or invalid value refuses the whole change.",
     input: {
       type: "object", additionalProperties: false, required: ["changes"],
@@ -119,7 +119,7 @@ export const localizationPreferencesCapabilities = {
     output: viewSchema,
   },
   reset: {
-    ...command, id: "localization.preferences.reset", acts: { act: "restore", resource: "localization.preferences" },
+    ...command, id: "localization.preferences.reset", acts: [{ act: "restore", resource: "localization.preferences" }],
     description: "Clears the selected personal overrides in the current organization so each field inherits again. Give the version that was read for each field being reset.",
     input: {
       type: "object", additionalProperties: false, required: ["expectedVersions"],
@@ -131,7 +131,7 @@ export const localizationPreferencesCapabilities = {
     output: viewSchema,
   },
   explain: {
-    ...query, id: "localization.resolution.explain", acts: { act: "read", resource: "localization.preferences" },
+    ...query, id: "localization.resolution.explain", acts: [{ act: "read", resource: "localization.preferences" }],
     description: "Explains how the caller's localization context was resolved, including the source of each value and why other layers were passed over.",
     input: readInput,
     output: {

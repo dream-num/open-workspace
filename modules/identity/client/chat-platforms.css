@@ -1,0 +1,22 @@
+.id-platforms { max-width: 1040px; overflow-wrap: anywhere; }
+.id-platforms .ad-section, .id-platform-detail .ad-card { margin-top: 16px; }
+.id-platforms h3, .id-platforms dl, .id-platform-detail p:not(.ad-lead) { margin: 0; }
+.id-platform-card + .id-platform-card { margin-top: 8px; }
+.id-platform-card dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 24px; }
+.id-platform-card dt { font-size: 14px; }
+.id-platform-card dd { margin: 4px 0 0; font-size: 12px; color: #444746; }
+.id-platform-detail { max-width: 828px; margin-inline: auto; }
+.id-platform-next { margin-block: 16px; padding-inline-start: 32px; color: #444746; font-size: 14px; line-height: 24px; }
+.id-platform-back, .id-platforms .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.id-platform-back { margin-bottom: 16px; color: #0b57d0; }
+.id-platforms a.ad-button.primary { color: #fff; text-decoration: none; }
+.id-platform-detail .id-copy { margin: 0; }
+.id-platform-detail .id-copy code { white-space: pre-wrap; }
+.id-platform-detail .id-copy small { grid-column: 1 / -1; }
+.id-platform-detail input[type="password"] { box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid #747775; border-radius: 4px; font: inherit; }
+@media (max-width: 720px) {
+  .ad-body:has(.id-platforms) > .ad-nav { display: none; }
+  .ad-main:has(.id-platforms) { padding: 16px; }
+  .id-platforms .ad-card { padding: 16px; }
+  .id-platforms .ad-table :is(th, td) { padding-inline: 12px; }
+}

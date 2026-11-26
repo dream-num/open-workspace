@@ -93,6 +93,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Identify the bot at setup and send connector requests through the guarded transport. Retry rate limits in the worker and tell administrators when revocation disables their installation. The [sending tests](../../apps/api/src/chat-platform-sending.test.ts) cover AGP-089 and the credential setup in AGP-091.
 
+## AP8.3 Chat platform setup (AGP-091)
+
+- [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
+- [x] Add [browser scenarios](../../tests/chat-platforms.spec.ts) at 1440×900 and 390×844 using a registry-injected connector and two organizations.
+- [ ] Verify both browser scenarios on a host that can start Chrome. Challenge-based activation needs the server change under [Open](DESIGN.md#open).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

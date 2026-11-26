@@ -164,11 +164,18 @@ Identity callers pass a credential-free connector request to `queuePlatformReque
 
 Each token rotation gets a fresh secret reference and clears the previous one. A revoked response switches off only the installation still using that reference. The same transaction records the change, its system audit entry and a notification task keyed by installation. The worker reads the organization's active owners and administrators and uses Notifications to tell each recipient once in their language.
 
+## Chat platform setup in Admin (AGP-091)
+
+[Chat platforms](client/ChatPlatforms.tsx) lists the registered platforms, every support flag and the current organization's installations. Creating one requires an app name and the destination ID the platform puts on its deliveries (the workspace ID for Slack). The page holds the manifest and public address returned by creation in memory for copying. A reopened detail uses the installation list.
+
+Credential inputs accept replacements and clear on submission. The response supplies the two presence flags, state and bot user ID. Only a connector without identification support gets a manual bot ID field. The page reads the list again on an installation change, on a live-channel reset and when the administrator refreshes the status. Removal asks for confirmation before calling the destructive capability.
+
 ## Open
 
 - If a platform reports a rate limit without a usable Retry-After, should it have a platform-specific wait? The sender uses task queue backoff in that case.
 - Should an installation with Notifications unavailable use another channel for revocation notices? The installation is disabled and audited, and its notification task records the missing service.
-- AP8 currently requires an explicit administrator update to activate the installation. Should it activate automatically once both credentials and the bot user id are present?
+- AGP-091 requires Active after a signed challenge and bot identification. Which server change will record the answered challenge and publish the transition? The current view has no challenge time. The page reports the installation state and bot ID the server returns.
+- Should an installation detail be able to retrieve its generated manifest, app name and public request address after reload? Only creation returns the configuration today.
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)

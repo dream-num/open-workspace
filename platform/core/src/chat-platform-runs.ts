@@ -1,4 +1,4 @@
-/** The queue stores the verified delivery reference. The worker builds the server-core AgentRunRequest at execution and passes the linked person's delegated context separately. */
+/** One task per verified (installationId, deliveryId). Its principal carries the speaker's delegation to the bot. */
 export const platformAgentRunTask = "identity.platform.agent.run";
 export interface PlatformAgentRunTask {
   installationId: string;
@@ -8,9 +8,9 @@ export const platformAgentRunTaskSchema = {
   type: "object", additionalProperties: false, required: ["installationId", "deliveryId"],
   properties: {
     installationId: { type: "string", minLength: 1, description: "The local installation id from the mention event subject." },
-    deliveryId: { type: "string", minLength: 1, description: "The signed delivery id within that installation." },
+    deliveryId: { type: "string", minLength: 1, description: "The signed delivery id within that installation. Retries identify the same task and its original reply thread." },
   },
 };
 
-/** Both the run's state and its answer use the existing bot sender. */
+/** Deliver progress and answers to the stored conversation and thread. A no_model refusal goes only to the speaker. */
 export const platformSendTask = "identity.platform.send";

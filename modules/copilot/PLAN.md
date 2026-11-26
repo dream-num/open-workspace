@@ -162,6 +162,10 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
 
+## AP6.2b Tools mentioned in Chat
+
+The server registers `AGENT_RUNS` for Automation. `server/connections.ts` narrows the outside tools by connector and operation, and `server/mention-runs.ts` reports questions, state and the final answer. AGP-AT-08 is exercised over HTTP and MCP in `tests/verification/chat/mentioned-tool.integration.ts`.
+
 ## AP2.1 One decision for every way in
 
 The policy provider supplies the deciding rule and level for the registry. Runs and proposals use that decision. A confirmed inside-agent call carries the fingerprint of the input the person approved.

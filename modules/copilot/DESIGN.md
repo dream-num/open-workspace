@@ -13,6 +13,12 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 - `client/`: `manifest.tsx` (the app, its side panel, and the Agent entry), `Panel.tsx`, `Page.tsx`, `Conversation.tsx`, `History.tsx`, `Profile.tsx`, `store.ts` (the conversation, kept outside the components so it lives on between pages), `tidy.ts` (a tidied transcript as a proposal), `speech.ts` (what is being read aloud, kept outside the components as the conversation is).
 - `protocols/ag-ui`: the AG-UI adapter, a server module of its own.
 
+## A tool mentioned in Chat
+
+Automation calls `AGENT_RUNS.start` with a task id, the message, the connector and its allowed operation names (AGP-086). The task runs under the author's own Workspace Agent. Its new conversation starts with only the mention for context and uses the same `copilot.chat` model availability as `copilot.run.start`. It gets the intersection of the named operations and the author's currently usable connections. Personal notes, skills and instructions stay out of the shared conversation. The catalog and gate still decide each call. After confirmation, the gate checks the author's membership, the connector's admission in Chat and the applicable policy again.
+
+The task id is the run id. A retry for the same author, prompt, connector and operation set can retrieve the existing answer without calling the model or service again. Automation receives the question and state in order. For a waiting write it can read the current `ask.id` through `copilot.run.read` as the author, and submit that same id and the author's choice to `copilot.run.answer`. Live approvals belong to the process running Copilot. In deployments with a separate worker the task dispatcher must deliver the reply to that process. The task forwards cancellation through its abort signal. Automation controls disclosure and posting under the app's identity (AGP-087, CHAT-103).
+
 ## Contracts
 
 ```ts

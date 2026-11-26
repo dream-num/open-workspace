@@ -95,6 +95,10 @@ Google Chat's Home capture shows the App label beside the sender's name. The mea
 
 For thread task states (CHAT-102), **not measured: Google Chat shows no task states**. The app's message shows Queued, Running, Waiting for input, Completed, Failed or Cancelled. The requester sees Cancel task while the task is active and the server allows cancellation. The state comes from the thread message, including after a cancellation request.
 
+With no conversation model configured, an admitted MCP tool keeps its 44px row and its second line reads “No model is configured.” When the model feature is off, the second line says “No model is enabled for the Workspace Agent.” Both states disable the tool for pointer and keyboard input. Agents can still be picked.
+
+**Open task** in the state message opens a page inside Chat with the conversation header and a back link to the thread. The page shows the state at the top and sections for resources read, the answer and a question when supplied for this reader. The resource references and answer wrap on a narrow screen. A first grant has **Review access** under its explanation in the author's thread. Google Chat has no equivalent view in the recorded reference. The workspace page reuses the conversation's 64px header, 24px inset and 14px/20px body. Task links and actions have a minimum height of 48px below 600px.
+
 ## A call from a direct message, measured on 2026-11-24
 
 Read in the owner's Business Plus test organization at 1875×1116 and 2316×1068 CSS pixels, light theme. With the owner's leave, a call was placed to the other member of the organization from their direct message, left to ring, and placed again and joined by that member. The microphone and the camera were not turned on by this reading. The calls left their cards in that conversation; nothing else was changed.

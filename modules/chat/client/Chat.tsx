@@ -17,6 +17,7 @@ import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
 import { NewConversationDialog, NewSpaceDialog } from "./Dialogs";
 import { ChatSettings } from "./Settings";
+import { taskPlace, TaskView } from "./Task";
 import { Avatar } from "./Message";
 import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./Views";
 
@@ -36,7 +37,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const me = who?.principal?.user.id ?? "";
   const workspace = who?.principal?.workspace?.id;
   const storage = useMemo(() => workspace && me ? chatStorage(workspace, me) : undefined, [workspace, me]);
-  const place = chatPlace(route);
+  const place = taskPlace(route) ?? chatPlace(route);
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
@@ -44,7 +45,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
-  const current = place.view === "conversation" ? place.conversation : undefined;
+  const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
   const [membershipVersion, setMembershipVersion] = useState(0);
   const currentRef = useRef(current);
   currentRef.current = current;
@@ -191,7 +192,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       </nav>
       {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
       <div className="ch-content">
-        {place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+        {place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
+          : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>

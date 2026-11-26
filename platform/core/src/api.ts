@@ -128,6 +128,28 @@ export interface User { id: string; name: string; email?: string; picture?: stri
 /** What a caller may do at all: read, change, and administer the deployment (Admin). */
 export type Scope = "read" | "write" | "admin";
 
+/** The identity bound to a mention's opaque access token. Grants are looked up on each call (AGP-084). */
+export interface TaskCredential {
+  person: string;
+  /** The mentioned connector is the OAuth client. */
+  client: string;
+  workspace: string;
+  task: string;
+  scopes: ("read" | "write")[];
+}
+
+export const TASK_TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
+export const TASK_REFERENCE_TOKEN_TYPE = "https://github.com/dream-num/open-workspace#task-reference";
+
+/** The task grant at routes.oauthToken. A used or expired reference, or one for an ended task, yields invalid_grant. */
+export interface TaskTokenExchange {
+  grant_type: typeof TASK_TOKEN_EXCHANGE;
+  /** The one-use reference from the A2A message, valid for ten minutes. */
+  subject_token: string;
+  /** RFC 8693's URI identifying the type of the task reference. */
+  subject_token_type: typeof TASK_REFERENCE_TOKEN_TYPE;
+}
+
 /**
  * Whoever a request acts for, and what it may do. A person signs in; an agent is a program with an account of
  * its own; a service is a service account, an organization's own caller that works for no person (decision 0056).
@@ -157,6 +179,8 @@ export interface Delegation {
   name: string;
   /** The grant; taking it away stops the app's calls and its tasks at once. */
   grant: string;
+  /** Present when the verified credential is bound to this mention task and its recorded reach. */
+  task?: string;
 }
 
 /**

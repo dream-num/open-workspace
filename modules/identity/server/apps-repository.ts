@@ -1,6 +1,6 @@
 import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
-import type { User } from "@open-workspace/core/api";
+import type { TaskCredential, User } from "@open-workspace/core/api";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -65,6 +65,15 @@ export interface AppCode {
   nonce?: string;
   /** For a sign-in app's code (K8): when the person signed in, the ID token's `auth_time`. */
   authTime?: number;
+}
+
+/** A mention task's access token, stored by hash. Ending the task revokes it even before expiresAt. */
+export interface StoredTaskCredential extends TaskCredential {
+  id: string;
+  createdAt: number;
+  /** At most the configured access-token lifetime from issuance. */
+  expiresAt: number;
+  revokedAt?: number;
 }
 
 /** What a token stands for, as identifying a request needs it. */

@@ -89,7 +89,7 @@ const definitions = {
   },
   register: {
     ...command, id: "notifications.device.register", idempotent: true,
-    acts: [{ act: "connect", resource: "notifications.device", undo: "notifications.device.unregister" }],
+    acts: [{ act: "connect", resource: "notifications.device" }],
     description: "Registers the device an app runs on for push notifications, with the token its push service gave the app; registering a token again renews it. The device belongs to the caller, and to the mobile app's OAuth grant: the grant taken back, it gets nothing. notifications.status.get says which services are set up.",
     input: { ...object({
       service: { type: "string", enum: [...pushServices], description: "apns for iOS; fcm for Android with Google's messaging; the phone maker's service where that is not available." },

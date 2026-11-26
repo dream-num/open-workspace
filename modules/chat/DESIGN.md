@@ -171,6 +171,14 @@ Chat uses `MENTIONABLE` only while `MENTION_TASKS` is installed. The conversatio
 
 `CHAT_POSTS` rechecks admission for every post and state change, including a retry. Matrix carries these replies through the workspace service account. Chat identifies the author by connector ID and keeps the requester for audit. Migration 235 stores this attribution and the task state on both databases. A task's state updates the same reply in its original thread. The requester can cancel an active task when step 2b supplies cancellation. The audit records the app, requester, destination, task and outcome.
 
+### The task page (AP6 step 2b)
+
+A state message links to `#/chat/<conversation>/task/<task>`. The page calls `automation.mentiontask.get` as the signed-in reader and checks the returned conversation before drawing it. Every member can see the state. Automation authorizes and projects the actual reads, withheld answer and waiting question for that reader. Chat displays the returned text literally. The requester can answer a waiting question through `automation.mentiontask.answer` and request cancellation through `workspace.task.cancel`. Opening the conversation, switching accounts and live updates each read the appropriate view again.
+
+An ordinary question uses a text reply. A request to write outside the workspace uses Copilot's pending approval instead. Automation can obtain `run.ask` through `copilot.run.read` as the requester and expose its `id` and `question` as `ask` in the authorized task view. Chat sends the task ID, that exact ask ID and an explicit `allow` boolean. Automation must pass those IDs to `copilot.run.answer`, which rejects a stale approval. A text reply cannot approve a tool call.
+
+During a first grant the thread shows the author a link to the workspace consent page supplied by the authorized task view. The task service owns private delivery and the consent request. For a mentioned MCP tool the picker checks the caller's catalog availability for `copilot.run.start`, which uses the same conversation model as a mentioned tool. The second line of a disabled entry gives the reason. The Automation dispatcher must enforce the same availability when resolving a picked ID.
+
 ## Open
 
 The [verification report](VERIFICATION.md#remaining-release-gates) carries the open deployment and integration checks. M1.1 settles session issuance, the allowed SDK operations, the cutoff across active streams and renewal, and coordinated backup and restore. M1.4 qualifies full search and history authorization with production data sizes.

@@ -1,6 +1,11 @@
 import type {
   ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
 } from "@open-workspace/chat-contracts";
+import { routes } from "@open-workspace/core/api";
+import type { CatalogEntry } from "@open-workspace/core/capability";
+import { mentionTaskCapabilities } from "@open-workspace/core/mention";
+import type { MentionTask } from "@open-workspace/core/mention-task";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AutomaticTranslation, TranslatedMessage, TranslatedMessages, TranslationStatus } from "@open-workspace/core/translation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
@@ -11,11 +16,26 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 
 export interface Page { messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage; firstPosition: number }
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
+/** Automation projects these fields for the current reader. Reads are the resources actually consulted. */
+export interface MentionTaskView extends Pick<MentionTask, "id" | "conversation" | "thread" | "state"> {
+  author?: string;
+  canCancel?: boolean;
+  read?: ResourceRef[];
+  answer?: string;
+  question?: string;
+  /** A run approval returned by Copilot. Its id binds the decision to the displayed tool call. */
+  ask?: { id: string; question: string };
+  waitReason?: MentionTask["waitReason"];
+  grantUrl?: string;
+}
+
 export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
 /** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
 export interface VoiceDraft { audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
 export interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
+
+const capability = (id: string) => id;
 
 export const chatApi = {
   /** Whether a translator is offered, and the person's automatic translation (A5; CAT-46). Absent where translation is not installed. */
@@ -60,7 +80,16 @@ export const chatApi = {
   removeMessage: (conversation: string, message: string) => callCapability("chat.message.remove", { conversation, message }),
   react: (conversation: string, message: string, emoji: string, on: boolean) =>
     on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
-  cancelTask: (id: string) => callCapability("workspace.task.cancel", { id }),
+  task: (id: string) => callCapability<MentionTaskView>(mentionTaskCapabilities.get, { id }),
+  answerTask: (id: string, reply: { answer: string } | { ask: string; allow: boolean }) =>
+    callCapability(mentionTaskCapabilities.answer, { id, ...reply }),
+  cancelTask: (id: string) => callCapability(mentionTaskCapabilities.cancel, { id }),
+  async modelAvailability() {
+    const response = await fetch(routes.capabilities, { cache: "no-store" });
+    if (!response.ok) throw new Error(response.statusText);
+    const catalog: CatalogEntry[] = await response.json();
+    return catalog.find((entry) => entry.id === capability("copilot.run.start"))?.availability;
+  },
   read: (conversation: string, thread?: string, message?: string) =>
     callCapability<{ moved: boolean }>("chat.read.mark", { conversation, ...(thread ? { thread } : {}), ...(message ? { message } : {}) }),
   unread: () => callCapability<{ conversations: number; mentions: number; threads: number }>("chat.unread.get"),

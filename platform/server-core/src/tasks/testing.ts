@@ -175,10 +175,13 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     await store.take("runs", "p1", 1000, 2000);
     assert.equal((await store.cancel("waits", 1100))?.state, "cancelled");
     assert.equal((await store.get("waits"))?.endedAt, 1100);
+    assert.equal((await store.cancel("waits", 1150))?.endedAt, 1100);
     const asked = (await store.cancel("runs", 1100))!;
     assert.deepEqual([asked.state, asked.cancelRequested], ["running", true]);
     assert.deepEqual(await store.renew("runs", "p1", 3000), { held: true, cancelRequested: true });
     await store.finish("runs", "p1", { state: "failed", error: { code: "internal", message: "No" }, at: 1200 });
+    const failed = await store.get("runs");
+    assert.deepEqual(await store.cancel("runs", 1300), failed);
     const again = (await store.retry("runs", 2000))!;
     assert.deepEqual([again.state, again.attempts, again.runAfter, again.error, again.cancelRequested], ["queued", 0, 2000, undefined, false]);
     assert.equal(await store.cancel("nothing", 1), undefined);
@@ -187,6 +190,22 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.equal((await store.get("runs"))?.state, "queued");
     const counts = await store.counts();
     assert.deepEqual(counts.filter((entry) => entry.queue === "test"), [{ queue: "test", state: "queued", count: 1 }]);
+  });
+
+  test(`${name}: cancellation survives a worker rescheduling the task`, async () => {
+    const store = await make();
+    await store.add(base("runs"));
+    await store.take("runs", "p1", 1000, 2000);
+    const [answer] = await Promise.all([
+      store.cancel("runs", 1100),
+      store.reschedule("runs", "p1", { state: "waiting", runAfter: 3000, waitingFor: "a reply" }),
+    ]);
+    const saved = await store.get("runs");
+    assert.ok(answer && saved);
+    for (const [source, task] of [["cancel", answer], ["get", saved]] as const) {
+      assert.ok(task.state === "cancelled" || task.cancelRequested,
+        `${source} returned ${task.state} with cancelRequested=${task.cancelRequested}`);
+    }
   });
 
   test(`${name}: what a transaction added is taken back when it fails`, async () => {

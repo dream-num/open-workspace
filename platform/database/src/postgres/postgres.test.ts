@@ -22,7 +22,7 @@ import { postgresBrowsers } from "./browsers.ts";
 import { postgresApps } from "./apps.ts";
 import { postgresCollaboration } from "./collaboration.ts";
 import { postgresConfig } from "./config.ts";
-import { openPostgres, repositoryOf, type PostgresDatabase } from "./database.ts";
+import { openPostgres, repositoryOf, type PostgresDatabase, type PostgresOptions } from "./database.ts";
 import { postgresFiles } from "./files.ts";
 import { postgresOrganization } from "./organization.ts";
 import { postgresSubscriptions } from "./subscriptions.ts";
@@ -59,8 +59,8 @@ after(async () => {
   await server?.stop();
 });
 
-async function fresh() {
-  const database = await openPostgres(await server.database(), workspaceMigrations);
+async function fresh(options: PostgresOptions = {}) {
+  const database = await openPostgres(await server.database(), workspaceMigrations, options);
   opened.push(database);
   return database;
 }
@@ -93,7 +93,8 @@ transactionRules("postgres", async () => {
   };
 });
 taskRepositoryContract("postgres", async () => {
-  const database = await fresh();
+  // A single pool connection puts the worker's reschedule immediately after cancel's first statement.
+  const database = await fresh({ max: 1 });
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
   return postgresTasks(database);
 });

@@ -89,6 +89,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] The HTTP and MCP tests exercise administrator setup, secret rotation and removal. Signed Slack fixtures exercise AGP-AT-09 through HTTP on both database implementations.
 
+## AP8.3 Linking a speaker
+
+- [x] Bind a one-use address to an unlinked speaker, take confirmation from the signed-in session, and expose personal list and removal and administrator listing over HTTP and MCP (AGP-060).
+- [x] Resolve two speakers in one conversation independently, record use, and stop hand-over after revocation (first half of AGP-AT-03).
+- [ ] Connect the receiver's private send function to the installation sender at step integration.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

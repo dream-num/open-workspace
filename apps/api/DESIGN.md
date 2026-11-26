@@ -31,6 +31,8 @@ export function compose(config: Config, available?: ServerModule[]): Promise<{ a
 
 The composition binds the database's chat platform repository and a registry for connector modules. The accounts module owns the public receiver. Capability calls still pass through the organization's normal authorization and audit pipeline.
 
+The speaker-link integration tests inject the clock and a recorder for private requests. Signed Slack events, confirmation, and HTTP and MCP link management run through the composed server against its database.
+
 ## Open
 
 - Whether the cluster's release should follow only the machines that hold the stores, as built (N7): a gateway or an optional service keeps the release it joined with in its row, and does not hold the cluster back. Proposal: yes, since they are reached through the control listener only; their own compatibility is that listener's.

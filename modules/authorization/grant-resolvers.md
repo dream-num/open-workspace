@@ -2,7 +2,7 @@
 
 AP2 step 1, with the declarations from AP1 commit `108224d1`. This inventory uses the composed server with accounts and every installed production module. It compares the grant vocabulary with the result of asking Authorization to read a nonexistent resource of each stored kind. An unsupported kind has no registered resolver. Capability IDs come from that same registry.
 
-Of 127 stored vocabulary kinds, 114 lack a resolver. Across 574 production capabilities, 418 declare at least one of those kinds. A delegated input selecting such an act receives `forbidden` with `approve_yourself` even with a matching item. A conditional act affects only the inputs selecting it.
+Of 127 stored vocabulary kinds, 113 lack a resolver. Across 574 production capabilities, 411 declare at least one of those kinds. A delegated input selecting such an act receives `forbidden` with `approve_yourself` even with a matching item. A conditional act affects only the inputs selecting it.
 
 ## Missing resolvers
 
@@ -120,11 +120,10 @@ Of 127 stored vocabulary kinds, 114 lack a resolver. Across 574 production capab
 | `workspace.setting` | `admin.setting.change` |
 | `workspace.skill` | `workspace.skills.get`, `workspace.skills.list` |
 | `workspace.subscription` | `workspace.subscription.create`, `workspace.subscription.delete`, `workspace.subscription.get`, `workspace.subscription.list`, `workspace.subscription.rotate`, `workspace.subscription.test`, `workspace.subscription.update` |
-| `workspace.task` | `admin.task.cancel`, `admin.task.list`, `admin.task.retry`, `office.tool.result`, `workspace.task.cancel`, `workspace.task.get`, `workspace.task.list` |
 | `workspace.token` | `workspace.cluster.token.create`, `workspace.cluster.token.list`, `workspace.cluster.token.revoke` |
 
 ## Registered kinds
 
-`calendar.calendar`, `calendar.event`, `chat.conversation`, `copilot.agent`, `copilot.session`, `drive.file`, `mail.mailbox`, `meet.meeting`, `organization.organization`, `recording.recording`, `rtc.call`, `sites.site`, `todos.list`.
+`calendar.calendar`, `calendar.event`, `chat.conversation`, `copilot.agent`, `copilot.session`, `drive.file`, `mail.mailbox`, `meet.meeting`, `organization.organization`, `recording.recording`, `rtc.call`, `sites.site`, `todos.list`, `workspace.task`.
 
 A registered resolver still needs a verified target from the capability before admission can use it. The vocabulary marks `office.input` as transient. It participates in policy checks and requires no stored grant item.

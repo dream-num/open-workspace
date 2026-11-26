@@ -5,6 +5,7 @@ import { ACCESS_REASONS } from "@open-workspace/server-core/access-reasons";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { taskResourceResolver } from "@open-workspace/server-core/tasks/capabilities";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -129,7 +130,11 @@ export const authorization: ServerModule = {
     services.find(ACCESS_REASONS)?.register({ reasons: (workspace, user, resource) => protection.reasons(workspace, user, resource) });
     services.provide(AUTHORIZATION, service);
     const registry = services.find(CAPABILITIES);
-    if (registry) services.find(TASKS)?.registerAgentCheck(registry.recheckTask);
+    const tasks = services.find(TASKS);
+    if (tasks) {
+      service.register(taskResourceResolver(tasks));
+      if (registry) tasks.registerAgentCheck(registry.recheckTask);
+    }
     registry?.registerAgentResources({ covers: service.grantCovers!, targets: initialAgentTargets });
     const capabilities: Capability[] = [{
       definition: grantList,

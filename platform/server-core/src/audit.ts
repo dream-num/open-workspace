@@ -27,8 +27,6 @@ export interface AuditRecord {
   delegation?: Delegation;
   /** Service and resource identifiers for this operation. Content and credentials stay out of the audit. */
   operation?: {
-    /** This agent call still relies on scopes because its capability has no acts declaration. */
-    scopeFallback?: true;
     service?: string;
     onBehalfOf?: string;
     parent?: ResourceRef;

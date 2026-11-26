@@ -341,6 +341,16 @@ test("receipt keys belong to the OAuth grant and a one-time response is never st
     saved.push(output);
     await store.complete(workspace, actor, key, output);
   } } });
+  registry.registerAgentResources({
+    targets: (_definition, type, _input, context) => ({ targets: [{ workspace: context.workspace, type, id: "note" }], uses: [] }),
+    covers: async (context, item, _workspace, act, target) => item.grant === context.delegation?.grant && item.acts.includes(act) && item.resource.id === target.id,
+  });
+  registry.registerGrantStore({
+    items: async context => [{ id: "item", grant: context.delegation!.grant, acts: ["edit"], resource: { kind: "test.fixture", id: "note" },
+      confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 }],
+    consume: async () => {},
+    bindTask: async () => assert.fail("inline commands never bind a task"),
+  });
   let calls = 0;
   registry.register([note({ authorizeResult() { if (!readable) throw new WorkspaceError("forbidden", "Access was removed."); }, run: () => ({ id: String(++calls) }) }), note({ definition: { ...definition(), id: "notes.key.create", oneTimeResult: true }, run: () => ({ id: "example-credential" }) })]);
   const ctx = (grant: string) => ({ ...person(), idempotencyKey: "the-same-key", delegation: { client: "portal", name: "Portal", grant } });
@@ -379,11 +389,12 @@ test("keyed image commands and commands without a read check report completion w
   assert.equal(writes, 2);
 });
 
-test("agent policy applies to every channel and records the use of coarse scopes (AGP-070)", async () => {
+test("agent policy applies to every channel and records the deciding rule (AGP-070)", async () => {
   const audit = memoryAudit();
   const registry = createRegistry({ audit });
   const channels = ["http", "mcp", "cli", "automation"] as const;
-  registry.register([note({ definition: definition({ channels }) }), note({ definition: definition({ channels, id: "notes.note.send", effect: "external" }) })]);
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([note({ definition: definition({ channels, acts }) }), note({ definition: definition({ channels, acts, id: "notes.note.send", effect: "external" }) })]);
   const delegation = { grant: "app-grant", client: "app", name: "Notes app" };
   for (const channel of channels) {
     const caller = { ...person(undefined, channel), delegation };
@@ -395,7 +406,6 @@ test("agent policy applies to every channel and records the use of coarse scopes
   }
   const records = await audit.list({ workspace: "default", limit: 10 });
   assert.equal(records.length, 8);
-  assert.ok(records.every(record => record.operation?.scopeFallback));
   assert.ok(records.filter(record => record.outcome === "forbidden").every(record => record.operation?.rule?.decision === "ask"));
 });
 
@@ -411,7 +421,7 @@ test("a queued service can use its original resource but cannot acquire a later 
   });
   tasks.registerAgentCheck(registry.recheckTask);
   const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
-  const use = (id: string) => [{ resource: { workspace: service.workspace, type: "notes.note", id }, action: "edit" }];
+  const use = (id: string) => [{ resource: { workspace: service.workspace, type: "test.fixture", id }, action: "edit" }];
   registry.register([
     note({ resources: input => use(String(input.text)) }),
     note({ definition: definition({ id: "notes.task.apply", execution: "task" }), resources: () => use("original") }),

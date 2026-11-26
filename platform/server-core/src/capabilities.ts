@@ -50,6 +50,8 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * own, as Drive's do through the routes' code, leaves it out.
    */
   resources?(input: Input, context: ExecutionContext): ResourceUse[];
+  /** A caller-level access rule the module can decide before checking delegated consent. */
+  authorizeCaller?(context: ExecutionContext): void | Promise<void>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
   authorizeResult?(input: Input, context: ExecutionContext, output: unknown): void | Promise<void>;
   /** A private, live result must be read and authorized again, even when the caller repeats a key. */
@@ -374,7 +376,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"]) {
     options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
     const definition = entries.get(id)?.definition;
-    if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited && !operation?.scopeFallback)) return;
+    if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited)) return;
     await options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
@@ -387,7 +389,6 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const { id } = definition;
     if (agentCall(context)) {
       const ruling = await policy.decide(context, definition);
-      if (!definition.acts) operation.scopeFallback = true;
       if (ruling.decision === "forbidden") {
         operation.rule = auditedRule(ruling);
         throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
@@ -402,6 +403,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     await options.gate?.(id, definition, context);
+    await capability.authorizeCaller?.(context);
   }
 
   async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[]) {
@@ -471,7 +473,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         grantOperation = { key: randomUUID(), fingerprint, idempotencyKey: context.idempotencyKey };
       }
     }
-    if (delegated && grants && (!definition.acts || acts.length) && !context[itemCeiling]) {
+    if (delegated && grants && acts.length && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
     }
     const grantCheck = async (consume: boolean) => {

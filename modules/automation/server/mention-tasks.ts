@@ -12,11 +12,12 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import type { MentionTaskStart } from "@open-workspace/server-core/mention-tasks";
 import { backoff, RetryLater, type Tasks, type TaskRun } from "@open-workspace/server-core/tasks";
-import { mentionReach, type startMentionDispatch, type TaskCredentials } from "./mention-dispatch.ts";
-import { canPostAnswer, endedMention, filesRead, mentionMessage, mentionViews, readableFiles } from "./mention-view.ts";
-import type { AutomationRepository, StoredMentionTask } from "./repository.ts";
+import { mentionReach, type startMentionDispatch } from "./mention-dispatch.ts";
+import { canReadAnswer, endedMention, mentionMessage, mentionViews, readableFiles, taskReads } from "./mention-view.ts";
+import { hasRemoteConflict, remoteMentionConflict, type AutomationRepository, type StoredMentionTask } from "./repository.ts";
 
 const RUN = "automation.mentiontask.run";
+const unconfirmedCancellation = "The outside agent has not confirmed cancellation.";
 export const mentionChanged: EventDefinition = {
   type: "automation.mentiontask.changed", version: 1, resource: "automation.mentiontask",
   description: "A task from a Chat mention changed state. Read its details with automation.mentiontask.get under the reader's access.",
@@ -32,7 +33,6 @@ interface Dependencies {
   mentionable: Mentionable;
   posts(): ChatPosts | undefined;
   runs(): AgentRuns | undefined;
-  credentials?: TaskCredentials;
   memberships?: Memberships;
   audit?: AuditRepository;
   dispatch: ReturnType<typeof startMentionDispatch>;
@@ -45,7 +45,7 @@ const postTarget = (task: StoredMentionTask) => ({
 });
 
 export function startMentionTasks(deps: Dependencies) {
-  const { repository, tasks, events, registry, dispatch, credentials, now } = deps;
+  const { repository, tasks, events, registry, dispatch, now } = deps;
   const posts = () => {
     const service = deps.posts();
     if (!service) throw new WorkspaceError("not_configured", "Chat is not installed to deliver this task.");
@@ -66,6 +66,7 @@ export function startMentionTasks(deps: Dependencies) {
     const next = { ...previous, ...fields, sequence: previous.sequence + 1 } as StoredMentionTask;
     if (next.state !== "waiting_for_input") { delete next.waitReason; delete next.question; delete next.grantUrl; }
     if (next.waitReason !== "input") delete next.askId;
+    if (!next.reply) delete next.replyMessageId;
     await repository.atomically(async store => {
       if (!await store.updateMentionTask(next, previous.sequence)) throw new RetryLater("The task changed while this attempt was running.", 0);
       if (next.state !== previous.state || next.question !== previous.question || next.askId !== previous.askId || next.waitReason !== previous.waitReason) await announce(next, context);
@@ -84,12 +85,31 @@ export function startMentionTasks(deps: Dependencies) {
     const files = [...new Set(source?.files.map(file => file.id) ?? [])];
     const createdAt = now();
     const operations = admitted.kind === "mcp" ? (await repository.connector(workspace, connector))?.operations
-      .filter(operation => operation.state === "allowed").map(operation => operation.name) : undefined;
+      .filter(operation => operation.state === "allowed").map(operation => operation.name) ?? [] : undefined;
     const task: StoredMentionTask = { id: randomUUID(), workspace, conversation, thread, message, author: requester, connector, files,
       reach: mentionReach(workspace, thread, files), operations, state: "queued", sequence: 0, createdAt, grantExpiresAt: createdAt + await deps.grantDays(workspace) * 86_400_000 };
+    let caller = context;
+    if (admitted.kind === "agent") {
+      try {
+        const grant = await dispatch.grant(task, context);
+        if (grant) {
+          task.grant = grant.id;
+          task.reach.items = grant.items;
+          task.endpoint = (await repository.connector(workspace, connector))?.address;
+          caller = await dispatch.admittedContext(task, context, grant.id);
+        }
+      } catch (error) {
+        if (!(error instanceof WorkspaceError)) throw error;
+        const failed: StoredMentionTask = { ...task, state: "failed", reason: refusalReason(error) };
+        await repository.atomically(async store => {
+          if (await store.addMentionTask(failed)) await announce(failed, context);
+        });
+        return;
+      }
+    }
     await repository.atomically(async store => {
       if (!await store.addMentionTask(task)) return;
-      await tasks.enqueue(RUN, {}, context, { id: task.id, priority: "interactive" });
+      await tasks.enqueue(RUN, {}, caller, { id: task.id, priority: "interactive" });
       await announce(task, context);
     });
   }
@@ -100,24 +120,59 @@ export function startMentionTasks(deps: Dependencies) {
     return task;
   }
 
+  async function bindRemote(task: StoredMentionTask, remoteId: string | undefined) {
+    // Automation's transaction serializes claims across workers. A late response can bind an id after cancellation.
+    return repository.atomically(async store => {
+      const current = await store.mentionTask(task.workspace, task.id);
+      if (!current || current.connector !== task.connector || current.author !== task.author || current.remoteContext !== task.remoteContext) {
+        throw new WorkspaceError("conflict", "The mention that sent this message has changed.");
+      }
+      if (remoteId && current.remoteId === remoteId && current.remoteBound) return current;
+      if ((current.remoteId && current.remoteId !== remoteId) || (remoteId && await store.otherMentionOwnsRemote(task.workspace, task.connector, remoteId, task.id))) {
+        throw new WorkspaceError("conflict", remoteMentionConflict);
+      }
+      // A synchronous Message has no remote task to cancel, even if cancellation arrived while it was in flight.
+      const bound: StoredMentionTask = { ...current, remoteId, remoteBound: remoteId ? true : undefined, sequence: current.sequence + 1,
+        ...(!remoteId && { remoteContext: undefined, cancelPending: false, ...(current.cancelPending && { reason: undefined }) }) };
+      if (!await store.updateMentionTask(bound, current.sequence)) throw new RetryLater("The mention changed during delivery.", 0);
+      return bound;
+    });
+  }
+
+  async function cancelRemote(task: StoredMentionTask, context: ExecutionContext) {
+    if (!task.cancelPending || !task.grant) return;
+    const grant = task.grant;
+    if (task.remoteId && !task.remoteBound) task = await bindRemote(task, task.remoteId);
+    if (!task.remoteId) {
+      const result = await dispatch.rpc(task, context, grant, { method: "find", contextId: task.id });
+      if (!result.task) throw new WorkspaceError("unavailable", "The agent did not return the task to cancel.");
+      task = await bindRemote(task, result.task);
+      if (task.cancelPending && result.state === "canceled") { await save(task, { cancelPending: false, reason: undefined }, context); return; }
+    }
+    if (!task.cancelPending) return;
+    const result = await dispatch.rpc(task, context, grant, { method: "cancel", remote: task.remoteId! });
+    if (result.state !== "canceled") throw new WorkspaceError("unavailable", unconfirmedCancellation);
+    await save(task, { cancelPending: false, reason: undefined }, context);
+  }
+
   // Identity consults both stores before issuing or accepting a credential, even before a cancellation event is delivered.
-  credentials?.registerTasks(async (workspace, id) => {
+  async function record(workspace: string, id: string) {
     const task = await repository.mentionTask(workspace, id);
     if (!task?.grant || (task.state !== "running" && task.waitReason !== "input") || task.answer !== undefined) return;
     if (task.deadline !== undefined && now() >= task.deadline) return;
+    if (await hasRemoteConflict(repository, task)) return;
     const queued = await tasks.get(id);
     if (queued && !queued.cancelRequested && ["queued", "running", "waiting", "retrying"].includes(queued.state)) return task;
-  });
+  }
 
   async function finishAnswer(task: StoredMentionTask, answer: string, context: ExecutionContext) {
     // Keep the result before the first post, so a restarted delivery never asks the agent to produce it again.
     if (task.answer === undefined) task = await save(task, { state: "running", answer, reply: undefined }, context);
-    // Chunk at Chat's message limit without separating a UTF-16 surrogate pair. Each post has a stable Matrix transaction.
+    const reads = await taskReads(task, deps.audit);
+    if (!task.reads) task = await save(task, { reads }, context);
+    // The completed state message links to the answer even when its inputs cannot be shared.
     for (let start = 0; start < answer.length;) {
-      if (!await canPostAnswer(registry, task, context)) {
-        await posts().post({ ...postTarget(task), text: "The answer is available in the task view.", id: task.id + "-notice" });
-        break;
-      }
+      if (!await canReadAnswer(registry, task, reads, context, "thread")) break;
       let end = Math.min(answer.length, start + 4096);
       if (end < answer.length && /[\uD800-\uDBFF]/u.test(answer[end - 1])) end--;
       const text = answer.slice(start, end);
@@ -130,6 +185,7 @@ export function startMentionTasks(deps: Dependencies) {
   async function perform(run: TaskRun) {
     const { context, signal } = run;
     let task = await load(context.workspace, run.task.id);
+    const messageId = task.reply ? task.replyMessageId ?? task.id + "-" + task.sequence : task.id;
     if (endedMention(task)) {
       if (task.state === "failed") throw new WorkspaceError("precondition_failed", task.reason ?? "The mention task failed.");
       if (task.state === "cancelled") {
@@ -142,7 +198,8 @@ export function startMentionTasks(deps: Dependencies) {
     const project = () => posts().setState({ ...postTarget(task), state: task.state, sequence: task.sequence });
     const active = async () => {
       signal.throwIfAborted();
-      if ((await tasks.get(task.id))?.cancelRequested) throw new WorkspaceError("conflict", "Cancellation requested.");
+      const queued = await tasks.get(task.id);
+      if (queued?.state === "cancelled" || queued?.cancelRequested) throw new WorkspaceError("conflict", "Cancellation requested.");
     };
     try {
       await active();
@@ -150,12 +207,15 @@ export function startMentionTasks(deps: Dependencies) {
       const live = await deps.mentionable.get(task.workspace, task.author, "chat", task.connector);
       if (!live || context.role === "guest") throw new WorkspaceError("forbidden", "The connector is no longer admitted for this requester.");
       const source = await mentionMessage(registry, task, context);
-      if (!readableFiles(task, source)) throw new WorkspaceError("forbidden", "The requester can no longer read the message or a named file.");
+      if (source.removed || source.unavailable || task.answer === undefined && !readableFiles(task, source)) {
+        throw new WorkspaceError("forbidden", "The requester can no longer read the message or a named file.");
+      }
       if (source.edited || source.sender.kind !== "person" || source.sender.id !== task.author || (source.thread ?? source.id) !== task.thread) {
         throw new WorkspaceError("precondition_failed", "The source mention has changed.");
       }
       const connector = await repository.connector(task.workspace, task.connector);
       if (!connector) throw new WorkspaceError("not_found", "The mentioned connector is gone.");
+      if (task.remoteId && !task.remoteBound) task = await bindRemote(task, task.remoteId);
       if (task.answer !== undefined) {
         await finishAnswer(task, task.answer, context);
         return;
@@ -166,7 +226,12 @@ export function startMentionTasks(deps: Dependencies) {
         await project();
         const report = async (update: AgentRunUpdate) => {
           await active();
-          if (update.state === "completed") { await finishAnswer(task, update.answer, context); return; }
+          if (update.state === "completed") {
+            const reads = update.read ? { resources: [...update.read] } : { resources: [], incomplete: true as const };
+            task = await save(task, { state: "running", answer: update.answer, reads }, context);
+            await finishAnswer(task, update.answer, context);
+            return;
+          }
           if (update.state === "waiting_for_input") task = await save(task, { state: update.state, waitReason: "input", question: update.question, askId: update.ask }, context);
           else if (update.state === "failed") throw new WorkspaceError("precondition_failed", update.reason);
           else if (update.state === "cancelled") { await tasks.cancel(task.id); throw new WorkspaceError("conflict", "The Workspace Agent cancelled the run."); }
@@ -190,14 +255,18 @@ export function startMentionTasks(deps: Dependencies) {
         task = await save(task, { deadline: task.dispatchStartedAt + limit }, context);
       }
       if (task.deadline !== undefined && now() >= task.deadline) throw new WorkspaceError("precondition_failed", "The outside agent exceeded the connector's time limit.");
+      // A task created without sufficient access always publishes the first consent request before picking up a grant.
+      if (!task.grant && task.waitReason !== "grant") {
+        task = await save(task, { state: "waiting_for_input", waitReason: "grant", grantUrl: await dispatch.consentUrl(task) }, context);
+        throw retry("Waiting for the author to grant this app access.", task.grantExpiresAt - now());
+      }
       const grant = await dispatch.grant(task, context, task.grant);
       if (!grant) {
         if (task.grant) throw new WorkspaceError("forbidden", "The grant for this task is no longer in effect.");
-        if (task.waitReason !== "grant") task = await save(task, { state: "waiting_for_input", waitReason: "grant", grantUrl: await dispatch.consentUrl(task) }, context);
         throw retry("Waiting for the author to grant this app access.", task.grantExpiresAt - now());
       }
       if (task.grant && (grant.id !== task.grant || connector.address !== task.endpoint)) throw new WorkspaceError("forbidden", "The approved grant or connector address changed.");
-      if (!task.grant) {
+      if (task.dispatchStartedAt === undefined) {
         const started = now();
         task = await save(task, { state: "running", grant: grant.id, endpoint: connector.address,
           dispatchStartedAt: started, deadline: started + limit, reach: { ...task.reach, items: grant.items } }, context);
@@ -208,33 +277,46 @@ export function startMentionTasks(deps: Dependencies) {
       // Chat checks current membership, root history and encryption even on a replay of this sequence.
       await project();
       await active();
-      const request = !task.remoteId || task.reply ? { method: "send" as const, messageId: task.reply ? task.id + "-" + task.sequence : task.id,
+      if (!task.remoteId && !task.remoteContext) task = await save(task, { remoteContext: task.id }, context);
+      const request = !task.remoteId || task.reply ? { method: "send" as const, messageId,
         text: task.reply ?? source.text, remote: task.remoteId, contextId: task.remoteContext, timeoutMs: remaining }
         : { method: "get" as const, remote: task.remoteId, timeoutMs: remaining };
       const result = await dispatch.rpc(task, context, grant.id, request, signal);
-      if ((result.task && result.task !== task.remoteId) || (result.contextId && result.contextId !== task.remoteContext) || task.reply) {
-        task = await save(task, { remoteId: result.task ?? task.remoteId, remoteContext: result.contextId ?? task.remoteContext, reply: undefined }, context);
+      if (!task.remoteId) {
+        task = await bindRemote(task, result.task);
+        if (endedMention(task)) {
+          if (task.state === "cancelled") await cancelRemote(task, context);
+          return;
+        }
       }
       await active();
-      if (result.state === "completed") return await finishAnswer(task, result.text, context);
-      if (result.state === "failed" || result.state === "rejected") throw new WorkspaceError("precondition_failed", "The outside agent " + result.state + " the task.");
+      // A continuation is acknowledged only by the write that keeps its resulting state or answer.
+      if (result.state === "completed") {
+        task = await save(task, { state: "running", answer: result.text, reply: undefined }, context);
+        return await finishAnswer(task, result.text, context);
+      }
+      if (result.state === "failed" || result.state === "rejected") {
+        const reason = "The outside agent " + result.state + " the task.";
+        task = await save(task, { state: "failed", reason, reply: undefined }, context);
+        throw new WorkspaceError("precondition_failed", reason);
+      }
       if (result.state === "canceled") {
-        await save(task, { state: "cancelled" }, context);
+        task = await save(task, { state: "cancelled", reply: undefined }, context);
         await tasks.cancel(task.id);
         throw new WorkspaceError("conflict", "The outside agent cancelled the task.");
       }
       if (result.state === "input-required" || result.state === "auth-required") {
-        await save(task, { state: "waiting_for_input", waitReason: "input", question: result.text }, context);
-      } else if (task.state !== "running") await save(task, { state: "running" }, context);
+        await save(task, { state: "waiting_for_input", waitReason: "input", question: result.text, reply: undefined }, context);
+      } else if (task.state !== "running" || task.reply) await save(task, { state: "running", reply: undefined }, context);
       // Use the same one-second initial poll as the existing A2A flow step, independent of attempts spent waiting for consent.
       throw new RetryLater("Waiting for the outside agent.", Math.max(0, Math.min(1000, task.deadline! - now())));
     } catch (error) {
-      if (error instanceof RetryLater || signal.aborted || (await tasks.get(task.id))?.cancelRequested) throw error;
+      if (error instanceof RetryLater || signal.aborted || endedMention(task)) throw error;
+      const queued = await tasks.get(task.id);
+      if (queued?.state === "cancelled" || queued?.cancelRequested) throw error;
       if (error instanceof WorkspaceError && error.code === "unavailable" && task.deadline && now() < task.deadline) throw retry(error.message, task.deadline - now());
-      const detail = error instanceof WorkspaceError && error.toBody().detail;
-      const message = error instanceof WorkspaceError ? error.message : "The mention task could not be completed.";
-      const reason = detail && typeof detail === "object" && detail.rule ? message + " (" + detail.rule + ", " + detail.level + ")" : message;
-      await save(task, { state: "failed", reason }, context);
+      const reason = refusalReason(error);
+      await save(task, { state: "failed", reason, ...(error instanceof WorkspaceError && error.code === "forbidden" && { refused: true }) }, context);
       throw new WorkspaceError("precondition_failed", reason);
     }
   }
@@ -253,26 +335,35 @@ export function startMentionTasks(deps: Dependencies) {
     async handle(event) {
       const { id, error } = event.data as { id: string; error?: { message: string } };
       let task = await load(event.workspace, id);
-      await credentials?.end(task.workspace, id);
+      await dispatch.end(task.workspace, id);
       const cancelled = event.type === "workspace.task.cancelled";
       const context: ExecutionContext = { workspace: task.workspace, actor: { id: task.author, name: task.author, kind: "person" },
         scopes: ["read", "write"], channel: "automation", requestId: event.id, taskId: id };
       if (!endedMention(task)) {
-        task = await save(task, { state: cancelled ? "cancelled" : "failed", reason: error?.message,
-          cancelPending: cancelled && Boolean(task.remoteId) }, context);
+        // The event carries a summary. A queue admission refusal keeps the deciding rule in the stored error.
+        const failure = !cancelled && (await tasks.get(id))?.error;
+        const cancelPending = cancelled && Boolean(task.remoteId || task.remoteContext);
+        const reason = cancelPending ? unconfirmedCancellation : failure ? reasonWithRule(failure) : error?.message;
+        task = await save(task, { state: cancelled ? "cancelled" : "failed", reason, ...(failure && failure.code === "forbidden" && { refused: true }),
+          cancelPending }, context);
       }
-      if (!task.readFiles) task = await save(task, { readFiles: await filesRead(task, deps.audit) }, context);
-      if (task.cancelPending && task.remoteId && task.grant) {
-        await dispatch.rpc(task, context, task.grant, { method: "cancel", remote: task.remoteId });
-        await save(task, { cancelPending: false }, context);
-      }
+      if (!task.reads) task = await save(task, { reads: await taskReads(task, deps.audit) }, context);
+      await cancelRemote(task, context);
     } });
 
-  return { start, capabilities: mentionViews(repository, registry, deps.audit, async (task, reply, context) => {
-    try { await save(task, { reply }, context); }
+  return { start, record, capabilities: mentionViews(repository, registry, deps.audit, async (task, reply, context) => {
+    try { await save(task, { reply, replyMessageId: randomUUID() }, context); }
     catch (error) {
       if (error instanceof RetryLater) throw new WorkspaceError("conflict", "The question changed. Read the task before answering again.");
       throw error;
     }
   }, deps.runs) };
+}
+
+function refusalReason(error: unknown) {
+  return error instanceof WorkspaceError ? reasonWithRule(error.toBody()) : "The mention task could not be completed.";
+}
+
+function reasonWithRule({ message, detail }: Pick<ReturnType<WorkspaceError["toBody"]>, "message" | "detail">) {
+  return detail && typeof detail === "object" && detail.rule ? message + " (" + detail.rule + ", " + detail.level + ")" : message;
 }

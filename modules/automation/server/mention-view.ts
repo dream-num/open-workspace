@@ -2,12 +2,13 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import { mentionTaskAnswerSchema, mentionTaskViewSchema, type MentionTaskAnswer, type MentionTaskView } from "@open-workspace/core/mention-task";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AgentRuns } from "@open-workspace/server-core/agent-runs";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { mentionGrantDetails } from "./mention-dispatch.ts";
-import type { AutomationRepository, StoredMentionTask } from "./repository.ts";
+import { hasRemoteConflict, remoteMentionConflict, type AutomationRepository, type StoredMentionTask } from "./repository.ts";
 
 type Source = Pick<StoredMentionTask, "conversation" | "message">;
 
@@ -33,33 +34,55 @@ export function readableFiles(task: StoredMentionTask, message: Message) {
   return !message.removed && !message.unavailable && task.files.every(id => readable.has(id));
 }
 
-export async function canPostAnswer(registry: CapabilityRegistry, task: StoredMentionTask, context: ExecutionContext) {
-  if (!task.files.length) return true;
-  // The credential can read any named file. Protect that entire set even if a read receipt is unavailable.
-  const check = await registry.execute("chat.file.check", { conversation: task.conversation, files: task.files }, context) as {
+type Reads = NonNullable<StoredMentionTask["reads"]>;
+
+/** Outside sources and an incomplete report have no audience Chat can check. */
+export async function canReadAnswer(registry: CapabilityRegistry, task: StoredMentionTask, reads: Reads, context: ExecutionContext, audience: "thread" | "reader") {
+  const files: string[] = [];
+  const requester = audience === "reader" && isRequester(task, context);
+  if (reads.incomplete && !requester) return false;
+  for (const ref of reads.resources) {
+    if (!ref.source && ref.type === "drive.file" && ref.workspace === task.workspace) files.push(ref.id);
+    else if (!requester) return false;
+  }
+  if (!files.length) return true;
+  const check = await registry.execute("chat.file.check", { conversation: task.conversation, files }, context) as {
     files: { file: { id: string; state: string }; cannotOpen: unknown[] }[];
   };
-  return task.files.every(id => check.files.some(row => row.file.id === id && row.file.state === "ok" && !row.cannotOpen.length));
+  return files.every(id => check.files.some(row => row.file.id === id && row.file.state === "ok" && (audience === "reader" || !row.cannotOpen.length)));
 }
 
-/** Drive records downloads made through a task credential with the task, client, person and resource. */
-export async function filesRead(task: StoredMentionTask, audit?: AuditRepository) {
-  const seen = new Set(task.readFiles);
-  if (!audit || !task.grant || seen.size === task.files.length) return [...seen];
-  const named = new Set(task.files);
+export async function taskReads(task: StoredMentionTask, audit?: AuditRepository): Promise<Reads> {
+  if (task.reads) return task.reads;
+  if (task.operations || task.grant && !audit) return { resources: [], incomplete: true };
+  if (!task.grant || !audit) return { resources: [] };
+  const resources = new Map<string, ResourceRef>();
+  const downloads = new Set<string>(), reads = new Set<string>();
+  // Completed work without a sealed report may have outlived its audit receipts.
+  let incomplete = task.state === "completed";
   let before: string | undefined;
   do {
-    const page = await audit.list({ workspace: task.workspace, actor: task.author, capability: "drive.file.download",
-      outcome: "done", from: task.dispatchStartedAt ?? task.createdAt, limit: 100, before,
-      ...(task.files.length === 1 && { resource: task.files[0] }) });
+    const page = await audit.list({ workspace: task.workspace, actor: task.author, outcome: "done", from: task.dispatchStartedAt ?? task.createdAt, limit: 100, before });
     for (const record of page) {
-      const who = record.delegation, file = record.operation?.resource;
-      if (who?.task === task.id && who.client === task.connector && who.grant === task.grant
-        && file?.workspace === task.workspace && file.type === "drive.file" && named.has(file.id)) seen.add(file.id);
+      const who = record.delegation;
+      if (who?.task !== task.id || who.client !== task.connector || who.grant !== task.grant) continue;
+      // The worker checks placement while dispatching. Those internal checks return no content to the agent.
+      if (record.channel === "automation" && record.taskId === task.id) continue;
+      let resource = record.operation?.resource;
+      if (record.capability === "drive.file.read") {
+        // Drive records the precise file in its download receipt for this same request.
+        reads.add(record.requestId);
+        continue;
+      }
+      if (record.capability === "drive.file.download" && resource) downloads.add(record.requestId);
+      if (record.capability === "chat.message.list") resource ??= { workspace: task.workspace, type: "chat.thread", id: task.thread };
+      if (resource) resources.set(JSON.stringify(resource), resource);
+      else incomplete = true;
     }
     before = page.length === 100 ? page[page.length - 1].id : undefined;
-  } while (before && seen.size < named.size);
-  return [...seen];
+  } while (before);
+  if ([...reads].some(request => !downloads.has(request))) incomplete = true;
+  return { resources: [...resources.values()], ...(incomplete && { incomplete: true }) };
 }
 
 const id = { type: "string", minLength: 1 };
@@ -75,22 +98,42 @@ export function mentionViews(repository: AutomationRepository, registry: Capabil
   async function read(id: string, context: ExecutionContext) {
     const task = await repository.mentionTask(context.workspace, id);
     if (!task) throw new WorkspaceError("not_found", "There is no such mention task.");
-    const message = await mentionMessage(registry, task, context);
-    return { task, message };
+    const message = await mentionMessage(registry, task, context).catch(error => {
+      if (!(error instanceof WorkspaceError) || error.code !== "not_found") throw error;
+    });
+    if (message && !message.removed && !message.unavailable) {
+      if (await hasRemoteConflict(repository, task)) return { task, conflict: true };
+      return { task, message };
+    }
+    // A member may still see the app's state reply after the source was removed or fell outside their history.
+    let before: number | undefined;
+    do {
+      const page = await registry.execute("chat.message.list", { conversation: task.conversation, thread: task.thread, ...(before !== undefined && { before }) }, context) as {
+        older: boolean; messages: { position: number; task?: { task: string } }[];
+      };
+      if (page.messages.some(row => row.task?.task === task.id)) return { task };
+      before = page.older ? page.messages[0]?.position : undefined;
+    } while (before !== undefined);
+    throw new WorkspaceError("not_found", "There is no visible state message for this task.");
   }
 
   return [
     { definition: { ...base, id: mentionTaskCapabilities.get, kind: "query", effect: "none", idempotent: true,
-      requires: { scopes: ["read"] }, description: "Reads a mention task in the caller's conversation history. Its answer is available only with access to the source files. Only the author receives a grant request.",
+      requires: { scopes: ["read"] }, description: "Reads a mention task in the caller's conversation history. Its answer follows access to the inputs it used. Only the author receives a grant request.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: mentionTaskViewSchema },
       async run(input, context): Promise<MentionTaskView> {
-        const { task, message } = await read(String(input.id), context);
+        const { task, message, conflict } = await read(String(input.id), context);
         const own = isRequester(task, context);
         const view = { id: task.id, conversation: task.conversation, thread: task.thread, state: task.state };
-        if (!readableFiles(task, message)) return view;
-        const receipts = (task.readFiles ?? await filesRead(task, audit)).map(id => ({ workspace: task.workspace, type: "drive.file", id }));
-        return { ...view, author: task.author, canCancel: own && !endedMention(task), read: receipts, ...(own && task.reason && { reason: task.reason }),
+        if (conflict && own) return { ...view, reason: remoteMentionConflict };
+        if (!message || task.state === "failed" && !own) return view;
+        const reads = await taskReads(task, audit);
+        if (!await canReadAnswer(registry, task, reads, context, "reader")) {
+          return own && task.refused ? { ...view, reason: task.reason } : view;
+        }
+        return { ...view, author: task.author, canCancel: own && !endedMention(task), ...((!reads.incomplete || reads.resources.length > 0) && { read: reads.resources }),
+          ...(own && task.reason && { reason: task.reason }),
           ...(task.state === "completed" && { answer: task.answer }), ...(task.waitReason === "input" && task.question && { question: task.question,
             ...(own && task.askId && { ask: { id: task.askId, question: task.question } }) }),
           ...(own && task.waitReason && { waitReason: task.waitReason }),
@@ -102,7 +145,7 @@ export function mentionViews(repository: AutomationRepository, registry: Capabil
       output: { type: "object", required: ["id"], properties: { id } } }, retainResult: false,
       async run(input: MentionTaskAnswer, context) {
         const { task, message } = await read(input.id, context);
-        if (!isRequester(task, context) || !readableFiles(task, message)) throw new WorkspaceError("forbidden", "Only the author with access to the task may answer it.");
+        if (!isRequester(task, context) || !message || !readableFiles(task, message)) throw new WorkspaceError("forbidden", "Only the author with access to the task may answer it.");
         if (task.waitReason !== "input" || task.reply) throw new WorkspaceError("conflict", "The task is not waiting for this answer.");
         if (task.remoteId && "answer" in input) await accept(task, input.answer, context);
         else if (!task.remoteId && "ask" in input) {

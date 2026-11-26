@@ -111,13 +111,17 @@ copilotScenario("an outside program lists and accepts Ada's proposals over MCP w
   const assistant = await app("Ada's assistant", ada);
   const overMcp = await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers);
   assert.deepEqual(overMcp.value, listed, "the same list over MCP");
+  const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
+  assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
+  assert.deepEqual(await ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada), listed);
+  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
   const accepted = await tool<{ proposal: Proposal; output: { id: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
   assert.equal(accepted.isError, undefined, JSON.stringify(accepted.value));
   assert.deepEqual([accepted.value.proposal.state, accepted.value.proposal.answeredBy], ["accepted", "ada"]);
   assert.equal((await tool("copilot_proposal_accept", { id: listed[0].id }, assistant.headers)).isError, true, "accepted once");
   // The acceptance is Ada's in the audit; the act is her agent's, tied to the proposal.
   const acceptance = await ok<{ actor: { id: string; agent?: object }; outcome: string; delegation?: object }[]>("admin.audit.list", { capability: "copilot.proposal.accept" }, ada);
-  assert.deepEqual(acceptance.map((record) => [record.actor.id, record.actor.agent, record.outcome]).reverse(), [["ada", undefined, "done"], ["ada", undefined, "conflict"]]);
+  assert.deepEqual(acceptance.map((record) => [record.actor.id, record.actor.agent, record.outcome]).reverse(), [["ada", undefined, "forbidden"], ["ada", undefined, "done"], ["ada", undefined, "conflict"]]);
   const act = await ok<{ actor: { id: string; agent?: { id: string } }; correlationId?: string }[]>("admin.audit.list", { capability: "calendar.event.create" }, ada);
   assert.deepEqual([act[0].actor.id, act[0].actor.agent?.id, act[0].correlationId], ["ada", agent.id, `copilot.proposal:${listed[0].id}`]);
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("copilot.proposal."));
@@ -148,12 +152,14 @@ copilotScenario("Ada undoes a calendar block and a draft Mochi made: both are go
   const status = await ok<Status>("copilot.agent.status", {}, ada);
   assert.deepEqual(status.outputs.map((entry) => entry.capability).sort(), ["calendar.event.create", "drive.folder.create"], "what it made is listed as its outputs");
 
-  // The block over HTTP, the folder over MCP by Ada's assistant.
+  // The block over HTTP, the folder over MCP by Ada after her assistant is asked for approval.
   const undone = await ok<Activity>("copilot.activity.undo", { id: block.id }, ada);
   assert.deepEqual([undone.undoneBy, typeof undone.undoneAt], ["ada", "number"]);
   assert.equal((await server.capability("calendar.event.get", { event: block.resource!.id }, ada)).status, 404);
   const assistant = await app("Ada's assistant", ada);
-  assert.equal((await tool("copilot_activity_undo", { id: folder.id }, assistant.headers)).isError, undefined);
+  const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_activity_undo", { id: folder.id }, assistant.headers);
+  assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
+  assert.equal((await tool("copilot_activity_undo", { id: folder.id }, ada)).isError, undefined);
   assert.ok(!(await ok<{ id: string }[]>("drive.file.list", {}, ada)).some((file) => file.id === folder.resource!.id), "the draft's folder is in the trash");
   const after = await ok<Activity[]>("copilot.activity.list", {}, ada);
   assert.deepEqual(after.filter((entry) => entry.outcome === "done").map((entry) => [entry.capability, entry.undoneBy]).sort(), [["calendar.event.create", "ada"], ["drive.folder.create", "ada"]]);

@@ -91,7 +91,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // CAT-44: the page names the messages it shows. Grace reads Ada's French in English, with its language and her mention.
     const shown = await ok<{ messages: Answer[] }>("translation.message.translate", { conversation: room, messages: [posted, english], to: "en" }, grace);
     assert.deepEqual(shown.messages, [
-      { message: posted, state: "translated", from: "fr", text: `en: ${french}`, mentions: [{ ref, start: 12, length: 6 }] },
+      { message: posted, state: "translated", from: "fr", text: `en: ${french}`,
+        mentions: [{ ref: { ...ref, anchor: { kind: "message", id: posted } }, start: 12, length: 6 }] },
       { message: english, state: "original", from: "en", why: "same_language" },
     ]);
     assert.equal(await asked(), 1);

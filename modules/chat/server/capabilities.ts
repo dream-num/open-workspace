@@ -145,7 +145,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "array", items: conversation },
     }, (input, context) => chat.conversations(context, input as { kind?: ConversationKind; unread?: boolean; starred?: boolean })),
     query({
-      id: "chat.conversation.get", description: "Reads one conversation the caller is in: its kind, name, people, unread state, settings, and what the caller may do there with the reasons. Takes an id from chat.conversation.list.",
+      id: "chat.conversation.get", description: "Reads the conversation, its people, the connectors this caller may mention, unread state, settings and permissions. Takes an id from chat.conversation.list.",
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.conversation(context, id(input))),
     query({
@@ -251,7 +251,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
     command({
       id: "chat.message.send", version: 2, idempotent: true,
-      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. The same `id` posts once, however often it is sent.",
+      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
         conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: string("The root of the thread to reply in."),
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },

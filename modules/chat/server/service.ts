@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
-import { MESSAGE_LIMIT, mentionsFit, snippet } from "@open-workspace/chat-contracts/text";
+import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -12,6 +12,10 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import type { Mentionable } from "@open-workspace/server-core/mentionable";
+import { displayMentions, draftMentions, offersApps, personWriting, referenceNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -38,6 +42,9 @@ export interface ChatDeps {
   documents?: Documents;
   authorization?: Authorization;
   events?: Events;
+  registry?: CapabilityRegistry;
+  /** Available only when a task handler is installed. */
+  connectors?: Mentionable;
   /** Whether calls are installed, so that a conversation says whether one can be started from it. */
   calls?: boolean;
   /** Whether calls can be started for the context's organization now (the calls port's `available`): turned off, they are refused with the reason. */
@@ -99,6 +106,10 @@ export function createChat(deps: ChatDeps) {
     return found;
   }
   const personOf = (people: Map<string, ChatPerson>, id: string): ChatPerson => people.get(id) ?? { id, name: id };
+
+  function authorOf(people: Map<string, ChatPerson>, message: StoredMessage): ChatAuthor {
+    return message.app ? { kind: "app", id: message.sender, name: message.app.name } : { kind: "person", ...personOf(people, message.sender) };
+  }
 
   /** The caller's role in the organization, from the context; a guest needs Chat's guests to be on. */
   async function callerRole(context: ExecutionContext) {
@@ -172,7 +183,7 @@ export function createChat(deps: ChatDeps) {
       for (const user of shown) profileIds.add(user);
       const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 3, order: "desc" }))
         .find((entry) => !entry.notice) : undefined;
-      if (last && everyone.has(last.sender)) profileIds.add(last.sender);
+      if (last && !last.app && everyone.has(last.sender)) profileIds.add(last.sender);
       previews.push({ conversation, member, members, shown, last });
     }
     const people = await peopleOf(workspace, [...profileIds]);
@@ -181,13 +192,14 @@ export function createChat(deps: ChatDeps) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
       let lastView: ConversationView["last"];
       if (last) {
-        const text = last.removedAt ? "" : await textOf(conversation, last).catch(() => "");
-        lastView = { id: last.id, sender: { kind: "person", ...personOf(people, last.sender) }, sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+        const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
+        lastView = { id: last.id, sender: authorOf(people, last), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
+        ...(conversation.encrypted ? { encrypted: true } : {}),
         external: members.some(user => roles.get(user) === "guest"), allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
@@ -203,9 +215,13 @@ export function createChat(deps: ChatDeps) {
   const contentOf = (event: ProviderEvent | undefined) => event && (event.type === "message" || event.type === "edit" || event.type === "transcript") ? event.message : undefined;
 
   /** The text a message has now: the edit in effect, a voice message's transcript, or what was first written. */
-  async function textOf(conversation: StoredConversation, message: StoredMessage) {
+  async function textOf(context: ExecutionContext, conversation: StoredConversation, message: StoredMessage) {
     const event = message.editEvent ?? message.eventId;
-    return contentOf((await provider.read(conversation.workspace, room(conversation), [event])).get(event))?.text ?? "";
+    const record = contentOf((await provider.read(conversation.workspace, room(conversation), [event])).get(event));
+    if (!record?.mentions.length) return record?.text ?? "";
+    const mentions = visibleMentions(message, record);
+    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
+    return displayMentions(record.text, mentions, await peopleOf(context.workspace, message.mentions), names).text;
   }
 
   /** Drive's answer for one reader (CHAT-040, AUTH-13): a file they may open, one they may not, one in Trash or gone. */
@@ -227,6 +243,9 @@ export function createChat(deps: ChatDeps) {
     return cards;
   }
 
+  const visibleMentions = (message: StoredMessage, record?: ProviderMessage) =>
+    record?.mentions.filter(({ ref }) => ref.kind !== "person" || message.mentions.includes(ref.id)) ?? [];
+
   async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, stored: StoredMessage[]): Promise<ChatMessage[]> {
     if (!stored.length) return [];
     const { workspace } = context;
@@ -242,10 +261,12 @@ export function createChat(deps: ChatDeps) {
       repository.reactions(workspace, stored.map((message) => message.id)),
     ]);
     const people = await peopleOf(workspace, [
-      ...stored.map((message) => message.sender), ...threads.flatMap((thread) => thread.repliers),
+      ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
       ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
     ]);
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
+    const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
+    const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
     return stored.map((message): ChatMessage => {
       const record = contentOf(contents.get(message.editEvent ?? message.eventId));
       const thread = threads.find((entry) => entry.root === message.id);
@@ -261,8 +282,12 @@ export function createChat(deps: ChatDeps) {
       const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
-        sender: { kind: "person", ...personOf(people, message.sender) }, sentAt: message.sentAt,
-        text: removed || !record ? "" : record.text, mentions: removed || !record ? [] : record.mentions.filter((mention) => mention.ref.kind === "person" && message.mentions.includes(mention.ref.id)),
+        sender: authorOf(people, message), sentAt: message.sentAt,
+        ...(removed || !record ? { text: "", mentions: [] } : displayMentions(record.text, visibleMentions(message, record), people, names)),
+        ...(!removed && message.app?.task && message.app.state ? { task: {
+          task: message.app.task, state: message.app.state, requester: message.app.requester,
+          canCancel: personWriting(context) && context.actor.id === message.app.requester && ["queued", "running", "waiting_for_input"].includes(message.app.state),
+        } } : {}),
         everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => cards.get(id) ?? { id, state: "restricted" }),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
@@ -425,6 +450,13 @@ export function createChat(deps: ChatDeps) {
     return apply(roles);
   }
 
+  async function projectOwn(context: ExecutionContext, conversation: StoredConversation, sent: Extract<ProviderEvent, { type: "message" }>) {
+    const stored = await projectSent(context, conversation, sent) ?? await repository.message(context.workspace, sent.message.id);
+    if (stored?.eventId === sent.eventId && !stored.app && stored.sender === context.actor.id && stored.conversation === conversation.id) return;
+    if (stored?.eventId !== sent.eventId) await provider.redact(context.workspace, room(conversation), sent.eventId, "The message id was already in use.");
+    throw new WorkspaceError("conflict", "That message id is taken.");
+  }
+
   function limitRate(context: ExecutionContext, perMinute: number) {
     const key = `${context.workspace}\u0000${context.actor.id}`;
     const at = now();
@@ -435,19 +467,13 @@ export function createChat(deps: ChatDeps) {
   }
 
   interface Draft { text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard }
-  async function checkDraft(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, draft: Draft) {
+  async function checkDraft(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string, draft: Draft) {
     const text = draft.text ?? "";
     const files = [...new Set(draft.files ?? [])];
     if (!text.trim() && !files.length && !draft.meeting) throw new WorkspaceError("invalid_input", "A message needs text, a file or a meeting.");
     if (text.length > MESSAGE_LIMIT) throw new WorkspaceError("invalid_input", `A message has at most ${MESSAGE_LIMIT} characters.`);
     if (files.length > 20) throw new WorkspaceError("invalid_input", "A message carries at most 20 files.");
-    const mentions = draft.mentions ?? [];
-    if (!mentionsFit(text, mentions)) throw new WorkspaceError("invalid_input", "A mention must point at its name in the text.");
-    for (const { ref } of mentions) {
-      if (ref.kind !== "person" || ref.resource.workspace !== context.workspace || ref.resource.type !== CONVERSATION || ref.resource.id !== conversation.id) {
-        throw new WorkspaceError("invalid_input", "Choose a person in this conversation.");
-      }
-    }
+    const mentions = await draftMentions(context, conversation, id, text, draft.mentions ?? [], deps.registry, deps.connectors);
     if (draft.everyone) must((await permissions(context, conversation, member)).mentionEveryone);
     // A file goes into a message only from someone who may open it; reading the message gives nobody access (CHAT-040).
     for (const file of files) {
@@ -527,7 +553,9 @@ export function createChat(deps: ChatDeps) {
 
     async conversation(context: ExecutionContext, id: string) {
       const { conversation, member } = await within(context, id);
-      return (await conversationViews(context, [{ conversation, member }]))[0];
+      const view = (await conversationViews(context, [{ conversation, member }]))[0];
+      if (deps.connectors && offersApps(context, conversation)) view.mentionableConnectors = await deps.connectors.list(context.workspace, context.actor.id, "chat");
+      return view;
     },
 
     async create(context: ExecutionContext, input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; discoverable?: boolean; id?: string }) {
@@ -866,19 +894,19 @@ export function createChat(deps: ChatDeps) {
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
       const existing = await repository.message(context.workspace, id);
       if (existing) {
-        if (existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
         return service.message(context, { conversation: conversation.id, message: id });
       }
       limitRate(context, await settings.perMinute(context.workspace));
-      const draft = await checkDraft(context, conversation, member, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
+      const draft = await checkDraft(context, conversation, member, id, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
       let root: StoredMessage | undefined;
       if (input.thread) {
         root = await oneMessage(context, conversation, member, input.thread);
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
-      const message: ProviderMessage = { id, ...draft, ...(root ? { root: root.eventId } : {}) };
+      const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
-      await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "message", message });
+      await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });
     },
 
@@ -891,7 +919,7 @@ export function createChat(deps: ChatDeps) {
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       const existing = await repository.message(context.workspace, id);
       if (existing) {
-        if (existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
         return service.message(context, { conversation: conversation.id, message: id });
       }
       must((await permissions(context, conversation, member)).voiceMessage);
@@ -911,8 +939,8 @@ export function createChat(deps: ChatDeps) {
       };
       const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(root ? { root: root.eventId } : {}) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
-      await projectSent(context, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at, sender: context.actor.id, type: "message", message });
-      if (heard) {
+      await projectOwn(context, conversation, sent);
+      if (heard && sent.message.voice?.media === media) {
         const work = transcribe(context, conversation, id, recording);
         transcribing.add(work);
         void work.finally(() => transcribing.delete(work));
@@ -941,10 +969,10 @@ export function createChat(deps: ChatDeps) {
     async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
       const stored = await oneMessage(context, conversation, member, input.message);
-      if (stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
+      if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
-      const draft = await checkDraft(context, conversation, member, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
+      const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) });
       const message: ProviderMessage = { id: stored.id, ...draft };
       const transaction = `edit-${randomUUID()}`;
       await repository.atomically(context.workspace, async (store) => {
@@ -979,7 +1007,7 @@ export function createChat(deps: ChatDeps) {
         const found = await within(context, input.conversation);
         conversation = found.conversation;
         stored = await oneMessage(context, conversation, found.member, input.message);
-        const own = stored.sender === context.actor.id;
+        const own = !stored.app && stored.sender === context.actor.id;
         // The author removes their own; a space's managers remove anyone's (CHAT-003, CHAT-012).
         if (!own && !(conversation.kind === "space" && found.member.role === "manager" && context.role !== "guest")) {
           throw new WorkspaceError("forbidden", "Only its author, or a manager of the space, removes a message.");
@@ -1263,6 +1291,19 @@ export function createChat(deps: ChatDeps) {
       await provider.revoke(workspace, user);
     },
 
+    async admitApp(input: ChatPostTarget) {
+      if (!deps.connectors || !memberships?.roles) return;
+      const { workspace, requester } = input;
+      const role = (await memberships.roles(workspace, [requester])).get(requester);
+      if (!role || role === "guest") return;
+      const entry = await repository.conversationMembership(workspace, input.conversation, requester);
+      if (!entry || entry.member.state !== "active" || entry.conversation.deletedAt || entry.conversation.encrypted || !entry.conversation.room) return;
+      const root = await repository.message(workspace, input.thread);
+      if (!root || root.conversation !== input.conversation || root.position < entry.member.firstPosition || root.thread || root.notice || root.removedAt) return;
+      const connector = await deps.connectors.get(workspace, requester, "chat", input.connector);
+      if (connector) return { conversation: entry.conversation, root, connector };
+    },
+    projectSent,
     textOf,
     messageViews,
     within,

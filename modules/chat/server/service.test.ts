@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
+import { peopleCapabilities } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 
@@ -98,13 +99,38 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   const draft = { conversation: room.id, text: "@Grace hello", mentions: [mention] };
   assert.deepEqual(room.mentionableConnectors, []);
   const sent = await setup.call<ChatMessage>("chat.message.send", draft, as("ada"));
-  assert.deepEqual(sent.mentions, [mention]);
+  const placed = { ref: { ...mention.ref, anchor: { kind: "message", id: sent.id } }, start: 0, length: "@Grace Hopper".length };
+  assert.deepEqual(sent.mentions, [placed]);
+  assert.equal(sent.text, "@Grace Hopper hello");
   assert.equal(sent.sender.kind, "person");
   const read = await setup.call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"));
-  assert.deepEqual(read.mentions, [mention]);
+  assert.deepEqual(read.mentions, [placed]);
   assert.equal(await refusal(setup.call("chat.message.send", { ...draft, mentions: [{ ...mention, ref: { ...mention.ref, kind: "connector" } }] }, as("ada"))), "invalid_input");
   assert.deepEqual(lookups, ["grace"]);
   assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
+});
+
+test("PEO-004: group and agent references resolve for the reader and keep their UTF-16 ranges after a rename", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const group = { kind: "group", id: "team", name: "Team" };
+  const agent = { kind: "agent", id: "assistant", name: "Assistant" };
+  setup.registry.register([{ definition: peopleCapabilities.get, async run(input) {
+    const { ids } = input as { ids: string[] };
+    return { people: [group, agent].filter(entry => ids.includes(entry.id)) };
+  } }]);
+  const resource = { workspace: "acme", type: "chat.conversation", id: room.id };
+  const sent = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "@A @B @C", mentions: [
+    { ref: { kind: "group", id: group.id, resource }, start: 0, length: 2 },
+    { ref: { kind: "agent", id: agent.id, resource }, start: 3, length: 2 },
+    { ref: { kind: "group", id: group.id, resource }, start: 6, length: 2 },
+  ] }, as("ada"));
+  assert.equal(sent.text, "@Team @Assistant @Team");
+  group.name = "New \u{1F4CA} team";
+  const read = await setup.call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"));
+  assert.equal(read.text, "@New \u{1F4CA} team @Assistant @New \u{1F4CA} team");
+  assert.deepEqual(read.mentions.map(({ start, length }) => read.text.slice(start, start + length)), ["@New \u{1F4CA} team", "@Assistant", "@New \u{1F4CA} team"]);
+  assert.equal(setup.of("chat.mention.created").length, 2);
 });
 
 test("CHAT-032: a space checks only candidate roles and retries once when someone opts into All mid-send", async () => {

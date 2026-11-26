@@ -42,6 +42,23 @@ test("edits use the earlier message id and preserve its thread", () => {
   }
 });
 
+test("posts and edits append native links with literal labels and an escaped fallback", () => {
+  const links = [{ text: "<@U123> & *literal*", url: "https://workspace.example.test/d/1" },
+    { text: "Second", url: "https://workspace.example.test/d/2" }];
+  for (const previous of [undefined, "1800000001.000001"]) {
+    const request = slackAnswer({ ...target, text: answer, links }, previous);
+    assert.equal(request.kind, "request");
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body.blocks, [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [
+      { type: "text", text: answer }, { type: "text", text: "\n" }, { type: "link", ...links[0] },
+      { type: "text", text: "\n" }, { type: "link", ...links[1] },
+    ] }] }]);
+    assert.equal(body.text, fallback + "\n&lt;@U123&gt; &amp; *literal*\nSecond");
+    assert.equal(body.parse, "none");
+    assert.equal(body.link_names, false);
+  }
+});
+
 test("Slack maps refusals to fixed reasons and keeps error text private", () => {
   assert.deepEqual(slackSent({ status: 429, body: "" }), { failed: "rate_limited" });
   for (const [failed, errors] of [

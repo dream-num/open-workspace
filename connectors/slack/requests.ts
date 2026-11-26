@@ -7,11 +7,17 @@ function post(method: string, body: object): PlatformRequest {
 
 export const slackIdentify = () => post("auth.test", {});
 
-function content(target: PlatformReplyTarget, text: string) {
+function content(target: PlatformReplyTarget, text: string, links: PlatformAnswer["links"] = []) {
+  const elements: { type: string; text: string; url?: string }[] = [{ type: "text", text }];
+  const fallback = [text];
+  for (const link of links) {
+    elements.push({ type: "text", text: "\n" }, { type: "link", text: link.text, url: link.url });
+    fallback.push(link.text);
+  }
   return {
     channel: target.conversation,
-    text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
-    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text }] }] }],
+    text: fallback.join("\n").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements }] }],
     parse: "none", link_names: false,
   };
 }
@@ -22,9 +28,9 @@ export function slackPrivate(target: PlatformReplyTarget, speaker: PlatformSpeak
   return post("chat.postEphemeral", { ...content(target, text), user: speaker.user, thread_ts: target.thread });
 }
 
-function message(target: PlatformReplyTarget, text: string, messageId?: string): PlatformRequest {
+function message(target: PlatformReplyTarget, text: string, messageId?: string, links?: PlatformAnswer["links"]): PlatformRequest {
   if (target.directMessage) return { kind: "unsupported", feature: "directMessages" };
-  const body = content(target, text);
+  const body = content(target, text, links);
   return messageId === undefined
     ? post("chat.postMessage", { ...body, thread_ts: target.thread, unfurl_links: false, unfurl_media: false })
     : post("chat.update", { ...body, ts: messageId });
@@ -32,7 +38,8 @@ function message(target: PlatformReplyTarget, text: string, messageId?: string):
 
 export function slackAnswer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
   if (reply.files?.length) return { kind: "unsupported", feature: "files" };
-  return message(reply, reply.text, messageId);
+  if (reply.links?.some(link => URL.parse(link.url)?.protocol !== "https:")) return { kind: "unsupported", feature: "links" };
+  return message(reply, reply.text, messageId, reply.links);
 }
 
 export function slackState(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest {

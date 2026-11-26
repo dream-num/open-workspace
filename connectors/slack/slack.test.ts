@@ -18,6 +18,8 @@ chatPlatformContract("Slack", () => {
     privateRecipient: request => JSON.parse(request.body).user,
     success: { response: { status: 200, body: '{"ok":true,"channel":"test-channel","ts":"1800000001.000001"}' }, message: "1800000001.000001" },
     refusal: { status: 200, body: '{"ok":false,"error":"not_in_channel"}' },
+    renderedLinks: body => JSON.parse(body).blocks[0].elements[0].elements
+      .filter((element: { type: string }) => element.type === "link").map(({ text, url }: { text: string; url: string }) => ({ text, url })),
     stateText: body => JSON.parse(body).blocks[0].elements[0].elements[0].text,
   };
 });
@@ -25,5 +27,5 @@ chatPlatformContract("Slack", () => {
 test("Slack advertises the operations built for this step", () => {
   const connector = slackConnector(botUserId);
   assert.equal(connector.platform, "slack");
-  assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false });
+  assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true });
 });

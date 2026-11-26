@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskView } from "@open-workspace/core/mention-task";
-import type { AgentRunStartRequest } from "@open-workspace/server-core/agent-runs";
+import type { AgentRunRequest } from "@open-workspace/server-core/agent-runs";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createEvents } from "@open-workspace/server-core/events";
 import { memoryOutbox } from "@open-workspace/server-core/events/repository";
@@ -66,7 +66,7 @@ test("a mentioned tool receives the requesting member's admitted operations and 
   registry.register([{ definition: { id: "chat.message.get", kind: "query", module: "chat", version: 1, channels: ["automation"], requires: { scopes: ["read"] },
     execution: "inline", effect: "none", idempotent: true, description: "Read the message as its author.", input: { type: "object" }, output: { type: "object" } },
     run: () => ({ id: "message", text: prompt, sender: { kind: "person", id: requester }, files: [] }) }]);
-  const requests: AgentRunStartRequest[] = [], posted: string[] = [];
+  const requests: AgentRunRequest[] = [], posted: string[] = [];
   const answer = "a".repeat(4095) + "\u{1f4c4}" + " report";
   const provider = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now: Date.now,
     credentials: undefined, grantDays: async () => 7,

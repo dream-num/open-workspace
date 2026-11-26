@@ -42,6 +42,10 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 - [x] The composed server tests installation capabilities over HTTP and MCP and signed Slack callbacks over HTTP with both database configurations.
 
+## AP8.3 Chat platform sending
+
+- [x] Exercise bot identification, transport refusals, rate limits, credential rotation, and administrator notifications in the [composed server](src/chat-platform-sending.test.ts) with both database configurations.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

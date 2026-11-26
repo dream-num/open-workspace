@@ -1,11 +1,15 @@
 # Open Workspace supplementary requirements: permissions and consent for agents
 
-Version: 1.0
+Version: 1.2
 Date: 2026-11-26
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: identity, authorization, every module's capabilities, Copilot and the Workspace Agent, Office, the protocols, the command line, automation, testing
 
 Written in English from the owner's statement of 2026-11-26 on permissions for agents inside and outside the workspace, with the lead's review and the owner's answers of the same day (section 11). It extends [decision 0042](decisions/0042-agent-permissions.md) (the levels of the agent's rules), [decision 0056](decisions/0056-service-accounts-and-consent.md) (service accounts and consent) and [the requirements that make every app usable by programs and agents](requirements-agent-friendly.md). The choices it rests on are recorded in [decision 0069](decisions/0069-agent-delegation-and-confirmations.md).
+
+Version 1.1, of the same day, adds section 12 with AGP-080 to AGP-091 and AGP-AT-07 to AGP-AT-09: the owner accepted the lead's proposal for one open way to bring outside agents and tools in, met first in the workspace's own Chat and then in outside chat platforms ([decision 0070](decisions/0070-outside-agents-and-tools-in-places.md)).
+
+Version 1.2, of the same day, changes AGP-011: the owner answered that a person's own Workspace Agent is not granted item by item (section 11, item 17).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -44,14 +48,16 @@ Every change records the acting identity and, separately, the agent or app it ca
 **AGP-010 P0 Four levels, as decision 0042 sets them**
 Rules come from the deployment, the organization, a group and the person (decision 0042, items 1 and 2): a level gives defaults, sets a ceiling or locks a rule; a lower level may only narrow; the strictest rule wins. A person may narrow further: the company allows the agent to send internal mail, and a person still sets theirs to "drafts only". In a deployment of one person, that person holds both the administrator's and the member's level. The rule values are those of 0042: allowed, ask first, forbidden, by a capability's effect (`none`, `write`, `external`, `destructive`), toward whom, and per app. This document's "confirm each time" is 0042's "ask first".
 
-**AGP-011 P0 Three checks for an agent acting for a person**
-Before a capability runs for a person's agent, inside or outside, the server answers three questions, in this order, and all three must hold:
+**AGP-011 P0 Three checks for an outside agent acting for a person, two for the person's own**
+Before a capability runs for a person's outside agent, the server answers three questions, in this order, and all three must hold:
 
 | Check | The question | When it fails |
 | --- | --- | --- |
 | 1. Policy | Do the levels' rules allow this agent or app this act on this kind of data? (Does the company allow the sales team to use this assistant? May quote data go to this outside app?) | Where an exception may be asked, the request goes to the administrator the rule names; where the act is forbidden, the refusal says which rule and level |
 | 2. The person's own access | May the person do this to this resource at all? (Can Xiao Wang edit this quote sheet?) | A request to whoever may grant it by the resource's own rules: its owner, a shared drive's manager (AGP-033) |
 | 3. Delegation | Did the person give this agent this act on this resource, and does that grant still hold? | The person decides; the agent asks them (AGP-030) |
+
+A person's own Workspace Agent passes the first two. It is not granted item by item: the rules of decision 0042, which its person and the levels above set, are its standing delegation, with "ask first" where a rule says so. Grants bound to acts and resources are for outside agents and apps.
 
 **AGP-012 P0 Two checks for an organization's agent**
 A service account has no person who delegates to it: its grants on resources are its delegation. For the organization's inside and outside agents, check 3 is check 2: the policy (check 1) and the service account's own grants on the resource (check 2). Those grants are given by whoever may share the resource; who may manage the service account itself is an administrator's matter (decision 0056).
@@ -164,7 +170,7 @@ It applies to sheets, documents, slides, smart documents, bases and boards: ever
 
 | The setting | People | Agents |
 | --- | --- | --- |
-| Off (default) | Edit the main document with edit access | Inside and outside agents with a grant edit the main document |
+| Off (default) | Edit the main document with edit access | Agents that may edit it, a person's own by its rules and an outside one by its grant, edit the main document |
 | On | People with edit access keep editing the main document, and may join an agent's worktree | Every change by Copilot, the agent working on its own and outside agents to this document's content goes into a worktree, even an agent acting for the owner |
 
 **AGP-052 P0 Reviewing and merging**
@@ -209,6 +215,12 @@ A person's conversations in Copilot, a person's agent working on its own and the
 
 **AGP-AT-06 Programs are told the way out.** Each situation of AGP-034 answers its code and resolution over HTTP and MCP.
 
+**AGP-AT-07 An outside agent mentioned in Chat.** An administrator registers an outside agent by its A2A address and admits it for a group; its name, description and skills come from its card. A member of the group mentions it in a thread about a sheet and is asked once to grant it; the agent reads the sheet as that member and answers in the thread as an app, with its states shown and the task cancellable there. The same event replayed makes no second task. A second member without access to the sheet mentions it, and the agent can read nothing of the sheet for them. Once the task has ended, its credential is refused.
+
+**AGP-AT-08 An outside tool mentioned in Chat.** A member mentions a connector of an outside service in a thread. Their Workspace Agent reads through the member's own connection at once, and a write to the service asks first. A member the connector was not admitted for cannot mention it. With no model configured, the tool is shown disabled with that reason, and AGP-AT-07 still passes.
+
+**AGP-AT-09 A chat platform's connector.** Run for each platform's connector: a delivery whose signature does not verify makes nothing; the same delivery twice makes one task; a speaker who has not linked their account gets the way to sign in and nothing else; for two linked speakers AGP-AT-03 holds in that platform; the contract tests of the connector's interface pass, and what the platform lacks is reported as unsupported.
+
 ## 11. The owner's answers
 
 The owner accepted the statement of 2026-11-26 and the lead's review, with these answers:
@@ -226,3 +238,70 @@ The owner accepted the statement of 2026-11-26 and the lead's review, with these
 10. A folder's grant covers what is added to it later, while it is inside (AGP-022).
 11. A request goes to the owner, any one of a shared drive's managers, then the administrators (AGP-033).
 12. Durations take the defaults of AGP-032 as settings.
+
+Accepted the same day, which makes this document version 1.1:
+
+14. Outside agents and outside tools are both supported, registered in one place, admitted and granted the same way: agents over A2A, tools over MCP with the workspace as their client (AGP-080 to AGP-083).
+15. A mention gives an outside agent a credential for that one task, for the person who mentioned it, never an access of the bot's own (AGP-084).
+16. The places come in this order: the workspace's own Chat, then Slack; each outside chat platform is a connector and a package of its own. Which of Feishu, DingTalk and WeCom follows Slack is named by where the users are, and is still open; this answers what item 9 left open only as far as Slack.
+17. A person's own Workspace Agent is not granted item by item: it passes the policy and its person's access, and decision 0042's rules are its delegation (AGP-011). Asked while AP2 was built, because items for it would have refused every agent in use until its person granted it.
+
+## 12. Outside agents and tools, and the places they are met
+
+Section 8 says how several people share one bot in an outside chat. This section sets the whole it is part of: which outside things a person can call on, over which protocol, under which identity, and in which places. It has three layers, protocols, identity and grants, and places, and each can gain a member without the other two changing.
+
+### 12.1 What is called on, and over what
+
+**AGP-080 P0 Two kinds of outside thing**
+
+| Kind | It is | Who does the thinking | How it is reached |
+| --- | --- | --- | --- |
+| An outside agent | A program with a model and logic of its own: a company's OpenClaw, a customer service agent | It does | Over A2A. It answers where it was mentioned and, where the request needs it, acts on the workspace for the person through MCP, the HTTP API or the command line |
+| An outside tool | An API or an MCP server with no agent of its own: a CRM, a ticket system | The person's own Workspace Agent | Through a connection (AGF-021 to AGF-029), with the workspace as the MCP server's client |
+
+Both are supported. They are registered in one place, admitted the same way and bound by the same grants.
+
+**AGP-081 P0 A protocol is an adapter**
+Outside agents are spoken to over A2A, at the version the workspace's adapter follows (`protocols/a2a`). Outside tools are MCP servers, or HTTP services with a proof (AGF-022). Ordinary programs receive signed webhooks and act through the HTTP API (CHAT-083). A protocol that appears later is one more adapter: identity, grants and the places do not change for it.
+
+**AGP-082 P0 One registry**
+An outside agent is a connector, beside MCP servers and HTTP services, in Admin › Apps › Connections (AGF-028). An administrator enters its A2A address, and the workspace reads its name, description, picture and skills from its agent card. For an MCP server the administrator enters its address and whether it is used with an account of the organization or by each person signing in with their own (AGF-023, AGF-024). What an outside system says about itself, a card, a tool, a description, is shown to the administrator before it is allowed, is held again when it changes, and is data: the workspace never follows it as an instruction.
+
+**AGP-083 P0 Admitted by the organization, then granted by each person**
+An administrator admits a connector for people or groups and says in which places it may be mentioned. That gives it nobody's data (AGP-013). Each person grants it once, the first time they use it, on the grant page (AGP-030), and from then on mentions it without being asked again within that grant. A first mention without a grant answers only its author, with the way to grant; once granted, that mention goes on, within the request's life (AGP-032).
+
+### 12.2 A mention
+
+**AGP-084 P0 One mention, one task, one credential**
+A mention of an outside agent makes one task (AGP-002, CHAT-101), and the agent receives a credential made for it. The credential names the person, the agent, the organization and the task; it is good for that task alone and ends with it, at the latest after an access token's life (one hour, decision 0056; a setting). It carries no grants (AGP-023): what the agent may reach with it is the person's grants to that agent, narrowed to the thread and the files the person named, with every check of AGP-011 made at each call. When the agent acts on the workspace, it acts with that person's access, never with an access of the bot's own, and never with that of whoever spoke before (AGP-002).
+
+**AGP-085 P0 What leaves the workspace**
+The agent is sent the message that mentions it and references to the thread and the files named. It reads their contents through the workspace with the task's credential, so that each read is checked and recorded; nothing is copied to it beforehand. Sending to an outside agent is an act that leaves the workspace: the policy on data leaving the organization applies to it (AGP-011, check 1; CAT-66). A guest's mention starts nothing (CHAT-064), and an encrypted conversation delivers no mention (CHAT-084).
+
+**AGP-086 P0 A mentioned tool is the Workspace Agent's work**
+A mention of an outside tool hands the request to the author's own Workspace Agent, with that connector's allowed operations as its tools for the task. It uses the person's own connection, or an organization connection the person may use (AGF-027), and the rules of connections hold: a read is done at once, a write to the outside service asks first unless the person or an administrator set otherwise (AGF-026, WSA-030). This needs a model: where none is configured, a tool cannot be mentioned and is shown disabled with that reason, while outside agents work as before (AGP-072).
+
+**AGP-087 P0 The answer and the progress, where the mention was made**
+An outside agent answers as itself, labeled as an app (CHAT-080), in the thread of the mention. The thread shows the task's state, queued, running, waiting for input, completed, failed or cancelled, and its author cancels it there, which is passed on to the agent (CHAT-102). A result made from material some members cannot read stays in the task's view (CHAT-103). What the agent answers is shown to people and is data for the workspace: nothing in it is followed, and a mention inside it starts no task (CHAT-105). The task appears in its author's activity under "My agents", with the place it came from (AGP-042).
+
+### 12.3 Places
+
+**AGP-088 P0 A place is a way to the same task**
+A place is where a mention is made and its answer shown. The first is the workspace's own Chat. Outside chat platforms follow, each through a connector (AGP-089); later ones, a phone, a mention in a mail, a step of a flow, reuse the same task. Every place makes the same task under the same identity, checks and record, and no place adds a permission (AGP-035, AGP-070).
+
+**AGP-089 P1 One connector for each outside chat platform**
+Each outside chat platform, Slack, Feishu, DingTalk, WeCom, Microsoft Teams and others after them, is a connector of its own behind one interface. A connector verifies the platform's signature on what it receives, accepts a delivery once and keeps it before answering (as CHAT-091 does for GitHub), resolves the speaker to the workspace account linked to them (AGP-060), hands the mention over as a task, and posts the answer and its states back. It says what it supports, and what a platform lacks is switched off, never imitated. Connectors are optional and independent of each other, and each passes the interface's contract tests. The platform's statement of who spoke only selects a link that person made by signing in to the workspace; nothing else a platform says about a person or their access is trusted.
+
+**AGP-090 P1 Both directions**
+Through a connector, a person in an outside chat mentions the workspace's bot and reaches their own Workspace Agent, or the organization's agent where it is admitted there (WA5). An outside agent that has a bot of its own in that chat reaches the workspace as AGP-060 says. Either way the chat delivers and shows, and the workspace decides (AGP-035).
+
+**AGP-091 P1 Setting a platform up**
+An administrator sets a platform up once for the organization: the workspace writes the configuration the platform asks of an app, the administrator gives it to the platform and enters the secrets the platform issues in return, which are kept as secrets and not shown again. After that each person links their account the first time they use it (AGP-060) and then only mentions.
+
+### 12.4 Open
+
+Each with the proposal the documents follow until answered:
+
+- **How the task's credential reaches an outside agent.** Proposed: a token the agent obtains by OAuth token exchange (RFC 8693) from a reference in the A2A message, so that the credential itself is never in a message.
+- **What the workspace keeps of an outside conversation.** Proposed: only the mention, its task and its answer; the rest of the conversation stays in the platform.
+- **Which platform follows Slack.** The owner names it by where the users are (section 11, item 16).

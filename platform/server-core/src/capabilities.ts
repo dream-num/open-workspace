@@ -49,7 +49,7 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * for authorization to decide before the implementation runs. A capability whose implementation asks on its
    * own, as Drive's do through the routes' code, leaves it out.
    */
-  resources?(input: Input, context: ExecutionContext): ResourceUse[];
+  resources?(input: Input, context: ExecutionContext): ResourceUse[] | Promise<ResourceUse[]>;
   /** A caller-level access rule the module can decide before checking delegated consent. */
   authorizeCaller?(context: ExecutionContext): void | Promise<void>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
@@ -445,7 +445,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const values = given as Record<string, unknown>;
     const selected = selectCapabilityActs(definition.acts, values);
     const acts = selected.filter(act => isStoredGrantResourceKind(act.resource));
-    const uses = [...(capability.resources?.(values, context) ?? [])];
+    const uses = [...(await capability.resources?.(values, context) ?? [])];
     const targets = uses.map(use => use.resource);
     if (agentCall(context)) {
       for (const kind of new Set(acts.map(act => act.resource))) {

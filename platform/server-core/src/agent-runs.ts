@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ChatTaskState } from "./chat-posts.ts";
 import { token } from "./module.ts";
 
@@ -16,7 +17,8 @@ export type AgentRunRequest = {
 export type AgentRunUpdate =
   | { state: Exclude<ChatTaskState, "waiting_for_input" | "completed" | "failed"> }
   | { state: "waiting_for_input"; question: string; ask: string }
-  | { state: "completed"; answer: string }
+  /** Complete sources beyond the prompt. Omit when unknown. An empty list means the prompt alone. */
+  | { state: "completed"; answer: string; read?: readonly ResourceRef[] }
   | { state: "failed"; reason: string };
 
 export const agentRunStartReasons = ["no_model"] as const;

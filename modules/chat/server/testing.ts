@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
+import { project, systemContext } from "./projection.ts";
+import type { ProviderMessage } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 
 /*
@@ -161,6 +163,31 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
       { root: "m1", replies: 1, lastAt: reply.sentAt, lastPosition: 2, repliers: [] },
     ]);
     assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m1"], 0), [{ root: "m1", unread: 1, mentions: 0 }]);
+  });
+
+  test(`${name}: delayed task edits and retries keep the highest sequence across projections`, async () => {
+    const store = await make();
+    const room = conversation("c1", { room: "!room" });
+    await store.putConversation(room);
+    const app = { name: "Planner", connector: "planner", requester: "ada", task: "plan" };
+    const draft: ProviderMessage = { id: "status", text: "", mentions: [], everyone: false, files: [] };
+    const deps = { roles: async () => new Map<string, string>(), now: () => 1 };
+    const context = systemContext(room.workspace);
+    await store.atomically(room.workspace, (repo) => project(repo, deps, room, {
+      type: "message", room: "!room", eventId: "$post", at: 1,
+      message: { ...draft, app: { ...app, state: "running", sequence: 2 } },
+    }, context));
+    for (const [sequence, state, at, expected] of [
+      [1, "queued", 50, "running"], [2, "failed", 51, "running"], [3, "waiting_for_input", 40, "waiting_for_input"],
+      [4, "completed", 30, "completed"], [3, "waiting_for_input", 60, "completed"],
+    ] as const) {
+      await store.atomically(room.workspace, (repo) => project(repo, deps, room, {
+        type: "edit", room: "!room", eventId: "$edit" + at, target: "$post", at,
+        message: { ...draft, app: { ...app, state, sequence } },
+      }, context));
+      assert.equal((await store.message(room.workspace, draft.id))?.app?.state, expected);
+    }
+    assert.equal((await store.message(room.workspace, draft.id))?.stateSequence, 4);
   });
 
   test(`${name}: simultaneous acknowledgements advance a read position once`, async () => {

@@ -49,18 +49,21 @@ test("app state retries converge on one thread message and a different requester
     projectSent: (context, place, event) => repository.atomically(context.workspace, (store) =>
       project(store, { roles: async () => new Map(), now }, place, event, context)),
   });
-  const ids = await Promise.all([posts.setState({ ...target, state: "queued" }), posts.setState({ ...target, state: "queued" })]);
+  const queued = { ...target, state: "queued" as const, sequence: 0 };
+  const ids = await Promise.all([posts.setState(queued), posts.setState(queued)]);
   assert.equal(ids[0], ids[1]);
   assert.equal(events.size, 1);
-  for (const state of ["running", "waiting_for_input", "running", "completed", "completed"] as const) {
-    assert.equal(await posts.setState({ ...target, state }), ids[0]);
+  for (const [i, state] of (["running", "waiting_for_input", "running", "completed", "completed"] as const).entries()) {
+    assert.equal(await posts.setState({ ...target, state, sequence: i + 1 }), ids[0]);
     assert.equal((await repository.message(target.workspace, ids[0]))?.app?.state, state);
   }
-  assert.equal(events.size, 5);
+  for (const sequence of [4, 5]) assert.equal(await posts.setState({ ...target, state: "failed", sequence }), ids[0]);
+  assert.equal((await repository.message(target.workspace, ids[0]))?.app?.state, "completed");
+  assert.equal(events.size, 6);
   assert.deepEqual(await repository.editState(target.workspace, ids[0]), { retaining: false, pending: [] });
-  await assert.rejects(posts.setState({ ...target, requester: "grace", state: "running" }), { code: "conflict" });
+  await assert.rejects(posts.setState({ ...queued, requester: "grace" }), { code: "conflict" });
   admitted = false;
-  await assert.rejects(posts.setState({ ...target, state: "completed" }), { code: "forbidden" });
+  await assert.rejects(posts.setState(queued), { code: "forbidden" });
   const log = await audit.list({ workspace: target.workspace, limit: 20 });
   assert.deepEqual(log.slice(0, 2).map(({ outcome }) => outcome), ["forbidden", "conflict"]);
   assert.ok(log.every((entry) => entry.capability === "chat.app.setState" && entry.actor.kind === "service"
@@ -69,7 +72,7 @@ test("app state retries converge on one thread message and a different requester
   assert.equal(log[1].operation?.onBehalfOf, "grace");
 
   // A caller-supplied post id cannot turn a regular app post into a task's state message, or the reverse.
-  await assert.rejects(posts.setState({ ...target, task: "other-task", state: "queued" }), { code: "forbidden" });
+  await assert.rejects(posts.setState({ ...queued, task: "other-task" }), { code: "forbidden" });
   const [refusal] = await audit.list({ workspace: target.workspace, limit: 1 });
   const id = refusal.operation!.resource!.id;
   admitted = true;
@@ -79,7 +82,7 @@ test("app state retries converge on one thread message and a different requester
   assert.equal(other.status, "rejected");
   assert.equal(other.reason.code, "conflict");
   assert.equal(await posts.post(draft), id);
-  await assert.rejects(posts.setState({ ...target, task: draft.task, state: "running" }), { code: "conflict" });
+  await assert.rejects(posts.setState({ ...queued, task: draft.task }), { code: "conflict" });
   await assert.rejects(posts.post({ ...draft, id: ids[0], task: target.task }), { code: "conflict" });
   assert.equal((await repository.message(target.workspace, id))?.app?.state, undefined);
   const appLog = await audit.list({ workspace: target.workspace, capability: "chat.app.post", limit: 8 });

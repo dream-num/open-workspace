@@ -16,7 +16,7 @@ Only after verification may the caller use `deliveryId` and `read`. A URL challe
 
 For an app mention, the envelope's `team_id` identifies the installation. The speaker's `workspace` comes from `event.user_team`, the author's own team, and `event.user` identifies the person there. If the teams differ or the envelope sets `is_ext_shared_channel` to true, the reader returns `outside_installation`. [Slack's Enterprise Events API field definitions](https://docs.slack.dev/enterprise/developing-for-enterprise-orgs/#the-events-api) and [event envelope](https://docs.slack.dev/apis/events-api/#callback-field-overview).
 
-Slack makes `user_team` optional and omits it in its ordinary mention examples. Slack does not guarantee that its absence identifies a local speaker. An otherwise valid mention without it returns `incomplete` until the speaker's team can be established. [Slack app mention examples](https://docs.slack.dev/reference/events/app_mention/) and [app mention fields](https://docs.slack.dev/tools/node-slack-sdk/reference/web-api/interfaces/AppMentionEvent/#user_team).
+Slack makes `user_team` optional and omits it in its ordinary mention examples. A mention without it, in a channel the envelope does not mark as shared with another organization, is taken as the installing team's: such a channel holds only that team's people, and a shared one is refused before the speaker is read. A `user_team` that is present and empty is `incomplete`. [Slack app mention examples](https://docs.slack.dev/reference/events/app_mention/), [app mention fields](https://docs.slack.dev/tools/node-slack-sdk/reference/web-api/interfaces/AppMentionEvent/#user_team) and [the decision](https://github.com/dream-num/open-workspace/issues/455).
 
 The conversation comes from `event.channel`. The parent thread is `event.thread_ts` when present and the message's own `event.ts` otherwise. In both cases `sentAt` comes from `event.ts`, converted from decimal Unix seconds to whole milliseconds by discarding sub-millisecond digits. The [reader](receive.ts) reports ignored deliveries with fixed codes for logs and counters.
 
@@ -46,7 +46,5 @@ The lead settled response handling, bearer authorization and the meaning of the 
 The installation scopes the delivery claim, and the speaker's own team scopes account linking. The caller resolves task state text in the applicable language and passes `{ state, text }`. Slack presents `text` literally on both posts and edits. [AP8 review decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7183400213).
 
 ## Open
-
-What evidence may the receiver use to establish the speaker's team when Slack omits `event.user_team`?
 
 A live Slack installation can verify the full request URL and exercise delivery once the HTTP receiver and sender exist.

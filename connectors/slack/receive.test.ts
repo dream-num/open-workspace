@@ -21,6 +21,13 @@ test("a Slack mention carries its installation, speaker and original message tim
   }
 });
 
+test("a mention without the speaker's team, in a channel that is not shared, is the installing team's", () => {
+  const { user_team: _team, ...event } = mention.event;
+  const result = readSlack(signed(JSON.stringify({ ...mention, event })), botUserId);
+  assert.equal(result.kind, "mention");
+  if (result.kind === "mention") assert.deepEqual(result.mention.speaker, { platform: "slack", workspace: mention.team_id, user: "test-speaker" });
+});
+
 test("Slack ignores other teams and externally shared channels, including a local speaker in a shared channel", () => {
   for (const payload of [
     { ...mention, event: { ...mention.event, user_team: "other-team", team: mention.team_id } },
@@ -42,7 +49,7 @@ test("bots, edits, unrelated events and incomplete mentions are ignored with a r
     [{ type: "reaction_added" }, "not_a_mention"],
     [{ ...mention.event, thread_ts: 123 }, "incomplete"],
     [{ ...mention.event, ts: "not-a-time" }, "incomplete"],
-    [{ ...mention.event, user_team: undefined, team: mention.team_id }, "incomplete"],
+    [{ ...mention.event, user_team: "" }, "incomplete"],
   ] as const) {
     const result = readSlack(signed(JSON.stringify({ ...mention, event })), botUserId);
     assert.deepEqual(result, { kind: "ignored", reason });

@@ -42,7 +42,9 @@ export function readSlack(delivery: PlatformDelivery, botUserId: string): Platfo
     return { kind: "ignored", reason: "from_a_bot" };
   }
   if ("edited" in event || event.subtype === "message_changed") return { kind: "ignored", reason: "edited" };
-  const workspace = event.user_team;
+  // Slack leaves `user_team` out of an ordinary mention. A channel that is not shared with another organization
+  // holds only the installing team's people, and a shared one was refused above, so absence means the installation.
+  const workspace = event.user_team === undefined ? installation : event.user_team;
   if (!id(installation) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
   if (workspace !== installation) return { kind: "ignored", reason: "outside_installation" };
   if (value.is_ext_shared_channel !== undefined && typeof value.is_ext_shared_channel !== "boolean") {

@@ -14,6 +14,7 @@ test("sqlite: the browser chat platform and link seed are available only on the 
     const made = await ws.capability(ops.create.id, { platform: "test-chat", installation: "test-team" }, who);
     assert.equal(made.status, testing ? 200 : 404);
     if (testing) {
+      assert.equal(platforms.body.find((entry: { platform: string }) => entry.platform === "test-chat").supports.links, true);
       const saved = await ws.capability(ops.update.id, { id: made.body.installation.id, botToken: "fixture-token", signingSecret: "fixture-signing" }, who);
       assert.equal(saved.body.botUserId, "test-bot");
       assert.equal(saved.body.state, "active");

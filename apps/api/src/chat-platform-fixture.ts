@@ -15,7 +15,11 @@ export const browserChatPlatform: ChatPlatform = {
   },
   connect(bot) {
     const connector = slackConnector(bot);
-    return { ...connector, platform: "test-chat", identify: request, answer: reply => request(reply),
+    return { ...connector, platform: "test-chat", identify: request,
+      answer(reply) {
+        const built = connector.answer(reply);
+        return built.kind === "unsupported" ? built : request(reply);
+      },
       private: (target, speaker, text) => request({ ...target, speaker, text }), state: request,
       read(delivery) {
         const event = connector.read(delivery);

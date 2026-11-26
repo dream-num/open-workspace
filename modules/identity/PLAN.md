@@ -108,7 +108,13 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [ ] Run sign-in and confirmation in Chrome at both viewports. The link page follows [Connect an AI assistant](client/connect.tsx) until step 2 of [AP1 #460](https://github.com/dream-num/open-workspace/issues/460) lands the consent page with Google's measures.
 - [ ] Apply the grant and the speaker's delegation with AP1 and AP2. Hand linked mentions to AP6 tasks and deliver their answers in Slack.
-- [ ] Run scheduled team work as the organization's service account (AGP-061).
+
+## AP8.4 Scheduled team work (AGP-012, AGP-061)
+
+- [x] Add, list and remove weekly conversation schedules over HTTP and administrative MCP, scoped to the installation's organization.
+- [x] Resolve the designated service account at execution. Exercise local time and daylight-saving transitions, removal, inactive installations and refusal of a personal principal.
+- [x] Audit a refused Drive read under the service account and send a localized notice. Retrying the report after the notice was queued preserves the refusal and queues no second notice.
+- [ ] Pass the [granted Drive listing scenario](../../apps/api/src/chat-platform-schedules.test.ts). AP2's resource check currently refuses the read before Drive can return the account's count.
 
 ## AP1: Grants bound to acts and resources
 

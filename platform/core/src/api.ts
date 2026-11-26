@@ -57,6 +57,12 @@ export const routes = {
   oauthRequest: `${API}/oauth/request`,
   /** POST the same with `{ approve }`: the person's answer. For a code flow it answers `{ redirect }`. */
   oauthConsent: `${API}/oauth/consent`,
+  /** The one-time token stays in the page fragment until posted by the signed-in person. */
+  platformLinkPage: (token: string) => `#/platform-link/${encodeURIComponent(token)}`,
+  /** POST { token } to preview the speaker, organization and session account without consuming the address. */
+  platformLinkRequest: `${API}/chat-platforms/link/request`,
+  /** POST { token } to confirm the displayed link under the same session and consume the address. */
+  platformLinkConfirm: `${API}/chat-platforms/link/confirm`,
   /**
    * GET: the link to a file that people share and apps open, outside the page's own addresses: it answers with a
    * redirect to the page, which opens the file as its kind wants (`#/open/<id>`). An iOS or Android app that claims

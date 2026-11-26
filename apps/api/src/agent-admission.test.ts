@@ -204,7 +204,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       });
       await scenario("single use survives retry and result delivery only for its own task (AGP-071)", async () => {
         const id = await file("Single use", member);
-        await add(id, "edit", "drive.file", true);
+        const item = await add(id, "edit", "drive.file", true);
         const queued = await call("apfixture.file.process", { id, retry: true });
         assert.equal(queued.ok, true, queued.value?.message);
         await tasks.tick();
@@ -218,6 +218,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const result = await call("workspace.task.get", { id: queued.value.id });
         assert.equal(result.ok, true, result.value?.message);
         assert.equal(result.value.state, "done");
+        const withdrawn = await call("identity.app.grant.revoke", { id: item }, member);
+        assert.equal(withdrawn.value.revoked, true);
+        await refuses("workspace.task.get", { id: queued.value.id }, "forbidden", "approve_yourself");
         assert.equal((await refuses("apfixture.file.process", { id }, "forbidden", "approve_yourself")).act, "edit");
       });
       await scenario("revocation stops a queued task even with a later replacement item (AGP-071)", async () => {

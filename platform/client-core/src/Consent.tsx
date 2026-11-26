@@ -189,8 +189,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
           {!selecting && organizationField}
           {asked.refusal ? <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{asked.refusal}</p> : <>
             {items ? <>
-              <div className="consent-notice"><Info size={20}/><div>{asked.scopes.map(scope =>
-                <p key={scope}>{scopeText[scope] ?? scope}</p>)}</div></div>
+              <div className="consent-notice"><Info size={20}/><p>{t("workspace.grantNotice")}</p></div>
               <h2>{selectHeading[0]}<strong><UserText>{asked.app.name}</UserText></strong>{selectHeading[1]}</h2>
               <label className="sign-in-check"><input type="checkbox" disabled={busy} checked={count === items.length}
                 ref={node => { if (node) node.indeterminate = count > 0 && count < items.length; }}

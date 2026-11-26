@@ -98,6 +98,7 @@ export default {
   "workspace.consentOrganization": "Organization",
   "workspace.consentOrganizationOnly": "{app} will work in {organization} only. To use it in another of your organizations, allow it there as well.",
   "workspace.grantDuration": "Duration",
+  "workspace.grantNotice": "This app can only do what you select below, within your own permissions. You can remove access to each item later in your account.",
   "workspace.grantSelect": "Select what {app} can access",
   "workspace.grantSelectAll": "Select all",
   "workspace.grantDetails": "See access details",

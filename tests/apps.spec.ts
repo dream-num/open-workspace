@@ -15,6 +15,25 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
+test("A request for scopes alone lists each requested permission (AGP-023)", async ({}, testInfo) => {
+  const [, grace] = accounts;
+  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: "Sales assistant", redirect_uris: [CALLBACK] } });
+  expect(registered.status()).toBe(201);
+  const { client_id } = await registered.json();
+  const query = new URLSearchParams({
+    response_type: "code", client_id, redirect_uri: CALLBACK, scope: "read write",
+    code_challenge: randomBytes(32).toString("base64url"), code_challenge_method: "S256",
+  });
+  await grace.setViewportSize({ width: 1440, height: 900 });
+  await grace.emulateMedia({ colorScheme: "light" });
+  await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
+  const scopes = grace.getByRole("listitem");
+  await expect(scopes).toHaveText(["See your files and what is in them, and your organization's directory", "Make, change and organize files, as you can"]);
+  await expect(grace.getByRole("checkbox")).toHaveCount(0);
+  await expect(grace.getByRole("button", { name: "Allow", exact: true })).toBeEnabled();
+  await grace.screenshot({ path: testInfo.outputPath("consent-1440-scopes-only.png") });
+});
+
 test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an app on the consent screen, it works as her, and stops once she removes it; a program signs in with a device code (K1)", async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
@@ -48,8 +67,9 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
     await grace.route(`${CALLBACK}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "You can close this tab." }));
     await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
     await expect(grace.getByRole("heading", { name: `${name} wants to access your Open Workspace account` })).toBeVisible();
-    await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
-    await expect(grace.getByText("Make, change and organize files, as you can")).toBeVisible();
+    await expect(grace.getByText("This app can only do what you select below, within your own permissions. You can remove access to each item later in your account.")).toBeVisible();
+    await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toHaveCount(0);
+    await expect(grace.getByText("Make, change and organize files, as you can")).toHaveCount(0);
     const selectAll = grace.getByRole("checkbox", { name: "Select all" });
     const edit = grace.getByRole("checkbox", { name: "Edit Sales forecast" });
     const read = grace.getByRole("checkbox", { name: "Read Quarterly report" });
@@ -142,7 +162,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   await visit(grace, "#/device");
   await grace.getByLabel("Enter the code shown on your device").fill(device.user_code);
   await grace.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
+  await expect(grace.getByText("This app can only do what you select below, within your own permissions. You can remove access to each item later in your account.")).toBeVisible();
   await grace.getByRole("checkbox", { name: "Select all" }).check();
   await grace.getByRole("button", { name: /^Allow reading / }).click();
   await expect(grace.getByRole("heading", { name: "You're signed in" })).toBeVisible();

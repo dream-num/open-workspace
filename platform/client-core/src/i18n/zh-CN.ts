@@ -98,6 +98,7 @@ export default {
   "workspace.consentOrganization": "组织",
   "workspace.consentOrganizationOnly": "{app} 只会在 {organization} 中工作。若要在您的其他组织中使用它，请在那里另行允许。",
   "workspace.grantDuration": "时长",
+  "workspace.grantNotice": "此应用只能在您的权限范围内执行您在下方选择的操作。您可以随时在自己的账号中撤销每一项授权。",
   "workspace.grantSelect": "选择 {app} 可以访问的内容",
   "workspace.grantSelectAll": "全选",
   "workspace.grantDetails": "查看访问权限详情",

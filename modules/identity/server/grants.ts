@@ -1,3 +1,4 @@
+import { administrationLeftOut } from "@open-workspace/core/capability";
 import { randomUUID } from "node:crypto";
 import { approvedGrantItem, grantDurations, grantItemSchema, type AuthorizationDetail, type GrantDuration } from "@open-workspace/core/grant";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -97,7 +98,7 @@ export function grantCapabilities(repository: AppsRepository, events?: Events): 
       description: "List the caller's resource grant items in the active organization, optionally filtered by application id. Each item names its parent grant.",
       input: { type: "object", properties: { app: id }, additionalProperties: false }, output: list },
       run: ({ app }, context) => repository.grantItemsOf(who(context), context.workspace, app as string | undefined) },
-    { definition: { ...read, id: "identity.grant.item.list", administrative: true,
+    { definition: { ...read, id: "identity.grant.item.list", administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
       description: "List resource items of a specified parent grant for an administrator in the active organization, including their expiration and revocation times.",
       input: { type: "object", required: ["grant"], properties: { grant: id }, additionalProperties: false }, output: list },
       run: async ({ grant }, context) => {

@@ -563,6 +563,31 @@ test("postgres: a transaction under way when the primary is lost is refused as o
   } finally { await standby(url, false); }
 });
 
+test("postgres: cancellation survives a busy worker rescheduling 200 tasks", { timeout: 30_000 }, async () => {
+  const { database } = await fresh();
+  const tasks = postgresTasks(database);
+  for (let round = 0; round < 200; round++) {
+    const id = `cancel-${round}`;
+    await tasks.add(task(id));
+    await tasks.take(id, "worker", 1000, 2000);
+    const [answer, rescheduled] = await Promise.all([
+      tasks.cancel(id, 1100),
+      tasks.reschedule(id, "worker", { state: "waiting", runAfter: 3000, waitingFor: "a reply" }),
+    ]);
+    assert.ok(rescheduled, id);
+    const saved = await tasks.get(id);
+    assert.ok(answer && saved, id);
+    if (answer.state === "cancelled") {
+      assert.equal(answer.endedAt, 1100, id);
+      assert.equal(answer.waitingFor, undefined, id);
+      assert.deepEqual(saved, answer, id);
+    } else {
+      assert.deepEqual([answer.state, answer.cancelRequested], ["running", true], id);
+      assert.deepEqual([saved.state, saved.cancelRequested], ["waiting", true], id);
+    }
+  }
+});
+
 test("postgres: after a failover, a task's lease held before it is refused once another machine took the task (CL-07)", { timeout: 60_000 }, async () => {
   const { url, database } = await fresh({ failoverWait: 30_000 });
   const tasks = postgresTasks(database);

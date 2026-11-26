@@ -450,7 +450,7 @@ copilotScenario("with Copilot and AG-UI not installed the workspace works as bef
   // No module but Copilot itself, and no protocol adapter but AG-UI's, depends on Copilot, pi or the AG-UI SDK.
   const sources = (directory: string): string[] => readdirSync(join(root, directory)).flatMap((name) => {
     if (name === "node_modules") return [];
-    const path = join(directory, name);
+    const path = directory + "/" + name;
     return statSync(join(root, path)).isDirectory() ? sources(path) : /\.(ts|tsx|json)$/.test(name) ? [path] : [];
   });
   const dependents = ["modules", "protocols", "platform"].flatMap(sources)
@@ -598,7 +598,7 @@ copilotScenario("a named conversation has one owner and active turn in each orga
 
 copilotScenario("a confirmed tool still needs the originating application's live grant", async (context, db) => {
   const { capability, person, app, database } = await accountsServer(context, {
-    ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+    ...db, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed", WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
   });
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await person("ada", "owner");
@@ -608,7 +608,11 @@ copilotScenario("a confirmed tool still needs the originating application's live
   await capability("models.connection.test", { id: made.body.id }, ada);
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);
   await turnOnWithDefaults((id, input) => capability(id, input, ada));
-  await script([{ toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "Draft." } }] }, { text: "Stopped." }]);
+  // Permit the app to start a model run; a write inside it still requires a separate answer.
+  for (const [key, value] of [["copilot.agentAutonomy", "forMeAndOthers"], ["copilot.agentWriteActions", "ask"]]) {
+    assert.equal((await capability("copilot.policy.update", { key, value, expectedVersion: 0 }, ada)).status, 200);
+  }
+  await script([{ toolCalls: [{ name: "drive_folder_create", arguments: { name: "Draft" } }] }, { text: "Stopped." }]);
   const start = await capability("copilot.run.start", { prompt: "Summarize the draft." }, browser.headers);
   assert.equal(start.status, 200, JSON.stringify(start.body));
   const read = async () => (await capability("copilot.run.read", { id: start.body.id }, ada)).body.run;

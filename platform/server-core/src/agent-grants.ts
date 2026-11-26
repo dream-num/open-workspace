@@ -49,7 +49,7 @@ export function withinTask(caller: GrantContext): GrantContext {
   const task = taskPrincipal.getStore();
   if (!task) return caller;
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
-    || task.actor.agent?.id !== caller.actor.agent?.id || task.delegation?.grant !== caller.delegation?.grant) throw missingGrant();
+    || (task.actor.agent && task.actor.agent.id !== caller.actor.agent?.id) || task.delegation?.grant !== caller.delegation?.grant) throw missingGrant();
   return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
 }
 

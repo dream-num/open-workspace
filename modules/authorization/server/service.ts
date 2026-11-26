@@ -376,6 +376,17 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
 
   return {
     withTransactionReads: readInTransaction && ((work) => readInTransaction(() => transactionReads.run(true, work))),
+    async grantCovers(context, item, workspace, act, target) {
+      if (context.workspace !== workspace || target.workspace !== workspace || !item.acts.includes(act)) return false;
+      if (item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= now())) return false;
+      if (item.resource.kind !== target.type) return false;
+      const root = item.resource.id;
+      if (root === undefined) return true;
+      const resolver = resolvers.get(target.type);
+      if (!resolver) return target.id === root;
+      const placement = (await resolver.resolve(workspace, [target.id], context)).get(target.id);
+      return Boolean(placement && (target.id === root || placement.parents.includes(root)));
+    },
     register(found) {
       if (resolvers.has(found.type)) throw new Error(`Two modules decide access to ${found.type}.`);
       resolvers.set(found.type, found);

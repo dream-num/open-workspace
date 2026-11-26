@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CapabilityDefinition, CatalogEntry } from "@open-workspace/core/capability";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import { DAILY_BUDGET_SETTING, type ProfileInEffect } from "@open-workspace/copilot-contracts";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
@@ -69,18 +69,18 @@ async function world(options: Options = {}) {
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
   const holds = new Map<string, Promise<void>>();
   const policy = createPolicy(configuration, (capability) => tools[capability]);
-  const registry = {
-    agentDecision: policy.decide,
-    definitions: () => definitions,
-    catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
-    async execute(id: string, input: unknown, context: ExecutionContext) {
+  const registry = createRegistry();
+  registry.registerAgentPolicy(policy);
+  registry.register(definitions.map(definition => ({
+    definition,
+    async run(input, context) {
+      const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
       await holds.get(id);
-      return { id: `${id}:${executed.length}` };
+      return { id: id + ":" + executed.length };
     },
-    register() {},
-  } as unknown as CapabilityRegistry;
+  })));
 
   // The model: counts each call by its use; out of reach while `down`.
   const calls: string[] = [];
@@ -296,6 +296,9 @@ test("what the agent may not do directly waits as a proposal its person accepts 
   const asAgent = { ...ada, actor: { ...ada.actor, agent: { id: world_.agent.id, name: "Mochi · Ada's agent" } } };
   await assert.rejects(world_.work.accept(asAgent, proposal.id), /Only the agent's person/);
   await assert.rejects(world_.work.accept({ ...ada, actor: { id: "bob", name: "Bob", kind: "person" } }, proposal.id), /no such proposal/);
+  await assert.rejects(world_.work.accept({ ...ada, delegation: { client: "assistant", name: "Assistant", grant: "g1" } }, proposal.id),
+    (error: WorkspaceError) => error.code === "forbidden" && (error.toBody().detail as { resolution: string }).resolution === "approve_yourself");
+  assert.deepEqual((await world_.work.proposals(ada, { state: "waiting" })).map(entry => entry.id), [proposal.id]);
   const accepted = await world_.work.accept(ada, proposal.id, { space: "team", text: "The deck is ready, see Drive." });
   assert.deepEqual([accepted.proposal.state, accepted.proposal.answeredBy], ["accepted", "ada"]);
   assert.deepEqual(world_.executed.at(-1), { id: "chat.message.send", input: { space: "team", text: "The deck is ready, see Drive." }, actor: "ada", agent: world_.agent.id });

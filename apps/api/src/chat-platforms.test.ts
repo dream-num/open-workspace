@@ -6,6 +6,8 @@ import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { botUserId, mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
 import { accountsServer, type Headers } from "./testing.ts";
 import { createLogger } from "./logs.ts";
+import { compose } from "./server.ts";
+import { setTimeout as delay } from "node:timers/promises";
 
 const publicOrigin = "https://workspace.example.test";
 const fakeToken = "test-only-bot-credential";
@@ -165,5 +167,31 @@ for (const engine of engines) {
     assert.equal((await send(first.path, challenge, rotated)).status, 404);
     assert.equal((await send(first.path, mention, rotated)).status, 404);
     noCredentials([events, await ws.database.work.audit.list({ workspace: "default", limit: 100 }), ws.lines]);
+  });
+
+  test(`${engine}: the worker expires chat deliveries after each organization's retention period`, async t => {
+    const ws = await fixture(t, engine);
+    await ws.organization("second", "Second");
+    const now = Date.now(), day = 86_400_000;
+    const store = ws.database.chatPlatforms;
+    for (const org of ["default", "second"]) {
+      await store.create({ id: org, workspace: org, platform: "slack", installation: org, botUserId, state: "pending",
+        createdAt: now, updatedAt: now, createdBy: "test-admin" });
+      for (const age of [0, 2, 8]) await store.claim({ installationId: org, deliveryId: String(age), receivedAt: now - age * day, outcome: "from_a_bot", state: "refused" });
+    }
+    const owner = await ws.person("other-admin", "owner", "second");
+    const change = await ws.capability("admin.setting.change", { key: "identity.chatDeliveryRetentionDays", value: 1, expectedVersion: 0 }, owner);
+    assert.equal(change.status, 200);
+    const worker = await compose({ ...ws.config, worker: "only", workerInterval: 20 });
+    try {
+      const deadline = Date.now() + 5000;
+      while (await store.delivery("second", "8") && Date.now() < deadline) await delay(25);
+      assert.equal(await store.delivery("default", "8"), undefined);
+      assert.ok(await store.delivery("default", "2"));
+      assert.equal(await store.delivery("second", "2"), undefined);
+      assert.ok(await store.delivery("second", "0"));
+    } finally {
+      await worker.close();
+    }
   });
 }

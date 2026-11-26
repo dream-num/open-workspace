@@ -42,7 +42,7 @@ import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/r
 import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
-import { CHAT_PLATFORM_REPOSITORY } from "@open-workspace/identity-server/chat-platform-repository";
+import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
@@ -727,6 +727,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);
+        await purgeChatDeliveries(database.chatPlatforms, configuration, now);
       },
     });
   startWork = () => { if (!worker && config.worker !== "off") worker = runWorker(); };

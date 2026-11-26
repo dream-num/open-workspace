@@ -6,11 +6,6 @@ import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./dat
 export function postgresPlatformGrants(database: PostgresDatabase): PlatformGrantRepository {
   const sql = platformGrantStatements(i => "$" + i);
   const store = repositoryOf<PlatformGrantStore>(database, {
-    setDetails: async (on, id, details) => void await on.query(sql.setDetails, [JSON.stringify(details), id]),
-    async details(on, org, id) {
-      const row = (await on.query<{ grant_details: string | null }>(sql.details, [org, id])).rows[0];
-      return row?.grant_details ? JSON.parse(row.grant_details) : undefined;
-    },
     bindAddress: async (on, hash, id) => void await on.query(sql.bindAddress, [id, hash]),
     addressInstallation: async (on, org, hash) => (await on.query<{ installation_id: string | null }>(sql.addressInstallation, [org, hash])).rows[0]?.installation_id ?? undefined,
     bindLink: async (on, org, speaker, grant) => void await on.query(sql.bindLink, [...speakerKey(org, speaker), grant]),

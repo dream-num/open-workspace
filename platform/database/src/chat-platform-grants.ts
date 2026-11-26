@@ -11,8 +11,6 @@ export const platformAppMethods = ["putClient", "grantOf", "putGrant", "putGrant
 export function platformGrantStatements(mark: (index: number) => string) {
   const [a, b, c, d, e] = [1, 2, 3, 4, 5].map(mark);
   return {
-    setDetails: `UPDATE chat_platform_installations SET grant_details = ${a} WHERE id = ${b}`,
-    details: `SELECT grant_details FROM chat_platform_installations WHERE workspace_id = ${a} AND id = ${b}`,
     bindAddress: `UPDATE chat_platform_link_addresses SET installation_id = ${a} WHERE token_hash = ${b}`,
     addressInstallation: `SELECT installation_id FROM chat_platform_link_addresses WHERE workspace_id = ${a} AND token_hash = ${b}`,
     bindLink: `INSERT INTO chat_platform_link_grants (workspace_id, platform, speaker_team, speaker_user, grant_id)

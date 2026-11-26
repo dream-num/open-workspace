@@ -6,7 +6,6 @@ import { grantDurations } from "@open-workspace/core/grant";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { readCookie } from "@open-workspace/server-core/cookies";
 import type { ServerContext } from "@open-workspace/server-core/module";
-import { nameConsentResources } from "./apps.ts";
 import { approvePlatformLink, platformLinkOffer } from "./chat-platform-grants.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import { serveLinkFixture } from "./chat-platform-link-fixture.ts";
@@ -37,7 +36,7 @@ export function servePlatformLinkPage(context: ServerContext, chat: ChatPlatform
         const address = await store.linkAddress(organization, hash, at);
         const local = address && await grants?.addressInstallation(organization, hash);
         const row = local && await store.installation(organization, local);
-        const offer = row && await platformLinkOffer(chat, row, origin);
+        const offer = row && await platformLinkOffer(chat, row);
         if (!address || !offer) return { status: 410 };
         // The person must see this exact account, installation, item order and duration policy before approving.
         const tag = '"' + createHmac("sha256", session).update(JSON.stringify([organization, account, hash, offer])).digest("hex") + '"';
@@ -62,10 +61,7 @@ export function servePlatformLinkPage(context: ServerContext, chat: ChatPlatform
         }
         throw error;
       });
-      if (result.tag) {
-        await nameConsentResources(result.body.items, principal.workspace!, contextFor(principal, "page", request.id), chat.catalog);
-        reply.header("ETag", result.tag);
-      }
+      if (result.tag) reply.header("ETag", result.tag);
       return reply.code(result.status).send(result.body);
     });
   }

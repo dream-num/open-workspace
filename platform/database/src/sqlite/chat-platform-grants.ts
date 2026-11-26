@@ -5,8 +5,6 @@ import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./datab
 
 export function sqlitePlatformGrants(database: SqliteDatabase): PlatformGrantRepository {
   const sql = platformGrantStatements(() => "?");
-  const setDetails = database.prepare(sql.setDetails);
-  const details = database.prepare(sql.details);
   const bindAddress = database.prepare(sql.bindAddress);
   const addressInstallation = database.prepare(sql.addressInstallation);
   const bindLink = database.prepare(sql.bindLink);
@@ -15,11 +13,6 @@ export function sqlitePlatformGrants(database: SqliteDatabase): PlatformGrantRep
   const bindDelivery = database.prepare(sql.bindDelivery);
   const deliveryGrant = database.prepare(sql.deliveryGrant);
   const store = repositoryOf<PlatformGrantStore>(database, {
-    setDetails: (id, details) => void setDetails.run(JSON.stringify(details), id),
-    details(org, id) {
-      const row = details.get(org, id) as { grant_details: string | null } | undefined;
-      return row?.grant_details ? JSON.parse(row.grant_details) : undefined;
-    },
     bindAddress: (hash, id) => void bindAddress.run(id, hash),
     addressInstallation: (org, hash) => (addressInstallation.get(org, hash) as { installation_id: string | null } | undefined)?.installation_id ?? undefined,
     bindLink: (org, speaker, grant) => void bindLink.run(...speakerKey(org, speaker), grant),

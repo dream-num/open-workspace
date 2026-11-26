@@ -5,7 +5,7 @@ import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -24,7 +24,6 @@ export interface ChatPlatformServices {
   repository: ChatPlatformRepository;
   grants?: PlatformGrantRepository;
   apps?: AppsRepository;
-  catalog?: CapabilityRegistry;
   configuration?: ConfigurationService;
   accounts: AccountsRepository;
   identity: Identity;

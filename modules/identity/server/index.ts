@@ -143,7 +143,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const audit = services.find(AUDIT_LOG);
       if (repository && platforms && secrets && events && transport && tasks && audit) {
         const time = services.find(TIME);
-        const chat = { repository, platforms, secrets, events, apps, catalog, configuration: services.find(CONFIGURATION), identity: signIn.identity,
+        const chat = { repository, platforms, secrets, events, apps, configuration: services.find(CONFIGURATION), identity: signIn.identity,
           accounts: services.get(ACCOUNTS_REPOSITORY), grants: services.find(PLATFORM_GRANT_REPOSITORY), now: time ? () => Date.parse(time.now()) : Date.now };
         const sender = chatPlatformSender(chat, transport, tasks, audit);
         const sendPrivate: SendPrivate = async (row, request, requestId = randomUUID()) => {

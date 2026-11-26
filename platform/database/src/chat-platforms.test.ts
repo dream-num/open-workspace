@@ -25,11 +25,9 @@ for (const engine of databaseKinds) {
     const row = { id: "first", appName: "Bot", platform: speaker.platform, installation: speaker.workspace, workspace: "default",
       state: "active" as const, createdAt: 10, updatedAt: 10, createdBy: "ada" };
     const hash = "a".repeat(64);
-    const details = [{ type: "open_workspace_grant" as const, resource: { kind: "drive.file", id: "example" }, actions: ["read"] }];
     async function provision(store: typeof chat) {
       assert.ok(await store.create(row));
       await apps.putClient({ id: row.id, name: row.appName, redirectUris: [], createdAt: 10 });
-      await grants.setDetails(row.id, details);
     }
     await assert.rejects(chat.atomically(async store => { await provision(store); throw new Error("rollback"); }), /rollback/);
     assert.equal(await apps.client(row.id), undefined);
@@ -45,8 +43,6 @@ for (const engine of databaseKinds) {
       await store.claim({ installationId: row.id, deliveryId: "delivery", state: "handed", outcome: "mention", receivedAt: 15 });
       await grants.bindDelivery(row.id, "delivery", "grant");
     });
-    assert.deepEqual(await grants.details("default", row.id), details);
-    assert.equal(await grants.details("second", row.id), undefined);
     assert.equal(await grants.addressInstallation("second", hash), undefined);
     assert.equal(await grants.linkedGrant("second", speaker, row.id), undefined);
     assert.equal(await grants.linkedGrant("default", speaker, "different-installation"), undefined);

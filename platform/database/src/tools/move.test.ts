@@ -138,7 +138,6 @@ async function seeded() {
   const platformGrants = sqlitePlatformGrants(database);
   await apps.putClient({ id: "active", name: "Example app", redirectUris: [], createdAt: now });
   await apps.putGrant({ id: "platform-grant", workspace: "default", userId: "u-ada", clientId: "active", scopes: ["read", "write"], createdAt: now });
-  await platformGrants.setDetails("active", []);
   await platformGrants.bindAddress("a".repeat(64), "active");
   await platformGrants.bindLink("default", speaker, "platform-grant");
   await platformGrants.bindDelivery("active", "event", "platform-grant");
@@ -312,7 +311,6 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.ok(address);
   assert.deepEqual(await platforms.linkAddress("default", hash, now), address);
   const platformGrants = postgresPlatformGrants(target);
-  assert.deepEqual(await platformGrants.details("default", "active"), []);
   assert.equal(await platformGrants.addressInstallation("default", "a".repeat(64)), "active");
   assert.equal(await platformGrants.deliveryGrant("active", "event"), "platform-grant");
   assert.deepEqual(await platformGrants.linkedGrant("default", { platform: "slack", workspace: "team", user: "speaker" }, "active"), { account: "u-ada", grant: "platform-grant" });

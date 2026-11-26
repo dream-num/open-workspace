@@ -7,7 +7,7 @@ import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/autho
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import type { RunningModule, ServerContext, Services } from "@open-workspace/server-core/module";
 import { TASKS } from "@open-workspace/server-core/tasks";
-import { grantTo, requestedGrantDetails } from "./apps.ts";
+import { grantTo } from "./apps.ts";
 import { APPS_REPOSITORY } from "./apps-repository.ts";
 import { PLATFORM_GRANT_REPOSITORY, type PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
@@ -82,19 +82,14 @@ function stores(chat: Pick<ChatPlatformServices, "apps" | "grants">) {
 
 /** The local installation id is also the id of its dedicated OAuth client. */
 export async function provisionPlatformInstallationGrant(chat: ChatPlatformServices, installation: StoredInstallation) {
-  const { apps, grants } = stores(chat);
+  const { apps } = stores(chat);
   await apps.putClient({ id: installation.id, name: installation.appName, redirectUris: [], createdAt: installation.createdAt });
-  await grants.setDetails(installation.id, installation.grantRequest?.additionalDetails ?? []);
 }
 
-export async function platformLinkOffer(chat: ChatPlatformServices, installation: StoredInstallation, origin: string) {
-  const { grants } = stores(chat);
-  const additional = await grants.details(installation.workspace, installation.id);
-  if (!additional || installation.state !== "active") return;
+export async function platformLinkOffer(chat: ChatPlatformServices, installation: StoredInstallation) {
+  if (installation.state !== "active") return;
   const details: AuthorizationDetail[] = [{ type: authorizationDetailType, actions: [platformMentionReply.act],
-    resource: { kind: platformMentionReply.resource, id: installation.id } }, ...additional];
-  try { requestedGrantDetails(details, origin, chat.catalog); }
-  catch { throw new WorkspaceError("invalid_input", "The installation requests unavailable grant items."); }
+    resource: { kind: platformMentionReply.resource, id: installation.id } }];
   const reader = await chat.configuration?.snapshot({ organization: installation.workspace });
   return { app: { id: installation.id, name: installation.appName }, items: await grantOffers(reader, installation.workspace, installation.id, details) };
 }

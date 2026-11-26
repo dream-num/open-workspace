@@ -44,9 +44,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const local: string = made.body.installation.id;
     const enabled = await api.capability(installs.update.id, { id: local, signingSecret: testSecret, botToken: "fixture-token" }, ada);
     assert.equal(enabled.body.state, "active");
-    const extra: AuthorizationDetail = { type: "open_workspace_grant", actions: ["read"], resource: { kind: "organization.organization", id: "default" } };
-    const store = api.database.platformGrants;
-    await store.setDetails(local, [extra]);
     const deliver = async (user: string, delivery: string) => {
       const raw = JSON.stringify({ ...mention, event_id: delivery, event: { ...mention.event, user } });
       const signature = signed(raw, String(Math.floor(Date.now() / 1000)));
@@ -67,17 +64,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await preview(a, other)).status, 410);
     const shown = await preview(a, ada);
     assert.equal(shown.status, 200);
-    assert.equal(shown.body.items[1].resourceName, shown.body.organization.name);
     assert.deepEqual(shown.body.items.map((item: { detail: AuthorizationDetail }) => item.detail), [
-      { type: "open_workspace_grant", actions: ["reply"], resource: { kind: "identity.app", id: local } }, extra]);
+      { type: "open_workspace_grant", actions: ["reply"], resource: { kind: "identity.app", id: local } }]);
     const tag = String(shown.headers.etag);
     assert.equal((await confirm(a, tag, [], ada)).status, 400);
     assert.equal((await confirm(a, tag, [{ index: 0, duration: "until_revoked" }], ada)).status, 403);
     assert.equal((await confirm(a, tag, [{ index: 3, duration: "P1D" }], ada)).status, 400);
-    await store.setDetails(local, []);
+    assert.equal((await api.capability("admin.setting.change", { key: "identity.grantDefault", value: "P1D", expectedVersion: 0 }, ada)).status, 200);
     assert.equal((await confirm(a, tag, reply, ada)).status, 412);
-    await store.setDetails(local, [extra]);
-    assert.equal((await confirm(a, tag, [...reply, { index: 1, duration: "P1D" }], ada)).status, 204);
+    assert.equal((await confirm(a, String((await preview(a, ada)).headers.etag), [{ index: 0, duration: "P1D" }], ada)).status, 204);
     assert.equal((await confirm(g, String((await preview(g, grace)).headers.etag), reply, grace)).status, 204);
     await deliver("A", "a-task");
     await deliver("G", "g-task");
@@ -113,10 +108,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(configured.status, 200);
     for (const channel of ["HTTP", "MCP"] as const) await t.test(channel + " enforces the speaker's selected items and delivery", async () => {
       assert.deepEqual((await invoke(channel, "identity.app.grant.list", { app: local }, other)).value, []);
-      const denied = await invoke(channel, "organization.organization.get", {}, graceApp.headers);
-      assert.equal(denied.error?.detail?.resolution, "approve_yourself", denied.error?.message);
-      const allowed = await invoke(channel, "organization.organization.get", {}, adaApp.headers);
-      assert.equal(allowed.value?.id, "default", allowed.error?.message);
       const answer = { installationId: local, deliveryId: "g-task", text: "Fixture answer" };
       const cross = await invoke(channel, "identity.platform.mention.reply", answer, adaApp.headers);
       assert.equal(cross.error?.code, "forbidden", cross.error?.message);
@@ -131,8 +122,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const items = async (who: Headers): Promise<GrantItem[]> => (await invoke("MCP", "identity.app.grant.list", { app: local }, who)).value;
     const adaItems = await items(ada), graceItems = await items(grace);
     assert.equal(graceItems.length, 1);
-    assert.equal(adaItems.length, 2);
-    assert.deepEqual(adaItems.map(item => (item.expiresAt! - item.createdAt) / 86_400_000).sort(), [1, 7]);
+    assert.equal(adaItems.length, 1);
+    assert.equal(adaItems[0].expiresAt! - adaItems[0].createdAt, 86_400_000);
+    assert.equal(graceItems[0].expiresAt! - graceItems[0].createdAt, 7 * 86_400_000);
     const revoke = (id: string, who: Headers) => invoke("MCP", "identity.app.grant.revoke", { id }, who);
     assert.deepEqual((await revoke(graceItems[0].id, other)).value, { revoked: false });
     assert.deepEqual((await revoke(graceItems[0].id, grace)).value, { revoked: true });

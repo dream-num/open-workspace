@@ -132,7 +132,7 @@ const requestParameters = ["response_type", "client_id", "redirect_uri", "scope"
 const signInOnly: readonly string[] = ["nonce", "prompt", "max_age", "auth_after"];
 
 /** Use the person's visible metadata once for the whole page, including after they switch organizations. */
-export async function nameConsentResources(items: NonNullable<ConsentRequestView["items"]>, workspace: WorkspaceSummary,
+async function nameConsentResources(items: NonNullable<ConsentRequestView["items"]>, workspace: WorkspaceSummary,
   context: ExecutionContext, catalog?: CapabilityRegistry) {
   const driveKind = (kind: string) => kind === "drive.file" || kind === "drive.folder";
   const names = new Map<string, { name: string; kind: string }>();
@@ -173,27 +173,6 @@ export interface AppsOptions {
   endSession(request: IncomingMessage): Promise<string>;
 }
 
-export function requestedGrantDetails(raw: unknown, issuer: string, catalog?: CapabilityRegistry): AuthorizationDetail[] {
-  if (raw === undefined) return [];
-  let value = raw;
-  if (typeof raw === "string") {
-    try { value = JSON.parse(raw); } catch { throw new OAuthError("invalid_authorization_details", "Expected a JSON array of grant requests."); }
-  }
-  if (!validAuthorizationDetails(value)) throw new OAuthError("invalid_authorization_details", "Invalid open_workspace_grant request.");
-  const declarations = catalog?.definitions().flatMap(definition => definition.acts ?? []) ?? [];
-  for (const detail of value) {
-    if (detail.locations?.some(location => location !== issuer && location !== `${issuer}${routes.mcp}`)) {
-      throw new OAuthError("invalid_authorization_details", "A location must identify this workspace or its MCP resource.");
-    }
-    for (const action of detail.actions) {
-      const matches = declarations.filter(act => act.act === action && act.resource === detail.resource.kind);
-      if (!matches.length) throw new OAuthError("invalid_authorization_details", `No declared act ${action} on ${detail.resource.kind}.`);
-      if (matches.some(act => act.reaches?.includes("people")) && !detail.audience) throw new OAuthError("invalid_authorization_details", "This action needs an audience.");
-    }
-  }
-  return value;
-}
-
 /** The person's grant to the app in their organization, made or widened to `scopes`. */
 export async function grantTo(store: AppsRepository, user: string, workspace: string, client: string, scopes: string[], now: number) {
   const known = await store.grantOf(workspace, user, client);
@@ -209,7 +188,26 @@ export async function grantTo(store: AppsRepository, user: string, workspace: st
 export function appsServer(options: AppsOptions) {
   const { page, repository, accounts, memberships, configuration } = options;
   const issuer = page.origin;
-  const requestedDetails = (raw: unknown) => requestedGrantDetails(raw, issuer, options.catalog);
+  function requestedDetails(raw: unknown): AuthorizationDetail[] {
+    if (raw === undefined) return [];
+    let value = raw;
+    if (typeof raw === "string") {
+      try { value = JSON.parse(raw); } catch { throw new OAuthError("invalid_authorization_details", "Expected a JSON array of grant requests."); }
+    }
+    if (!validAuthorizationDetails(value)) throw new OAuthError("invalid_authorization_details", "Invalid open_workspace_grant request.");
+    const declarations = options.catalog?.definitions().flatMap(definition => definition.acts ?? []) ?? [];
+    for (const detail of value) {
+      if (detail.locations?.some(location => location !== issuer && location !== `${issuer}${routes.mcp}`)) {
+        throw new OAuthError("invalid_authorization_details", "A location must identify this workspace or its MCP resource.");
+      }
+      for (const action of detail.actions) {
+        const matches = declarations.filter(act => act.act === action && act.resource === detail.resource.kind);
+        if (!matches.length) throw new OAuthError("invalid_authorization_details", `No declared act ${action} on ${detail.resource.kind}.`);
+        if (matches.some(act => act.reaches?.includes("people")) && !detail.audience) throw new OAuthError("invalid_authorization_details", "This action needs an audience.");
+      }
+    }
+    return value;
+  }
   const services = serviceAccounts({
     repository, memberships, configuration, events: options.events, audit: options.audit,
     audiences: [issuer, `${issuer}${routes.oauthToken}`], tokenEndpoint: `${issuer}${routes.oauthToken}`,

@@ -249,6 +249,17 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Gemini app | A settings page that only governs gemini.google.com: Status; User access (everyone regardless of license, off); Apps (Workspace apps on, Classroom and other Google apps off); conversation history (on, kept 18 months) and management (temporary chats, deleting conversations); Sharing (conversations through Drive, Gems, skills); Avatar in Gemini. Generative AI holds Gemini app, Gemini Enterprise, Gemini in Workspace, Gemini Notebook and Gemini reports |
 | Billing | Subscriptions, Payment accounts, Buy or upgrade, User upgrade settings. Subscriptions: a dismissible promotion on light green, radius 16px, then a "Subscriptions" card with "Buy or upgrade" filled `#0b57d0` and a table: Name ↑ with the product mark, Status, Licenses ("2 assigned"), Payment plan, Payment due |
 
+**Connections for outside agents (AP6).** Compared the production page at 1440×900 in the light theme with the four Agent access management captures of 2026-11-26. Apps › Connections uses the 24px/32px heading, 14px lead, 586×56 search, 100×32 filter chips, and 56px table header from the row above. The row menu groups Change audience and View details above a divider and Turn off or Turn on below it. The console keeps its shared product bar and navigation.
+
+| Screen | Workspace difference and reason |
+| --- | --- |
+| List | Kind, Address, Audience, Places, and State describe both MCP servers and outside agents. The workspace has no manager or list export. The heading action adds a connector. Search matches name or address, and the three filters narrow the list by kind, audience, and state. MCP tool and sign-in controls remain available in the same catalog. A held agent carries its reason beside the state. |
+| Details and review | The identity header uses a local initial. The agent's remote image is never requested. Each public-card field identifies the agent as its source. Skills are text, followed by the workspace's audience and places. Read again fetches the card. Allow approves the displayed version. A stale approval displays the current card and asks for another review. |
+| Change audience | A full-page form keeps the back arrow, identity, explained radio choices and trailing Cancel and Save. Access names everyone, selected people and groups, or nobody. Chat is a separate mention place. The workspace stores audience and places together. |
+| Add | Google's page has no A2A address entry. The existing Connections dialog offers Agent and MCP server. Agent asks for the address and goes straight to review. |
+
+The browser scenarios run at 1440×900 and 390×844. On a phone the catalog scrolls horizontally inside the page, the details cards stack, and the audience form uses the available width. The supplied Google captures are desktop references.
+
 ### Data, Chrome browser and Gemini reports
 
 | Part | Google |

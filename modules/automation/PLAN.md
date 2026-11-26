@@ -90,7 +90,7 @@ Proves: GAT-15 and GAT-16 for automation, GAT-17 for a schedule's calendar versi
 ## AP6: Outside agents and tools in Chat
 
 1. Done for HTTP and MCP. Administrators add a public A2A address, review its card and set the audience and mention places. The two-database tests in `apps/api/src/agent-connectors.test.ts` cover discovery, transport refusals, review and organization boundaries (AGP-080 to AGP-083).
-2. Pending. Build the Connections list, details, change-access and review screens against the agent access captures in [the Admin reference](../../docs/ui/admin.md).
+2. Done. Admin › Apps › Connections lists agents and MCP servers, reads a public card for review, and sets the audience and mention places. See [the Admin reference](../../docs/ui/admin.md#agents-gemini-app-and-billing). The browser scenarios in `tests/agent-connectors.spec.ts` cover admission, a stale review, withdrawal and audience edits at desktop and phone sizes.
 3. Pending AP1 and AP2. Create the mention's task and credential, check its grants, deliver through the admitted connector, and answer in the thread (AGP-084 to AGP-088).
 
 ## Every step

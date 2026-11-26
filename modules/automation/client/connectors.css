@@ -28,7 +28,6 @@
 .cn-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .25rem 1rem; }
 
 /* Admin > Apps > Connections, measured against Agent access management (docs/ui/admin.md). */
-.ad-main:has(.cn-admin, .cn-details) { background: var(--ow-color-surface); }
 .cn-admin, .cn-details { color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
 .cn-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .cn-crumb { display: flex; align-items: center; gap: 8px; padding: 0 0 16px; margin: 0 0 20px; border-bottom: 1px solid var(--ow-color-outline-variant); }
@@ -71,8 +70,6 @@
 .cn-mcp-settings { margin-top: 32px; border-top: 1px solid var(--ow-color-outline-variant); padding-top: 16px; }
 .cn-mcp-settings > a { float: right; }
 @media (max-width: 800px) {
-  .ad-body:has(.cn-admin, .cn-details) > .ad-nav { display: none; }
-  .ad-main:has(.cn-admin, .cn-details) { padding: 16px; }
   .cn-heading { flex-wrap: wrap; }
   .cn-catalog-table { min-width: 780px; }
   .cn-mcp-settings > a { float: none; }
@@ -104,7 +101,6 @@
 .cn-access-facts dd { margin: 0; }
 /* Temporary until Admin pages can request a full page with the console controls out of the tab order. */
 .ad-shell:has(.cn-audience) > :not(.ad-body), .ad-body:has(.cn-audience) > .ad-nav { display: none; }
-.ad-main:has(.cn-audience) { padding: 0; background: var(--ow-color-surface-container); }
 .cn-audience { position: fixed; inset: 0; overflow: auto; background: var(--ow-color-surface-container); color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
 .cn-audience > header { display: flex; align-items: center; gap: 20px; padding: 12px 20px; font: 400 22px/28px var(--ow-font-family-display); }
 .cn-audience > header a { display: grid; place-items: center; width: 40px; height: 40px; color: var(--ow-color-on-surface-variant); }

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The Workspace Agent's identity and rules (WA1) through the server's ways in, over HTTP and MCP, on SQLite and
@@ -319,7 +319,7 @@ copilotScenario("an administrator forbids writing to Drive in the middle of a ru
   const sheet = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Totals", rows: [["Month", "Total"]] }, bob)).id;
   const agent = await ok<{ id: string; label: string }>("copilot.agent.get", {}, bob);
   // Compare both delegations before any policy changes, on the same person's sheet.
-  const app = await server.app("Bob's sheet assistant", bob);
+  const app = await server.app("Bob's sheet assistant", bob, almostNothing);
   const write = { id: sheet, cell: "A2", rows: [["January", 1]] };
   const outside = await server.capability("office.sheet.write", write, app.headers);
   assert.deepEqual([outside.status, outside.body.detail], [403, { resolution: "approve_yourself", act: "edit" }]);

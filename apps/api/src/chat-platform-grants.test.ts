@@ -12,7 +12,7 @@ import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: AGP-AT-03 and AGP-AT-09 bind two speakers' consent and replies to their signed deliveries`, async t => {
@@ -105,8 +105,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
         account, conversation: mention.event.channel, delegation: { client: local, name: "Team bot", grant: grant.id } });
     }
     assert.notEqual(events[0].delegation.grant, events[1].delegation.grant);
-    const graceApp = await api.app("Team bot", grace, "read write", undefined, local);
-    const adaApp = await api.app("Team bot", ada, "read write", undefined, local);
+    const graceApp = await api.app("Team bot", grace, almostNothing, undefined, local);
+    const adaApp = await api.app("Team bot", ada, almostNothing, undefined, local);
     async function invoke(channel: "HTTP" | "MCP", id: string, input: object, who: Headers) {
       if (channel === "HTTP") {
         const response = await api.capability(id, input, who);
@@ -224,7 +224,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const overlapping = (await items(ada)).find(item => item.revokedAt === undefined)!;
     assert.equal((await confirm(once, String((await preview(once, ada)).headers.etag), [{ index: 0, duration: "once" }], ada)).status, 204);
     await deliver("A", "one-reply");
-    const delegated = (await api.app("Team bot", ada, "read write", undefined, local)).headers;
+    const delegated = (await api.app("Team bot", ada, almostNothing, undefined, local)).headers;
     const onceReply = { installationId: local, deliveryId: "one-reply", text: "One reply" };
     assert.equal((await invoke("HTTP", "identity.platform.mention.reply", { ...onceReply, deliveryId: "g-task" }, delegated)).error?.code, "forbidden");
     assert.equal((await invoke("MCP", "identity.platform.mention.reply", { ...onceReply, deliveryId: "a-task" }, delegated)).error?.code, "forbidden");

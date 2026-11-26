@@ -33,6 +33,12 @@ export function kindGrant(kind: string, ...actions: string[]): AuthorizationDeta
   return { type: authorizationDetailType, actions, resource: { kind } };
 }
 
+/**
+ * For `app`: an app whose person ticked one item that lets it do nothing a test calls. An app that asks for scopes
+ * alone is given everything those scopes cover, so a test of what an app may not do without an item asks this way.
+ */
+export const almostNothing: { items: AuthorizationDetail[] } = { items: [kindGrant("identity.grant.item", "read")] };
+
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1], machine?: Parameters<typeof compose>[3]) {
   const temporary = variables.WORKSPACE_DATA === undefined;
   const data = variables.WORKSPACE_DATA ?? mkdtempSync(join(tmpdir(), "workspace-accounts-"));

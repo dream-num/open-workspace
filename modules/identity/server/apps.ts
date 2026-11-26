@@ -5,7 +5,7 @@ import { routes, type Principal, type Scope, type User } from "@open-workspace/c
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { authorizationDetailType, validAuthorizationDetails, type AuthorizationDetail } from "@open-workspace/core/grant";
+import { authorizationDetailType, isScopeWide, scopeWideDetail, validAuthorizationDetails, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { developerCapabilities, organizationGrantRevoked } from "@open-workspace/core/developer";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, type WorkspaceRole, type WorkspaceSummary } from "@open-workspace/core/organization";
@@ -699,12 +699,20 @@ export function appsServer(options: AppsOptions) {
           return reply.send({ done: true, approved: false });
         }
         if ("reauthenticate" in found && found.reauthenticate) throw new OAuthError("login_required", "Sign in again to continue.", 401);
-        const items = "items" in found && found.items ? approvedItems(found.items, body.selected) : [];
+        // A request for scopes alone is given one item for everything those scopes cover, for the organization's
+        // default duration: a client that knows no authorization details would otherwise be approved and able to
+        // do nothing. A request with details is given exactly what the person ticked.
+        const asksDetails = "items" in found && found.items !== undefined;
+        const items = asksDetails ? approvedItems(found.items!, body.selected)
+          : "signIn" in found && found.signIn ? [] : (await grantOffers(await configuration?.snapshot({ organization: found.workspace.id }), found.workspace.id, found.client.id, [scopeWideDetail]))
+            .map(({ detail, duration }) => ({ detail, duration }));
         const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
           actor: { kind: "person", id: found.holder.user.id, name: found.holder.user.name }, scopes: ["write"], channel: "page", requestId: request.id };
         const result = await repository.atomically(async store => {
           const grant = await grantTo(store, found.holder.user.id, found.workspace.id, found.client.id, found.scopes, now);
-          await recordGrants(store, options.events, context, grant.id, items, now);
+          // Approving the same scopes again renews nothing while the scope-wide item still stands.
+          const standing = asksDetails ? [] : (await store.grantItems(grant.id)).filter(item => isScopeWide(item) && item.revokedAt === undefined && (item.expiresAt === undefined || item.expiresAt > now));
+          await recordGrants(store, options.events, context, grant.id, standing.length ? [] : items, now);
           if (device) {
             if (!await store.moveCode(device.id, "pending", "approved", grant.id)) throw new OAuthError("invalid_request", "That code was answered already.", 409);
             return { done: true, approved: true };

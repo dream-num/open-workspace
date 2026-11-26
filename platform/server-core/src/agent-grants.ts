@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { CapabilityAct, CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { GrantItem } from "@open-workspace/core/grant";
+import { itemAllows, type GrantItem } from "@open-workspace/core/grant";
 import type { TaskReach } from "@open-workspace/core/task";
 export type { TaskReach } from "@open-workspace/core/task";
 import type { ResourceRef } from "@open-workspace/core/resource";
@@ -107,7 +107,7 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
     for (const target of matching.length ? matching : [undefined]) {
       let found: GrantItem | undefined;
       for (const item of items) {
-        if (item.confirm || item.resource.kind !== resource || !item.acts.includes(act)
+        if (item.confirm || !itemAllows(item, act, resource)
           || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= clock())) continue;
         if (item.audience !== undefined && (!reaches?.includes("people") || !await audience?.(item.audience))) continue;
         if (target && target.workspace !== context.workspace) continue;

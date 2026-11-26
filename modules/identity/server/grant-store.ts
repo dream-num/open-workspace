@@ -1,4 +1,5 @@
 import { missingGrant, type GrantStore } from "@open-workspace/server-core/capabilities";
+import { everything } from "@open-workspace/core/grant";
 import type { AppsRepository } from "./apps-repository.ts";
 
 /** Identity owns both the grant and its consumption receipt. The registry decides resource coverage. */
@@ -31,7 +32,7 @@ export function grantStore(apps: AppsRepository): GrantStore {
         for (const [id, acts] of used) {
           const item = locked.find(entry => entry.id === id && entry.grant === app.grant);
           for (const act of acts) {
-            if (!item || item.confirm || !item.acts.includes(act) || (item.expiresAt !== undefined && item.expiresAt <= at)) throw missingGrant(act);
+            if (!item || item.confirm || !(item.acts.includes(act) || item.acts.includes(everything)) || (item.expiresAt !== undefined && item.expiresAt <= at)) throw missingGrant(act);
           }
         }
       });

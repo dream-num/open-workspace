@@ -16,8 +16,9 @@ export const platformRunId = (local: string, delivery: string) => fingerprintOf(
 export const replyItemParent = (item: string) => "reply-item:" + item;
 
 export function platformReplyGrants(store: GrantStore, installations: ChatPlatformRepository | undefined): GrantStore {
-  return { ...store, async items(context, at, operation) {
-    const items = await store.items(context, at, operation);
+  return { ...store, async items(context, at, operation, receipt) {
+    // The receipt scope is passed on whole: without it a single use is never found again by the task it admitted.
+    const items = await store.items(context, at, operation, receipt);
     const isReply = (item: GrantItem) => item.resource.kind === platformMentionReply.resource && item.acts.includes(platformMentionReply.act);
     const client = context.delegation?.client;
     if (!client || !items.some(isReply) || !await installations?.installation(context.workspace, client)) return items;

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The Workspace Agent at work on its own (WA2) through the server's ways in, over HTTP and MCP, on SQLite and
@@ -177,7 +177,7 @@ copilotScenario("Ada undoes the calendar event, folder, document and to-do her a
   const undone = await ok<Activity>("copilot.activity.undo", { id: block.id }, ada);
   assert.deepEqual([undone.undoneBy, typeof undone.undoneAt], ["ada", "number"]);
   assert.equal((await server.capability("calendar.event.get", { event: block.resource!.id }, ada)).status, 404);
-  const assistant = await app("Ada's assistant", ada);
+  const assistant = await app("Ada's assistant", ada, almostNothing);
   const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_activity_undo", { id: folder.id }, assistant.headers);
   assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
   assert.equal((await tool("copilot_activity_undo", { id: folder.id }, ada)).isError, undefined);

@@ -291,6 +291,18 @@ export function validAuthorizationDetails(value: unknown): value is Authorizatio
   return validate(value);
 }
 
+/**
+ * Every act on every kind of resource the person can reach, within the scopes of the app's grant. It is what an app
+ * that asks for scopes alone is given when the person approves: most OAuth and MCP clients send no authorization
+ * details. It is an item like any other, so it is listed, ends and is taken back; no request may name it.
+ */
+export const everything = "*";
+export const scopeWideDetail: AuthorizationDetail = { type: authorizationDetailType, actions: [everything], resource: { kind: everything } };
+export const isScopeWide = (item: Pick<GrantItem, "acts" | "resource">) => item.resource.kind === everything && item.resource.id === undefined;
+/** Whether an item allows the act on the kind. The scope-wide item allows each; its scopes still bound it. */
+export const itemAllows = (item: Pick<GrantItem, "acts" | "resource">, act: string, kind: string) =>
+  isScopeWide(item) ? item.acts.includes(everything) || item.acts.includes(act) : item.resource.kind === kind && item.acts.includes(act);
+
 export function grantEnd(duration: GrantDuration, now: () => number): number | undefined {
   if (duration === "once" || duration === "until_revoked") return undefined;
   return now() + Number(duration.slice(1, -1)) * 86_400_000;

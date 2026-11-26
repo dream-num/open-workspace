@@ -12,7 +12,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./modules.ts";
-import { accountsServer, bearer, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, bearer, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent admission", async t => {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -161,7 +161,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
     }, [...installed, fixture]);
     const owner = await api.person("owner", "owner", "default", 600_000);
     const member = await api.person("member", "member", "default", 600_000);
-    const app = await api.app("Reader", member);
+    const app = await api.app("Reader", member, almostNothing);
     assert.ok(app.tokens.access_token, "the device flow issued the reader's token");
     const grant = (await api.database.apps.grantsOf("member"))[0].grant.id;
     const make = async (name: string, who: Headers, folder?: string) => {

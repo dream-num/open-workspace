@@ -8,6 +8,8 @@ import { chatPlatformCapabilities as installs, chatPlatformEvents } from "@open-
 import type { AuthorizationDetail, GrantItem } from "@open-workspace/core/grant";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -17,9 +19,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const invitations = new Map<string, string>();
     let supportsLinks = true, answersBuilt = 0;
+    let bus!: Events, tasks!: Tasks;
     const fixture: ServerModule = {
-      manifest: { id: "platformgrantfixture", version: "1.0.0", platform: 1, testing: true, requires: [CHAT_PLATFORMS] },
+      manifest: { id: "platformgrantfixture", version: "1.0.0", platform: 1, testing: true, requires: [CHAT_PLATFORMS, EVENTS, TASKS] },
       start(_context, services) {
+        bus = services.get(EVENTS);
+        tasks = services.get(TASKS);
         const platform = services.get(CHAT_PLATFORMS).get("test-chat")!;
         const connect = platform.connect;
         t.mock.method(platform, "connect", (bot?: string) => {
@@ -54,6 +59,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const response = await api.call("POST", new URL(made.body.requestUrl).pathname, raw, { ...signature.headers as Headers, "content-type": "application/json" });
       assert.equal(response.status, 200);
     };
+    async function admit(delivery: string) {
+      await bus.dispatch();
+      let root: string | undefined;
+      await t.waitFor(async () => {
+        const records = await api.database.work.tasks.list({ workspace: "default", limit: 200 });
+        root = records.find(row => row.kind === "identity.platform.agent.run" && (row.input as { deliveryId: string }).deliveryId === delivery)?.id;
+        if (!root) await tasks.tick();
+        assert.ok(root);
+      }, { timeout: 5000 });
+      return root!;
+    }
     const handovers = async () => (await api.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 100 }))
       .map(event => { assert.equal(event.subject, local); return event.data as DelegatedPlatformMention; });
     const preview = (token: string, who: Headers) => api.call("POST", routes.platformLinkRequest, { token }, who);
@@ -103,6 +119,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
     for (const who of [ada, grace]) assert.equal((await api.capability("copilot.policy.update",
       { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, who)).status, 200);
+    const oldRoot = await admit("g-task");
     assert.equal((await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "ask", expectedVersion: 0 }, ada)).status, 200);
     const byPolicy = await invoke("HTTP", "identity.platform.mention.reply",
       { installationId: local, deliveryId: "g-task", text: "Fixture answer" }, graceApp.headers);
@@ -161,6 +178,29 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await confirm(renew, String((await preview(renew, grace)).headers.etag), reply, grace)).status, 204);
     await deliver("G", "renewed-task");
     assert.ok((await handovers()).some(event => event.deliveryId === "renewed-task"));
+    const old = await api.database.platformGrants.deliveryItem(local, "g-task"), renewed = await api.database.platformGrants.deliveryItem(local, "renewed-task");
+    assert.ok(old && renewed && old.id !== renewed.id && old.grant === renewed.grant);
+    const activity = await bus.list({ workspace: "default", type: "identity.grant.item.created", limit: 100 });
+    assert.deepEqual(activity.filter(event => event.actorid === "grace").map(event => event.data), [
+      { grant: renewed.grant, item: renewed.id }, { grant: old.grant, item: old.id },
+    ]);
+    for (const channel of ["HTTP", "MCP"] as const) {
+      const history = await invoke(channel, "identity.app.grant.list", { app: local }, grace);
+      assert.deepEqual((history.value as GrantItem[]).map(item => item.id).sort(), [old.id, renewed.id].sort());
+    }
+    assert.equal((await tasks.get(oldRoot))?.state, "queued");
+    const answer = (channel: "HTTP" | "MCP", deliveryId: string) => invoke(channel, "identity.platform.mention.reply",
+      { installationId: local, deliveryId, text: "Renewal answer" }, graceApp.headers);
+    for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "g-task")).error?.code, "forbidden");
+    const newRoot = await admit("renewed-task");
+    const pending = [];
+    for (const channel of ["HTTP", "MCP"] as const) {
+      const id = (await answer(channel, "renewed-task")).value?.task;
+      assert.ok(id);
+      pending.push(id);
+    }
+    await tasks.cancel(newRoot);
+    for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "renewed-task")).error?.code, "forbidden");
     const base = adaItems.find(item => item.acts.includes("reply"))!;
     assert.equal((await invoke("HTTP", "identity.app.grant.narrow", { id: base.id, expiresAt: base.createdAt }, ada)).value.expiresAt, base.createdAt);
     await deliver("A", "expired-reply");
@@ -170,14 +210,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok((await items(grace)).some(item => item.revokedAt === undefined));
     await deliver("A", "unlinked");
     assert.equal((await api.database.chatPlatforms.delivery(local, "unlinked"))?.outcome, "not_linked");
+    const reusable = invitations.get("A")!;
+    await deliver("A", "another-invitation");
     const once = invitations.get("A")!;
+    assert.equal((await confirm(reusable, String((await preview(reusable, ada)).headers.etag), reply, ada)).status, 204);
+    const overlapping = (await items(ada)).find(item => item.revokedAt === undefined)!;
     assert.equal((await confirm(once, String((await preview(once, ada)).headers.etag), [{ index: 0, duration: "once" }], ada)).status, 204);
     await deliver("A", "one-reply");
     const delegated = (await api.app("Team bot", ada, "read write", undefined, local)).headers;
     const onceReply = { installationId: local, deliveryId: "one-reply", text: "One reply" };
     assert.equal((await invoke("HTTP", "identity.platform.mention.reply", { ...onceReply, deliveryId: "g-task" }, delegated)).error?.code, "forbidden");
     assert.equal((await invoke("MCP", "identity.platform.mention.reply", { ...onceReply, deliveryId: "a-task" }, delegated)).error?.code, "forbidden");
-    assert.ok((await invoke("HTTP", "identity.platform.mention.reply", onceReply, delegated)).value?.task);
+    assert.equal((await invoke("HTTP", "identity.platform.mention.reply", onceReply, delegated)).error?.code, "forbidden");
+    await admit("one-reply");
+    // The root has consumed the single use. An independent HTTP operation cannot spend its receipt.
+    assert.equal((await invoke("HTTP", "identity.platform.mention.reply", onceReply, delegated)).error?.code, "forbidden");
+    for (const id of pending) assert.equal((await tasks.get(id))?.error?.code, "forbidden");
+    const consumed = await api.database.platformGrants.deliveryItem(local, "one-reply");
+    assert.ok(consumed?.revokedAt && consumed.id !== overlapping.id);
+    assert.equal((await items(ada)).find(item => item.id === overlapping.id)?.usedAt, undefined);
+    assert.deepEqual((await revoke(overlapping.id, ada)).value, { revoked: true });
     await deliver("A", "after-once");
     assert.equal((await api.database.chatPlatforms.delivery(local, "after-once"))?.outcome, "not_linked");
     assert.deepEqual(await api.database.work.outbox.list({ workspace: "second", type: chatPlatformEvents.mention.type, limit: 100 }), []);

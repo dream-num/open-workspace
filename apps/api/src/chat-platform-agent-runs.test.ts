@@ -237,6 +237,36 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(ws.messages, []);
   });
 
+  test(`${engine}: a reply item that lapses during a run ends public output and tells the speaker once`, async t => {
+    let resume!: () => void;
+    const resumeRun = new Promise<void>(resolve => { resume = resolve; });
+    const ws = await fixture(t, engine, async (_request, _as, report) => {
+      await report({ state: "running" });
+      await resumeRun;
+      await report({ state: "completed", answer: "Closed answer" });
+    });
+    const who = await ws.member("ada");
+    const [item] = (await ws.capability("identity.app.grant.list", { app: ws.client }, who)).body;
+    await ws.handOver("ada", "lapse");
+    await ws.dispatch();
+    const ending = ws.done(1);
+    try {
+      await t.waitFor(() => assert.equal(ws.messages.length, 1));
+      const result = await ws.capability("identity.app.grant.narrow", { id: item.id, expiresAt: item.createdAt }, who);
+      assert.equal(result.status, 200);
+    } finally {
+      resume();
+    }
+    const [ended] = await ending;
+    assert.equal(ended.state, "failed");
+    await ws.tasks.retry(ended.id);
+    await ws.done(1);
+    assert.deepEqual(ws.messages.map(message => [message.method, message.user, message.text]), [
+      ["/api/chat.postMessage", undefined, "Your Workspace Agent is working."],
+      ["/api/chat.postEphemeral", "ada-speaker", "Your permission for this reply ended. Mention the bot again to give permission for a new task."],
+    ]);
+  });
+
   test(`${engine}: one use of reply covers the states and answer of its admitted delivery`, async t => {
     const ws = await fixture(t, engine, async (_request, _as, report) => {
       await report({ state: "running" });

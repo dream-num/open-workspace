@@ -1,3 +1,4 @@
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
@@ -10,6 +11,25 @@ import type { Person } from "./memberships.ts";
  * at that moment. The accounts module keeps the accounts; Copilot keeps the agent's persona, face and memory; the
  * authorization service asks here whether an agent a call names is its actor's. None of them imports another.
  */
+
+/** The same decision for a capability called by a person's agent or an organization's service. */
+export interface AgentDecision {
+  decision: "allowed" | "ask" | "forbidden";
+  rule: { key: string; level: string };
+  because: string;
+}
+
+export interface AgentPolicy {
+  decide(context: ExecutionContext, capability: Pick<CapabilityDefinition, "id" | "effect">): Promise<AgentDecision>;
+}
+
+export const defaultAgentPolicy: AgentPolicy = {
+  async decide(_context, { effect }) {
+    const ask = effect === "external" || effect === "destructive";
+    return { decision: ask ? "ask" : "allowed", rule: { key: effect, level: "default" },
+      because: effect === "external" ? "It reaches outside the workspace." : effect === "destructive" ? "It cannot be undone." : "" };
+  },
+};
 
 /** An agent's account. `active` is false while its person is not an active member of the organization. */
 export interface AgentAccount {

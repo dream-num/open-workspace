@@ -14,6 +14,7 @@ export function createMentionRuns(runs: Runs): AgentRuns {
   return {
     async start(request, context, report, signal) {
       if (signal?.aborted) return report({ state: "cancelled" });
+      if ("tools" in request) throw new WorkspaceError("not_configured", "Own-tool runs from an outside chat platform are unavailable.");
       const stop = new AbortController();
       const running = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
       let run: RunView & { resumeAfter?: number };
@@ -28,15 +29,24 @@ export function createMentionRuns(runs: Runs): AgentRuns {
           const ended = terminal(run);
           if (ended) return await report(ended);
         }
+        let ask = run.resumeAfter !== undefined ? run.ask : undefined;
         if (!running.aborted) {
-          await report(run.resumeAfter !== undefined && run.ask
-            ? { state: "waiting_for_input", question: run.ask.question }
+          await report(ask
+            ? { state: "waiting_for_input", question: ask.question, ask: ask.id }
             : { state: "running" });
         }
         for await (const event of runs.follow(request.task, run.resumeAfter ?? 0, context, running)) {
           if (running.aborted) break;
-          if (event.type === "ask") await report({ state: "waiting_for_input", question: event.ask.question });
-          if (event.type === "state" && event.state === "running") await report({ state: "running" });
+          if (event.type === "ask" || event.type === "answered") {
+            // Several calls can ask together. Once the first settles, offer the oldest still waiting.
+            const current = (await runs.read(request.task, context)).ask;
+            if (current && current.id !== ask?.id) await report({ state: "waiting_for_input", question: current.question, ask: current.id });
+            ask = current;
+          }
+          if (event.type === "state" && event.state === "running") {
+            ask = undefined;
+            await report({ state: "running" });
+          }
           if (event.type === "run.finished") break;
         }
         if (running.aborted) {
@@ -50,6 +60,9 @@ export function createMentionRuns(runs: Runs): AgentRuns {
         // A failed delivery must release a run waiting for the author to answer.
         stop.abort();
       }
+    },
+    async answer({ task, ask, allow }, context) {
+      await runs.answer(task, ask, allow, context);
     },
   };
 }

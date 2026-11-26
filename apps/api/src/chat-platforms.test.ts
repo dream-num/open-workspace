@@ -178,6 +178,7 @@ for (const engine of engines) {
     const challenge = { type: "url_verification", challenge: "test-challenge" };
     const listed = async (who: Headers) => (await ws.capability(ops.list.id, {}, who)).body[0];
     assert.equal((await send(first.path, challenge, rotated)).status, 401);
+    assert.equal((await send(first.path, { ...mention, team_id: "another-team" })).status, 200);
     assert.equal((await listed(admin)).verifiedAt, undefined);
     assert.equal((await send(first.path, challenge)).status, 200);
     const previous = await listed(admin);
@@ -219,6 +220,7 @@ for (const engine of engines) {
     await change(first.id, { botToken: fakeToken }, admin);
     assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
     assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
+    assert.equal((await send(second.path, { type: "event_callback" })).status, 400);
     assert.equal((await send(second.path, mention)).status, 404);
     assert.equal((await send(second.path, { ...mention, event: { type: "reaction_added" } })).status, 404);
     const unknown = await send(first.path.replace("/slack/", "/unknown/"), mention);

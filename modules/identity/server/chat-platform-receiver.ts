@@ -37,7 +37,11 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, { platfo
         if (!secret || !connector.verify(delivery, secret, at)) return { status: 401 };
         const event = connector.read(delivery);
         // One signing secret may serve multiple installations. Verify the destination before recording contact.
-        if (event.kind !== "challenge" && registered.installation(delivery) !== row.installation) return { status: 404 };
+        const deliveryId = event.kind === "challenge" ? undefined : connector.deliveryId(delivery);
+        if (event.kind !== "challenge" && registered.installation(delivery) !== row.installation) {
+          if (row.state === "pending") return { status: 200 };
+          return { status: deliveryId ? 404 : 400 };
+        }
         if (row.verifiedAt === undefined) {
           row.verifiedAt = row.updatedAt = at;
           await store.update(row);
@@ -46,7 +50,6 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, { platfo
         }
         if (event.kind === "challenge") return { status: 200, body: { challenge: event.challenge } };
         if (row.state === "pending") return { status: 200 };
-        const deliveryId = connector.deliveryId(delivery);
         if (!deliveryId) return { status: 400 };
         if (await store.delivery(row.id, deliveryId)) return { status: 200 };
         if (event.kind === "ignored") {

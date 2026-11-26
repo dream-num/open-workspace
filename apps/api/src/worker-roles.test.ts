@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { UniverType } from "@univerjs/protocol";
 import type { TaskView } from "@open-workspace/core/task";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 
 /*
@@ -123,7 +124,7 @@ for (const database of ["sqlite", "postgres"] as const) {
       sqlite?.close();
       await client?.end();
       await postgres?.stop();
-      await rm(data, { recursive: true, force: true });
+      removeTestDirectory(data);
     }
   });
 }

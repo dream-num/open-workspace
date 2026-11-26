@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { RestoreReport } from "@open-workspace/core/operations";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { createJournal, directoryTarget, journalKey } from "@open-workspace/server-core/operations/journal";
 import { exitCodes, main, type Terminal } from "./cli.ts";
@@ -17,7 +18,7 @@ import { exitCodes, main, type Terminal } from "./cli.ts";
 
 function temporary(context: TestContext, name: string) {
   const directory = mkdtempSync(join(tmpdir(), `workspace-cli-${name}-`));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  context.after(() => removeTestDirectory(directory));
   return directory;
 }
 

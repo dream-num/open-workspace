@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTestDirectory } from "./directory.ts";
 import pg from "pg";
 
 /*
@@ -43,7 +44,8 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
     chmodSync(directory, 0o755);
     const port = await freePort();
     const server = new EmbeddedPostgres({
-      databaseDir: join(directory, "data"), port, user: "workspace", password: "workspace", persistent: false,
+      // The fixture removes the whole directory after stop, including files Windows still has open.
+      databaseDir: join(directory, "data"), port, user: "workspace", password: "workspace", persistent: true,
       createPostgresUser: process.getuid?.() === 0, onLog: () => {}, onError: () => {},
     });
     await server.initialise();
@@ -51,7 +53,7 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
     admin = `postgres://workspace:workspace@127.0.0.1:${port}/postgres`;
     end = async () => {
       await server.stop();
-      rmSync(directory, { recursive: true, force: true });
+      removeTestDirectory(directory);
     };
   }
   const made: string[] = [];

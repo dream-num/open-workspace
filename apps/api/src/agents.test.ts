@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import { coreCapabilities, toolsetsOf } from "@open-workspace/protocol-mcp";
@@ -37,7 +38,7 @@ function scenario(name: string, run: (context: TestContext, variables: Record<st
         await run(context, { WORKSPACE_DATA: directory, WORKSPACE_DATABASE: kind, ...(pg && { WORKSPACE_DATABASE_URL: await pg.database() }) });
       } finally {
         if (pg) context.after(() => pg.stop());
-        context.after(() => rmSync(directory, { recursive: true, force: true }));
+        context.after(() => removeTestDirectory(directory));
       }
     });
   }

@@ -1,10 +1,11 @@
 import { sqliteMeet } from "../sqlite/meet.ts";
 import { postgresMeet } from "../postgres/meet.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { removeTestDirectory } from "../testing/directory.ts";
+import { after, before, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
@@ -43,12 +44,14 @@ import { moveToPostgres } from "./move.ts";
 /* Moving an installation from SQLite to PostgreSQL (move.ts): what was kept is there afterwards, read the same way. */
 
 let server: TestPostgres;
+const directories: string[] = [];
 before(async () => { server = await startTestPostgres(); });
 after(async () => { await server?.stop(); });
+after(() => { for (const directory of directories) removeTestDirectory(directory); });
 
-async function seeded(context: TestContext) {
+async function seeded() {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  directories.push(directory);
   const database = openDatabase(directory, workspaceMigrations);
   const files = sqliteFiles(database);
   const accounts = sqliteAccounts(database);
@@ -183,7 +186,7 @@ async function seeded(context: TestContext) {
 }
 
 test("a moved installation reads the same in PostgreSQL, and every table has its rows", async (context) => {
-  const { directory, now } = await seeded(context);
+  const { directory, now } = await seeded();
   const url = await server.database();
   const report = await moveToPostgres({ directory, url });
   assert.deepEqual(report.tables, [
@@ -309,15 +312,15 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
 });
 
-test("a move goes only into an empty database, and leaves it as it was when it is refused", async (context) => {
-  const { directory } = await seeded(context);
+test("a move goes only into an empty database, and leaves it as it was when it is refused", async () => {
+  const { directory } = await seeded();
   const url = await server.database();
   await moveToPostgres({ directory, url });
   await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in files\)/);
 });
 
 test("collaborative documents the SDK keeps stop the move, before anything is written", async (context) => {
-  const { directory } = await seeded(context);
+  const { directory } = await seeded();
   const sdk = new Database(join(directory, "collaboration.sqlite"));
   sdk.exec("CREATE TABLE collaboration_units (unit_id TEXT PRIMARY KEY); INSERT INTO collaboration_units VALUES ('doc')");
   sdk.close();
@@ -330,6 +333,6 @@ test("collaborative documents the SDK keeps stop the move, before anything is wr
 
 test("a data directory without a workspace says so", async (context) => {
   const directory = mkdtempSync(join(tmpdir(), "workspace-move-"));
-  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  context.after(() => removeTestDirectory(directory));
   await assert.rejects(moveToPostgres({ directory, url: await server.database() }), /There is no workspace.sqlite/);
 });

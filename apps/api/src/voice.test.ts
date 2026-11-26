@@ -4,12 +4,13 @@ import { request as httpRequest } from "node:http";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { VOICE_PROTOCOL, VOICE_ROUTE, VOICE_SESSIONS_ROUTE, VOICE_TRANSCRIPTIONS_ROUTE, voiceSessionEndRoute, type VoiceServerMessage, type VoiceSessionStart } from "@open-workspace/core/voice";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
@@ -49,7 +50,7 @@ async function localServer(context: TestContext, kind: "sqlite" | "postgres" = "
   const server = await compose(readConfig({ WORKSPACE_DATABASE: kind, WORKSPACE_DATABASE_URL: url, WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "admin,models,modelsfixture", ...variables }));
   await server.app.listen({ port: 0, host: "127.0.0.1" });
   const port = (server.app.server.address() as AddressInfo).port;
-  context.after(async () => { await server.close(); await postgres?.stop(); rmSync(data, { recursive: true, force: true }); });
+  context.after(async () => { await server.close(); await postgres?.stop(); removeTestDirectory(data); });
   const seen: string[] = [];
   const call = async (method: "GET" | "POST", url: string, payload?: object | Buffer, headers: Record<string, string> = {}) => {
     const response = await server.app.inject({ method, url, payload, headers });

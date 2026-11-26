@@ -83,9 +83,12 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
       return (changed.rowCount ?? 0) > 0;
     },
     async cancel(on, id, at) {
-      const ended = await on.query(`UPDATE tasks SET state = 'cancelled', ended_at = $1, waiting_for = NULL WHERE id = $2 AND state IN (${WAITING})`, [at, id]);
-      if (!ended.rowCount) await on.query("UPDATE tasks SET cancel_requested = 1 WHERE id = $1 AND state = 'running'", [id]);
-      return one(on, id);
+      return (await rows(on, `UPDATE tasks SET
+        state = CASE WHEN state IN (${WAITING}) THEN 'cancelled' ELSE state END,
+        ended_at = CASE WHEN state IN (${WAITING}) THEN $1 ELSE ended_at END,
+        waiting_for = CASE WHEN state IN (${WAITING}) THEN NULL ELSE waiting_for END,
+        cancel_requested = CASE WHEN state = 'running' THEN 1 ELSE cancel_requested END
+        WHERE id = $2 RETURNING *`, [at, id]))[0];
     },
     async retry(on, id, at) {
       await on.query("UPDATE tasks SET state = 'queued', attempts = 0, run_after = $1, error = NULL, ended_at = NULL, cancel_requested = 0 WHERE id = $2 AND state IN ('failed', 'cancelled')", [at, id]);

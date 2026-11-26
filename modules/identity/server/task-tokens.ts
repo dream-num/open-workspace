@@ -1,8 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Principal, User } from "@open-workspace/core/api";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { MentionTask } from "@open-workspace/core/mention-task";
-import type { TaskBinding, TaskCredentials } from "@open-workspace/server-core/task-credentials";
+import type { MentionCredentialRecord, TaskBinding, TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import type { AppClient, AppGrant, AppsRepository } from "./apps-repository.ts";
 
 const TASK_REFERENCE_LIFE = 10 * 60 * 1000;
@@ -11,7 +10,7 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
 
 export function taskTokens(repository: AppsRepository,
   standing: (grant: AppGrant, client: AppClient, user: User) => Promise<Principal | null>,
-  currentTask: (binding: TaskBinding) => Promise<MentionTask | undefined>, lifetimeSeconds: (workspace: string) => Promise<number>, key: () => Buffer) {
+  currentTask: (binding: TaskBinding) => Promise<MentionCredentialRecord | undefined>, lifetimeSeconds: (workspace: string) => Promise<number>, key: () => Buffer) {
   let dispatchKey: Buffer | undefined;
   const referenceFor = (nonce: string) => createHmac("sha256", dispatchKey ??= key()).update("mention-reference:" + nonce).digest("base64url");
 
@@ -20,7 +19,7 @@ export function taskTokens(repository: AppsRepository,
     if (!held || held.kind !== kind || !held.task || held.service || held.signIn
       || held.grant.revokedAt !== undefined || held.revokedAt !== undefined || held.expiresAt <= Date.now()) return;
     const task = await currentTask({ workspace: held.grant.workspace, person: held.user.id, client: held.client.id, task: held.task });
-    if (!task) return;
+    if (!task?.endpoint || task.endpoint !== held.taskRecipient) return;
     const scopes = held.grant.scopes.filter(scope => (scope === "read" || scope === "write")
       && (!held.taskScopes || held.taskScopes.includes(scope)));
     const principal = await standing({ ...held.grant, scopes }, held.client, held.user);
@@ -30,18 +29,22 @@ export function taskTokens(repository: AppsRepository,
 
   const taskCredentials: Pick<TaskCredentials, "reference" | "end"> = {
     async reference(binding) {
-      if (!await currentTask(binding)) throw new WorkspaceError("forbidden", "This task cannot receive a credential.");
+      const task = await currentTask(binding);
+      if (!task?.endpoint) throw new WorkspaceError("forbidden", "This task cannot receive a credential.");
+      const recipient = task.endpoint;
       return repository.atomically(async store => {
+        if (await store.taskDecision(binding.workspace, binding.task) === "ended") throw new WorkspaceError("forbidden", "This task has ended.");
         const grant = await store.grantOf(binding.workspace, binding.person, binding.client);
         if (!grant || grant.revokedAt !== undefined) throw new WorkspaceError("forbidden", "This task cannot receive a credential.");
         const now = Date.now();
         // Both workers use the nonce that won the insert, even if the reference has already been spent.
         const nonce = secret();
-        const kept = await store.putTaskReference(hash(referenceFor(nonce)), grant.id, binding.task, now, now + TASK_REFERENCE_LIFE, nonce);
+        const kept = await store.putTaskReference(hash(referenceFor(nonce)), grant.id, binding.task, now, now + TASK_REFERENCE_LIFE, nonce, recipient);
+        if (!kept) throw new WorkspaceError("forbidden", "This dispatch no longer stands for this recipient.");
         return referenceFor(kept);
       });
     },
-    end: (workspace, task) => repository.revokeTaskCredentials(workspace, task, Date.now()),
+    end: (workspace, task) => repository.atomically(store => store.revokeTaskCredentials(workspace, task, Date.now())),
   };
 
   async function exchange(reference: string, client?: string, scope?: string) {

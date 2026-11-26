@@ -28,7 +28,8 @@ import type { SsoAppEntry } from "./apps-repository.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import type { Authorization } from "@open-workspace/server-core/authorization";
-import { taskConsent } from "./task-consent.ts";
+import { taskConsent, taskConsentDigest } from "./task-consent.ts";
+import { mentionGrantDetails } from "@open-workspace/server-core/task-credentials";
 import { taskTokens } from "./task-tokens.ts";
 
 /*
@@ -665,12 +666,13 @@ export function appsServer(options: AppsOptions) {
         }
         const task = await consent.current({ workspace: body.resource, task: body.state, client: body.client_id, person: holder.user.id }, "consent");
         if (!consent.awaitingGrant(task)) throw new OAuthError("access_denied", "This task cannot request consent.", 403);
-        const details = requestedDetails(body.authorization_details);
-        if (!isDeepStrictEqual(details, consent.detailsOf(task))) throw new OAuthError("invalid_authorization_details", "The request must match the task's thread and files.");
+        const details = requestedDetails(mentionGrantDetails(task));
+        if (body.nonce !== taskConsentDigest(details) || (body.authorization_details !== undefined && !isDeepStrictEqual(requestedDetails(body.authorization_details), details))) throw new OAuthError("invalid_authorization_details", "The request must match the task's thread and files.");
         const client = await repository.client(task.connector);
         if (!client?.taskOnly) throw new OAuthError("invalid_client", "The task's connector is unavailable.");
         const found = await described(holder, { clientId: client.id, scopes: ["read", "write"], details }, task.workspace, client);
-        return { holder, ...found, workspaces: [found.workspace], taskReturn: "/#/chat/" + encodeURIComponent(task.conversation) + "/task/" + encodeURIComponent(task.id) };
+        if (found.workspace.role === "guest") throw new OAuthError("access_denied", "Only a member can approve this task.", 403);
+        return { holder, ...found, workspaces: [found.workspace], task: task.id, taskReturn: "/#/chat/" + encodeURIComponent(task.conversation) + "/task/" + encodeURIComponent(task.id) };
       }
       if (body.userCode !== undefined) {
         const code = await repository.codeByUserCode(String(body.userCode).toUpperCase().replace(/[^A-Z]/g, "").replace(/^(.{4})/, "$1-"));
@@ -731,6 +733,10 @@ export function appsServer(options: AppsOptions) {
         const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
           actor: { kind: "person", id: found.holder.user.id, name: found.holder.user.name }, scopes: ["write"], channel: "page", requestId: request.id };
         const result = await repository.atomically(async store => {
+          if ("taskReturn" in found && !await store.approveTaskOnce(found.workspace.id, found.task)) {
+            if (await store.taskDecision(found.workspace.id, found.task) === "ended") throw new OAuthError("access_denied", "This task has ended.", 403);
+            return { redirect: found.taskReturn };
+          }
           const grant = await grantTo(store, found.holder, found.workspace, found.client, found.scopes, now);
           await recordGrants(store, options.events, context, grant.id, items, now);
           if ("taskReturn" in found) return { redirect: found.taskReturn };
@@ -800,7 +806,14 @@ const clientSchema: JsonSchema = {
   properties: { id: { type: "string" }, name: { type: "string" }, uri: { type: "string" }, policy: { enum: ["trusted", "blocked"] }, people: { type: "number" }, registeredAt: { type: "number" } },
 };
 
-export function appCapabilities(repository: AppsRepository, events?: Events): Capability[] {
+export function appCapabilities(repository: AppsRepository, events?: Events, catalog?: CapabilityRegistry): Capability[] {
+  // Use the administrator's connector catalog, which includes agents outside the administrator's personal audience.
+  async function allowedAgents(context: ExecutionContext) {
+    const list = "automation.admin.connector.list";
+    if (!catalog?.definitions().some(definition => definition.id === list) || (await catalog.check(list, {}, context)).refusal) return [];
+    const connectors = await catalog.execute(list, {}, context) as { id: string; kind: string; enabled: boolean; review: string; createdAt: number }[];
+    return connectors.filter(connector => connector.kind === "agent" && connector.enabled && connector.review === "allowed");
+  }
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability =>
     ({ definition, run: run as Capability["run"] });
   const administering = (context: ExecutionContext) => {
@@ -862,9 +875,13 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
       administering(context);
-      return (await repository.clientsIn(context.workspace)).map(({ client, policy, people }) => ({
+      const clients = (await repository.clientsIn(context.workspace)).map(({ client, policy, people }) => ({
         id: client.id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(policy ? { policy } : {}), people, registeredAt: client.createdAt,
       }));
+      for (const agent of await allowedAgents(context)) {
+        if (!clients.some(client => client.id === agent.id)) clients.push({ id: agent.id, name: agent.id, people: 0, registeredAt: agent.createdAt });
+      }
+      return clients;
     }),
     capability<{ id: string; policy: AppPolicy | null }>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
@@ -877,8 +894,12 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }, async ({ id, policy }, context) => {
       administering(context);
       // A service account and a sign-in app are not among the apps people choose: each has its own page.
-      const client = await repository.serviceAccount(id) || await repository.ssoApp(id) ? undefined : await repository.client(id);
-      if (!client) throw new WorkspaceError("not_found", "There is no such app.");
+      let client = await repository.client(id);
+      if (!client && (await allowedAgents(context)).some(agent => agent.id === id)) {
+        await repository.ensureTaskClient(id, Date.now());
+        client = await repository.client(id);
+      }
+      if (!client || await repository.serviceAccount(id) || await repository.ssoApp(id)) throw new WorkspaceError("not_found", "There is no such app.");
       await repository.setPolicy(context.workspace, id, policy ?? undefined, context.actor.id, Date.now());
       const entry = (await repository.clientsIn(context.workspace)).find((each) => each.client.id === id);
       return { id, name: client.name, ...(client.uri ? { uri: client.uri } : {}), ...(entry?.policy ? { policy: entry.policy } : {}), people: entry?.people ?? 0, registeredAt: client.createdAt };

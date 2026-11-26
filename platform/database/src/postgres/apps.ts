@@ -78,14 +78,20 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
         [id, grantId, kind, now, expiresAt, credentialId ?? null]);
     },
     async token(on, id) { const [row] = (await on.query(tokenQuery("$1"), [id])).rows as TokenRow[]; return row && holderOf(row); },
-    async putTaskReference(on, id, grant, task, now, expiresAt, nonce) {
-      await on.query(taskReferenceQuery("$1, $2, $3, $4, $5, $6"), [id, grant, task, now, expiresAt, nonce]);
-      const result = await on.query<{ task_nonce: string }>("SELECT task_nonce FROM oauth_tokens WHERE grant_id = $1 AND task_id = $2 AND task_nonce IS NOT NULL", [grant, task]);
-      return result.rows[0].task_nonce;
+    async taskDecision(on, workspace, task) {
+      const result = await on.query<{ decision: "approved" | "ended" }>("SELECT decision FROM oauth_task_decisions WHERE workspace_id = $1 AND task_id = $2", [workspace, task]);
+      return result.rows[0]?.decision;
+    },
+    approveTaskOnce: async (on, workspace, task) => (await on.query("INSERT INTO oauth_task_decisions VALUES ($1, $2, 'approved') ON CONFLICT DO NOTHING", [workspace, task])).rowCount === 1,
+    async putTaskReference(on, id, grant, task, now, expiresAt, nonce, recipient) {
+      await on.query(taskReferenceQuery("$1, $2, $3, $4, $5, $6, $7"), [id, grant, task, now, expiresAt, nonce, recipient]);
+      const result = await on.query<{ task_nonce: string }>("SELECT task_nonce FROM oauth_tokens WHERE grant_id = $1 AND task_id = $2 AND task_recipient = $3 AND revoked_at IS NULL", [grant, task, recipient]);
+      return result.rows[0]?.task_nonce;
     },
     exchangeTaskReference: async (on, reference, token, now, expiresAt, scopes) => (await on.query(`UPDATE oauth_tokens SET id = $1, kind = 'task-access', created_at = $2, expires_at = $3, task_scopes = $5
       WHERE id = $4 AND kind = 'task-reference' AND revoked_at IS NULL AND expires_at > $2`, [token, now, expiresAt, reference, scopes.join(" ")])).rowCount === 1,
     async revokeTaskCredentials(on, workspace, task, now) {
+      await on.query("INSERT INTO oauth_task_decisions VALUES ($1, $2, 'ended') ON CONFLICT (workspace_id, task_id) DO UPDATE SET decision = 'ended'", [workspace, task]);
       await on.query(`UPDATE oauth_tokens SET revoked_at = $1 WHERE task_id = $2 AND revoked_at IS NULL
         AND grant_id IN (SELECT id FROM oauth_grants WHERE workspace_id = $3)`, [now, task, workspace]);
     },

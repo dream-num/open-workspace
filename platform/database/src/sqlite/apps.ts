@@ -52,14 +52,14 @@ const clientColumns = "oauth_clients.id AS c_id, oauth_clients.name AS c_name, o
 type Joined = GrantRow & { c_id: string; c_name: string; c_redirect_uris: string; c_uri: string | null; c_created_at: number; c_task_only: number };
 export const joinedClient = (row: Joined) => clientOf({ id: row.c_id, name: row.c_name, redirect_uris: row.c_redirect_uris, uri: row.c_uri, created_at: row.c_created_at, task_only: row.c_task_only });
 /** A retry can renew an expired, unspent reference. A spent or revoked one must keep its state. */
-export const taskReferenceQuery = (values: string) => `INSERT INTO oauth_tokens (id, grant_id, task_id, created_at, expires_at, task_nonce, kind)
+export const taskReferenceQuery = (values: string) => `INSERT INTO oauth_tokens (id, grant_id, task_id, created_at, expires_at, task_nonce, task_recipient, kind)
     VALUES (${values}, 'task-reference')
     ON CONFLICT (grant_id, task_id) WHERE task_nonce IS NOT NULL DO UPDATE SET
       id = excluded.id, task_nonce = excluded.task_nonce, created_at = excluded.created_at, expires_at = excluded.expires_at
-    WHERE oauth_tokens.kind = 'task-reference' AND oauth_tokens.revoked_at IS NULL AND oauth_tokens.expires_at <= excluded.created_at`;
+    WHERE oauth_tokens.task_recipient = excluded.task_recipient AND oauth_tokens.kind = 'task-reference' AND oauth_tokens.revoked_at IS NULL AND oauth_tokens.expires_at <= excluded.created_at`;
 /** The query that answers what a token stands for, the same on both databases but for the placeholder. */
 export const tokenQuery = (placeholder: string) => `
-  SELECT oauth_tokens.kind AS t_kind, oauth_tokens.task_id, oauth_tokens.task_scopes, oauth_tokens.expires_at AS t_expires_at, oauth_tokens.revoked_at AS t_revoked_at, ${grantColumns}, ${clientColumns},
+  SELECT oauth_tokens.kind AS t_kind, oauth_tokens.task_id, oauth_tokens.task_scopes, oauth_tokens.task_recipient, oauth_tokens.expires_at AS t_expires_at, oauth_tokens.revoked_at AS t_revoked_at, ${grantColumns}, ${clientColumns},
     users.name AS u_name, users.email AS u_email, users.picture AS u_picture, users.email_verified AS u_email_verified,
     service_accounts.state AS s_state, workspaces.name AS s_workspace_name, sso_apps.id AS o_id
   FROM oauth_tokens JOIN oauth_grants ON oauth_grants.id = oauth_tokens.grant_id JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
@@ -68,11 +68,12 @@ export const tokenQuery = (placeholder: string) => `
   LEFT JOIN sso_apps ON sso_apps.id = oauth_grants.client_id
   WHERE oauth_tokens.id = ${placeholder}`;
 export type TokenRow = Joined & {
-  t_kind: string; task_scopes: string | null; task_id: string | null; t_expires_at: number; t_revoked_at: number | null; u_name: string; u_email: string | null; u_picture: string | null;
+  t_kind: string; task_recipient: string | null; task_scopes: string | null; task_id: string | null; t_expires_at: number; t_revoked_at: number | null; u_name: string; u_email: string | null; u_picture: string | null;
   s_state: string | null; s_workspace_name: string | null; u_email_verified: number | null; o_id: string | null;
 };
 export const holderOf = (row: TokenRow): TokenHolder => ({
   kind: row.t_kind as TokenHolder["kind"], expiresAt: Number(row.t_expires_at), ...(row.t_revoked_at !== null ? { revokedAt: Number(row.t_revoked_at) } : {}),
+  ...(row.task_recipient ? { taskRecipient: row.task_recipient } : {}),
   ...(row.task_scopes != null ? { taskScopes: row.task_scopes.split(" ").filter(Boolean) } : {}),
   ...(row.task_id !== null ? { task: row.task_id } : {}),
   grant: grantOf(row), client: joinedClient(row),
@@ -212,8 +213,11 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const pollCode = database.prepare("UPDATE oauth_codes SET polled_at = ? WHERE id = ?");
   const putToken = database.prepare("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id) VALUES (?, ?, ?, ?, ?, ?)");
   const token = database.prepare(tokenQuery("?"));
-  const putTaskReference = database.prepare(taskReferenceQuery("?, ?, ?, ?, ?, ?"));
-  const dispatch = database.prepare("SELECT task_nonce FROM oauth_tokens WHERE grant_id = ? AND task_id = ? AND task_nonce IS NOT NULL");
+  const decision = database.prepare("SELECT decision FROM oauth_task_decisions WHERE workspace_id = ? AND task_id = ?");
+  const approveTask = database.prepare("INSERT INTO oauth_task_decisions VALUES (?, ?, 'approved') ON CONFLICT DO NOTHING");
+  const endTask = database.prepare("INSERT INTO oauth_task_decisions VALUES (?, ?, 'ended') ON CONFLICT (workspace_id, task_id) DO UPDATE SET decision = 'ended'");
+  const putTaskReference = database.prepare(taskReferenceQuery("?, ?, ?, ?, ?, ?, ?"));
+  const dispatch = database.prepare("SELECT task_nonce FROM oauth_tokens WHERE grant_id = ? AND task_id = ? AND task_recipient = ? AND revoked_at IS NULL");
   const exchangeTaskReference = database.prepare(`UPDATE oauth_tokens SET id = ?, kind = 'task-access', created_at = ?, expires_at = ?, task_scopes = ?
     WHERE id = ? AND kind = 'task-reference' AND revoked_at IS NULL AND expires_at > ?`);
   const revokeTaskCredentials = database.prepare(`UPDATE oauth_tokens SET revoked_at = ? WHERE task_id = ? AND revoked_at IS NULL
@@ -311,12 +315,17 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     moveCode: (id, from, to, grantId) => moveCode.run(to, grantId ?? null, id, from).changes > 0,
     pollCode: (id, now) => void pollCode.run(now, id),
     putToken: (id, grantId, kind, now, expiresAt, credentialId) => void putToken.run(id, grantId, kind, now, expiresAt, credentialId ?? null),
-    putTaskReference(id, grant, task, now, expiresAt, nonce) {
-      putTaskReference.run(id, grant, task, now, expiresAt, nonce);
-      return (dispatch.get(grant, task) as { task_nonce: string }).task_nonce;
+    taskDecision: (workspace, task) => (decision.get(workspace, task) as { decision: "approved" | "ended" } | undefined)?.decision,
+    approveTaskOnce: (workspace, task) => approveTask.run(workspace, task).changes === 1,
+    putTaskReference(id, grant, task, now, expiresAt, nonce, recipient) {
+      putTaskReference.run(id, grant, task, now, expiresAt, nonce, recipient);
+      return (dispatch.get(grant, task, recipient) as { task_nonce: string } | undefined)?.task_nonce;
     },
     exchangeTaskReference: (reference, token, now, expiresAt, scopes) => exchangeTaskReference.run(token, now, expiresAt, scopes.join(" "), reference, now).changes === 1,
-    revokeTaskCredentials: (workspace, task, now) => void revokeTaskCredentials.run(now, task, workspace),
+    revokeTaskCredentials(workspace, task, now) {
+      endTask.run(workspace, task);
+      revokeTaskCredentials.run(now, task, workspace);
+    },
     token: (id) => { const row = token.get(id) as TokenRow | undefined; return row && holderOf(row); },
     revokeToken: (id, now) => void revokeToken.run(now, id),
     touchGrant: (id, now) => void touchGrant.run(now, id, now - 60_000),

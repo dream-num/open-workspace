@@ -34,16 +34,13 @@ export const isSecretReference = (value: unknown): value is string => typeof val
 
 /** The key secrets are sealed with: the deployment's, or the one this server keeps in `file`. */
 export function secretKey(given: string | undefined, file: string): Buffer {
-  if (given) {
-    const key = Buffer.from(given.trim(), "base64");
-    if (key.length !== 32) throw new Error("WORKSPACE_SECRET_KEY is 32 bytes in base64, such as the output of `openssl rand -base64 32`.");
-    return key;
-  }
-  if (!existsSync(file)) {
+  if (given === undefined && !existsSync(file)) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" });
   }
-  return Buffer.from(readFileSync(file, "utf8").trim(), "base64");
+  const key = Buffer.from((given ?? readFileSync(file, "utf8")).trim(), "base64");
+  if (key.length !== 32) throw new Error("The deployment secret key must be 32 bytes in base64.");
+  return key;
 }
 
 /** Seals and opens values with the server's key, for a store that keeps a secret of its own beside its rows. */

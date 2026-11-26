@@ -95,6 +95,8 @@ Register the grant service during Identity startup. Migration 245 binds a consum
 
 ## AP6 mention task credentials
 
+- [x] Share the thread and file grant acts with Automation, preserve first consent across sign-in, and record its grant items once (AGP-083).
+- [x] Bind the bearer to its recipient and recheck only the pinned grant for pending remote cancellation (AGP-084, AGP-087).
 - [x] Bind an admitted agent connector to a task-only client on first use and offer the author's first consent through the shared port (AGP-083).
 - [x] Preserve the redeemed bearer across dispatch retries and cap each issued token at the requested subset of the personal grant (AGP-084, CAT-61).
 - [x] Issue and revoke through the shared on-use port, redeem once, authenticate the author through the connector, and honor the organization's lifetime (AGP-002, AGP-084).

@@ -119,7 +119,7 @@ There are no personal access tokens: scripts sign in with a device code, as the 
 
 ### Mention task credentials
 
-When an agent first needs access, the mention author opens the consent link in the task view. The workspace names the app by its connector id and asks to read and reply in the thread and to read the files named in the mention. Approving the selected items returns the author to the task. Turning off or removing the connector, or holding its card for review, also stops credential use.
+When an agent first needs access, the mention author opens the consent link in the task view. The workspace names the app by its connector id and asks to read and reply in the thread and to read the files named in the mention. A member can sign in from this page with up to 20 named files and return to the original task after approval. Retrying approval creates each item once. In a trusted-only organization an administrator can trust the agent by its connector id before anyone mentions it. Turning off or removing the connector, or holding its card for review, also stops credential use. Approving a new address does not transfer credentials issued to the previous address.
 
 For a mention task, the connector redeems its one-use reference at `POST /workspace-api/oauth/token`. Send a URL-encoded form with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the reference in `subject_token`, and `subject_token_type=https://github.com/dream-num/open-workspace#task-reference`. The reference lasts ten minutes. A second redemption, an expired reference or an ended task returns `invalid_grant`.
 

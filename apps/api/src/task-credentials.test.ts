@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test, type TestContext } from "node:test";
 import { routes, TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
 import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -8,38 +14,58 @@ import type { MentionTask } from "@open-workspace/core/mention-task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { CAPABILITIES, contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { IDENTITY, type Identity } from "@open-workspace/server-core/identity";
-import { MENTION_TASK_RECORD, TASK_BEARER, TASK_CREDENTIALS, type AuthenticateTaskBearer, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
+import { mentionGrantDetails, type MentionCredentialRecord, MENTION_TASK_RECORD, TASK_BEARER, TASK_CREDENTIALS, type AuthenticateTaskBearer, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { createLogger } from "./logs.ts";
 import { installed } from "./modules.ts";
-import { accountsServer, bearer } from "./testing.ts";
+import { accountsServer, bearer, PAGE } from "./testing.ts";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const reachPending = { skip: "waits for AP2's reach check of a task's credential (#459)" };
 
+/** The same provider used by the sign-in end-to-end tests, on a private port. */
+async function startProvider(t: TestContext) {
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address() as { port: number };
+  await new Promise<void>(done => probe.close(() => done()));
+  const secret = randomBytes(24).toString("base64url");
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/oidc-provider.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: String(port), CLIENT_SECRET: secret }, stdio: ["ignore", "pipe", "inherit"], windowsHide: true,
+  });
+  const exited = once(child, "exit");
+  t.after(async () => { child.kill(); await exited; });
+  await Promise.race([once(child.stdout, "data"), exited.then(() => { throw Error("The sign-in provider stopped before listening."); })]);
+  return { WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:" + port, WORKSPACE_OIDC_CLIENT_SECRET: secret };
+}
+
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention task credentials (AGP-084)", async t => {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
-  const records = new Map<string, MentionTask>();
+  const records = new Map<string, MentionCredentialRecord>();
+  let currentAddress: (workspace: string, id: string) => Promise<string | undefined>;
   let issuer: () => TaskCredentials;
   let identifyTask: AuthenticateTaskBearer;
   const authenticate = (token: string) => identifyTask({ headers: bearer(token) });
   let identity: Identity;
   let registry: CapabilityRegistry;
-  const store: ServerModule = {
+  const taskStore = (receive: (lookup: () => TaskCredentials) => void): ServerModule => ({
     manifest: { id: "taskstore", platform: 1, version: "1", optional: [TASK_CREDENTIALS], provides: [MENTION_TASK_RECORD] },
     start(context, services) {
       assert.ok(context.modules);
       const order = context.modules.map(module => module.id);
       assert.equal(order.indexOf("taskstore") < order.indexOf("identity"), engine === "sqlite");
-      issuer = () => services.find(TASK_CREDENTIALS)!;
+      receive(() => services.find(TASK_CREDENTIALS)!);
       services.provide(MENTION_TASK_RECORD, async (workspace, id, purpose) => {
         const task = records.get(id);
         if (task?.workspace !== workspace || (task.waitReason === "grant" && purpose !== "consent")) return;
-        return task;
+        if (!purpose && task.state !== "running" && task.waitReason !== "input") return;
+        // The record provider resolves the live recipient. Identity independently pins it at issue time.
+        return { ...task, endpoint: await currentAddress(workspace, task.connector) };
       });
       return {};
     },
-  };
+  });
+  const store = taskStore(lookup => { issuer = lookup; });
   const fixture: ServerModule = {
     manifest: { id: "taskfixture", platform: 1, version: "1", requires: [IDENTITY, CAPABILITIES, AUTHORIZATION], optional: [TASK_BEARER] },
     start(_context, services) {
@@ -60,10 +86,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
   const lines: string[] = [];
   const log = createLogger({ format: "json", level: "debug", write: line => lines.push(line) });
   try {
-    const api = await accountsServer(t, {
-      WORKSPACE_DATABASE: engine, ...(postgres && { WORKSPACE_DATABASE_URL: await postgres.database() }),
+    const provider = await startProvider(t);
+    const variables = {
+      ...provider, WORKSPACE_DATABASE: engine, ...(postgres && { WORKSPACE_DATABASE_URL: await postgres.database() }),
       WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,models,copilot,automation,taskfixture,taskstore",
-    }, engine === "sqlite" ? [store, fixture, ...installed] : [fixture, store, ...installed], { log });
+    };
+    const available = engine === "sqlite" ? [store, fixture, ...installed] : [fixture, store, ...installed];
+    const api = await accountsServer(t, variables, available, { log });
+    currentAddress = async (workspace, id) => (await api.database.automation.connector(workspace, id))?.address;
     const owner = await api.person("owner", "owner", "default", 600_000);
     const ada = await api.person("ada", "member", "default", 600_000);
     const ben = await api.person("ben", "member", "default", 600_000);
@@ -124,6 +154,31 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       assert.equal(result.status, 200);
       return result.body.access_token as string;
     };
+    await t.test("a bad deployment key issues nothing and two issuers share one dispatch", async context => {
+      const path = join(api.data, "secret.key");
+      const previous = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return randomBytes(32).toString("base64");
+      });
+      const record = task();
+      try {
+        await writeFile(path, "", { mode: 0o600 });
+        await assert.rejects(reference(record), /32 bytes/);
+      } finally { await writeFile(path, previous); }
+      const original = await reference(record);
+      let otherIssuer!: () => TaskCredentials;
+      const otherStore = taskStore(lookup => { otherIssuer = lookup; });
+      const other = await accountsServer(context, { ...variables, WORKSPACE_DATA: api.data, WORKSPACE_SECRET_KEY: previous.trim(),
+        WORKSPACE_MODULES: variables.WORKSPACE_MODULES.replace("taskfixture,", "") },
+        engine === "sqlite" ? [otherStore, ...installed] : [...installed, otherStore], { log });
+      const retry = await otherIssuer().reference({ workspace: record.workspace, person: record.author, client, task: record.id });
+      assert.ok(original === retry);
+      const redeemed = await other.token({ grant_type: TASK_TOKEN_EXCHANGE, subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: retry });
+      assert.equal(redeemed.status, 200);
+      bearers.push(redeemed.body.access_token);
+      assert.ok(await authenticate(redeemed.body.access_token));
+      assert.equal((await exchange(original)).body.error, "invalid_grant");
+    });
     await t.test("the author's first consent supplies just the live thread and named file items", async () => {
       const connector = await agent("consent-agent");
       const record = { ...task("ada", inside, []), connector: connector.id, state: "waiting_for_input" as const, waitReason: "grant" as const };
@@ -134,12 +189,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
         { type: authorizationDetailType, actions: ["drive.file.read"], resource: { kind: "drive.file", id: inside } },
       ];
       assert.equal(await api.database.apps.client(connector.id), undefined);
+      const queued = { ...record, state: "queued" as const, waitReason: undefined };
+      records.set(record.id, queued);
+      assert.deepEqual(await issuer().grantItems(binding), []);
+      assert.ok(await issuer().consentUrl(binding, details));
+      records.set(record.id, record);
       assert.deepEqual(await issuer().grantItems(binding), []);
       assert.equal((await api.database.apps.client(connector.id))?.name, connector.id);
       const url = await issuer().consentUrl(binding, details);
       assert.ok(url?.startsWith("/#/authorize?"));
       const request = Object.fromEntries(new URLSearchParams(url!.split("?")[1]));
-      assert.deepEqual(JSON.parse(request.authorization_details), details);
+      assert.deepEqual(mentionGrantDetails(record), details);
+      const view = await api.call("POST", routes.oauthRequest, request, ada);
+      assert.deepEqual(view.body.items.map((item: { detail: AuthorizationDetail }) => item.detail), details);
       assert.equal((await api.call("POST", routes.oauthRequest, request, ben)).status, 403);
       assert.equal((await api.call("POST", routes.oauthRequest, { ...request, workspace: "other" }, ada)).status, 400);
       assert.equal((await api.call("POST", routes.oauthRequest, { ...request, redirect_uri: "https://elsewhere.example/" }, ada)).status, 400);
@@ -147,11 +209,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       const device = await api.call("POST", routes.oauthDevice, { client_id: connector.id });
       assert.equal(device.body.error, "invalid_client");
       const approval = await api.approval(request, ada);
-      const given = await api.call("POST", routes.oauthConsent, { ...approval, selected: details.map((_, index) => ({ index, duration: "P30D" })) }, ada);
-      assert.equal(given.status, 200);
+      const answer = { ...approval, selected: [{ index: 0, duration: "once" }, { index: 1, duration: "P30D" }] };
+      const approve = () => api.call("POST", routes.oauthConsent, answer, ada);
+      const [given, concurrent] = await Promise.all([approve(), approve()]);
+      assert.deepEqual([given.status, concurrent.status, (await approve()).status], [200, 200, 200]);
       assert.deepEqual(given.body, { redirect: "/#/chat/room/task/" + record.id });
       const current = await issuer().grantItems(binding);
       assert.deepEqual(current.map(item => item.resource.id).sort(), [record.thread, inside].sort());
+      const personal = (await api.database.apps.grantOf(record.workspace, record.author, connector.id))!;
+      assert.equal((await api.database.apps.grantItems(personal.id)).length, 2);
+      const events = await api.capability("admin.event.list", { type: "identity.grant.item.created" }, owner);
+      assert.deepEqual(events.body.filter((event: { data: { grant: string } }) => event.data.grant === personal.id)
+        .map((event: { data: { item: string } }) => event.data.item).sort(), current.map(item => item.id).sort());
+      const preGranted = { ...queued, id: randomUUID() };
+      records.set(preGranted.id, preGranted);
+      assert.deepEqual((await issuer().grantItems({ ...binding, task: preGranted.id })).map(item => item.id), current.map(item => item.id));
       const running = { ...record, state: "running" as const, waitReason: undefined, reach: { ...record.reach, items: current.map(item => item.id) } };
       records.set(record.id, running);
       const caller = await authenticate(await redeem(running));
@@ -161,8 +233,135 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       const other = { ...current[1], id: randomUUID(), resource: { kind: "drive.file", id: outside } };
       await api.database.apps.putGrantItem(other);
       assert.equal((await issuer().grantItems(binding)).length, 2);
-      await api.database.apps.revokeGrantItem(current[0].id, Date.now());
-      assert.deepEqual((await issuer().grantItems(binding)).map(item => item.id), [current[1].id]);
+      const once = current.find(item => item.resource.kind === "chat.thread")!;
+      assert.equal(await api.database.apps.touchGrantItem(once.id, Date.now()), true);
+      assert.equal(await api.database.apps.touchGrantItem(once.id, Date.now()), false);
+      assert.deepEqual((await issuer().grantItems(binding)).map(item => item.resource.id), [inside]);
+    });
+    await t.test("an administrator can trust an allowed connector before first use", async () => {
+      const connector = await agent("trusted-agent");
+      await api.database.automation.putConnector({ ...connector, version: 2,
+        audience: { ...connector.audience, everyone: false, people: ["ada"] } }, 1);
+      const record = { ...task(), connector: connector.id, state: "queued" as const };
+      records.set(record.id, record);
+      const binding = { workspace: record.workspace, person: record.author, client: connector.id, task: record.id };
+      const details = mentionGrantDetails(record);
+      const policy = (value: string | null) => api.capability("identity.client.policy", { id: connector.id, policy: value }, owner);
+      const access = (value: string, expectedVersion: number) => api.capability("admin.setting.change", { key: "identity.appAccess", value, expectedVersion }, owner);
+      assert.equal((await access("trusted", 0)).status, 200);
+      try {
+        assert.equal(await issuer().consentUrl(binding, details), undefined);
+        assert.equal(await api.database.apps.client(connector.id), undefined);
+        const listed = await api.capability("identity.client.list", {}, owner);
+        assert.ok(listed.body.some((entry: { id: string }) => entry.id === connector.id));
+        assert.equal((await policy("trusted")).status, 200);
+        const link = await issuer().consentUrl(binding, details);
+        assert.ok(link);
+        const request = Object.fromEntries(new URLSearchParams(link.split("?")[1]));
+        const approval = await api.approval(request, ada);
+        const answer = { ...approval, selected: details.map((_, index) => ({ index, duration: "P30D" })) };
+        assert.equal((await policy(null)).status, 200);
+        assert.equal((await api.call("POST", routes.oauthConsent, answer, ada)).status, 403);
+        assert.equal((await policy("trusted")).status, 200);
+        assert.equal((await api.call("POST", routes.oauthConsent, answer, ada)).status, 200);
+        const running = { ...record, state: "running" as const };
+        records.set(record.id, running);
+        const token = await redeem(running);
+        assert.equal((await policy(null)).status, 200);
+        assert.equal(await authenticate(token), undefined);
+        await assert.rejects(reference(running), { code: "forbidden" });
+      } finally { assert.equal((await access("any", 1)).status, 200); }
+    });
+    await t.test("a waiting author demoted to guest cannot approve or create grant items", async () => {
+      const who = await api.person("guest-author", "member");
+      const connector = await agent("guest-consent");
+      const record = { ...task("guest-author"), connector: connector.id, state: "queued" as const };
+      records.set(record.id, record);
+      const binding = { workspace: record.workspace, person: record.author, client: connector.id, task: record.id };
+      const details = mentionGrantDetails(record), url = await issuer().consentUrl(binding, details);
+      assert.ok(url);
+      const request = Object.fromEntries(new URLSearchParams(url.split("?")[1]));
+      const answer = await api.approval(request, who);
+      await api.database.organization.putMember(record.workspace, record.author, "guest", "active", "owner", Date.now());
+      assert.equal((await api.call("POST", routes.oauthConsent, { ...answer, selected: [{ index: 0, duration: "once" }] }, who)).status, 403);
+      assert.equal(await api.database.apps.grantOf(record.workspace, record.author, connector.id), undefined);
+      assert.deepEqual(await issuer().grantItems(binding), []);
+    });
+    await t.test("provider sign-in returns to exact consent for twenty named files", async () => {
+      const files: string[] = [];
+      for (let i = 0; i < 20; i++) files.push(await file("Named file " + i));
+      const connector = await agent("twenty-files");
+      const record = { ...task(), files, connector: connector.id, state: "waiting_for_input" as const, waitReason: "grant" as const };
+      records.set(record.id, record);
+      const details = mentionGrantDetails(record);
+      const binding = { workspace: record.workspace, person: record.author, client: connector.id, task: record.id };
+      const link = await issuer().consentUrl(binding, details);
+      assert.ok(link);
+      const target = new URL(link, PAGE);
+      assert.equal(target.origin, PAGE);
+      assert.ok(target.hash.length < 2048);
+      const params = Object.fromEntries(new URLSearchParams(target.hash.split("?")[1]));
+      assert.equal((await api.call("POST", routes.oauthRequest, params)).status, 401);
+      await api.database.accounts.link(provider.WORKSPACE_OIDC_ISSUER, "ada", "ada");
+      const start = await api.call("GET", routes.signIn("oidc") + "?return=" + encodeURIComponent(target.hash));
+      assert.equal(start.status, 302);
+      const choose = await fetch(String(start.headers.location)).then(response => response.text());
+      const href = /<a href="([^"]+)">Ada Lovelace<\/a>/.exec(choose)?.[1];
+      assert.ok(href);
+      const back = new URL(href.replaceAll("&amp;", "&"));
+      const attempt = String(start.headers["set-cookie"]).split(";")[0];
+      const finished = await api.call("GET", back.pathname + back.search, undefined, { cookie: attempt });
+      assert.equal(finished.headers.location, target.href);
+      const cookie = [finished.headers["set-cookie"]].flat().map(value => String(value).split(";")[0]).find(value => value.startsWith("ow_session="));
+      assert.ok(cookie);
+      const signed = { cookie, origin: PAGE };
+      const ask = await api.call("POST", routes.oauthRequest, params, signed);
+      assert.deepEqual(ask.body.items.map((offer: { detail: AuthorizationDetail }) => offer.detail), details);
+      const answer = { ...params, approve: true, account: record.author, workspace: record.workspace,
+        selected: details.map((_, index) => ({ index, duration: "P30D" })) };
+      records.set(record.id, { ...record, files: files.slice(1) });
+      assert.equal((await api.call("POST", routes.oauthConsent, answer, signed)).status, 400);
+      records.set(record.id, record);
+      const approved = await api.call("POST", routes.oauthConsent, answer, signed);
+      assert.deepEqual(approved.body, { redirect: "/#/chat/room/task/" + record.id });
+      assert.equal((await issuer().grantItems(binding)).length, 21);
+    });
+    await t.test("cancellation rechecks only the pinned grant and items after local revocation", async () => {
+      const record = task();
+      const binding = { workspace: record.workspace, person: record.author, client, task: record.id };
+      const token = await redeem(record);
+      await issuer().end(record.workspace, record.id);
+      assert.equal(await authenticate(token), undefined);
+      await assert.rejects(reference(record), { code: "forbidden" });
+      const cancelled = { ...record, state: "cancelled" as const, cancelPending: true, grant: grant.id };
+      records.set(record.id, cancelled);
+      assert.deepEqual(await issuer().grantItems(binding), []);
+      assert.equal(await issuer().consentUrl(binding, mentionGrantDetails(record)), undefined);
+      assert.deepEqual((await issuer().grantItems(binding, "cancel")).map(item => item.id), record.reach.items);
+      records.set(record.id, { ...cancelled, grant: "other-grant" });
+      assert.deepEqual(await issuer().grantItems(binding, "cancel"), []);
+      records.set(record.id, { ...cancelled, cancelPending: false });
+      assert.deepEqual(await issuer().grantItems(binding, "cancel"), []);
+    });
+    await t.test("a reapproved address cannot inherit the first recipient's bearer or reference", async () => {
+      const connector = await agent("moving-agent");
+      await parent(connector.id, "ada", ["read", "write"]);
+      const record = { ...task(), connector: connector.id };
+      const pending = { ...record, id: randomUUID() };
+      records.set(record.id, record); records.set(pending.id, pending);
+      const token = await redeem(record);
+      const unused = await reference(pending);
+      const moved = { ...connector, address: "https://replacement.example", version: 2, review: "changed" as const };
+      await api.database.automation.putConnector(moved, 1);
+      assert.equal(await authenticate(token), undefined);
+      assert.equal((await exchange(unused)).body.error, "invalid_grant");
+      await api.database.automation.putConnector({ ...moved, review: "allowed", version: 3 }, 2);
+      assert.equal(await authenticate(token), undefined);
+      assert.equal((await exchange(unused)).body.error, "invalid_grant");
+      await assert.rejects(reference(pending), { code: "forbidden" });
+      const next = { ...record, id: randomUUID() };
+      records.set(next.id, next);
+      assert.ok(await authenticate(await redeem(next)));
     });
     for (const change of ["disabled", "removed", "card held"] as const) {
       await t.test("an agent connector that is " + change + " cannot use a reference or bearer", async () => {
@@ -211,7 +410,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
     await t.test("an expired reference and one with the wrong type or connector grant nothing", async () => {
       const record = task();
       const ref = randomUUID();
-      await api.database.apps.putTaskReference(hash(ref), grant.id, record.id, Date.now() - 600_000, Date.now(), randomUUID());
+      await api.database.apps.putTaskReference(hash(ref), grant.id, record.id, Date.now() - 600_000, Date.now(), randomUUID(), "https://agent.example");
       assert.equal((await exchange(ref)).body.error, "invalid_grant");
       const fresh = await reference(record);
       assert.equal((await exchange(fresh, { client_id: "other" })).body.error, "invalid_grant");

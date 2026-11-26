@@ -17,8 +17,11 @@ export interface GrantStore {
 export interface AgentResources {
   covers: NonNullable<Authorization["grantCovers"]>;
   /** Temporary bindings for AP1 acts whose capability implementations still check access inline. */
-  targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): { targets: ResourceRef[]; uses: ResourceUse[] } | undefined;
+  targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): ResolvedResources | undefined;
 }
+
+/** The resources acted on and the access checks the module delegates to Authorization. */
+export interface ResolvedResources { targets: ResourceRef[]; uses: ResourceUse[] }
 
 export const missingGrant = (act?: string) => new WorkspaceError("forbidden", act ? "Approve the " + act + " act on this resource for the app." : "Approve this act on this resource for the app.",
   { detail: { resolution: "approve_yourself", ...(act && { act }) } });
@@ -79,16 +82,19 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
   acts: readonly Pick<CapabilityAct, "act" | "resource">[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string) {
   if (!acts.length) return;
-  if (!store || !covers) throw missingGrant(acts[0].act);
+  if (!store) throw missingGrant(acts[0].act);
   const items = await currentItems(store, context, clock(), operation);
   const used = new Map<string, Set<string>>();
   for (const { act, resource } of acts) {
     const matching = targets.filter(target => target.type === resource);
-    if (!matching.length) throw missingGrant(act);
-    for (const target of matching) {
+    // With no verified target only an item covering the entire kind is sufficient.
+    for (const target of matching.length ? matching : [undefined]) {
       let found: GrantItem | undefined;
       for (const item of items) {
-        if (!item.confirm && item.audience === undefined && await covers(context, item, context.workspace, act, target)) {
+        if (item.confirm || item.audience !== undefined || item.resource.kind !== resource || !item.acts.includes(act)
+          || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= clock())) continue;
+        if (target && target.workspace !== context.workspace) continue;
+        if (item.resource.id === undefined || (target && (item.resource.id === target.id || await covers?.(context, item, context.workspace, act, target)))) {
           found = item;
           break;
         }

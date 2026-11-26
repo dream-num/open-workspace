@@ -10,6 +10,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
 import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
+import type { ResolvedResources } from "./agent-grants.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
@@ -49,7 +50,7 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * for authorization to decide before the implementation runs. A capability whose implementation asks on its
    * own, as Drive's do through the routes' code, leaves it out.
    */
-  resources?(input: Input, context: ExecutionContext): ResourceUse[] | Promise<ResourceUse[]>;
+  resources?(input: Input, context: ExecutionContext): ResourceUse[] | ResolvedResources | Promise<ResourceUse[] | ResolvedResources>;
   /** A caller-level access rule the module can decide before checking delegated consent. */
   authorizeCaller?(context: ExecutionContext): void | Promise<void>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
@@ -445,8 +446,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const values = given as Record<string, unknown>;
     const selected = selectCapabilityActs(definition.acts, values);
     const acts = selected.filter(act => isStoredGrantResourceKind(act.resource));
-    const uses = [...(await capability.resources?.(values, context) ?? [])];
-    const targets = uses.map(use => use.resource);
+    const resolved = await capability.resources?.(values, context) ?? [];
+    const uses = [...(Array.isArray(resolved) ? resolved : resolved.uses)];
+    const targets = Array.isArray(resolved) ? uses.map(use => use.resource) : [...resolved.targets];
     if (agentCall(context)) {
       for (const kind of new Set(acts.map(act => act.resource))) {
         if (targets.some(target => target.type === kind)) continue;
@@ -454,8 +456,6 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (binding) {
           targets.push(...binding.targets);
           uses.push(...binding.uses);
-        } else if (context.actor.kind === "service") {
-          throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
         }
       }
     }

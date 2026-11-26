@@ -15,6 +15,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   let tasks: Tasks;
   let effects = 0;
+  const records = new Set<string>();
   const attempted = new Set<string>();
   const fixture: ServerModule = {
     manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION] },
@@ -59,10 +60,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           id: "apfixture.record.read", module: "apfixture", version: 1, kind: "query", effect: "none", execution: "inline", idempotent: true,
           description: "Reads a stored fixture record whose module supplies no resolver.", channels: ["http", "mcp"], requires: { scopes: ["read"] },
           acts: [{ act: "read", resource: "test.fixture" }],
-          input: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+          input: { type: "object", properties: { id: { type: "string" } } },
           output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
         },
-        run: input => ({ id: input.id }),
+        resources(input, context) {
+          if (context.actor.id !== "member" || (input.id && !records.has(String(input.id)))) throw new WorkspaceError("not_found", "No such fixture record.");
+          return { targets: input.id ? [{ workspace: context.workspace, type: "test.fixture", id: String(input.id) }] : [], uses: [] };
+        },
+        run: input => ({ id: input.id ?? "all" }),
       }] };
     },
   };
@@ -86,7 +91,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       assert.equal(response.status, 200);
       return response.body.id as string;
     };
-    const add = async (resource: string, act = "read", kind = "drive.file", once = false) => {
+    const add = async (resource: string | undefined, act = "read", kind = "drive.file", once = false) => {
       const id = randomUUID();
       await api.database.apps.putGrantItem({ id, grant, acts: [act], resource: { kind, id: resource },
         source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, once);
@@ -118,13 +123,25 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       };
       const scenario = (name: string, run: () => Promise<void>) => t.test(channel + ": " + name, run);
 
-      await scenario("a matching item cannot authorize an unresolved stored resource (AGP-011)", async () => {
+      await scenario("an exact or kind-wide item covers a resource without a resolver (AGP-011)", async () => {
         const id = randomUUID();
+        records.add(id);
         const read = "apfixture.record.read";
         assert.deepEqual((await call(read, { id }, member)).value, { id });
+        await add(await make("Folder", member));
+        assert.equal((await refuses(read, { id }, "forbidden", "approve_yourself")).act, "read");
+        await add(randomUUID(), "read", "test.fixture");
+        assert.equal((await refuses(read, { id }, "forbidden", "approve_yourself")).act, "read");
         await add(id, "read", "test.fixture");
-        const detail = await refuses(read, { id }, "forbidden", "approve_yourself");
-        assert.equal(detail.act, "read");
+        assert.deepEqual((await call(read, { id })).value, { id });
+        assert.equal((await refuses(read, {}, "forbidden", "approve_yourself")).act, "read");
+        const wide = await add(undefined, "read", "test.fixture");
+        try {
+          const another = randomUUID();
+          records.add(another);
+          assert.deepEqual((await call(read, { id: another })).value, { id: another });
+          assert.deepEqual((await call(read, {})).value, { id: "all" });
+        } finally { await api.database.apps.revokeGrantItem(wide, Date.now()); }
       });
       await scenario("sign in after a missing or lapsed token (AGP-AT-06)", async () => {
         await refuses("drive.file.read", { id: "unknown" }, "unauthenticated", "sign_in", bearer("expired"));

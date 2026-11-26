@@ -23,6 +23,7 @@
     "./call-exits": "./src/call-exits.ts",
     "./capabilities": "./src/capabilities.ts",
     "./chat-platform/testing": "./src/testing/chat-platform.ts",
+    "./chat-platforms": "./src/chat-platforms.ts",
     "./config": "./src/config.ts",
     "./config/brand": "./src/config/brand.ts",
     "./config/loader": "./src/config/loader.ts",

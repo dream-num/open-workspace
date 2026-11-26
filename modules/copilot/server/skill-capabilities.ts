@@ -71,21 +71,21 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
   return [
     define({
-      ...query, id: ids.list,
+      ...query, id: ids.list, acts: { act: "read", resource: "copilot.skill" },
       description: "Lists the skills the caller may use or read: their own (Drive files of the kind skill), the organization's published ones, and those others shared with them. Each with its name, the line that says when it applies, its instructions, whether it is on for the caller and used now, and why not. A skill is off until its person turns it on; one shared with the caller is theirs to copy, never to turn on.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: skillViewSchema },
     }, (_input, call) => skills.list(call)),
 
     define<{ id: string }>({
-      ...query, id: ids.get,
+      ...query, id: ids.get, acts: { act: "read", resource: "copilot.skill" },
       description: "Reads one skill the caller may see: its name, line and instructions, whose it is, whether it is on for the caller and used now, and the Drive revision its text was read at, which copilot.skill.update saves against.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: skillViewSchema,
     }, ({ id: skill }, call) => skills.get(call, skill)),
 
     define<Partial<SkillText> & { template?: string; markdown?: string }>({
-      ...command, id: ids.create, idempotent: false,
+      ...command, id: ids.create, acts: { act: "create", resource: "copilot.skill" }, idempotent: false,
       description: "Makes a skill of the caller's, a Drive file of the kind skill in their My Drive: written as a name, a line that says when it applies and instructions; from a template of copilot.skill.template.list, its parts replacing the template's; or from a whole SKILL.md. It is off until its person turns it on. Answers with the skill.",
       input: {
         type: "object", additionalProperties: false,
@@ -98,7 +98,7 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
     }, (input, call) => skills.create(call, input)),
 
     define<Partial<SkillText> & { id: string; expectedRevision: number }>({
-      ...command, id: ids.update, idempotent: true,
+      ...command, id: ids.update, acts: { act: "edit", resource: "copilot.skill" }, idempotent: true,
       description: "Changes a skill the caller may edit: its name (which renames its file), its line or its instructions; only what is given changes. Saved against the revision copilot.skill.get answered, refused when it was saved since. Whether it is on stays as it was. Answers with the skill.",
       input: {
         type: "object", required: ["id", "expectedRevision"], additionalProperties: false,
@@ -108,7 +108,7 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
     }, (input, call) => skills.update(call, input)),
 
     define<{ description: string }>({
-      ...query, id: ids.draft, openWorld: true,
+      ...query, id: ids.draft, acts: { act: "read", resource: "copilot.skill", reaches: ["outside"] }, openWorld: true,
       description: "Drafts a skill from the caller's description of it, with the model the organization chose for Copilot's conversations: a name, a line that says when it applies, and instructions, for the person to read and change. Nothing is kept: make it with copilot.skill.create.",
       input: { type: "object", required: ["description"], additionalProperties: false, properties: { description: { type: "string", minLength: 1, maxLength: 4000, description: "What the skill is for and how the work should be done, in the person's words." } } },
       output: drafted,
@@ -116,13 +116,14 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define<{ id: string }>({
       ...command, id: ids.turnOn, idempotent: true, channels: ["http", "cli"], leftOut: personsOwn,
+      acts: { act: "enable", resource: "copilot.skill", undo: "copilot.skill.turnoff" },
       description: "Turns one of the caller's skills on, or one of the organization's back on for them: their agent then uses it when they name it with @ in Copilot and when its line fits what they ask, and their flows' Ask steps may choose it. A skill shared with the caller cannot be turned on; copy it. Refused while the organization switched people's own skills off. Answers with the skill.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: skillViewSchema,
     }, ({ id: skill }, call) => skills.turnOn(call, skill)),
 
     define<{ id: string }>({
-      ...command, id: ids.turnOff, idempotent: true,
+      ...command, id: ids.turnOff, acts: { act: "disable", resource: "copilot.skill", undo: "copilot.skill.turnon" }, idempotent: true,
       description: "Turns one of the caller's skills off, or one of the organization's off for them alone: their agent no longer uses it, @ no longer offers it, and a flow's Ask step that chose it fails its checks. Answers with the skill.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: skillViewSchema,
@@ -130,20 +131,21 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define<{ id: string; people: string[] }>({
       ...command, id: ids.share, idempotent: true, channels: ["http", "cli"], leftOut: sharing,
+      acts: { act: "share", resource: "copilot.skill", reaches: ["people"] },
       description: "Shares one of the caller's skills with people of the organization, as Drive shares a file: they may read it and take a copy of their own, which is off until they turn it on. Drive's rules for adding people apply. Answers with the skill.",
       input: { type: "object", required: ["id", "people"], additionalProperties: false, properties: { id, people: { type: "array", minItems: 1, maxItems: 50, items: { type: "string", minLength: 1 }, description: "The people, by their user ids." } } },
       output: skillViewSchema,
     }, ({ id: skill, people }, call) => skills.share(call, skill, people)),
 
     define<{ id: string }>({
-      ...command, id: ids.copy, idempotent: false,
+      ...command, id: ids.copy, acts: { act: "copy", resource: "copilot.skill" }, idempotent: false,
       description: "Takes a copy of a skill the caller may read, shared with them or the organization's, as a skill of their own in their My Drive, off until they turn it on. Answers with the copy.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: skillViewSchema,
     }, ({ id: skill }, call) => skills.copy(call, skill)),
 
     define({
-      ...query, id: ids.templates,
+      ...query, id: ids.templates, acts: { act: "read", resource: "copilot.skill" },
       description: "Lists the skills to start from: the workspace's (Quick overview, Shorten text, Team celebration, Project summary) and those the organization's administrators published, each with its name, line and instructions. Make one with copilot.skill.create and its template.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: template },
@@ -151,6 +153,7 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define<{ id: string }>({
       ...command, id: ids.publish, idempotent: true, administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+      acts: { act: "publish", resource: "copilot.skill", reaches: ["people"], undo: "copilot.skill.unpublish" },
       description: "Publishes a skill an administrator may read for everyone in the organization: its text at this moment becomes the organization's skill, offered to every member and on for them until they turn it off; publishing the same skill again replaces the text. Answers with the organization's skill.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The person's skill to publish." } } },
       output: skillViewSchema,
@@ -158,6 +161,7 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define<{ id: string }>({
       ...command, id: ids.unpublish, idempotent: true, effect: "destructive", administrative: true, audited: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+      acts: { act: "unpublish", resource: "copilot.skill", reaches: ["people"] },
       description: "Takes one of the organization's published skills away, for its administrators: nobody is offered it or uses it any more, and flows that chose it fail their checks. The person's skill it was published from stays theirs. Answers its id.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { ...id, description: "The organization's skill." } } },
       output: { type: "object", required: ["unpublished"], properties: { unpublished: { type: "string" } } },

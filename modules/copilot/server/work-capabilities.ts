@@ -118,7 +118,7 @@ export function workCapabilities(work: Work): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"]) => ({ definition, run }) as Capability;
   return [
     define({
-      ...query, id: "copilot.agent.status",
+      ...query, id: "copilot.agent.status", acts: { act: "read", resource: "copilot.agent" },
       description: "Reads where the caller's Workspace Agent stands in its work on its own (the Agent page): whether proactive mode is on and who set it; its state (working, idle, outside working hours, out of budget, stopped, off, not configured, suspended) with the reason; what it is doing now; when it looks next and last looked; today's model calls against its daily budget; the working hours it keeps; how many proposals wait; what failed, with what to do; and what it made.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: status,
@@ -126,6 +126,7 @@ export function workCapabilities(work: Work): Capability[] {
 
     define<{ task?: string }>({
       ...command, id: "copilot.agent.wake", idempotent: false,
+      acts: { act: "run_once", resource: "copilot.agent", reaches: ["outside"] },
       description: "Wakes the caller's Workspace Agent now, outside its schedule: it reads what changed since it last looked, and with a task, works on it in the background as the person's agent, within its rules and its daily budget. Proposals and acts it makes appear in copilot.proposal.list and copilot.activity.list. Answers with the agent's status.",
       input: { type: "object", additionalProperties: false, properties: { task: { type: "string", minLength: 1, maxLength: 4000, description: "Work to hand the agent, in words: \"prepare a brief for the Acme meeting\"." } } },
       output: status,
@@ -133,6 +134,7 @@ export function workCapabilities(work: Work): Capability[] {
 
     define<{ person?: string; all?: boolean }>({
       ...command, id: "copilot.agent.stop", idempotent: true,
+      acts: { act: "disable", resource: "copilot.agent" },
       description: "Stops a Workspace Agent's work at once: every run it has going ends, conversations included, what it had queued is cancelled, and it sends nothing more; it does nothing on its own until it is resumed, and still answers when its person asks in Copilot. A person stops their own; an administrator names a person, or all to stop every agent of the organization. Answers with the agents stopped.",
       input: {
         type: "object", additionalProperties: false,
@@ -143,13 +145,14 @@ export function workCapabilities(work: Work): Capability[] {
 
     define<{ person?: string }>({
       ...command, id: "copilot.agent.resume", idempotent: true, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
+      acts: { act: "resume", resource: "copilot.agent" },
       description: "Lets a stopped Workspace Agent work on its own again, from its next wake within working hours. A person resumes their own; an administrator may name a person. Answers with the agent resumed.",
       input: { type: "object", additionalProperties: false, properties: { person: { type: "string", description: "For an administrator: whose agent. Left out: the caller's own." } } },
       output: { type: "object", required: ["resumed", "at"], properties: { resumed: { type: "string" }, at: { type: "number" } } },
     }, (input, call) => work.resume(call, input)),
 
     define<{ state?: ProposalState; limit?: number }>({
-      ...query, id: "copilot.proposal.list",
+      ...query, id: "copilot.proposal.list", acts: { act: "read", resource: "copilot.proposal" },
       description: "Lists the proposals of the caller's Workspace Agent, the latest first: what it wants to do and may not do directly, to whom, why and from which source, and whether each waits, was accepted, declined, lapsed or failed. One past its time lapses as it is listed.",
       input: { type: "object", additionalProperties: false, properties: { state: { type: "string", enum: [...proposalStates] }, limit: { type: "integer", minimum: 1, maximum: 200 } } },
       output: { type: "array", items: proposal },
@@ -157,6 +160,7 @@ export function workCapabilities(work: Work): Capability[] {
 
     define<{ id: string; input?: Record<string, unknown> }>({
       ...command, id: "copilot.proposal.accept", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
+      acts: { act: "approve", resource: "copilot.proposal" },
       description: "Accepts a proposal of the caller's agent, as it was or with a changed input: the agent does it now, as the person's agent, checked again against its rules and the person's access, and the acceptance is recorded as the person's. A proposal no longer true, or past its time, lapses instead. Answers with the proposal and what the act answered.",
       input: { type: "object", additionalProperties: false, required: ["id"], properties: { id, input: { type: "object", description: "The input changed before accepting; left out, the proposal's own." } } },
       output: { type: "object", required: ["proposal", "output"], properties: { proposal, output: { description: "What the act answered." } } },
@@ -164,13 +168,14 @@ export function workCapabilities(work: Work): Capability[] {
 
     define<{ id: string }>({
       ...command, id: "copilot.proposal.decline", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
+      acts: { act: "decline", resource: "copilot.proposal" },
       description: "Declines a proposal of the caller's agent: nothing is done, and it stays in the list as declined. Answers with the proposal.",
       input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } },
       output: proposal,
     }, (input, call) => work.decline(call, input.id)),
 
     define<{ before?: number; limit?: number }>({
-      ...query, id: "copilot.activity.list",
+      ...query, id: "copilot.activity.list", acts: { act: "read", resource: "copilot.activity" },
       description: "Lists what the caller's Workspace Agent did on its own, the latest first: what, when, why (its schedule, an event, its person, an accepted proposal), what it made with a link, calls its rules refused with the rule and the level, and whether each can be undone in one step. Page with before, the time of the last entry shown.",
       input: { type: "object", additionalProperties: false, properties: { before: { type: "number" }, limit: { type: "integer", minimum: 1, maximum: 200 } } },
       output: { type: "array", items: activity },
@@ -178,6 +183,7 @@ export function workCapabilities(work: Work): Capability[] {
 
     define<{ id: string }>({
       ...command, id: "copilot.activity.undo", idempotent: false, effect: "destructive", channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
+      acts: { act: "undo", resource: "copilot.activity" },
       description: "Undoes one act of the caller's agent from its activity list in one step: a calendar block or a to-do it made is deleted, a document or folder it made goes to the trash, a file it trashed is restored. The undoing is the person's own act, run with their access. Answers with the activity entry, marked undone.",
       input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } },
       output: activity,

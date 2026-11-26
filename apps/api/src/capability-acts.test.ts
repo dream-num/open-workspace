@@ -42,6 +42,7 @@ if (process.platform === "win32" && !data) {
     "admin",
     "authorization",
     "automation",
+    "copilot",
     "directoryfixture",
     "flowsfixture",
     "identity",

@@ -27,7 +27,13 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
     start(_context, services) { events = services.get(EVENTS); return {}; },
   };
   try {
-    const server = await accountsServer(t, { WORKSPACE_URL: publicOrigin, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) }, [...installed, observer], { log });
+    const server = await accountsServer(t, { WORKSPACE_URL: publicOrigin, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) }, [...installed, observer], {
+      log, outsideTransport: async request => {
+        assert.equal(request.url, "https://slack.com/api/auth.test");
+        assert.ok(request.headers.authorization === `Bearer ${fakeToken}`);
+        return { status: 200, body: JSON.stringify({ ok: true, user_id: botUserId, bot_id: "test-bot" }) };
+      },
+    });
     return { ...server, lines, events };
   } finally {
     if (postgres) t.after(() => postgres.stop());
@@ -99,11 +105,12 @@ for (const engine of engines) {
     assert.equal((await call(ops.remove.id, { id }, second)).status, 404);
     assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, state: "active" })).status, 400);
     assert.equal((await call(ops.list.id, {})).body[0].signingSecretSet, false);
-    assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, botToken: fakeToken, state: "active" })).status, 400);
-    const configured = await call(ops.update.id, { id, botUserId });
+    assert.equal((await call(ops.update.id, { id, botUserId })).status, 400);
+    const configured = await call(ops.update.id, { id, botToken: fakeToken });
     assert.equal(configured.body.botUserId, botUserId);
     assert.equal(configured.body.state, "pending");
-    const active = await call(ops.update.id, { id, state: "active", signingSecret: testSecret, botToken: fakeToken });
+    const active = await call(ops.update.id, { id, state: "active", signingSecret: testSecret });
+    assert.equal(active.body.state, "active");
     assert.equal(active.body.signingSecretSet, true);
     assert.equal(active.body.botTokenSet, true);
     assert.equal((await call(ops.remove.id, { id })).status, 200);
@@ -118,7 +125,7 @@ for (const engine of engines) {
     };
     assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
-    const made = await mcp(ops.create.id, { ...input, botUserId });
+    const made = await mcp(ops.create.id, input);
     const key = made.installation.id;
     assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken, state: "active" })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
@@ -151,7 +158,7 @@ for (const engine of engines) {
       assert.equal(response.status, 200);
     };
     await change(first.id, { signingSecret: testSecret }, admin);
-    await change(second.id, { botUserId, signingSecret: testSecret, botToken: fakeToken, state: "active" }, other);
+    await change(second.id, { signingSecret: testSecret, botToken: fakeToken, state: "active" }, other);
     const send = async (path: string, payload: object | string, secret = testSecret, retry = false) => {
       const raw = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
       const signature = signed(raw, String(Math.floor(Date.now() / 1000)), secret);
@@ -177,7 +184,7 @@ for (const engine of engines) {
     const publish = t.mock.method(ws.events, "publish", async () => { throw new Error("fixture outbox failure"); });
     try {
       for (const [operation, input] of [
-        [ops.create.id, { platform: "slack", installation: "uncommitted", botUserId }],
+        [ops.create.id, { platform: "slack", installation: "uncommitted" }],
         [ops.update.id, { id: first.id, signingSecret: rotated, botToken: fakeToken }],
         [ops.remove.id, { id: first.id }],
       ] as const) {
@@ -203,7 +210,7 @@ for (const engine of engines) {
     assert.equal((await send(first.path, mention)).status, 200);
     assert.equal(await saved(first.id), undefined);
     assert.deepEqual(await handovers("default"), []);
-    await change(first.id, { botUserId, botToken: fakeToken, state: "active" }, admin);
+    await change(first.id, { botToken: fakeToken, state: "active" }, admin);
     assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
     assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
     assert.equal((await send(second.path, mention)).status, 404);

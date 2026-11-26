@@ -22,12 +22,12 @@ const query = { ...base, kind: "query", effect: "none", requires: { scopes: ["re
 export const groupAdminCapabilities = {
   add: {
     ...command, id: "organization.group.admin.add",
-    acts: [{ act: "change_role", resource: "organization.group", reaches: ["people"], undo: "organization.group.admin.remove" }],
+    acts: [{ act: "change_role", resource: "organization.group", reaches: ["people"] }],
     description: "Grants an active organization member administration of the named group. Requires an organization administrator. Returns whether the assignment changed.",
   },
   remove: {
     ...command, id: "organization.group.admin.remove",
-    acts: [{ act: "change_role", resource: "organization.group", undo: "organization.group.admin.add" }],
+    acts: [{ act: "change_role", resource: "organization.group" }],
     description: "Revokes the named person's administration of one group. Requires an organization administrator. Returns whether the assignment changed.",
   },
   list: {

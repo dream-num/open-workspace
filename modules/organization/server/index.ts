@@ -428,7 +428,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ domain: string }>({
       ...command, ...admin, id: "organization.domain.add", idempotent: true,
-      acts: [{ act: "create", resource: "organization.domain", undo: "organization.domain.remove" }],
+      acts: [{ act: "create", resource: "organization.domain" }],
       description: "Adds a domain the organization holds. It admits nobody until it is verified: by a DNS TXT record the answer gives, or by the deployment's administrators.",
       input: { type: "object", required: ["domain"], additionalProperties: false, properties: { domain: { type: "string" } } },
       output: domainSchema,
@@ -550,7 +550,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.add", idempotent: true,
-      acts: [{ act: "add_member", resource: "organization.group", reaches: ["people"], undo: "organization.group.remove" }],
+      acts: [{ act: "add_member", resource: "organization.group", reaches: ["people"] }],
       description: "Adds a member of the organization, or another group, to a group. A group cannot come to hold itself.",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string", description: "The user id or the group id." } } },
       output: { type: "array", items: groupMemberSchema },
@@ -569,7 +569,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }),
     capability<{ id: string; kind: "user" | "group"; member: string }>({
       ...command, ...admin, id: "organization.group.remove", idempotent: true,
-      acts: [{ act: "remove_member", resource: "organization.group", undo: "organization.group.add" }],
+      acts: [{ act: "remove_member", resource: "organization.group" }],
       description: "Takes a person or a group out of a group, named by their kind and id. Answers with the group's direct members afterwards, as organization.group.members does.",
       input: { type: "object", required: ["id", "kind", "member"], additionalProperties: false, properties: { id: groupId, kind: { enum: ["user", "group"] }, member: { type: "string" } } },
       output: { type: "array", items: groupMemberSchema },

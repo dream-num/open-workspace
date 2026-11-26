@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import type { TestContext } from "node:test";
-import type { AuthorizationDetail } from "@open-workspace/core/grant";
+import { authorizationDetailType, type AuthorizationDetail } from "@open-workspace/core/grant";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import { openWorkspaceDatabase, type WorkspaceDatabase } from "@open-workspace/database/open";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -21,6 +21,10 @@ const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 export type Headers = Record<string, string>;
 export const bearer = (value: string): Headers => ({ authorization: `Bearer ${value}` });
+
+export function kindGrant(kind: string, ...actions: string[]): AuthorizationDetail {
+  return { type: authorizationDetailType, actions, resource: { kind } };
+}
 
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1], machine?: Parameters<typeof compose>[3]) {
   const temporary = variables.WORKSPACE_DATA === undefined;

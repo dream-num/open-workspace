@@ -132,7 +132,7 @@ copilotScenario("each person is offered an agent of their own with a name from t
   const resource = { kind: "copilot.agent", id: first.id };
   const assistant = await app("Ada's assistant", ada, { items: [
     { type: authorizationDetailType, actions: ["read"], resource },
-    { type: authorizationDetailType, actions: ["edit"], resource, audience: "organization" },
+    { type: authorizationDetailType, actions: ["edit"], resource },
   ] });
   const read = await tool<Agent>("copilot_agent_get", {}, assistant.headers);
   assert.deepEqual([read.value.name, read.value.version], ["Mochi", 4]);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,10 +9,11 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
-import { accountsServer, turnOnWithDefaults } from "./testing.ts";
+import { accountsServer, kindGrant, turnOnWithDefaults } from "./testing.ts";
 
 /*
  * Copilot through the server's ways in (C1): its capabilities over HTTP and MCP, the run's event stream the panel
@@ -42,7 +43,7 @@ const MODULES = "files,drive,office,admin,organization,authorization,models,mode
 async function localServer(context: TestContext, database: Record<string, string>, modules = MODULES) {
   const data = mkdtempSync(join(tmpdir(), "workspace-copilot-"));
   const server = await compose(readConfig({ ...database, WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }));
-  context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
+  context.after(async () => { await server.close(); removeTestDirectory(data); });
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
     return { status: response.statusCode, body: response.body.startsWith("{") || response.body.startsWith("[") ? response.json() : response.body };
@@ -609,7 +610,7 @@ copilotScenario("a delegated run refuses actions that need an answer and stops u
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await person("ada", "owner");
   await database.accounts.claimAdministrator("ada@example.com", "ada");
-  const browser = await app("Writing companion", ada, "read write");
+  const browser = await app("Writing companion", ada, { items: [kindGrant("copilot.run", "run_once"), kindGrant("models.use", "spend")] });
   const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Local test", address: stub.url, key: KEY }, ada);
   await capability("models.connection.test", { id: made.body.id }, ada);
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);

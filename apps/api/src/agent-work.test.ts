@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import { copilotScenario } from "./copilot-testing.ts";
-import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
 /*
  * The Workspace Agent at work on its own (WA2) through the server's ways in, over HTTP and MCP, on SQLite and
@@ -109,13 +109,19 @@ copilotScenario("an outside program lists and accepts Ada's proposals over MCP w
   await server.idle(ada);
   assert.equal((await ok<{ occurrences: object[] }>("calendar.event.list", { from: "2027-06-01T00:00:00Z", to: "2027-06-02T00:00:00Z" }, ada)).occurrences.length, 0, "nothing was done before Ada's yes");
 
-  const assistant = await app("Ada's assistant", ada);
+  const assistant = await app("Ada's assistant", ada, { items: [kindGrant("copilot.proposal", "read", "approve"),
+    { ...kindGrant("calendar.event", "create", "change_guests"), audience: ["bob"] },
+    { ...kindGrant("calendar.invitation", "send_invitation"), audience: ["bob"] }] });
   const overMcp = await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers);
   assert.deepEqual(overMcp.value, listed, "the same list over MCP");
   const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
   assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
   assert.deepEqual(await ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada), listed);
   await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
+  for (const attendees of [["ada"], []]) {
+    const denied = await server.capability("calendar.event.create", { ...listed[0].input, attendees }, assistant.headers);
+    assert.deepEqual([denied.status, denied.body.detail?.resolution], [403, "approve_yourself"]);
+  }
   const accepted = await tool<{ proposal: Proposal; output: { id: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
   assert.equal(accepted.isError, undefined, JSON.stringify(accepted.value));
   assert.deepEqual([accepted.value.proposal.state, accepted.value.proposal.answeredBy], ["accepted", "ada"]);
@@ -127,6 +133,16 @@ copilotScenario("an outside program lists and accepts Ada's proposals over MCP w
   assert.deepEqual([act[0].actor.id, act[0].actor.agent?.id, act[0].correlationId], ["ada", agent.id, `copilot.proposal:${listed[0].id}`]);
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("copilot.proposal."));
   assert.deepEqual(events.map((event) => [event.type, event.data.state ?? null, event.data.by ?? null]).reverse(), [["copilot.proposal.created", null, null], ["copilot.proposal.answered", "accepted", "ada"]]);
+
+  await server.person("guest", "guest");
+  const internal = await app("Team scheduler", ada, { items: [
+    { ...kindGrant("calendar.event", "create", "change_guests"), audience: "organization" },
+    { ...kindGrant("calendar.invitation", "send_invitation"), audience: "organization" },
+  ] });
+  const invited = (attendees: string[]) => server.capability("calendar.event.create", { ...listed[0].input, attendees }, internal.headers);
+  const mixed = await invited(["bob", "guest"]);
+  assert.deepEqual([mixed.status, mixed.body.detail?.resolution], [403, "approve_yourself"]);
+  assert.equal((await invited(["bob"])).status, 200);
 
   // Bob sees nothing of Ada's proposals, and declining is Ada's too.
   await ok("copilot.agent.get", {}, bob);

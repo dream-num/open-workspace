@@ -36,7 +36,7 @@ The workspace has agents of its own (a person's Workspace Agent, an organization
 
 ## Consequences
 
-- Identity gains the grant store, `authorization_details` on its consent page, and "My agents"; decision 0056's coarse consent remains the outer bound.
+- Identity gains the grant store, `authorization_details` on its consent page, and "My agents". Decision 0056's coarse consent is replaced, not kept beside the grants: before the first release nothing is kept for compatibility, so apps already connected are connected again.
 - The execution pipeline runs 0042's policy for every agent and app, not only the inside agent's tool gate, and checks grants on resources after the person's own access.
 - The catalog's capability schema gains the act, the resource kind, whom it reaches and its undo, by addition; every module fills them as its capabilities are touched.
 - Office's worktree, off in this release, gains its way to be turned on, per document, with merging by people only.

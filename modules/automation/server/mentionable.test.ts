@@ -36,4 +36,13 @@ test("list and lookup expose only the reviewed connector admitted here for this 
     await repository.putConnector({ ...poll, ...change }, poll.version);
     await hidden();
   }
+  const tool: Connector = { ...poll, kind: "mcp", review: undefined, card: undefined,
+    operations: [{ name: "read", reads: true, input: { type: "object" }, state: "allowed", seenAt: 1 }] };
+  await repository.putConnector(tool, poll.version);
+  const picker = mentionableConnectors(repository, undefined, async () => true, async () => on);
+  on = false;
+  assert.equal((await picker.list("one", "ada", "chat"))[0]?.kind, "mcp");
+  assert.equal(await picker.get("one", "ada", "chat", tool.id), undefined);
+  on = true;
+  assert.equal((await picker.get("one", "ada", "chat", tool.id))?.kind, "mcp");
 });

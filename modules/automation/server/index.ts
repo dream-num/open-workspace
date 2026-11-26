@@ -6,6 +6,11 @@ import { durableEvents } from "@open-workspace/automation-contracts/durable";
 import { tableEvents } from "@open-workspace/automation-contracts/tables";
 import { judgmentEvents } from "@open-workspace/automation-contracts/judgment";
 import { FLOW_AGENTS } from "@open-workspace/server-core/agents";
+import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CHAT_POSTS } from "@open-workspace/server-core/chat-posts";
+import { IDENTITY } from "@open-workspace/server-core/identity";
+import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -31,6 +36,8 @@ import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
 import { CALLBACK_BODY_LIMIT, CALLBACK_ROUTE, startConnections, type Connections } from "./connections.ts";
 import { startConnectors, type Connectors } from "./connectors.ts";
 import { mentionableConnectors } from "./mentionable.ts";
+import { startMentionDispatch, TASK_CREDENTIALS } from "./mention-dispatch.ts";
+import { mentionChanged, startMentionTasks } from "./mention-tasks.ts";
 import type { OutsideTransport } from "./outside.ts";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
@@ -66,6 +73,10 @@ const command = { ...base, kind: "command", effect: "write", requires: { scopes:
 
 /** The organization's settings of Flows (FLW-041), with published defaults where there are some. */
 export const automationSettings: ServerConfigDefinition[] = [
+  { key: "automation.mentionGrantDays", version: 1, type: "integer", default: 7, minimum: 1, maximum: 90, scopes: ["organization"], effect: "live",
+    label: "Days to approve a Chat mention", description: "The lifetime of a new mention's consent request. The default is seven days (AGP-032)." },
+  { key: "automation.mentionTimeoutMs", version: 1, type: "integer", default: 30_000, minimum: 1, maximum: 120_000, scopes: ["organization"], effect: "live",
+    label: "Outside agent task time limit", description: "Milliseconds from dispatch to the outside agent's final answer. The default matches the 30-second outside connection limit." },
   { key: "automation.allowFlows", version: 1, type: "boolean", default: true, scopes: ["organization"], narrows: true, effect: "live",
     label: "People may make flows", description: "Whether the organization's people may make flows. Flows already on keep running; an administrator pauses them from the list of flows." },
   { key: "automation.blockedModules", version: 1, type: "list", default: [], scopes: ["organization"], effect: "live",
@@ -211,21 +222,27 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents)], configuration: automationSettings,
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: automationFeatures,
   },
   async start(context, services) {
     const repository = services.get(AUTOMATION_REPOSITORY);
-    services.provide(MENTIONABLE, mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn));
+    const registry = services.get(CAPABILITIES);
+    const mentionable = mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn, async (workspace, person) => {
+      if (!services.find(AGENT_RUNS)) return false;
+      const entry = (await registry.catalog({ workspace, actor: { id: person, name: person, kind: "person" },
+        scopes: ["read", "write"], channel: "automation", requestId: randomUUID() })).find(item => item.id === "copilot.run.start");
+      return entry?.availability.state === "ready";
+    });
+    services.provide(MENTIONABLE, mentionable);
     // One clock for what is planned and for what is recorded: the one the server was given, or the system's.
     const time = services.find(TIME) ?? createTimeService();
     const now = () => epochMilliseconds(time.now());
     const tasks = services.get(TASKS);
     const events = services.get(EVENTS);
-    const registry = services.get(CAPABILITIES);
     const configuration = services.find(CONFIGURATION);
     const documents = services.find(DOCUMENTS);
     const value = async <T extends ConfigValue>(key: string, workspace: string): Promise<T> =>
@@ -270,6 +287,14 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     services.find(REGION_POLICY)?.declareProviders("automation", async (workspace) => connectors ? connectors.placements(workspace) : []);
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
+    const timeoutMs = (workspace: string) => value<number>("automation.mentionTimeoutMs", workspace);
+    const credentials = services.find(TASK_CREDENTIALS);
+    const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport,
+      credentials: () => credentials, authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
+    const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, credentials, dispatch, now, audit: services.find(AUDIT_LOG),
+      memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
+      grantDays: workspace => value<number>("automation.mentionGrantDays", workspace) });
+    services.provide(MENTION_TASKS, mentionTasks);
     const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });
     // The steps the engine runs itself: X6's through connections, and F3's approval, added once it is made below.
     const steps: Record<string, EngineStep> = { ...(connections?.steps ?? {}), ...(connectors?.steps ?? {}) };
@@ -403,6 +428,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
         ...(connectors?.capabilities ?? []),
+        ...dispatch.capabilities, ...mentionTasks.capabilities,
         ...(documents ? [...ai.capabilities, ...drafts.capabilities, ...durable.capabilities, ...agentCapabilities(flows, repository)] : []),
         ...tables.capabilities,
         ...(documents ? judgments.capabilities((asking, id) => flows.visible(asking, id)) : []),

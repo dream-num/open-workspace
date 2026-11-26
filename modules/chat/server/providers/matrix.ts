@@ -2,7 +2,8 @@ import { createHash, createHmac } from "node:crypto";
 import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-timeline.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { WAVEFORM_BARS, WAVEFORM_MAX } from "@open-workspace/chat-contracts";
-import type { ChatProvider, ProviderEvent, ProviderMember, ProviderMessage, ProviderState, ProviderVoice } from "../provider.ts";
+import { isMentionRef } from "@open-workspace/core/mention";
+import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderState, type ProviderVoice } from "../provider.ts";
 
 /*
  * The Matrix provider (decisions 0006 and 0039): an organization's conversations carried by a homeserver of its own,
@@ -234,7 +235,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const voice = voiceOf(content, record);
     return {
       // What another client put in a voice message's body is a file's name, not what was said.
-      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions : [],
+      id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions.filter((mention) => isMentionRef(mention?.ref)) : [],
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
       ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
     };
@@ -336,7 +337,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       if (details.description !== undefined) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.topic/`, { topic: details.description });
     },
     async send(workspace, roomId, sender, message, transaction) {
-      const mentionIds = await Promise.all([...new Set(message.mentions.map((mention) => mention.user))].map((user) => matrixId(workspace, person(workspace, user))));
+      const mentionIds = await Promise.all(mentionedPeople(message.mentions).map((user) => matrixId(workspace, person(workspace, user))));
       const content = contentOf(message, mentionIds);
       const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT",
         `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, content);
@@ -345,7 +346,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       return { eventId: answer.event_id, at };
     },
     async edit(workspace, roomId, sender, target, message, transaction) {
-      const mentionIds = await Promise.all([...new Set(message.mentions.map((mention) => mention.user))].map((user) => matrixId(workspace, person(workspace, user))));
+      const mentionIds = await Promise.all(mentionedPeople(message.mentions).map((user) => matrixId(workspace, person(workspace, user))));
       const { "m.relates_to": _thread, ...replacement } = contentOf(message, mentionIds) as Record<string, unknown>;
       const answer = await call<{ event_id: string }>(workspace, person(workspace, sender), "PUT", `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, {
         msgtype: "m.text", body: `* ${message.text}`, "m.new_content": replacement, "m.relates_to": { rel_type: "m.replace", event_id: target },

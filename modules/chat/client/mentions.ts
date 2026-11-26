@@ -1,7 +1,8 @@
+import { isMentionRef, type MentionRef } from "@open-workspace/core/mention";
 import { EVERYONE, type Mention } from "@open-workspace/chat-contracts/text";
 
-/** A missing user identifies an explicit choice of Everyone. Positions are textarea (UTF-16) offsets. */
-export interface PickedMention { user?: string; start: number; length: number }
+/** A missing reference identifies an explicit choice of Everyone. Positions are textarea (UTF-16) offsets. */
+export interface PickedMention { ref?: MentionRef; start: number; length: number }
 export interface ComposerDraft { text: string; picked: PickedMention[] }
 export interface TextSelection { start: number; end: number; type: string }
 
@@ -52,7 +53,7 @@ export function applyInput(draft: ComposerDraft, value: string, caret: number, b
 
 function commonRanges(left: PickedMention[], right: PickedMention[]) {
   return left.filter((range) => right.some((other) =>
-    other.user === range.user && other.start === range.start && other.length === range.length));
+    other.ref?.kind === range.ref?.kind && other.ref?.id === range.ref?.id && other.start === range.start && other.length === range.length));
 }
 
 /** Track actual browser edits in this field. Browsers can undo a group of keystrokes as a single edit. */
@@ -107,6 +108,6 @@ export function readDraft(draft: ComposerDraft | undefined): ComposerDraft {
   const text = typeof draft?.text === "string" ? draft.text : "";
   const picked = Array.isArray(draft?.picked) ? draft.picked.filter((entry) => entry && Number.isInteger(entry.start) && Number.isInteger(entry.length)
     && entry.start >= 0 && entry.length > 1 && entry.start + entry.length <= text.length && text[entry.start] === "@"
-    && (typeof entry.user === "string" || (entry.user === undefined && text.slice(entry.start, entry.start + entry.length) === EVERYONE))) : [];
+    && (isMentionRef(entry.ref) || (entry.ref === undefined && text.slice(entry.start, entry.start + entry.length) === EVERYONE))) : [];
   return { text, picked };
 }

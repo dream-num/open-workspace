@@ -22,6 +22,8 @@ const refusal = async (work: Promise<unknown>) => {
 };
 type Page = { messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage };
 
+const personRef = (id: string, conversation: string) => ({ kind: "person" as const, id, resource: { workspace: "acme", type: "chat.conversation", id: conversation } });
+
 async function space(setup: ReturnType<typeof chatFor>, people: string[], extra: Record<string, unknown> = {}) {
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
@@ -92,7 +94,15 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
       return store.pausedUntil(workspace, user);
     },
   }));
-  await setup.call("chat.message.send", { conversation: room.id, text: "@Grace hello", mentions: [{ user: "grace", start: 0, length: 6 }] }, as("ada"));
+  const mention = { ref: personRef("grace", room.id), start: 0, length: 6 };
+  const draft = { conversation: room.id, text: "@Grace hello", mentions: [mention] };
+  assert.deepEqual(room.mentionableConnectors, []);
+  const sent = await setup.call<ChatMessage>("chat.message.send", draft, as("ada"));
+  assert.deepEqual(sent.mentions, [mention]);
+  assert.equal(sent.sender.kind, "person");
+  const read = await setup.call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"));
+  assert.deepEqual(read.mentions, [{ ...mention, user: "grace" }]);
+  assert.equal(await refusal(setup.call("chat.message.send", { ...draft, mentions: [{ ...mention, ref: { ...mention.ref, kind: "connector" } }] }, as("ada"))), "invalid_input");
   assert.deepEqual(lookups, ["grace"]);
   assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
 });
@@ -105,7 +115,7 @@ test("CHAT-032: a space checks only candidate roles and retries once when someon
   let fullSnapshots = 0;
   repo.activeMemberIds = (...args) => { fullSnapshots++; return snapshot(...args); };
   const send = (text: string) => setup.call("chat.message.send", {
-    conversation: room.id, text: "@Grace " + text, mentions: [{ user: "grace", start: 0, length: 6 }],
+    conversation: room.id, text: "@Grace " + text, mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }],
   }, as("ada"));
   await send("one");
   assert.equal(fullSnapshots, 0);
@@ -185,7 +195,7 @@ test("CAT-03: a member removed from a room reads nothing more and is told nothin
   assert.equal(setup.of("chat.notification.created").filter((event) => event.subject === "bob").length, 0);
   assert.deepEqual(setup.of("chat.membership.changed").filter((event) => event.subject === "bob").map((event) => (event.data as { member: boolean }).member), [true, false]);
   // A non-member mention is text and no reference (CHAT-011).
-  const sent = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "@Bob Kahn hi", mentions: [{ user: "bob", start: 0, length: 9 }] }, as("ada"));
+  const sent = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "@Bob Kahn hi", mentions: [{ ref: personRef("bob", room.id), start: 0, length: 9 }] }, as("ada"));
   assert.deepEqual(sent.mentions, []);
 });
 
@@ -211,7 +221,7 @@ test("CAT-05: what the provider tells is handled once, across a restart of the r
   await setup.consumer.round("acme");
   // A message reaches the homeserver without the service recording it, as when the process stops in between.
   const stored = await setup.repository.conversation("acme", room.id);
-  await setup.provider.send("acme", stored!.room!, "ada", { id: "from-elsewhere-1", text: "@Grace Hopper see this", mentions: [{ user: "grace", start: 0, length: 13 }], everyone: false, files: [] }, "elsewhere-1");
+  await setup.provider.send("acme", stored!.room!, "ada", { id: "from-elsewhere-1", text: "@Grace Hopper see this", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 13 }], everyone: false, files: [] }, "elsewhere-1");
   const before = setup.of("chat.notification.created").length;
   assert.equal(await setup.consumer.round("acme"), 1);
   // A second reader started anew, from the same kept place, finds nothing more to do: one record, one notification.
@@ -251,14 +261,14 @@ test("CAT-22 and CAT-24: direct messages, mentions and followed replies notify b
   const room = await space(setup, ["grace", "bob"]);
   const told = () => setup.of("chat.notification.created").filter((event) => event.subject === "grace").map((event) => (event.data as { reason: string }).reason);
   await call("chat.message.send", { conversation: direct.id, text: "hi" }, as("ada"));
-  await call("chat.message.send", { conversation: room.id, text: "@Grace Hopper look", mentions: [{ user: "grace", start: 0, length: 13 }] }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, text: "@Grace Hopper look", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 13 }] }, as("ada"));
   const root = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "topic" }, as("grace"));
   await call("chat.message.send", { conversation: room.id, thread: root.id, text: "reply" }, as("bob"));
   await call("chat.message.send", { conversation: room.id, text: "plain" }, as("bob"));
   assert.deepEqual(told(), ["direct", "mention", "thread"]);
   // None: nothing notifies, and a mention is still marked (CAT-24).
   await call("chat.preference.update", { conversation: room.id, notify: "none" }, as("grace"));
-  await call("chat.message.send", { conversation: room.id, text: "@Grace Hopper again", mentions: [{ user: "grace", start: 0, length: 13 }] }, as("ada"));
+  await call("chat.message.send", { conversation: room.id, text: "@Grace Hopper again", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 13 }] }, as("ada"));
   assert.equal(told().length, 3);
   assert.ok((await call<ConversationView>("chat.conversation.get", { conversation: room.id }, as("grace"))).mentions >= 1);
   // A pause holds everything back until it ends.

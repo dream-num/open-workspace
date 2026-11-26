@@ -1,4 +1,8 @@
-import { conversationKinds, historyModes, notifyLevels, transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel } from "@open-workspace/chat-contracts";
+import {
+  chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
+  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel,
+} from "@open-workspace/chat-contracts";
+import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -25,10 +29,6 @@ import type { ChatSettings } from "./settings.ts";
 const string = (description: string): JsonSchema => ({ type: "string", description });
 const conversationId = string("The conversation, as chat.conversation.list or chat.conversation.create gives it.");
 const messageId = string("The message, as chat.message.list gives it.");
-const person: JsonSchema = {
-  type: "object", required: ["id", "name"],
-  properties: { id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" }, external: { type: "boolean", description: "A guest of the organization." } },
-};
 const permission: JsonSchema = { type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } } };
 const history: JsonSchema = {
   type: "object", required: ["mode"], description: "How much of what was written before someone added may read: none, the last `count` messages, or all.",
@@ -39,16 +39,17 @@ const policy: JsonSchema = {
   properties: { offers: { type: "array", items: { type: "string" } }, mode: { type: "string" }, count: { type: "integer" }, maxCount: { type: "integer" }, locked: { type: "boolean" } },
 };
 const conversation: JsonSchema = {
-  type: "object", required: ["id", "kind", "name", "people", "memberCount", "role", "external", "unread", "threadUnread", "mentions", "may"],
+  type: "object", required: ["id", "kind", "name", "people", "mentionableConnectors", "memberCount", "role", "external", "unread", "threadUnread", "mentions", "may"],
   properties: {
     id: { type: "string" }, kind: { type: "string", enum: [...conversationKinds] }, name: { type: "string", description: "A space's name; empty for direct and group conversations." },
     description: { type: "string" }, people: { type: "array", items: person, description: "Members, the caller first, up to 50." }, memberCount: { type: "integer" },
+    mentionableConnectors: { type: "array", items: chatConnectorSchema },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" } } },
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
-    last: { type: "object", properties: { id: { type: "string" }, sender: person, sentAt: { type: "integer" }, snippet: { type: "string" }, voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." } } },
+    last: { type: "object", properties: { id: { type: "string" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, snippet: { type: "string" }, voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." } } },
     may: { type: "object", description: "What the caller may do here, each with its reason when not.", additionalProperties: permission },
     history: { type: "object", properties: { member: policy, guest: policy } },
     voiceMessageSeconds: { type: "integer", description: "The longest voice message that may be sent here, in seconds." },
@@ -58,10 +59,6 @@ const conversation: JsonSchema = {
 const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
   properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" } },
-};
-const mention: JsonSchema = {
-  type: "object", required: ["user", "start", "length"], description: "A person mentioned by id, and where their name is in the text, in UTF-16 code units.",
-  properties: { user: { type: "string" }, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 } },
 };
 const waveform: JsonSchema = {
   type: "array", maxItems: 1024, items: { type: "number", minimum: 0, maximum: WAVEFORM_MAX },
@@ -77,19 +74,19 @@ const voice: JsonSchema = {
   },
 };
 const meeting: JsonSchema = { type: "object", description: "A meeting card: its title and the link that joins it.", properties: { title: { type: "string" }, link: { type: "string" }, code: { type: "string" } } };
-const message: JsonSchema = {
+const message = {
   type: "object", required: ["id", "conversation", "position", "sender", "sentAt", "text", "mentions", "everyone", "files", "reactions"],
   properties: {
     id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
-    position: { type: "integer" }, sender: person, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
-    mentions: { type: "array", items: mention }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, voice,
+    position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
+    mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it.", properties: { replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given.", properties: { kind: { type: "string" } } },
     unavailable: { type: "boolean" },
   },
-};
+} satisfies JsonSchema;
 const notification: JsonSchema = {
   type: "object", required: ["id", "conversation", "message", "reason", "at", "read"],
   properties: { id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] }, at: { type: "integer" }, read: { type: "boolean" } },
@@ -106,10 +103,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
     : { state: "not_configured" as const, reason: "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat." };
-  const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires">, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+  const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
   });
-  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
   });
   /** A capability that needs calls: Chat's own availability first, then whether the organization has calls on. */
@@ -226,7 +223,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] } } },
     }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
     query({
-      id: "chat.message.list", description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
+      id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       input: object({
         conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
@@ -234,16 +231,23 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: { messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" } } },
     }, (input, context) => chat.messages(context, input as never)),
     query({
-      id: "chat.message.get", description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
-      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]), output: message,
-    }, (input, context) => chat.message(context, input as { conversation: string; message: string })),
+      id: "chat.message.get", version: 2, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: { ...message, properties: { ...message.properties, mentions: { type: "array", items: {
+        ...mentionSchema, properties: { ...mentionSchema.properties, user: string("The person id for the Translation module.") },
+      } } } },
+    }, async (input, context) => {
+      const message = await chat.message(context, input as { conversation: string; message: string });
+      // Translation reads this capability and still places person mentions by their user id.
+      return { ...message, mentions: message.mentions.map((mention) => mention.ref.kind === "person" ? { ...mention, user: mention.ref.id } : mention) };
+    }),
     query({
       id: "chat.message.locate", description: "Says where a link to a conversation, thread or message leads now: whether the caller still reads the conversation, and whether the thread and message are there, removed or gone, with the reason. Used to return from a file to its thread.",
       input: object({ conversation: conversationId, thread: string("The thread's root."), message: messageId }, ["conversation"]),
       output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
     }, (input, context) => chat.locate(context, input as { conversation: string; thread?: string; message?: string })),
     query({
-      id: "chat.message.search", description: "Searches the messages of the conversations the caller reads, by words, and optionally one conversation, a sender, and dates. Only what the caller may read now is returned; `cursor` reads on.",
+      id: "chat.message.search", version: 2, description: "Searches the messages of the conversations the caller reads, by words, and optionally one conversation, a sender, and dates. Only what the caller may read now is returned; `cursor` reads on.",
       input: object({
         query: { type: "string", minLength: 1 }, conversation: conversationId, sender: string("Only messages by this user id."),
         after: { type: "integer", description: "Sent at or after this time, in milliseconds since 1970." }, before: { type: "integer", description: "Sent before this time." },
@@ -252,11 +256,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
     command({
-      id: "chat.message.send", idempotent: true,
-      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with mentions by user id, everyone where allowed, Drive files as cards and a meeting card. The same `id` posts once, however often it is sent.",
+      id: "chat.message.send", version: 2, idempotent: true,
+      description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. The same `id` posts once, however often it is sent.",
       input: object({
         conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: string("The root of the thread to reply in."),
-        mentions: { type: "array", items: mention }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
+        mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
         expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
@@ -271,7 +275,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
     }),
     command({
-      id: "chat.voice.send", idempotent: true,
+      id: "chat.voice.send", version: 2, idempotent: true,
       description: "Posts a voice message in a conversation the caller is in, in the main timeline or as a reply in a thread: a recording, kept with the message. Where a speech model serves the use chat.voiceMessage its transcript is made in the background and becomes the message's text, which chat.message.search finds; the event chat.message.transcribed says when. Refused where the organization turned voice messages off, and beyond the longest recording the conversation names (voiceMessageSeconds). The same `id` posts once.",
       input: object({
         conversation: conversationId, audio: { type: "string", minLength: 4, description: "The recording, in base64." },
@@ -292,9 +296,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       },
     }, (input, context) => chat.voice(context, input as { conversation: string; message: string })),
     command({
-      id: "chat.message.edit", idempotent: true,
-      description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by user id and place in the new text.",
-      input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mention }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
+      id: "chat.message.edit", version: 2, idempotent: true,
+      description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by reference and range in the new text.",
+      input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
       output: message,
     }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean })),
     command({
@@ -304,11 +308,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "message", "removed"], properties: { conversation: { type: "string" }, message: { type: "string" }, removed: { type: "boolean" } } },
     }, (input, context) => chat.removeMessage(context, input as { conversation: string; message: string })),
     command({
-      id: "chat.reaction.add", idempotent: true, description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
+      id: "chat.reaction.add", version: 2, idempotent: true, description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: true })),
     command({
-      id: "chat.reaction.remove", idempotent: true, description: "Takes back the caller's emoji reaction to a message. Answers the message with its reactions.",
+      id: "chat.reaction.remove", version: 2, idempotent: true, description: "Takes back the caller's emoji reaction to a message. Answers the message with its reactions.",
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: false })),
     command({
@@ -327,12 +331,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
     }, (input, context) => chat.follow(context, input as { conversation: string; thread: string; following: boolean })),
     query({
-      id: "chat.thread.list", description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows or whose replies mention them.",
+      id: "chat.thread.list", version: 2, description: "Lists threads by their roots, newest reply first: all of one conversation's, or across conversations those the caller follows or whose replies mention them.",
       input: object({ conversation: conversationId, filter: { type: "string", enum: ["all", "following", "mentions"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
       output: { type: "array", items: message },
     }, (input, context) => chat.threads(context, input as { conversation?: string; filter?: "all" | "following" | "mentions"; limit?: number })),
     query({
-      id: "chat.mention.list", description: "Lists messages that mention the caller, newest first, across the conversations they read, each with where it is. `before` is a position to page from.",
+      id: "chat.mention.list", version: 2, description: "Lists messages that mention the caller, newest first, across the conversations they read, each with where it is. `before` is a position to page from.",
       input: object({ before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }), output: { type: "array", items: message },
     }, (input, context) => chat.mentions(context, input as { before?: number; limit?: number })),
     query({

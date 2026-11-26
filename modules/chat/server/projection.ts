@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
-import type { ProviderEvent } from "./provider.ts";
+import { mentionedPeople, type ProviderEvent } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
 import { admitsGuests, notificationReason } from "./rules.ts";
 
@@ -54,7 +54,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const sender = event.sender ?? "";
     const follows = thread ? await store.followers(workspace, conversation.id, thread) : [];
     const rootMessage = thread ? (root?.id === thread ? root : await store.message(workspace, thread)) : undefined;
-    const mentioned = [...new Set(event.message.mentions.map(mention => mention.user))];
+    const mentioned = mentionedPeople(event.message.mentions);
     const selected = conversation.kind === "space" && !event.message.everyone
       ? [...mentioned, ...(thread ? [sender, rootMessage?.sender ?? "", ...follows.filter(follow => follow.following).map(follow => follow.user)] : [])]
       : undefined;
@@ -115,7 +115,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     if (!target || target.voice || target.editEvent === event.eventId || target.removedAt || (target.editedAt ?? 0) > event.at) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
     const edited: StoredMessage = {
-      ...target, editedAt: event.at, editEvent: event.eventId, mentions: [...new Set(event.message.mentions.map((mention) => mention.user))].filter((user) => memberIds.has(user)),
+      ...target, editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
     };
     await store.putMessage(edited);

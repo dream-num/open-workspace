@@ -249,7 +249,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
   return [
     capability<Record<string, never>>({
       ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, id: "sites.home.check",
-      acts: { act: "read", resource: "sites.home" },
+      acts: [{ act: "read", resource: "sites.home" }],
       description: "Whether the organization has a company home the caller can open: open says the caller is in its audience, published that it has a release to show, landing that people in the audience start on it after signing in. It answers for everyone and refuses nobody, so the launcher and a program can ask before they offer it; sites.home.get reads it.",
       input: { type: "object", properties: {}, additionalProperties: false },
       output: { type: "object", required: ["open", "published", "landing"], properties: { open: { type: "boolean" }, published: { type: "boolean" }, landing: { type: "boolean" } } },
@@ -264,7 +264,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<Record<string, never>>({
       ...base, kind: "query", effect: "none", idempotent: true, channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["read"] }, id: "sites.home.get",
-      acts: { act: "read", resource: "sites.home" },
+      acts: [{ act: "read", resource: "sites.home" }],
       description: "The organization's company home as the caller sees it: the Site whose published release is its page, its name, logo and colors, the navigation items the caller can open, the release shown and whether people start there after signing in. For the people in its audience; someone outside it is refused, and an organization without one answers not_found. The page itself is at the workspace's address /company.",
       input: { type: "object", properties: {}, additionalProperties: false }, output: homeSchema,
     }, async (_input, context): Promise<CompanyHome> => {
@@ -284,7 +284,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<Record<string, never>>({
       ...administration, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "sites.home.settings.get",
-      acts: { act: "read", resource: "sites.home" },
+      acts: [{ act: "read", resource: "sites.home" }],
       description: "The company home as its administrators set it: the Site and the shared drive that holds it for the organization, its name, logo, colors and whole navigation, its audience and its publishers, whether people land on it, its latest release, and the version a change names. For the organization's administrators; not_found while none is designated.",
       input: { type: "object", properties: {}, additionalProperties: false }, output: settingsSchema,
     }, async (_input, context) => {
@@ -293,7 +293,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<{ site: string; name?: string; drive?: string }>({
       ...change, id: "sites.home.designate",
-      acts: { act: "transfer_ownership", resource: "sites.home", reaches: ["people"] },
+      acts: [{ act: "transfer_ownership", resource: "sites.home", reaches: ["people"] }],
       description: "Designates a Site of the organization as its company home, whoever made it. The organization becomes its owner: the Site is moved into a shared drive, the one named, the one the company home already uses, or a new one managed by the caller, and the person who made it keeps only what an administrator gives them. An organization has one company home: designating another Site keeps its name, logo, colors, navigation, audience, publishers and address. For the organization's administrators.",
       input: {
         type: "object", required: ["site"], additionalProperties: false,
@@ -332,7 +332,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<{ name?: string; logo?: { type?: string; content: string } | null; theme?: { primary?: string; surface?: string }; expectedVersion?: number }>({
       ...change, id: "sites.home.update",
-      acts: { act: "edit", resource: "sites.home", reaches: ["people"] },
+      acts: [{ act: "edit", resource: "sites.home", reaches: ["people"] }],
       description: `Changes how the workspace draws the company home's header: its name, its logo (a PNG, JPEG, WebP or GIF image in base64, no larger than the organization's setting sites.home.logoKilobytes, or null for none) and its colors. Nothing of the Site's HTML changes, and its pages are handed the colors and the logo to match. Give only what should change. For the organization's administrators.`,
       input: {
         type: "object", additionalProperties: false,
@@ -376,7 +376,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<{ items: SiteNavigationItem[]; expectedVersion?: number }>({
       ...change, id: "sites.home.navigation.set",
-      acts: { act: "edit", resource: "sites.home", reaches: ["people"] },
+      acts: [{ act: "edit", resource: "sites.home", reaches: ["people"] }],
       description: "Sets the company home's navigation, the whole list in order: each item a label and where it leads, a page of the Site, a resource of the workspace such as a Drive file, or an outside address. It takes effect at once, without a release, and an item that leads to a resource is shown only to the people who can open it. For the organization's administrators.",
       input: { type: "object", required: ["items"], additionalProperties: false, properties: { items: navigationSchema, expectedVersion } },
       output: settingsSchema,
@@ -387,7 +387,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<{ subjects: { kind: string; id?: string }[] }>({
       ...change, id: "sites.home.audience.set",
-      acts: { act: "share", resource: "sites.home", reaches: ["people"] },
+      acts: [{ act: "share", resource: "sites.home", reaches: ["people"] }],
       description: "Sets who sees the published company home, the whole list: every member of the organization (members), groups and named people; a guest sees it only when named. Whoever is left out stops seeing it at their next request, unless they publish it. For the organization's administrators, who need no role on the Site.",
       input: { type: "object", required: ["subjects"], additionalProperties: false, properties: { subjects: subjectsSchema } },
       output: settingsSchema,
@@ -400,7 +400,7 @@ export function homeCapabilities(options: HomeOptions): Capability[] {
     }),
     capability<{ subjects: { kind: string; id?: string }[] }>({
       ...change, id: "sites.home.publishers.set",
-      acts: { act: "manage_access", resource: "sites.home", reaches: ["people"] },
+      acts: [{ act: "manage_access", resource: "sites.home", reaches: ["people"] }],
       description: "Sets who publishes the company home, the whole list of people and groups: they preview its draft, publish a version and restore a release, and see the published site. Someone left out stops publishing and sees it only as part of the audience. For the organization's administrators.",
       input: { type: "object", required: ["subjects"], additionalProperties: false, properties: { subjects: subjectsSchema } },
       output: settingsSchema,

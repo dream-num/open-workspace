@@ -50,6 +50,14 @@ test("acts is a nonempty list and a condition names a declared input field", () 
   assert.deepEqual(problems([add, { ...add, when: "toString" }]), ['notes.note.add: acts.when "toString" must name a declared input property']);
 });
 
+test("only a testing module may declare an act on a fixture resource", () => {
+  for (const act of ["read", "edit"]) {
+    const entry = definition({ acts: [{ act: "read", resource: "drive.file" }, { act, resource: "test.fixture", when: "text" }] });
+    assert.deepEqual(capabilityProblems(entry), ["notes.note.add: test.fixture requires a module manifest marked testing"]);
+    assert.deepEqual(capabilityProblems(entry, true), []);
+  }
+});
+
 test("a description that is little more than a name is refused", () => {
   assert.match(capabilityProblems(definition({ description: "Adds a note." })).join("\n"), /notes\.note\.add: the description has 12 characters; it needs at least 80/);
   assert.equal(capabilityProblems(definition({ description: undefined })).length, 1);
@@ -101,14 +109,20 @@ test("the check reads the server's own registry, and fails for a module whose ca
   context.after(() => rmSync(folder, { recursive: true, force: true }));
   const module = join(folder, "notes.mjs");
   const platform = pathToFileURL(fileURLToPath(new URL("../platform/server-core/src/module.ts", import.meta.url))).href;
+  const helper = definition({ id: "helpers.note.add", module: "helpers", description: "Adds a note.", acts: [{ act: "edit", resource: "test.fixture" }] });
   writeFileSync(module, `import { PLATFORM_API } from ${JSON.stringify(platform)};
 export const notes = {
   manifest: { id: "notes", version: "0.1.0", platform: PLATFORM_API, events: [{ type: "notes.note.added", version: 1, description: "A note was added.", data: { type: "object" } }] },
   start: () => ({ capabilities: [{
     definition: { id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.", input: { type: "object" }, output: {},
+      acts: [{ act: "edit", resource: "test.fixture" }],
       channels: ["http", "mcp"], requires: { scopes: ["write"] }, effect: "write", execution: "inline", idempotent: false },
     run: () => ({}),
   }] }),
+};
+export const helpers = {
+  manifest: { id: "helpers", version: "0.1.0", platform: PLATFORM_API, testing: true },
+  start: () => ({ capabilities: [{ definition: ${JSON.stringify(helper)}, run: () => ({}) }] }),
 };
 `);
   let output = "";
@@ -118,6 +132,8 @@ export const notes = {
   });
   for (const expected of [
     "notes.note.add: the input is a JSON Schema of an object that names its fields in properties",
+    "notes.note.add: test.fixture requires a module manifest marked testing",
+    "helpers.note.add: the description has 12 characters",
     "notes.note.add: the output has no schema: say what it answers with",
     "notes.note.add: the description has 12 characters",
     "notes.note.add: openWorld says whether it reaches beyond the workspace",
@@ -126,4 +142,5 @@ export const notes = {
     "notes.note.added: the data is a JSON Schema of an object that names its fields in properties",
     "notes.note.added: the description says what happened in at least 30 characters",
   ]) assert.ok(output.includes(expected), `${expected}\n\nin\n\n${output}`);
+  assert.doesNotMatch(output, /helpers\.note\.add: test\.fixture/);
 });

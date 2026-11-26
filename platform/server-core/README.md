@@ -28,6 +28,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - `createLiveHub` for whatever serves the live channel, and `acceptWebSocket` for a module that upgrades a connection
 - `startGateway` and `nginxConfig`/`haproxyConfig`, the way in from the roster (N5)
 - `BUS`, the bus between machines, with `createMemoryBus` and `createRedisBus`; `createNotices` and `createCache` for a module that keeps a copy of something another machine may change
+- [`MENTIONABLE`](src/mentionable.ts) lets Chat list the connectors Automation admits for a person and place, and check one by id against the same rules.
 - The `workspace.subscription.*`, `workspace.delivery.list` and `workspace.event.list` capabilities, and `verify` for a receiver's check of a signature (`subscriptions/webhooks.ts`)
 
 ## Plan

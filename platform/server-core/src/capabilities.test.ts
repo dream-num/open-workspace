@@ -7,10 +7,13 @@ import { CatalogError } from "@open-workspace/core/files";
 import { memoryAudit } from "./audit.ts";
 import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
+import { memoryTasks } from "./tasks/memory.ts";
+import { createTasks } from "./tasks/queue.ts";
 
 /* The rules of the catalog and the stages of the pipeline (capabilities.ts). */
 
 const definition = (overrides: Partial<CapabilityDefinition> = {}): CapabilityDefinition => ({
+  acts: [{ act: "edit", resource: "test.fixture" }],
   id: "notes.note.add", version: 1, module: "notes", kind: "command", description: "Adds a note.",
   input: { type: "object", properties: { text: { type: "string" }, color: { type: "string", enum: ["red", "blue"] } }, required: ["text"] },
   output: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
@@ -39,8 +42,10 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
     note({ definition: definition({ id: "Notes.Add" }) }),
     note({ definition: definition({ id: "other.note.add" }) }),
     note({ definition: definition({ kind: "query" }) }),
+    note({ definition: definition({ acts: [{ act: "add", resource: "note", undo: "missing-identifier" }] }) }),
     note({ definition: definition({ input: { type: "object", properties: { text: { type: "text" } } } }) }),
   ]), (error: Error) => {
+    assert.match(error.message, /invalid acts declaration/);
     assert.match(error.message, /Notes\.Add: an id is <module>\.<noun>\.<verb> in lower case/);
     assert.match(error.message, /other\.note\.add: the id must start with its module, notes/);
     assert.match(error.message, /a query changes nothing, so its effect is none/);
@@ -49,6 +54,20 @@ test("the catalog refuses a capability that breaks its rules, with every reason"
   });
   registry.register([note()]);
   assert.throws(() => registry.register([note()]), /notes\.note\.add: registered twice/);
+});
+
+test("a capability declares a nonempty list of acts conditioned on its own input properties", async () => {
+  const registry = createRegistry();
+  const add = { act: "create", resource: "drive.file" };
+  const tint = { act: "edit", resource: "drive.file", when: "color" };
+  const register = (acts: CapabilityDefinition["acts"]) => registry.register([note({ definition: definition({ acts }) })]);
+  assert.throws(() => registry.register([note({ definition: definition({ acts: undefined }) })]), /invalid acts declaration/);
+  assert.throws(() => register([add, { ...add, act: "drive.file.read" }]), /unknown grant act "drive.file.read"/);
+  assert.throws(() => register([add, { ...add, resource: "note" }]), /unknown grant resource kind "note"/);
+  assert.throws(() => register([]), /invalid acts declaration/);
+  assert.throws(() => register([add, { ...tint, when: "toString" }]), /acts.when "toString" must name a declared input property/);
+  register([add, tint]);
+  assert.deepEqual((await registry.catalog(person()))[0].acts, [add, tint]);
 });
 
 test("each stage refuses with its own code", async () => {
@@ -322,6 +341,16 @@ test("receipt keys belong to the OAuth grant and a one-time response is never st
     saved.push(output);
     await store.complete(workspace, actor, key, output);
   } } });
+  registry.registerAgentResources({
+    targets: (_definition, type, _input, context) => ({ targets: [{ workspace: context.workspace, type, id: "note" }], uses: [] }),
+    covers: async (context, item, _workspace, act, target) => item.grant === context.delegation?.grant && item.acts.includes(act) && item.resource.id === target.id,
+  });
+  registry.registerGrantStore({
+    items: async context => [{ id: "item", grant: context.delegation!.grant, acts: ["edit"], resource: { kind: "test.fixture", id: "note" },
+      confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 }],
+    consume: async () => {},
+    bindTask: async () => assert.fail("inline commands never bind a task"),
+  });
   let calls = 0;
   registry.register([note({ authorizeResult() { if (!readable) throw new WorkspaceError("forbidden", "Access was removed."); }, run: () => ({ id: String(++calls) }) }), note({ definition: { ...definition(), id: "notes.key.create", oneTimeResult: true }, run: () => ({ id: "example-credential" }) })]);
   const ctx = (grant: string) => ({ ...person(), idempotencyKey: "the-same-key", delegation: { client: "portal", name: "Portal", grant } });
@@ -358,4 +387,74 @@ test("keyed image commands and commands without a read check report completion w
     await assert.rejects(registry.execute(id, { text: "hello" }, context), /operation completed/);
   }
   assert.equal(writes, 2);
+});
+
+test("agent policy applies to every channel and records the deciding rule (AGP-070)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit });
+  const channels = ["http", "mcp", "cli", "automation"] as const;
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([note({ definition: definition({ channels, acts }) }), note({ definition: definition({ channels, acts, id: "notes.note.send", effect: "external" }) })]);
+  const delegation = { grant: "app-grant", client: "app", name: "Notes app" };
+  for (const channel of channels) {
+    const caller = { ...person(undefined, channel), delegation };
+    await registry.execute("notes.note.add", { text: "One" }, caller);
+    await assert.rejects(registry.execute("notes.note.send", { text: "Two" }, caller), (error: WorkspaceError) => {
+      assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
+      return true;
+    });
+  }
+  const records = await audit.list({ workspace: "default", limit: 10 });
+  assert.equal(records.length, 8);
+  assert.ok(records.filter(record => record.outcome === "forbidden").every(record => record.operation?.rule?.decision === "ask"));
+});
+
+test("a queued service can use its original resource but cannot acquire a later share (AGP-071)", async () => {
+  const tasks = createTasks({ repository: memoryTasks() });
+  tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 5, maxWaitingPerOrganization: 5, organizationShare: 1 });
+  const shared = new Set(["original"]);
+  const registry = createRegistry({
+    authorize: async (_context, _definition, uses) => {
+      if (uses.some(use => !shared.has(use.resource.id))) throw new WorkspaceError("forbidden", "This note is private.");
+    },
+    defer: (_id, input, context) => tasks.enqueue("notes.task.apply", input, context),
+  });
+  tasks.registerAgentCheck(registry.recheckTask);
+  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
+  const use = (id: string) => [{ resource: { workspace: service.workspace, type: "test.fixture", id }, action: "edit" }];
+  registry.register([
+    note({ resources: input => use(String(input.text)) }),
+    note({ definition: definition({ id: "notes.task.apply", execution: "task" }), resources: () => use("original") }),
+  ]);
+  tasks.define({ kind: "notes.task.apply", queue: "work", description: "Apply a queued edit.", run: (input, { context }) => registry.execute("notes.note.add", input, context) });
+  const enqueue = async (text: string) => (await registry.execute("notes.task.apply", { text }, service) as { id: string }).id;
+  const original = await enqueue("original");
+  const later = await enqueue("later");
+  shared.add("later");
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "later" }, service), { id: "n1" });
+  await tasks.tick();
+  await tasks.idle();
+  await tasks.tick();
+  await tasks.idle();
+  const completed = await tasks.get(original);
+  const refused = await tasks.get(later);
+  assert.deepEqual([completed?.state, completed?.output], ["done", { id: "n1" }]);
+  assert.deepEqual([refused?.state, refused?.error?.detail], ["failed", { resolution: "ask_resource_owner" }]);
+});
+
+test("transient input requires policy but no stored consent or item lookup", async () => {
+  const registry = createRegistry();
+  registry.registerGrantStore({
+    items: async () => assert.fail("transient input has no item"),
+    consume: async () => assert.fail("transient input consumes nothing"),
+    bindTask: async () => assert.fail("no task was created"),
+  });
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([note({ definition: definition({ acts }) }), note({ definition: definition({ id: "notes.note.send", effect: "external", acts }) })]);
+  const caller = { ...person(), delegation: { client: "app", name: "App", grant: "grant" } };
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "Draft" }, caller), { id: "n1" });
+  await assert.rejects(registry.execute("notes.note.send", { text: "Draft" }, caller), (error: WorkspaceError) => {
+    assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
+    return true;
+  });
 });

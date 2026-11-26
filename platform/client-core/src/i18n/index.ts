@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { FALLBACK_LANGUAGE, interfaceLanguages, type LocaleTag } from "@open-workspace/core/localization";
-import { formatMessage, loadMessageRuntime, nounParams, type MessageParams } from "@open-workspace/intl/messages";
+import { formatMessage, formatMessageParts, loadMessageRuntime, nounParams, type MessageParams } from "@open-workspace/intl/messages";
 import { fallbackChain, negotiate } from "@open-workspace/intl/negotiate";
 
 /*
@@ -190,6 +190,14 @@ function render(tag: Locale, text: string, params?: MessageParams) {
 export function translate(id: string, locale: Locale = current, params?: MessageParams): string {
   const found = lookup(id, locale);
   return found ? render(found.tag, found.text, params) : id;
+}
+
+/** As translate(), with caller-supplied elements in the argument positions chosen by the catalog. */
+export function translateParts<T extends object>(id: string, params: Record<string, MessageParams[string] | T>) {
+  const found = lookup(id, current);
+  if (!found) return [id];
+  const parts = formatMessageParts<T>(found.tag, found.text, params);
+  return found.tag.startsWith("zh") ? parts.map(part => typeof part === "string" ? spaced(part) : part) : parts;
 }
 
 /**

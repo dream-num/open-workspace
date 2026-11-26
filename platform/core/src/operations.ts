@@ -163,18 +163,21 @@ const base = { version: 1, module: "workspace", channels: ["http", "cli"], leftO
 export const operationsCapabilities = {
   restoreGet: {
     ...base, id: "workspace.restore.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "workspace.restore" }],
     description: "The last restore of this deployment from a backup, for its administrators: whether the server is still held, which revocations of the journal it applied again and which it passed over and why, what it invalidated, and whether it was restored apart for a drill. Answers null when this deployment was never restored.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { oneOf: [{ type: "null" }, restoreReportSchema] },
   },
   restoreRelease: {
     ...base, id: "workspace.restore.release", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "resume", resource: "workspace.restore" }],
     description: "Releases a restored server's hold, once its administrators checked what the restore applied: people may sign in again, changes are accepted, and waiting deliveries, mail and flows go out. A restore apart keeps its outside subscriptions paused. Needs the deployment's administrators.",
     input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", description: "The restore's id, as workspace.restore.get answers it." } } },
     output: restoreReportSchema,
   },
   journalCheck: {
     ...base, id: "workspace.journal.check", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "workspace.journal" }],
     description: "Reads back the journal of revocations this deployment writes outside the machine (WORKSPACE_JOURNAL) and reports how many entries it has, the last, and every gap, bad signature or broken chain. Syslog is written to and read where it is collected, so it is reported as not readable here.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: journalCheckSchema,

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { routes } from "@open-workspace/core/api";
+import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExtensionManifest } from "@open-workspace/core/extensions";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { changeExtension } from "@open-workspace/server-core/extension-installation";
@@ -39,6 +40,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an outsid
     const make = async (kind: string) => (await call("POST", routes.files, { kind, name: "Quarterly plan", parentId: null }, ada)).body.id as string;
     ownerId = await make("doc");
     const sheet = await make("sheet");
+    const published = await call("GET", "/workspace-api/capabilities", undefined, ada);
+    assert.equal(published.status, 200);
+    const entries = published.body as CatalogEntry[];
+    assert.deepEqual(entries.find(entry => entry.id === action)?.acts, [{ act: "copy", resource: "drive.file", undo: "drive.file.trash" }]);
     assert.deepEqual((await call("GET", routes.session, undefined, ada)).body.extensions, [manifest]);
     assert.equal((await capability(action, { id: sheet }, ada)).status, 403);
     assert.equal((await capability(action, { id: ownerId }, bob)).status, 404);

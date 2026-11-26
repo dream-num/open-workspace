@@ -1,0 +1,305 @@
+import { Ajv } from "ajv";
+import type { CapabilityAct } from "./capability.ts";
+
+export const authorizationDetailType = "open_workspace_grant";
+export const grantDurations = ["once", "P1D", "P7D", "P30D", "P90D", "until_revoked"] as const;
+export type GrantDuration = typeof grantDurations[number];
+
+// Grants pair an act with a resource kind (AGP-021, AGP-025). Reuse the same act across kinds.
+export const grantActs = [
+  "reach", // Browse Drive, folder or file metadata to locate a resource.
+  "read", // Read the named resource, including Mail attachments, Chat voice messages or Knowledge passages and summaries.
+  "search", // Search the specified Knowledge sources for matching passages or entities.
+  "create", // Create a resource, such as a Calendar event, Chat room or To-dos list.
+  "edit", // Change the content or properties of a resource, such as an Office file, event, contact or flow.
+  "change", // Change a workspace setting.
+  "copy", // Duplicate a resource, such as a Drive file or Copilot skill.
+  "move", // Move a Drive file or Mail message to another container.
+  "trash", // Put a Drive resource in Trash.
+  "restore", // Recover a trashed resource or reinstate an earlier version.
+  "delete", // Remove the resource permanently, such as a file, room, contact or account credential.
+  "import", // Bring outside content into a workspace resource, such as a sheet or calendar.
+  "export", // Take a copy out, including an Office file, a recording or an audit log.
+  "bulk_export", // Export contacts in bulk from the specified address book list.
+  "bulk_edit", // Change multiple contacts in a single operation.
+  "share", // Grant others access to a resource, including a Drive file shared with a Chat room.
+  "revoke", // Withdraw an access grant, invitation, registration or credential.
+  "narrow", // Reduce the acts, reach or duration of an existing delegation.
+  "manage_access", // Change the rules governing access to a resource, including who can share or review it.
+  "transfer_ownership", // Transfer a specific file or a departing member's holdings to another principal.
+  "add_member", // Add a member to a shared drive, Chat room, organization or group.
+  "remove_member", // Remove a member from a shared drive, Chat room, organization or group.
+  "change_role", // Change an existing member's role in a resource or organization.
+  "write_worktree", // Write Office changes to the document's worktree.
+  "merge_worktree", // Merge reviewed worktree changes into the main Office document.
+  "write_draft", // Save an unsent Mail draft or edit a Site's unpublished draft.
+  "preview", // Read an unpublished Site or the proposed result of a change.
+  "publish", // Release a Site or Copilot skill to the selected audience.
+  "unpublish", // Withdraw a published release or skill from its audience.
+  "send_as", // Send mail, including a reply, as the specified mailbox.
+  "forward", // Forward an existing Mail message to new recipients.
+  "read_freebusy", // Read only the occupied time spans of the specified calendars.
+  "add_guest", // Add a guest to a Calendar event.
+  "remove_guest", // Remove a guest from a Calendar event.
+  "change_guests", // Change a Calendar event's guest list.
+  "send_invitation", // Send a Calendar or organization invitation to its recipients.
+  "cancel_invitation", // Cancel a previously issued invitation and notify its recipients.
+  "respond", // Answer an invitation, approval question or pending assignment addressed to the caller.
+  "post", // Post a message or file link in a Chat conversation or Meet session.
+  "reply", // Post a reply within a particular Chat thread.
+  "react", // Add or remove the caller's reaction to a Chat message.
+  "mark_read", // Update the caller's read state for mail, a conversation or a notification.
+  "follow", // Change the caller's subscription to updates for a Chat thread or mailbox.
+  "join", // Enter a Chat room, meeting or call as a participant.
+  "leave", // Leave a conversation or call as the caller.
+  "participate", // Signal as a participant in a live call, such as raising a hand.
+  "host", // Start or moderate a call, including admissions, participant restrictions and ending the call.
+  "record", // Start or stop recording a call.
+  "transcribe", // Turn a voice message or call recording into a transcript.
+  "send_minutes", // Deliver a meeting's minutes to the selected recipients.
+  "assign", // Assign a to-do to another person.
+  "run_once", // Start one flow, agent run, task or planned region migration.
+  "enable", // Turn on a resource, including a flow's continuous execution or an organization's app.
+  "disable", // Turn off a resource, including a flow's continuous execution or an organization's app.
+  "turn", // Turn a workspace module on or off.
+  "resume", // Continue paused work, retry a task or release a deployment's restore hold.
+  "cancel", // Stop pending or running work, such as a task, upload or migration.
+  "use_connection", // Use a specified connection to access its service.
+  "send_external", // Send data to an outside service or agent through a connection.
+  "call_paid", // Invoke a metered workspace capability.
+  "spend", // Call a model under its named models.use grant, in addition to the capability's own act.
+  "connect", // Mount a source or link an outside account to the workspace.
+  "disconnect", // Unmount a source or unlink its connected account.
+  "test_connection", // Probe a configured connection or callback using its configured credentials.
+  "verify_domain", // Verify control of a domain registered to an organization.
+  "issue_recovery_link", // Issue a one-use sign-in link for a member recovering their account.
+  "rotate", // Replace credentials, including a service account secret, signing key or webhook secret.
+  "approve", // Authorize a pending request or accept a proposed change.
+  "decline", // Refuse a pending request or reject a proposed change.
+  "set_policy", // Set rules for an app, agent, organization or group.
+  "set_budget", // Set a spending limit or quota for paid workspace uses.
+  "notify", // Deliver a workspace notice or a test notification to its recipients.
+  "translate", // Translate a message or document into another language.
+  "undo", // Reverse a recorded act through its declared undo operation.
+] as const;
+export type GrantAct = typeof grantActs[number];
+
+// A boolean says whether the resource is stored. The "fixture" marker denotes a stored kind reserved for tests.
+const resourceKindFlags = {
+  "drive.drive": true, // A shared drive and its membership.
+  "drive.folder": true, // A folder whose grant can cover its current descendants.
+  "drive.file": true, // A Drive file, including the main Office document edited through its file id.
+  "drive.draft": true, // A person's unsaved changes kept beside a Drive file.
+  "drive.source": true, // An outside file source that Drive can browse or mount.
+  "drive.upload": true, // A resumable upload to Drive.
+  "office.input": false, // Content supplied by the caller without a stored Office file.
+  "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
+  "office.export": true, // The provenance and format of an exported Office file.
+  "sites.site": true, // A Site with its files, draft, previews, releases and publication audience.
+  "sites.binding": true, // A Site's binding to a spreadsheet, including the records it exposes.
+  "sites.proposal": true, // A proposed change awaiting review by a Site editor.
+  "sites.home": true, // An organization's designated home Site and its navigation and publishers.
+  "knowledge.source": true, // An indexed source against which Knowledge may search.
+  "knowledge.passage": true, // A passage at a particular source and revision.
+  "knowledge.summary": true, // A Knowledge answer or summary derived from authorized passages.
+  "knowledge.entity": true, // A Knowledge graph entity and its visible relations.
+  "knowledge.ontology": true, // The types of entity and relation declared to Knowledge.
+  "mail.mailbox": true, // A personal or shared mailbox, its folders, membership and sending identity.
+  "mail.account": true, // A connection between the workspace and a mail account.
+  "mail.server": true, // The configured mail route managed by administrators.
+  "mail.thread": true, // A conversation in a particular mailbox.
+  "mail.message": true, // An individual message, including its original and remote content.
+  "mail.attachment": true, // An attachment to a particular Mail message.
+  "mail.draft": true, // An unsent message in a particular mailbox.
+  "mail.label": true, // A mailbox label that can be applied to messages.
+  "mail.delivery": true, // A record of a Mail message's delivery and status.
+  "mail.binding": true, // The administrative binding between workspace identities and mail accounts.
+  "calendar.calendar": true, // A calendar, including its sharing and the intervals exposed by free/busy lookup.
+  "calendar.event": true, // An event or occurrence in a calendar, including its guest list.
+  "calendar.invitation": true, // An invitation to a Calendar event or occurrence.
+  "calendar.businesscalendar": true, // Working days, holidays and working hours used for scheduling.
+  "calendar.timezone": true, // Calendar's time zone data for interpreting dates and times.
+  "todos.list": true, // A To-dos list and its sharing settings.
+  "todos.todo": true, // A to-do, including its assignee, steps and planned time.
+  "contacts.list": true, // A list in the caller's address book.
+  "contacts.contact": true, // An address book contact that may be looked up, edited or exported.
+  "chat.conversation": true, // A Chat room or direct conversation, its timeline and membership.
+  "chat.thread": true, // A reply thread rooted at a particular Chat message.
+  "chat.message": true, // A Chat message, including its reactions, mentions and linked files.
+  "chat.voice": true, // The audio of a Chat voice message.
+  "chat.preference": true, // The caller's Chat preferences.
+  "meet.meeting": true, // A scheduled or instant meeting, its guests and access rules.
+  "meet.session": true, // An occurrence of a meeting, including its meeting chat.
+  "rtc.call": true, // The live call shared by Chat and Meet, including its participants and host controls.
+  "recording.recording": true, // A call recording and its exportable media.
+  "transcription.transcript": true, // The transcript of a recording and its source revision.
+  "minutes.summary": true, // A meeting's minutes derived from its transcript.
+  "automation.flow": true, // A flow definition, its revisions, triggers and continuous execution setting.
+  "automation.run": true, // One execution of a flow, including its steps and waiting state.
+  "automation.connection": true, // A particular connection with its credentials, allowed users and operations.
+  "automation.connector": true, // A connector definition describing an outside service and how it is accessed.
+  "automation.approval": true, // An administrator's approval for a flow to use a connection.
+  "automation.decision": true, // A decision or judgment requested or recorded during a flow.
+  "automation.catalog": true, // The functions, starters and templates available for building flows.
+  "models.model": true, // A workspace model and its catalog metadata or preset.
+  "models.connection": true, // A connection from Models to a particular model provider.
+  "models.use": true, // A module's named use of a workspace model, with its routing and cost.
+  "models.feature": true, // A workspace AI feature and the model uses it enables.
+  "models.policy": true, // Rules on model selection, processing and data use.
+  "models.budget": true, // A spending limit or quota for workspace model calls.
+  "models.usage": true, // Recorded model usage and cost.
+  "models.preference": true, // A person's model or voice preferences.
+  "copilot.agent": true, // A person's or organization's Workspace Agent and its operating state.
+  "copilot.profile": true, // The assistant profile and instructions for a person or organization.
+  "copilot.policy": true, // Rules governing an agent's actions and automatic approvals.
+  "copilot.context": true, // The application context made available to Copilot.
+  "copilot.memory": true, // A memory saved by or for a person's assistant.
+  "copilot.session": true, // A Copilot conversation and its saved history.
+  "copilot.run": true, // A single Copilot run with its input, output and control messages.
+  "copilot.proposal": true, // A proposed action awaiting a person's decision in Copilot.
+  "copilot.activity": true, // A recorded act in an agent's activity history.
+  "copilot.skill": true, // An assistant skill, its template and its publication state.
+  "admin.setting": true, // A named deployment, organization or group setting and its history.
+  "admin.brand": true, // The organization's brand, images and launcher settings.
+  "admin.audit": true, // The organization's audit records, including exportable history.
+  "admin.indexing": true, // An indexing control for one module or place.
+  "identity.account": true, // A workspace sign-in account and its recovery options.
+  "identity.credential": true, // An account's password, passkey or second factor.
+  "identity.session": true, // A sign-in or embedded session and its permitted resources.
+  "identity.browser": true, // A browser registered for access from an approved device.
+  "identity.app": true, // An app connected by a person or governed by an organization's trust policy.
+  "identity.ssoapp": true, // A relying party registered to use the workspace for sign-in.
+  "identity.serviceaccount": true, // A service account with its own identity and credentials.
+  "identity.signingkey": true, // A key used by the workspace to sign identity tokens.
+  "identity.grant": true, // A person's delegation to a specific app in an organization.
+  "identity.grant.item": true, // One independently revocable act and resource item in an app grant.
+  "organization.organization": true, // An organization whose directory, membership and settings have a common scope.
+  "organization.member": true, // A membership and role in an organization.
+  "organization.group": true, // A directory group, its members and its administrators.
+  "organization.invitation": true, // An invitation to become an organization member.
+  "organization.domain": true, // A domain registered or verified by the organization.
+  "organization.directory": true, // Directory entries and mention cards for people, groups and agents.
+  "authorization.grant": true, // An access grant on a resource under the authorization module's rules.
+  "authorization.approval": true, // An approval request for access to protected content.
+  "authorization.protection": true, // The protection rules attached to a workspace resource.
+  "localization.catalog": true, // A language catalog, its text overrides and publication history.
+  "localization.glossary": true, // The organization's glossary for consistent terminology.
+  "localization.preferences": true, // Language, region and time zone preferences and their resolution.
+  "region.region": true, // A deployment region available for storage or processing.
+  "region.assignment": true, // An organization's assigned region and effective residency policy.
+  "region.migration": true, // A planned or active move of an organization between regions.
+  "media.image": true, // An image project managed by the media editor.
+  "media.video": true, // A video project managed by the media editor.
+  "notifications.device": true, // A device registration that receives workspace push messages.
+  "notifications.notification": true, // An individual notification delivered to a recipient.
+  "notifications.preference": true, // The recipient's notification preferences.
+  "notifications.notice": true, // An announcement sent to a selected workspace audience.
+  "outbound.sender": true, // The configured outbound mail sender and its test delivery.
+  "nextcloud.account": true, // A person's workspace connection to a Nextcloud account.
+  "translation.preference": true, // The caller's automatic translation settings.
+  "workspace.deployment": true, // A deployment's operating status, configuration checks and available services.
+  "workspace.module": true, // An installed module, its service status and organization enablement.
+  "workspace.setting": true, // A workspace configuration setting managed by administrators.
+  "workspace.catalog": true, // The workspace's published capability and event type descriptions.
+  "workspace.skill": true, // Agent guidance published by this workspace installation.
+  "workspace.event": true, // An occurrence in the workspace event stream.
+  "workspace.subscription": true, // A subscription to workspace events, including its callback and signing credentials.
+  "workspace.delivery": true, // The delivery of a workspace event to a subscriber.
+  "workspace.task": true, // A queued task, its execution state and authorized result.
+  "workspace.queue": true, // A queue of background work and its operating state.
+  "workspace.result": true, // An authorized continuation of a workspace capability result.
+  "workspace.cluster": true, // The workspace cluster and its deployment settings.
+  "workspace.node": true, // A machine registered as a cluster member.
+  "workspace.token": true, // A token issued to let a machine join the cluster.
+  "workspace.restore": true, // A deployment restore and the hold on resuming normal operations.
+  "workspace.journal": true, // The revocation journal checked after a deployment restore.
+  "test.fixture": "fixture", // A resource a test module exposes for reading or editing.
+} as const;
+export type GrantResourceKind = keyof typeof resourceKindFlags;
+export const grantResourceKinds = Object.keys(resourceKindFlags) as readonly GrantResourceKind[];
+
+export function isGrantAct(value: string): value is GrantAct {
+  return grantActs.some(act => act === value);
+}
+
+export function isGrantResourceKind(value: string): value is GrantResourceKind {
+  return Object.hasOwn(resourceKindFlags, value);
+}
+
+export function grantVocabularyProblems(acts: readonly CapabilityAct[]): string[] {
+  const problems: string[] = [];
+  for (const { act, resource } of acts) {
+    if (!isGrantAct(act)) problems.push(`unknown grant act "${act}"`);
+    if (!isGrantResourceKind(resource)) problems.push(`unknown grant resource kind "${resource}"`);
+  }
+  return problems;
+}
+
+/** Only a kind explicitly declared as caller-supplied can skip the stored-resource grant check. */
+export function isStoredGrantResourceKind(kind: string): boolean {
+  return !isGrantResourceKind(kind) || resourceKindFlags[kind] !== false;
+}
+
+export function isFixtureGrantResourceKind(kind: string): boolean {
+  return isGrantResourceKind(kind) && resourceKindFlags[kind] === "fixture";
+}
+
+type Resource = { kind: string; id?: string };
+type Audience = "organization" | string[];
+
+export interface GrantItem {
+  id: string;
+  grant: string;
+  acts: string[];
+  resource: Resource;
+  audience?: Audience;
+  expiresAt?: number;
+  confirm: boolean;
+  source: "consent" | "administrator" | "policy";
+  grantedBy: string;
+  createdAt: number;
+  usedAt?: number;
+  revokedAt?: number;
+}
+export interface AuthorizationDetail {
+  type: typeof authorizationDetailType;
+  actions: string[];
+  locations?: string[];
+  resource: Resource;
+  audience?: Audience;
+  duration?: GrantDuration;
+}
+
+const id = { type: "string", minLength: 1, pattern: "\\S" };
+const names = { type: "array", minItems: 1, uniqueItems: true, items: id };
+const resource = { type: "object", additionalProperties: false, required: ["kind"], properties: { kind: id, id } };
+const audience = { anyOf: [{ const: "organization" }, names] };
+const time = { type: "integer", minimum: 0 };
+export const grantItemSchema = {
+  type: "object", additionalProperties: false, required: ["id", "grant", "acts", "resource", "confirm", "source", "grantedBy", "createdAt"],
+  properties: { id, grant: id, acts: names, resource, audience, expiresAt: time, confirm: { type: "boolean" },
+    source: { enum: ["consent", "administrator", "policy"] }, grantedBy: id, createdAt: time, usedAt: time, revokedAt: time },
+};
+export const authorizationDetailsSchema = {
+  type: "array", minItems: 1, uniqueItems: true, items: {
+    type: "object", additionalProperties: false, required: ["type", "actions", "resource"],
+    properties: { type: { const: authorizationDetailType }, actions: names, locations: names, resource, audience, duration: { enum: grantDurations } },
+  },
+};
+const validate = new Ajv().compile<AuthorizationDetail[]>(authorizationDetailsSchema);
+export function validAuthorizationDetails(value: unknown): value is AuthorizationDetail[] {
+  return validate(value);
+}
+
+export function grantEnd(duration: GrantDuration, now: () => number): number | undefined {
+  if (duration === "once" || duration === "until_revoked") return undefined;
+  return now() + Number(duration.slice(1, -1)) * 86_400_000;
+}
+
+export function approvedGrantItem(detail: AuthorizationDetail, duration: GrantDuration,
+  identity: Pick<GrantItem, "id" | "grant" | "grantedBy">, now: () => number): GrantItem {
+  const createdAt = now();
+  const expiresAt = grantEnd(duration, () => createdAt);
+  return { ...identity, acts: [...detail.actions], resource: { ...detail.resource }, ...(detail.audience ? { audience: detail.audience } : {}),
+    ...(expiresAt === undefined ? {} : { expiresAt }), confirm: false, source: "consent", createdAt };
+}

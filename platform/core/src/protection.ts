@@ -201,6 +201,7 @@ const placeInput = { resource: placeSchema };
 export const protectionCapabilities = {
   list: {
     ...people, module: "authorization", id: "authorization.protection.list", kind: "query", effect: "none", idempotent: true,
+    acts: [{ act: "read", resource: "authorization.protection" }],
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
     leftOut: { automation: "Protection is read to manage it; a flow does not manage protection. A flow that reads a protected file is refused it with the reason." },
     description: "Lists the protected places the caller manages: for the organization's administrators every Team Drive, folder and file that is protected, for a Team Drive's manager those in their Drives. Each has its setting: who approves browsers, how often a person verifies again, whether exports ask for it, and how long an approval lasts.",
@@ -209,6 +210,7 @@ export const protectionCapabilities = {
   },
   set: {
     ...people, module: "authorization", id: "authorization.protection.set", kind: "command", effect: "write", idempotent: true,
+    acts: [{ act: "manage_access", resource: "authorization.protection" }],
     channels: ["http", "cli"], requires: { scopes: ["write"] },
     leftOut: {
       mcp: "Protection keeps content away from programs and agents, so none of them turns it on or changes it: people do, on the page or the command line.",
@@ -220,6 +222,7 @@ export const protectionCapabilities = {
   },
   remove: {
     ...people, module: "authorization", id: "authorization.protection.remove", kind: "command", effect: "destructive", idempotent: true,
+    acts: [{ act: "delete", resource: "authorization.protection" }],
     channels: ["http", "cli"], requires: { scopes: ["write"] },
     leftOut: {
       mcp: "Taking protection off would open content to programs and agents, so none of them does it: people do, on the page or the command line.",
@@ -231,6 +234,7 @@ export const protectionCapabilities = {
   },
   approvals: {
     ...people, module: "authorization", id: "authorization.approval.list", kind: "query", effect: "none", idempotent: true,
+    acts: [{ act: "read", resource: "authorization.approval" }],
     channels: ["http", "cli"], requires: { scopes: ["read"] }, leftOut: approverLeftOut,
     description: "Lists the browsers waiting for approval and the approved ones, for the places the caller approves for: an administrator's every protected place, a Team Drive manager's those in their Drives where managers approve (EAT-12). Each browser names its person, what it is, whether its key is hardware-bound, when it asked, and its approvals for those places only.",
     input: { type: "object", additionalProperties: false, properties: { state: { enum: ["pending", "approved"], description: "Only browsers with approvals in this state." } } },
@@ -238,6 +242,7 @@ export const protectionCapabilities = {
   },
   approve: {
     ...people, module: "authorization", id: "authorization.approval.approve", kind: "command", effect: "write", idempotent: true,
+    acts: [{ act: "approve", resource: "authorization.approval", reaches: ["people"] }],
     channels: ["http", "cli"], requires: { scopes: ["write"] }, leftOut: approverLeftOut,
     description: "Approves a person's browser for protected places it asked for, for the protection's approval lifetime (90 days by default). Only places the caller approves for. Answers the browser as the caller sees it.",
     input: {
@@ -248,6 +253,7 @@ export const protectionCapabilities = {
   },
   decline: {
     ...people, module: "authorization", id: "authorization.approval.decline", kind: "command", effect: "write", idempotent: true,
+    acts: [{ act: "decline", resource: "authorization.approval" }],
     channels: ["http", "cli"], requires: { scopes: ["write"] }, leftOut: approverLeftOut,
     description: "Declines a person's request to have a browser approved for protected places. Only places the caller approves for. Answers the browser as the caller sees it.",
     input: {
@@ -258,6 +264,7 @@ export const protectionCapabilities = {
   },
   revoke: {
     ...people, module: "authorization", id: "authorization.approval.revoke", kind: "command", effect: "destructive", idempotent: true,
+    acts: [{ act: "revoke", resource: "authorization.approval" }],
     channels: ["http", "cli"], requires: { scopes: ["write"] }, leftOut: approverLeftOut,
     description: "Revokes a person's browser (ENT-026). An organization's administrator revokes the browser altogether: every approval and bound credential of its key ends and its collaboration connections close within five seconds. A Team Drive's manager revokes only its approvals for places in their Drives; the browser keeps its approvals for other places (EAT-12). Answers the browser as the caller sees it.",
     input: { type: "object", required: ["key", "user"], additionalProperties: false, properties: { key: { type: "string" }, user: { type: "string" } } },
@@ -265,6 +272,7 @@ export const protectionCapabilities = {
   },
   browsers: {
     ...people, module: "identity", id: "identity.browser.list", kind: "query", effect: "none", idempotent: true,
+    acts: [{ act: "read", resource: "identity.browser" }],
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
     leftOut: { automation: "A person's browsers are theirs to look after on the account's security page; a flow has no use for them." },
     description: "Lists the caller's own browsers that asked to open protected files: what each is, whether its key is hardware-bound, when it was last verified, whether it is the browser that asks, and its approvals with when each lapses. Names no key material.",

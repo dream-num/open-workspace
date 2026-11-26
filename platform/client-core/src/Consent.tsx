@@ -1,13 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { User } from "@open-workspace/core/api";
+import type { GrantDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
 import { homeApp } from "./apps";
-import { useT } from "./i18n";
+import { ConsentItems, ConsentPrimaryAction } from "./ConsentItems";
+import { translateParts, useT } from "./i18n";
 import { ProductIcon } from "./shell";
-import { CircleAlert, ShieldCheck } from "./ui/icons";
+import { UserText } from "./text";
+import { CircleAlert, Info, ShieldCheck } from "./ui/icons";
 
 /*
  * Where a person answers an app that asks for access to their account (K1; modules/identity/server/apps.ts), after
@@ -29,7 +32,7 @@ import { CircleAlert, ShieldCheck } from "./ui/icons";
 
 type Asked = ConsentRequestView;
 /** The parameters of an authorization request. Whatever else the address carries is not part of the request. */
-const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "nonce", "prompt", "max_age", "auth_after"];
+const requestParameters = ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "authorization_details", "nonce", "prompt", "max_age", "auth_after"];
 
 const at = (path: string) => window.location.origin + path;
 async function post<T>(path: string, body: object): Promise<T> {
@@ -49,6 +52,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   // The organization the person chose here; until they choose, the server says which one their session works in.
   const [organization, setOrganization] = useState<string>();
   const [asked, setAsked] = useState<Asked>();
+  const [selected, setSelected] = useState<(GrantDuration | undefined)[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<"approved" | "declined">();
@@ -61,7 +65,13 @@ export default function Consent({ route, user }: { route: string; user: User }) 
     if (!request) return;
     let live = true;
     setError("");
-    void post<Asked>(routes.oauthRequest, { ...request, ...(organization ? { workspace: organization } : {}) }).then((answer) => { if (live) setAsked(answer); })
+    setAsked(undefined);
+    void post<Asked>(routes.oauthRequest, { ...request, ...(organization ? { workspace: organization } : {}) }).then((answer) => {
+      if (live) {
+        setSelected(answer.items?.map(() => undefined) ?? []);
+        setAsked(answer);
+      }
+    })
       .catch((failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => { live = false; };
   }, [request, organization]);
@@ -75,7 +85,10 @@ export default function Consent({ route, user }: { route: string; user: User }) 
     setBusy(true);
     try {
       // The answer is for the account and the organization that are on the screen.
-      const done = await post<{ redirect?: string; approved?: boolean }>(routes.oauthConsent, { ...request, approve, account: asked.person.id, workspace: asked.workspace.id });
+      const done = await post<{ redirect?: string; approved?: boolean }>(routes.oauthConsent, {
+        ...request, approve, account: asked.person.id, workspace: asked.workspace.id,
+        ...(asked.items ? { selected: selected.flatMap((duration, index) => duration ? [{ index, duration }] : []) } : {}),
+      });
       if (done.redirect) {
         window.location.assign(done.redirect);
         return;
@@ -97,21 +110,36 @@ export default function Consent({ route, user }: { route: string; user: User }) 
     openid: t("workspace.consentOpenid"), profile: t("workspace.consentProfile"), email: t("workspace.consentEmail"),
     groups: t("workspace.consentGroups", { name: asked?.workspace.name ?? "" }),
   };
+  const items = asked?.items;
   const signIn = asked?.signIn === true;
   const heading = finished === "approved" ? t("workspace.consentDone") : finished === "declined" ? t("workspace.consentDeclined")
     : asked ? t(signIn ? "workspace.consentSignInTo" : "workspace.consentAsks", { app: asked.app.name }) : device ? t("workspace.connectADevice") : t("workspace.signIn");
   // Allowed already: the answer is on its way, and the page says so instead of asking.
   const answering = signIn && asked?.granted && !asked.reauthenticate && !asked.refusal && !error;
 
+  const selecting = items && !finished && !asked?.refusal;
+
+  const organizationField = asked && <div className="consent-organization">
+    <label htmlFor="consent-organization">{t("workspace.consentOrganization")}</label>
+    {asked.workspaces.length > 1
+      ? <select id="consent-organization" value={asked.workspace.id} disabled={busy} onChange={(event) => setOrganization(event.target.value)}>
+        {asked.workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+      </select>
+      : <output id="consent-organization">{asked.workspace.name}</output>}
+    <p className="consent-note">{t(signIn ? "workspace.consentSignInOnly" : "workspace.consentOrganizationOnly", { app: asked.app.name, organization: asked.workspace.name })}</p>
+  </div>;
+
   return <main className="sign-in">
-    <div className="sign-in-card consent">
+    <div className={selecting ? "sign-in-card consent consent-grants" : "sign-in-card consent"}>
+      {selecting && <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>}
       <div>
-        <ProductIcon kind={homeApp().id} size={48}/>
+        {!selecting && <ProductIcon kind={homeApp().id} size={48}/>}
         <h1>{heading}</h1>
         {asked && !finished && <p>{t("workspace.consentIn", { name: asked.workspace.name })}</p>}
         {finished && <p>{t(device ? "workspace.consentBackToDevice" : "workspace.consentClose")}</p>}
         <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: user.email ?? user.name })}><Avatar user={user} size={24}/>{user.email ?? user.name}</p>
         {!finished && <button type="button" className="consent-other" disabled={busy} onClick={() => void signOut()}>{t("workspace.consentUseAnotherAccount")}</button>}
+        {selecting && organizationField}
       </div>
       <div className="sign-in-ways">
         {error && <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{error}</p>}
@@ -129,25 +157,23 @@ export default function Consent({ route, user }: { route: string; user: User }) 
           </div>
         </>}
         {asked && !finished && !answering && !(asked.reauthenticate && !asked.refusal) && <>
-          <div className="consent-organization">
-            <label htmlFor="consent-organization">{t("workspace.consentOrganization")}</label>
-            {asked.workspaces.length > 1
-              ? <select id="consent-organization" value={asked.workspace.id} disabled={busy} onChange={(event) => setOrganization(event.target.value)}>
-                {asked.workspaces.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-              </select>
-              : <output id="consent-organization">{asked.workspace.name}</output>}
-            <p className="consent-note">{t(signIn ? "workspace.consentSignInOnly" : "workspace.consentOrganizationOnly", { app: asked.app.name, organization: asked.workspace.name })}</p>
-          </div>
+          {!selecting && organizationField}
           {asked.refusal ? <p className="sign-in-error" role="alert"><CircleAlert size={16}/>{asked.refusal}</p> : <>
-            <h2>{t(signIn ? "workspace.consentWillShare" : "workspace.consentWillAllow", { app: asked.app.name })}</h2>
-            <ul className="consent-scopes">
-              {asked.scopes.map((scope) => <li key={scope}><ShieldCheck size={20}/>{scopeText[scope] ?? scope}</li>)}
-            </ul>
+            {items ? <>
+              <div className="consent-notice"><Info size={20}/><p>{t("workspace.grantNotice")}</p></div>
+              <h2>{translateParts("workspace.grantSelect", { app: <strong key="app"><UserText>{asked.app.name}</UserText></strong> })}</h2>
+              <ConsentItems items={items} selected={selected} onChange={setSelected} busy={busy}/>
+            </> : <>
+              <h2>{t(signIn ? "workspace.consentWillShare" : "workspace.consentWillAllow", { app: asked.app.name })}</h2>
+              <ul className="consent-scopes">
+                {asked.scopes.map((scope) => <li key={scope}><ShieldCheck size={20}/>{scopeText[scope] ?? scope}</li>)}
+              </ul>
+            </>}
             <p className="consent-note">{t("workspace.consentTrust", { app: asked.app.name })}</p>
           </>}
           <div className="consent-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void answer(false)}>{t("workspace.cancel")}</button>
-            {!asked.refusal && <button type="button" className="primary" disabled={busy} onClick={() => void answer(true)}>{t("workspace.allow")}</button>}
+            {!asked.refusal && <ConsentPrimaryAction items={items} selected={selected} onClick={() => void answer(true)} busy={busy}/>}
           </div>
         </>}
       </div>

@@ -4,6 +4,7 @@ import type { SignInMethod } from "@open-workspace/core/api";
 import { signInAddress, takeSignInError } from "./account";
 import { useT } from "./i18n";
 import { AccountFailure, accountStep, failureText, getPasskey, passkeysHere } from "./own-account";
+import { Checkbox } from "./ui/Checkbox";
 import { SignInCard, SignInField } from "./SignInCard";
 
 /**
@@ -91,7 +92,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
     const submit = () => attempt(async () => finished(await accountStep<AccountStep>(accountRoutes.password, { email: email.trim(), password })));
     return <SignInCard className="own" title={t("workspace.account.welcome")} person={email.trim()} error={error} onSubmit={() => void submit()}>
       <SignInField label={t("workspace.account.enterPassword")} type={shown ? "text" : "password"} autoComplete="current-password" autoFocus value={password} onChange={setPassword}/>
-      <label className="sign-in-check"><input type="checkbox" checked={shown} onChange={(event) => setShown(event.target.checked)}/>{t("workspace.account.showPassword")}</label>
+      <label className="sign-in-check"><Checkbox checked={shown} onChange={(event) => setShown(event.target.checked)}/>{t("workspace.account.showPassword")}</label>
       <div className="sign-in-actions">
         <button type="button" className="sign-in-text" onClick={() => go(passkeysHere() ? "choose" : "forgot")}>{t("workspace.account.tryAnotherWay")}</button>
         <button type="button" className="sign-in-text" onClick={() => go("forgot")}>{t("workspace.account.forgotPassword")}</button>

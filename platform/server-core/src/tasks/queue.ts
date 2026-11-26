@@ -2,9 +2,11 @@ import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Scope } from "@open-workspace/core/api";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
+import { admittedReach, approval, boundTargets, itemCeiling, missingGrant, receiptRoot, taskAuthorityLost, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
+import { agentCall } from "../agents.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
@@ -85,6 +87,8 @@ const final = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden
 export interface EnqueueOptions {
   /** The task's id, for a caller that must name the task before it exists, as a callback made for it does. */
   id?: string;
+  /** The executing task asking for this work. Its descendants share its root receipt. */
+  parent?: string;
   priority?: TaskPriority;
   /** Asking again with the same key answers the task asked for first. */
   idempotencyKey?: string;
@@ -103,6 +107,7 @@ export interface QueueStats {
 }
 
 export interface Tasks {
+  registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
   /** Adds a task to its queue, as the context's actor. Refused when the queue or the organization's share of it is full. */
@@ -198,9 +203,28 @@ export function createTasks(options: TaskOptions): Tasks {
   let passing: Promise<void> | undefined;
   let wanted = false;
 
-  const contextOf = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
+  let agentCheck: ((context: ExecutionContext, reach: TaskReach) => Promise<void>) | undefined;
+  const resolveContext = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
     workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
   }));
+
+  async function contextOf(task: TaskRecord, recheck = true): Promise<GrantContext | undefined> {
+    const { reach, rootTask, bindings, ...actor } = task.actor;
+    const current = await resolveContext({ ...task, actor });
+    if (!current) return undefined;
+    if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
+      || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw taskAuthorityLost(actor.kind);
+    const root = rootTask ? await repository.get(rootTask) : task;
+    if (rootTask && (!root?.actor.reach || root.workspace !== task.workspace || root.grantId !== task.grantId
+      || root.actor.id !== actor.id || root.actor.kind !== actor.kind)) throw taskAuthorityLost(actor.kind);
+    const context: GrantContext = { ...current, taskId: task.id, [boundTargets]: bindings,
+      [receiptRoot]: root?.actor.reach && { id: root.id, reach: root.actor.reach, descendant: rootTask !== undefined }, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
+    if (reach && recheck) {
+      if (!agentCheck) throw taskAuthorityLost(actor.kind);
+      await agentCheck(context, reach);
+    }
+    return context;
+  }
 
   async function view(task: TaskRecord) {
     return viewOf(task, task.state === "queued" ? await repository.ahead(task) : undefined);
@@ -232,11 +256,15 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     const module = task.kind.split(".")[0];
-    if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module) } });
+    if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: new WorkspaceError("not_enabled", turnedOffReason(module)).toBody() });
     // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
     const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
-    if (isWorkspaceError(context)) return end(task, "failed", { error: context.toBody() });
-    if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
+    if (isWorkspaceError(context)) {
+      const body = context.toBody();
+      if (task.grantId && body.code === "forbidden" && !body.detail) body.detail = { resolution: task.actor.kind === "service" ? "ask_admin" : "approve_yourself" };
+      return end(task, "failed", { error: body });
+    }
+    if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization.", detail: { resolution: "ask_admin" } } });
 
     const controller = new AbortController();
     let why: "timeout" | "cancelled" | "lost" | undefined;
@@ -264,8 +292,10 @@ export function createTasks(options: TaskOptions): Tasks {
           }
         },
       };
-      const output = await Promise.race([kind.run(task.input, run), aborted]);
+      const work = () => kind.run(task.input, run);
+      const output = await Promise.race([agentCall(context) ? taskPrincipal.run(context, work) : work(), aborted]);
       breaker(task.queue).failures = 0;
+      if (task.actor.reach && !await contextOf(task)) throw taskAuthorityLost(task.actor.kind);
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {
       if (why === "lost") return;
@@ -362,17 +392,33 @@ export function createTasks(options: TaskOptions): Tasks {
       if (!queues.has(kind.queue)) throw new Error(`The kind of task ${kind.kind} names the queue ${kind.queue}, which is not defined.`);
       kinds.set(kind.kind, kind);
     },
-    async enqueue(kindId, input, context, enqueueOptions = {}) {
+    registerAgentCheck(check) {
+      if (agentCheck) throw new Error("Two registries check agent tasks.");
+      agentCheck = check;
+    },
+    async enqueue(kindId, input, caller, enqueueOptions = {}) {
       const kind = kinds.get(kindId);
       if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
+      // Modules enqueue outbox work for committed changes under the workspace's own scope-free identity.
+      const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
+        && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
+      const context: GrantContext = systemEvent ? caller : withinTask(caller);
+      // A queued child cannot restore a connector's live credential from the person's app grant.
+      if (context.delegation?.task) throw missingGrant();
       const queue = queues.get(kind.queue)!;
       const at = now();
       const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;
+      const reach = context[admittedReach];
+      const parent = systemEvent ? undefined : taskPrincipal.getStore();
+      if (enqueueOptions.parent !== undefined && enqueueOptions.parent !== parent?.taskId) {
+        throw new WorkspaceError("forbidden", "Only the executing task can start work as its child.");
+      }
+      const rootTask = parent?.[receiptRoot]?.id;
       const record: TaskRecord = {
         id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
-        actor: context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
+        actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
       };
       const task = await repository.atomically(async (store) => {
@@ -394,10 +440,18 @@ export function createTasks(options: TaskOptions): Tasks {
     async ownedTask(id, caller, required = "read") {
       const record = await repository.get(id);
       if (!record || record.workspace !== caller.workspace || record.actor.id !== caller.actor.id
-        || record.actor.kind !== caller.actor.kind || record.grantId !== caller.delegation?.grant) return undefined;
-      const current = await contextOf(record);
-      if (!current?.scopes.includes(required)) return undefined;
-      return { kind: record.kind, state: record.state, checkpoint: record.checkpoint };
+        || record.actor.kind !== caller.actor.kind || record.actor.agent?.id !== caller.actor.agent?.id || record.grantId !== caller.delegation?.grant) return undefined;
+      try {
+        const current = await contextOf(record, record.state !== "failed" && record.state !== "cancelled");
+        if (!current?.scopes.includes(required)) return undefined;
+        return { kind: record.kind, state: record.state, checkpoint: record.checkpoint };
+      } catch (error) {
+        // This caller already owns the task. Withhold its result without identifying the resource it lost.
+        if (isWorkspaceError(error) && error.code === "not_found") {
+          throw new WorkspaceError("forbidden", "You no longer have access to a resource used by this task.", { detail: { resolution: "ask_resource_owner" } });
+        }
+        throw error;
+      }
     },
     async get(id) {
       const task = await repository.get(id);

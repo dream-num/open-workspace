@@ -161,3 +161,11 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 One decision for every way in
+
+The policy provider supplies the deciding rule and level for the registry. Runs and proposals use that decision. A confirmed inside-agent call carries the fingerprint of the input the person approved.
+
+For an outside app reading or changing its person's existing agent, Copilot looks up the stored agent id before admission. The same lookup covers status and stopping or resuming that agent. An item for one agent cannot authorize stopping every agent in the organization.
+
+- [x] Check a delegated profile change on the stored agent and verify the rename without an audience grant (WAT-26).

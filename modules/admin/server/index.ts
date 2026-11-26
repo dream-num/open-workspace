@@ -78,19 +78,23 @@ const changeInput: JsonSchema & { type: "object" } = {
 
 const definitions: CapabilityDefinition[] = [{
   ...query, id: "admin.setting.list", kind: "query", effect: "none", idempotent: true,
+  acts: [{ act: "read", resource: "admin.setting" }],
   description: "Lists every setting of the deployment's modules with its value in effect and where it comes from. `deployment` shows the values the deployment's environment and file set; `organization` shows them for the caller's organization, with what it keeps of its own and the version to change it against. Group administrators may request scope group and a groupId. Members may request scope user to see their own effective group policies.",
   input: { type: "object", required: ["scope"], additionalProperties: false, properties: { scope: { enum: ["deployment", "organization", "group", "user"] }, groupId: groupSettingIdSchema } },
   output: { type: "array", items: settingSchema },
 }, {
   ...query, id: "admin.setting.preview", kind: "query", effect: "none", idempotent: true,
+  acts: [{ act: "read", resource: "admin.setting" }],
   description: "Checks a change of an organization or named group setting as admin.setting.change would, and answers with the value that would be in effect, without keeping anything.",
   input: changeInput, output: effectiveSchema,
 }, {
   ...query, id: "admin.setting.change", kind: "command", effect: "write", idempotent: false,
-  description: "Changes the organization's own value of a setting, or a named group's value within its organization's rules, and answers with what the organization now keeps and the value in effect. Refused when someone saved since `expectedVersion`, when a limit would be loosened, or when the setting is locked or the deployment's alone.",
+  acts: [{ act: "change", resource: "workspace.setting" }],
+  description: "Changes the organization's own value of a setting, or a named group's value within its organization's rules, and answers with what the organization now keeps and the value in effect. The change grant covers every setting the caller can administer. Refused when someone saved since `expectedVersion`, when a limit would be loosened, or when the setting is locked or the deployment's alone.",
   input: changeInput, output: { type: "object", required: ["own", "effective"], properties: { own: ownSchema, effective: effectiveSchema } },
 }, {
   ...query, id: "admin.setting.history", kind: "query", effect: "none", idempotent: true,
+  acts: [{ act: "read", resource: "admin.setting" }],
   description: "The changes of the organization's or named group's own value of a setting, the newest first, with who made each.",
   input: { type: "object", required: ["key"], additionalProperties: false, properties: { key: { type: "string" }, groupId: groupSettingIdSchema } },
   output: { type: "array", items: ownSchema },

@@ -21,6 +21,7 @@ import { REGION_TRANSPORT, type RegionMove, type RegionTransport } from "./trans
 
 const definition = (id: string, more: Pick<CapabilityDefinition, "kind" | "effect" | "idempotent" | "description" | "input" | "output">): CapabilityDefinition => ({
   id, version: 1, module: id.split(".")[0], execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false,
+  acts: [{ act: more.kind === "query" ? "read" : "edit", resource: "test.fixture" }],
   requires: { scopes: [more.kind === "query" ? "read" : "write"] }, ...more,
 });
 

@@ -40,7 +40,7 @@ function world() {
   const common = { version: 1, module: "office", description: "A stand-in.", output: { type: "object" }, execution: "inline", openWorld: false, idempotent: false } as const;
   registry.register([
     {
-      definition: { ...common, id: "office.range.read", kind: "query", effect: "none", input: { type: "object" }, channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] } },
+      definition: { ...common, acts: [{ act: "read", resource: "drive.file" }], id: "office.range.read", kind: "query", effect: "none", input: { type: "object" }, channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] } },
       run: async (input: Record<string, unknown>, context: ExecutionContext) => {
         sheet.reads.push(context.actor.id);
         if (sheet.refuse.has(context.actor.id)) throw new WorkspaceError("forbidden", `${context.actor.name} may not read the spreadsheet.`);
@@ -50,7 +50,7 @@ function world() {
     },
     {
       // A step that adds a record to the table, as office.range.append would, and tells of the change in the run's chain.
-      definition: { ...common, id: "office.range.append", kind: "command", effect: "write", input: { type: "object" }, channels: ["http", "automation"], requires: { scopes: ["write"] } },
+      definition: { ...common, acts: [{ act: "edit", resource: "drive.file" }], id: "office.range.append", kind: "command", effect: "write", input: { type: "object" }, channels: ["http", "automation"], requires: { scopes: ["write"] } },
       run: async (input: Record<string, unknown>, context: ExecutionContext) => {
         const record = input.record as Record<string, string | number>;
         sheet.rows.push([record.Name ?? null, record.Amount ?? null]);

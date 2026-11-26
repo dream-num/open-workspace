@@ -11,6 +11,12 @@ export const errorCodes = [
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
 
+export const resolutions = ["sign_in", "approve_yourself", "ask_resource_owner", "ask_admin", "forbidden_by_policy", "not_enabled"] as const;
+export type Resolution = typeof resolutions[number];
+export type ResolutionDetail =
+  | { resolution: Exclude<Resolution, "forbidden_by_policy"> }
+  | { resolution: "forbidden_by_policy"; rule: string; level: string };
+
 type DetailValue = string | number | boolean | null | DetailValue[] | { [key: string]: DetailValue };
 
 /** Guidance a capability can publish to the caller that was refused (AGF-019). */
@@ -34,7 +40,11 @@ export const errorBodySchema = {
   type: "object", required: ["code", "message"],
   properties: {
     code: { type: "string", enum: [...errorCodes] }, message: { type: "string" },
-    detail: { anyOf: [{ type: "object" }, { type: "string" }] }, hint: { type: "string" }, hintCapabilities: { type: "array", items: { type: "string" } }, retryable: { type: "boolean" },
+    detail: { anyOf: [{
+      type: "object", properties: { resolution: { enum: [...resolutions] } },
+      if: { required: ["resolution"], properties: { resolution: { const: "forbidden_by_policy" } } },
+      then: { required: ["rule", "level"], properties: { rule: { type: "string" }, level: { type: "string" } } },
+    }, { type: "string" }] }, hint: { type: "string" }, hintCapabilities: { type: "array", items: { type: "string" } }, retryable: { type: "boolean" },
     retryAfter: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Seconds to wait before retrying." },
   },
 } satisfies JsonSchema;
@@ -50,7 +60,10 @@ export class WorkspaceError extends Error {
     if (retryAfter !== undefined && (!Number.isSafeInteger(retryAfter) || retryAfter < 0)) {
       throw new RangeError("retryAfter must be a non-negative whole number of seconds.");
     }
-    this.#guidance = { detail: guidance.detail, hint: guidance.hint, hintCapabilities: guidance.hintCapabilities?.slice(), retryable: guidance.retryable, retryAfter };
+    const resolution = code === "unauthenticated" ? "sign_in" : code === "not_enabled" ? "not_enabled" : undefined;
+    let detail = guidance.detail;
+    if (resolution && typeof detail !== "string") detail = { ...detail, resolution };
+    this.#guidance = { detail, hint: guidance.hint, hintCapabilities: guidance.hintCapabilities?.slice(), retryable: guidance.retryable, retryAfter };
   }
 
   /** Protocol adapters publish these fields, never a stack or an exception's private context. */

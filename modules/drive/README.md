@@ -20,6 +20,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
+Drive separates browsing metadata, reading content and sharing access. A file update adds the move act when it names a destination folder. Creating a folder with the project flag also requires creating a shared drive. An administrator transferring a member's holdings acts on that member (AGP-024, AGP-025).
+
 - `drive.file.*`, `drive.access.*`, `drive.drive.*` and `drive.source.*` capabilities; file lifecycle and Team Drive membership events
 - `drive.file.search`: the caller's files by name, in a stated order, page by page
 - `DriveProvider` and the place connectors register one (`@open-workspace/drive-contracts`), with the tests every provider runs

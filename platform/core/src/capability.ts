@@ -13,6 +13,73 @@ export type JsonSchema = { [keyword: string]: unknown };
 /** The ways in that can serve a capability. */
 export type Channel = "http" | "mcp" | "cli" | "automation";
 
+/** Modules use dotted noun/verb IDs. The knowledge specification defines its two primary queries as knowledge.search and knowledge.answer. */
+export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+
+/** The module's description of one grantable act. Undo names the capability that reverses it. */
+export interface CapabilityAct {
+  act: string;
+  resource: string;
+  /** Input property holding the resource id. Without a target the act applies to the collection. */
+  target?: string;
+  reaches?: ("people" | "outside")[];
+  undo?: string;
+  when?: string;
+}
+export const capabilityActsSchema = {
+  type: "array", minItems: 1,
+  items: {
+    type: "object", additionalProperties: false, required: ["act", "resource"],
+    properties: {
+      act: { type: "string", minLength: 1, pattern: "\\S" }, resource: { type: "string", minLength: 1, pattern: "\\S" },
+      target: { type: "string" },
+      reaches: { type: "array", uniqueItems: true, items: { enum: ["people", "outside"] } },
+      undo: { type: "string", pattern: CAPABILITY_ID.source }, when: { type: "string" },
+    },
+  },
+};
+
+/** The schema checks each entry's shape. Its condition must also refer to the capability's own input. */
+export function actConditionProblems(acts: readonly CapabilityAct[], input: JsonSchema): string[] {
+  return acts.flatMap(({ when }) => when !== undefined && !Object.hasOwn(input?.properties ?? {}, when)
+    ? [`acts.when "${when}" must name a declared input property`] : []);
+}
+
+function allowsOnlyStrings(schema: unknown): boolean {
+  if (!schema || typeof schema !== "object") return false;
+  const field = schema as JsonSchema;
+  const type = field.type;
+  if (field.nullable !== true && (type === "string" || (Array.isArray(type) && type.length === 1 && type[0] === "string"))) return true;
+  if (typeof field.const === "string") return true;
+  if (Array.isArray(field.enum) && field.enum.length > 0 && field.enum.every(value => typeof value === "string")) return true;
+  if (Array.isArray(field.allOf) && field.allOf.some(allowsOnlyStrings)) return true;
+  return [field.anyOf, field.oneOf].some(branches => Array.isArray(branches) && branches.length > 0 && branches.every(allowsOnlyStrings));
+}
+
+export function actTargetProblems(acts: readonly CapabilityAct[], input: JsonSchema): string[] {
+  const properties = (input?.properties ?? {}) as Record<string, unknown>;
+  return acts.flatMap(({ target }, index) => {
+    if (target === undefined) return [];
+    if (Object.hasOwn(properties, target) && allowsOnlyStrings(properties[target])) return [];
+    return [`acts[${index}].target "${target}" must name a declared string input property`];
+  });
+}
+
+export function selectCapabilityActs(acts: readonly CapabilityAct[] | undefined, input: Readonly<Record<string, unknown>>): CapabilityAct[] {
+  return (acts ?? []).filter(({ when }) => {
+    if (when === undefined) return true;
+    const value = Object.hasOwn(input, when) ? input[when] : undefined;
+    return value !== undefined && value !== false;
+  });
+}
+
+export function capabilityActTargets(acts: readonly CapabilityAct[], input: Readonly<Record<string, unknown>>): { act: string; resource: string; id?: string }[] {
+  return acts.map(({ act, resource, target }) => {
+    const id = target !== undefined && Object.hasOwn(input, target) ? input[target] : undefined;
+    return typeof id === "string" && id.length > 0 ? { act, resource, id } : { act, resource };
+  });
+}
+
 export interface CapabilityDefinition {
   /** `<module>.<noun>.<verb>` in lower case, such as `drive.file.list`. Stable: a new meaning gets a new id or version. */
   id: string;
@@ -30,6 +97,7 @@ export interface CapabilityDefinition {
   /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
   toolsets?: readonly string[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
+  acts: readonly CapabilityAct[];
   requires: { scopes: readonly Scope[] };
   /**
    * What running it does outside the answer, so that a client can ask before it runs a destructive one. `none` is the
@@ -92,9 +160,6 @@ export const administrationLeftOut = {
   mcp: "Administration reaches MCP clients only where the organization's administrators opened it to apps (decision 0024); there it is listed as a tool.",
   automation: "Administration is not a step of flows: it is served over HTTP to Admin, and over MCP where an organization opens it (decision 0024).",
 } as const satisfies Partial<Record<Channel, string>>;
-
-/** Modules use dotted noun/verb IDs. The knowledge specification defines its two primary queries as knowledge.search and knowledge.answer. */
-export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /** The name of a capability as an MCP tool. Some clients take only letters, digits, `_` and `-` in a tool's name. */
 export const toolName = (id: string) => id.replaceAll(".", "_");

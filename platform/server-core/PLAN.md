@@ -125,8 +125,24 @@ Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab`
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Step 1. Expose grant item coverage through `AUTHORIZATION` (AGP-022).
+- [x] Step 2. Support identity's consent lookup through the existing capability registry with the person's execution context (AGP-023).
+- [x] Step 3. Reject a missing or empty act list, unknown acts or resource kinds, and conditions on fields absent from the input schema at registration (AGP-024, AGP-025).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 One decision for every way in
+
+The registry asks the policy provider for delegated and service calls. For a delegated person, every selected act on a stored resource needs a grant item. A service account uses its own resource permissions. Tasks retain their grant ceiling and selected conditions and recheck them before execution and delivery. Identity registers the grant service and keeps single-use receipts for retries.
+
+- [x] Match exact targets, container coverage and kind-wide items for calls without an identifiable target.
+- [x] Check the AP6 credential's recorded targets, actions and item IDs on delegated calls and audit its task.
+- [x] Use AP1's `acts.target` for resource IDs in declared inputs and retain per-act bindings through queue retries.
+- [x] Share a root receipt with descendant sends and refuse reuse by a second delivery.
+- [x] Keep hidden resources at 404 and direct service accounts to their administrator or the deciding policy.

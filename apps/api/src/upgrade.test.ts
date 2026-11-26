@@ -46,7 +46,7 @@ const runs = new Map<number, number>();
  * process for a while, one call at a time, as a machine at its capacity would.
  */
 const definition = (id: string, description: string): CapabilityDefinition => ({
-  id, version: 1, module: "upgradefixture", kind: "command", effect: "write", idempotent: true, execution: "inline", channels: ["http", "mcp", "cli"],
+  acts: [{ act: "edit", resource: "test.fixture" }], id, version: 1, module: "upgradefixture", kind: "command", effect: "write", idempotent: true, execution: "inline", channels: ["http", "mcp", "cli"],
   leftOut: { automation: "A fixture of the tests of upgrades." }, openWorld: false, requires: { scopes: ["write"] }, description,
   input: { type: "object", properties: { n: { type: "integer" } }, required: ["n"], additionalProperties: false },
   output: { type: "object", properties: { task: { type: "string" }, n: { type: "integer" } } },

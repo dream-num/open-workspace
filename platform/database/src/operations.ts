@@ -383,12 +383,20 @@ async function applyEntry(database: WorkspaceDatabase, entry: JournalEntry, now:
     else await database.organization.putMember(workspace, user, member.role, "suspended", member.source ?? "restore", now);
     return { ...step, summary };
   }
+  if (event.type === "identity.grant.item.revoked") {
+    const changed = await database.apps.atomically(async store => {
+      const grant = await store.grant(String(data.grant));
+      if (grant?.workspace !== workspace || !(await store.grantItems(grant.id)).some(item => item.id === data.item)) return false;
+      return store.revokeGrantItem(String(data.item), now);
+    });
+    return { ...step, summary: "Reapplied the resource grant revocation.", ...(changed ? {} : { reason: "The backup has no standing item with this id." }) };
+  }
   if (event.type === "identity.grant.revoked") {
     const summary = `Took ${data.user}'s grant to the app ${data.app} back again.`;
     const grant = await database.apps.grant(String(data.grant));
     if (!grant) return { ...step, summary, reason: "The backup does not hold this grant." };
     if (grant.revokedAt) return { ...step, summary, reason: "The backup already shows it taken back." };
-    await database.apps.revokeGrant(String(data.grant), now);
+    await database.apps.atomically(store => store.revokeGrant(String(data.grant), now));
     return { ...step, summary };
   }
   if (event.type.endsWith(".revoked")) {

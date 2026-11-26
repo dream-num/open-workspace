@@ -138,6 +138,7 @@ export function tidying({ models, uses, configuration }: TidyOptions) {
 
   const definition: CapabilityDefinition = {
     id: VOICE_TIDY, version: 1, module: "models", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: true,
+    acts: [{ act: "read", resource: "models.use", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
     channels: ["http", "mcp", "cli", "automation"], requires: { scopes: ["write"] },
     description: "Tidies what a person said into a composer before it is sent, where the organization turned tidying on for that voice use (such as copilot.voice): a fast text model removes filler words and false starts and fixes punctuation. The model is sent the text given and nothing else. Answers the proposal with the words as said beside it, and whether they differ; an answer of the model that adds, replaces or reorders words is not taken, and the words stay as said, with the reason. Nothing is sent anywhere by this: the caller decides what to do with the proposal.",
     input: {

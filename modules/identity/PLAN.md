@@ -85,6 +85,16 @@ Needs: W4. [Decision 0032](../../docs/decisions/0032-workspace-agent.md).
 
 Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`apps/api/src/workspace-agent.test.ts`).
 
+## AP1: Grants bound to acts and resources
+
+- [x] Step 1. Store resource-bound grant items and their duration policy. Let people list, narrow or revoke items independently and publish the changes (AGP-020, AGP-021, AGP-023, AGP-032).
+- [x] Step 2. Name visible resources in the selected organization and record only the items the person approves, each for a duration the organization permits (AGP-023, AGP-030, AGP-032).
+- [x] Step 3. Accept only act and resource pairs in the capability registry and require an audience when a declared action reaches people (AGP-024, AGP-025).
+
+## AP2.1 Agent admission
+
+- [x] Register the grant service during Identity startup. Record the operation, root task and spent acts so an admitted delivery can send its updates after a retry.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

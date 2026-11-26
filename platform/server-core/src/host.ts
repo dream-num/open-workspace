@@ -64,7 +64,8 @@ export function plan(modules: ServerModule[], bindings: Bindings, needs: Token<u
     if (state.get(id) === "done") return;
     if (state.get(id) === "open") { problems.push(`modules that need each other: ${[...path.slice(path.indexOf(id)), id].join(" -> ")}`); return; }
     state.set(id, "open");
-    for (const wanted of [...module.manifest.requires ?? [], ...module.manifest.optional ?? []]) {
+    const atStart = module.manifest.optional?.filter((wanted) => wanted.lookup !== "on-use") ?? [];
+    for (const wanted of [...module.manifest.requires ?? [], ...atStart]) {
       const provider = providers.get(wanted.key);
       if (provider && provider !== module) visit(provider, [...path, id]);
     }

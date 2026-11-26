@@ -35,7 +35,12 @@ function setup(options: Partial<SubscriptionOptions> = {}) {
   const outbox = memoryOutbox();
   const repository = memorySubscriptions();
   let events: ReturnType<typeof createEvents>;
-  const tasks = createTasks({ repository: memoryTasks(), now, ending: (task) => announceEndings(events)(task) });
+  const tasks = createTasks({ repository: memoryTasks(), now, async contextOf(task) {
+    const context = { ...ada, actor: task.actor, workspace: task.workspace, scopes: task.scopes, delegation: undefined };
+    if (!task.grantId) return context;
+    const current = await delegation(task.grantId, task.actor);
+    return current ? { ...context, delegation: current.via } : undefined;
+  }, ending: (task) => announceEndings(events)(task) });
   events = createEvents({ outbox, tasks, now });
   events.declare("files", [{
     type: "files.file.created", version: 1, description: "A file was made.", resource: "drive.file",

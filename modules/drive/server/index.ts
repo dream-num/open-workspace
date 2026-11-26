@@ -575,6 +575,7 @@ export const files: ServerModule = {
     const capabilities: Capability[] = [
       capability({
         ...query, id: "drive.file.list",
+        acts: [{ act: "reach", resource: "drive.file" }],
         description: "Lists the files the caller has: their own and those shared with them, documents, spreadsheets, presentations, uploads and the folders they are in. Each has an id, a name, a kind, the id of its folder (null at the top, and for a file shared on its own), when it last changed, whether it is the caller's own, and their role on it: viewer, commenter, editor or manager. Files in Trash are left out.",
         input: { type: "object", properties: {} },
         output: {
@@ -598,7 +599,7 @@ export const files: ServerModule = {
         return searchFiles(views, input, { locale: context.localization?.uiLocale });
       }),
       capability<{ id: string }>({
-        ...query, id: "drive.file.read",
+        ...query, id: "drive.file.read", acts: [{ act: "read", resource: "drive.file", target: "id", reaches: ["outside"] }],
         description: "Reads one file by the id that drive.file.list gives. An editor's file comes back as its Univer snapshot, the JSON the editor saves. An uploaded text file comes back as its text; for other uploads the answer says what the file is.",
         input: { type: "object", properties: { id }, required: ["id"] },
         output: { type: "string", description: "The snapshot as JSON text, the file's text, or a sentence about the file." },
@@ -635,6 +636,10 @@ export const files: ServerModule = {
       }),
       capability<{ name: string; folder?: string; project?: boolean }>({
         ...command, id: "drive.folder.create", idempotent: false,
+        acts: [
+          { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },
+          { act: "create", resource: "drive.drive", when: "project" },
+        ],
         description: "Makes a folder or a shared drive. A shared drive is a top-level place for an organization's files, next to My files. Answers with the new entry.",
         input: {
           type: "object", required: ["name"],
@@ -655,6 +660,10 @@ export const files: ServerModule = {
       }),
       capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
         ...command, id: "drive.file.update", idempotent: true,
+        acts: [
+          { act: "edit", resource: "drive.file", target: "id" },
+          { act: "move", resource: "drive.file", target: "id", when: "folder" },
+        ],
         description: "Renames a file or folder, moves it, or stars it. Give the id and only what should change. Answers with the entry as it is afterwards.",
         input: {
           type: "object", required: ["id"],
@@ -675,18 +684,21 @@ export const files: ServerModule = {
       }),
       capability<{ id: string }>({
         ...command, id: "drive.file.trash", idempotent: true,
+        acts: [{ act: "trash", resource: "drive.file", target: "id" }],
         description: "Moves a file or a folder with everything in it to Trash. It stays there until a person deletes it for good, and drive.file.restore brings it back.",
         input: { type: "object", required: ["id"], properties: { id } },
         output: fileEntrySchema,
       }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: Date.now() }))),
       capability<{ id: string }>({
         ...command, id: "drive.file.restore", idempotent: true,
+        acts: [{ act: "restore", resource: "drive.file", target: "id" }],
         description: "Brings a file or folder back from Trash, to where it was. If its folder is still in Trash it comes back at the top.",
         input: { type: "object", required: ["id"], properties: { id: { type: "string", description: "The id of the file or folder in Trash." } } },
         output: fileEntrySchema,
       }, async ({ id }, context) => described(await change(callerOf(context), id, { trashedAt: undefined }))),
       capability<{ id: string; name?: string; expectedKind?: string }>({
         ...command, id: "drive.file.copy", idempotent: false,
+        acts: [{ act: "copy", resource: "drive.file", target: "id", undo: "drive.file.trash" }],
         description: "Makes a copy of a file, with its content, next to the original. Folders cannot be copied. Answers with the copy's entry.",
         input: {
           type: "object", required: ["id"],

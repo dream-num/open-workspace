@@ -1,5 +1,6 @@
 import { routes } from "@open-workspace/core/api";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { capabilityDocumentation, catalogDocumentation, errorResponses } from "./openapi.ts";
@@ -26,7 +27,7 @@ const refusal = (code: ErrorCode, message: string): ErrorBody => errorForChannel
 /** What an Idempotency-Key may be. */
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
 
-export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" | "identify">, registry: CapabilityRegistry) {
+export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" | "identify">, registry: CapabilityRegistry, taskBearer?: AuthenticateTaskBearer) {
   const catalog = catalogDocumentation(errorResponses(statusOf, false));
   const errors = errorResponses(statusOf, true);
   app.get(routes.capabilities, {
@@ -52,7 +53,7 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
       // The schema is here for the description of the interface. The pipeline checks the input, the same way for every channel.
       validatorCompiler: () => (data) => ({ value: data }),
     }, async (request, reply) => {
-      const principal = await identify(request.raw);
+      const principal = await identify(request.raw) ?? await taskBearer?.(request.raw);
       if (!principal) return reply.code(401).send(refusal("unauthenticated", "Sign in to use the workspace."));
       try {
         // A program that may send a command twice names it with a key; the second answer is the first's (decision 0021).

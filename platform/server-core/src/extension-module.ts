@@ -20,6 +20,7 @@ export function extensionModule(extension: ExtensionManifest): ServerModule {
         definition: {
           id: action.id, module: extension.id, version: 1, kind: "command", effect: "write", execution: "inline",
           openWorld: false, idempotent: false, requires: { scopes: ["write"] }, channels: ["http", "mcp", "cli", "automation"],
+          acts: [{ act: "copy", resource: "drive.file", undo: "drive.file.trash" }],
           description: action.description, input: { type: "object", additionalProperties: false, required: ["id"],
             properties: { id: { type: "string", minLength: 1, description: "The source file ID." } } }, output: fileEntrySchema,
         },

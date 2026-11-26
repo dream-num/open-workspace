@@ -11,6 +11,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 const MODULE = "directoryfixture";
 const definition = (id: string, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
   id, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: true, execution: "inline",
+  acts: [{ act: "edit", resource: "test.fixture" }],
   channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: ["write"] }, description, input, output,
 });
 

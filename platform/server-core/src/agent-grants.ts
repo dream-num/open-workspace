@@ -1,0 +1,126 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { CapabilityAct, CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { GrantItem } from "@open-workspace/core/grant";
+import type { TaskReach } from "@open-workspace/core/task";
+export type { TaskReach } from "@open-workspace/core/task";
+import type { ResourceRef } from "@open-workspace/core/resource";
+import type { Authorization } from "./authorization.ts";
+import type { ResourceUse } from "./capabilities.ts";
+import { fingerprintOf } from "./idempotency.ts";
+
+/** The current operation can also present its ancestor's receipt on verified targets. */
+export interface GrantReceiptScope { root?: string; inheritedOperation?: string }
+
+/** The projection of the AP1 repository needed by admission. */
+export interface GrantStore {
+  items(context: ExecutionContext, at: number, operation?: string, receipt?: GrantReceiptScope): Promise<GrantItem[]>;
+  consume(context: ExecutionContext, at: number, items: ReadonlyMap<string, Set<string>>, operation: string, receipt?: GrantReceiptScope): Promise<void>;
+  bindTask(grant: string, operation: string, task: string): Promise<void>;
+}
+
+export interface AgentResources {
+  /** Whether the recipients named by this input are within the item's audience. Unknown recipients refuse a restricted item. */
+  audience?(capability: string, input: Record<string, unknown>, workspace: string, audience: NonNullable<GrantItem["audience"]>): Promise<boolean>;
+  covers: NonNullable<Authorization["grantCovers"]>;
+  /** Temporary bindings for AP1 acts whose capability implementations still check access inline. */
+  targets(definition: CapabilityDefinition, resourceKind: string, input: Record<string, unknown>, context: ExecutionContext): ResolvedResources | undefined;
+}
+
+/** The resources acted on and the access checks the module delegates to Authorization. */
+export interface ResolvedResources { targets: ResourceRef[]; uses: ResourceUse[] }
+
+export const missingGrant = (act?: string) => new WorkspaceError("forbidden", act ? "Approve the " + act + " act on this resource for the app." : "Approve this act on this resource for the app.",
+  { detail: { resolution: "approve_yourself", ...(act && { act }) } });
+
+export function taskAuthorityLost(kind: ExecutionContext["actor"]["kind"]) {
+  return kind === "service" ? new WorkspaceError("forbidden", "This task no longer has its service account's authority.", { detail: { resolution: "ask_admin" } }) : missingGrant();
+}
+
+export const approval = Symbol("confirmed agent call");
+export const admittedReach = Symbol("admitted task reach");
+export const itemCeiling = Symbol("grant items available when work started");
+export type ActTargets = { act: string; resource: string; ids: string[] };
+export const boundTargets = Symbol("targets of each selected act");
+export const receiptRoot = Symbol("root of this queued use");
+export type GrantContext = ExecutionContext & { [boundTargets]?: ActTargets[]; [receiptRoot]?: { id: string; reach: TaskReach; descendant: boolean }; [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+
+/** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
+export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
+
+export function withinTask(caller: GrantContext): GrantContext {
+  const task = taskPrincipal.getStore();
+  if (!task) return caller;
+  if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
+    || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
+    || task.delegation?.task !== caller.delegation?.task) throw taskAuthorityLost(task.actor.kind);
+  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)),
+    [boundTargets]: caller[admittedReach] ? caller[boundTargets] : task[boundTargets],
+    [receiptRoot]: task[receiptRoot], [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
+}
+
+export function sameResource(a: ResourceRef, b: ResourceRef) {
+  return a.workspace === b.workspace && a.type === b.type && a.id === b.id
+    && a.source?.connection === b.source?.connection && a.source?.id === b.source?.id;
+}
+
+/** Service accounts have resource ACLs, without delegation items. Pin the targets and actions admitted at enqueue. */
+export function checkServiceTaskTargets(capability: string, input: unknown, acts: CapabilityAct[], targets: ResourceRef[], uses: ResourceUse[]) {
+  const task = taskPrincipal.getStore();
+  if (task?.actor.kind !== "service") return;
+  const reach = task[admittedReach];
+  // A create has no target ID yet. Office checks the parent both when queuing and when creating the file.
+  const repeatsCreate = acts.every(act => act.act === "create") && reach?.operation?.fingerprint === fingerprintOf(capability, input);
+  if ((!repeatsCreate && acts.some(act => !targets.some(target => target.type === act.resource)))
+    || !targets.every(target => reach?.targets.some(original => sameResource(original, target)))
+    || !uses.every(use => reach?.uses.some(original => original.action === use.action && sameResource(original.resource, use.resource)))) {
+    throw new WorkspaceError("forbidden", "This resource or action was outside the service account's task when it was queued.", { detail: { resolution: "ask_resource_owner" } });
+  }
+}
+
+export async function currentItems(store: GrantStore, context: GrantContext, at: number, operation?: string, receipt?: GrantReceiptScope) {
+  const items = await store.items(context, at, operation, receipt);
+  return items.filter(item => !context[itemCeiling] || context[itemCeiling].includes(item.id));
+}
+
+/** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
+export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
+  acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string,
+  audience?: (audience: NonNullable<GrantItem["audience"]>) => Promise<boolean>) {
+  if (!acts.length) return;
+  if (!store) throw missingGrant(acts[0].act);
+  const root = context[receiptRoot];
+  // Only a descendant may present the original operation for a different call. Its verified targets must still fit.
+  const inherited = root?.descendant && targets.length > 0
+    && acts.every(act => targets.some(target => target.type === act.resource))
+    && targets.every(target => root.reach.targets.some(original => sameResource(original, target)));
+  const receipt = { root: root?.id ?? context.taskId, inheritedOperation: inherited ? root.reach.operation?.key : undefined };
+  const items = await currentItems(store, context, clock(), operation, receipt);
+  const used = new Map<string, Set<string>>();
+  for (const { act, resource, reaches } of acts) {
+    const bindings = context[boundTargets];
+    const ids = bindings?.filter(binding => binding.act === act && binding.resource === resource).flatMap(binding => binding.ids);
+    const collection = bindings?.some(binding => binding.act === act && binding.resource === resource && !binding.ids.length);
+    const matching = collection ? [] : targets.filter(target => target.type === resource && (!ids || ids.includes(target.id)));
+    // With no verified target only an item covering the entire kind is sufficient.
+    for (const target of matching.length ? matching : [undefined]) {
+      let found: GrantItem | undefined;
+      for (const item of items) {
+        if (item.confirm || item.resource.kind !== resource || !item.acts.includes(act)
+          || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= clock())) continue;
+        if (item.audience !== undefined && (!reaches?.includes("people") || !await audience?.(item.audience))) continue;
+        if (target && target.workspace !== context.workspace) continue;
+        if (item.resource.id === undefined || (target && (item.resource.id === target.id || await covers?.(context, item, context.workspace, act, target)))) {
+          found = item;
+          break;
+        }
+      }
+      if (!found) throw missingGrant(act);
+      const required = used.get(found.id) ?? new Set<string>();
+      required.add(act);
+      used.set(found.id, required);
+    }
+  }
+  if (consume) await store.consume(context, clock(), used, operation!, receipt);
+}

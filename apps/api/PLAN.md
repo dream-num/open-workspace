@@ -38,8 +38,17 @@ Needs: N2 to N6; server-core's settings `WORKSPACE_LOG`, `WORKSPACE_LOG_LEVEL`, 
 
 Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object store); the drill of a cluster's backup in `src/drill.test.ts` (NFR-04, AT-24); metrics and logs on both databases in `src/observability.test.ts`; the rooms', changes' and gateway's metrics in `src/metrics.test.ts`, the changes of a document counted as the server keeps them in `src/collaboration.test.ts`; the upgrade's lease in `src/upgrade.test.ts`, and the lease's statement on both databases in the cluster's repository contract.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Exercise the grant-item scenarios in `src/grant-items.test.ts` on both databases and both transports.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 Agent admission
+
+- [x] Exercise single-use replies from inline and queued delivery through their descendant sends over HTTP and MCP on both databases.
+- [x] Exercise the six refusal resolutions, exact and kind-wide items, folder moves, service accounts and task reach through HTTP and MCP on both databases.

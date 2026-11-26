@@ -88,6 +88,7 @@ const query = { ...everywhere, kind: "query", effect: "none", idempotent: true, 
 export const calendarOperations = {
   listTimeZones: {
     ...query, id: "calendar.timezone.list",
+    acts: [{ act: "read", resource: "calendar.timezone" }],
     description: "Lists the IANA time zones this server knows, with the release of the time zone database they come from and whether the server's zones can be relied on for scheduling.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: {
@@ -101,6 +102,7 @@ export const calendarOperations = {
   },
   resolveTime: {
     ...query, id: "calendar.time.resolve",
+    acts: [{ act: "read", resource: "calendar.timezone" }],
     description: "Converts between the kinds of time, explicitly. Give exactly one of local (a date and time on the wall, to find its instant in timeZone), instant (to find the wall clock there) or date (to find where that day starts and ends there). A local time the clocks skip or show twice is answered with the reason and the choices; give dst to choose. Nothing is read from display text.",
     input: {
       type: "object", additionalProperties: false,
@@ -129,18 +131,21 @@ export const calendarOperations = {
   },
   listBusinessCalendars: {
     ...query, id: "calendar.businesscalendar.list",
+    acts: [{ act: "read", resource: "calendar.businesscalendar" }],
     description: "Lists the business calendars the caller may use: the organization's and its resources', and the caller's own working hours. Each comes at its newest version, with its working days, hours, holidays and exceptions.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: { type: "array", items: calendarSchema },
   },
   getBusinessCalendar: {
     ...query, id: "calendar.businesscalendar.get",
+    acts: [{ act: "read", resource: "calendar.businesscalendar" }],
     description: "Reads a business calendar by id: its working days, hours, holidays with their source and the organization's exceptions. Give version for the rules as they were at that version, which never change; without it, the newest.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id, version: versionNumber } },
     output: calendarSchema,
   },
   compareBusinessCalendar: {
     ...query, id: "calendar.businesscalendar.compare",
+    acts: [{ act: "read", resource: "calendar.businesscalendar" }],
     description: "Shows what a change of a business calendar moves, without changing anything: the days that are worked under one version and not the other, and for each working-day deadline given, its date under both. Compare a version with a later one, or with rules not saved yet.",
     input: {
       type: "object", additionalProperties: false, required: ["id", "version"],
@@ -172,6 +177,7 @@ export const calendarOperations = {
   },
   addWorkingDays: {
     ...query, id: "calendar.workingday.add",
+    acts: [{ act: "read", resource: "calendar.businesscalendar" }],
     description: "Works out the date a number of working days after a date (before it, for a negative number) by a business calendar. The answer names the calendar version it was worked out with; give version to use that one, which gives the same answer for good.",
     input: {
       type: "object", additionalProperties: false, required: ["calendar", "start", "days"],
@@ -184,6 +190,7 @@ export const calendarOperations = {
   },
   saveBusinessCalendar: {
     ...base, id: "calendar.businesscalendar.save", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "calendar.businesscalendar", reaches: ["people"] }],
     channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true,
     description: "Creates a business calendar of the organization or of a resource, or saves new rules as its next version. Give expectedVersion: 0 for a new calendar, else the version the change was made from. Earlier versions stay as they were, and nothing worked out with them is rewritten.",
     input: {
@@ -197,6 +204,7 @@ export const calendarOperations = {
   },
   saveWorkingHours: {
     ...base, id: "calendar.workinghours.save", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "calendar.businesscalendar" }],
     channels: ["http", "mcp", "cli"], leftOut: { automation: "Not a step of flows: a person's working hours are theirs to set, and a flow is not asked to change when its owner works." },
     description: "Saves the caller's own working hours as their personal business calendar, as its next version. Give expectedVersion: 0 the first time, else the version the change was made from.",
     input: { type: "object", additionalProperties: false, required: ["rules", "expectedVersion"], properties: { rules: businessCalendarRulesSchema, expectedVersion: { type: "integer", minimum: 0 } } },

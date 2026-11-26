@@ -8,7 +8,14 @@ import { Picture } from "@open-workspace/server-core/capabilities";
  * HTTP, still lists the others with their reasons.
  */
 
-export interface OfferedTool { name: string; id: string; description: string; inputSchema: CatalogEntry["input"]; annotations: ToolAnnotations }
+export interface OfferedTool {
+  name: string;
+  id: string;
+  description: string;
+  inputSchema: CatalogEntry["input"];
+  annotations: ToolAnnotations;
+  _meta: { "open-workspace/acts": CatalogEntry["acts"] };
+}
 
 /**
  * What a client is told about a tool before it calls it (MCP's tool annotations, since the 2025-03-26 revision), so
@@ -46,7 +53,10 @@ export function inputSchemaOf(entry: CapabilityDefinition): CatalogEntry["input"
 
 export const toolsOf = (catalog: CatalogEntry[]): OfferedTool[] => catalog
   .filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready")
-  .map((entry) => ({ name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: inputSchemaOf(entry), annotations: annotationsOf(entry) }));
+  .map((entry) => ({
+    name: toolName(entry.id), id: entry.id, description: entry.description, inputSchema: inputSchemaOf(entry), annotations: annotationsOf(entry),
+    _meta: { "open-workspace/acts": entry.acts },
+  }));
 
 /** How many tools one answer to tools/list carries. */
 export const TOOLS_PAGE = 50;

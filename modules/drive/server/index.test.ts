@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import fastify from "fastify";
 import { routes } from "@open-workspace/core/api";
+import { selectCapabilityActs } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contextFor, createRegistry, type ExecutionRecord } from "@open-workspace/server-core/capabilities";
 import { readConfig } from "@open-workspace/server-core/config";
@@ -56,6 +57,18 @@ test("with another store bound, Drive keeps its contract", async (context) => {
   assert.deepEqual((await registry.execute("drive.file.list", {}, as("ada")) as { id: string }[]).map((file) => file.id), [made.id]);
   assert.deepEqual(await registry.execute("drive.file.list", {}, as("grace")), []);
   assert.equal((await refusal(registry.execute("drive.file.read", { id: "nothing" }, as("ada")))).code, "not_found");
+});
+
+test("moving a file to a folder and creating a shared drive select additional acts", async (context) => {
+  const catalog = (await drive(context)).definitions();
+  const selected = (id: string, input: Record<string, unknown>) =>
+    selectCapabilityActs(catalog.find(entry => entry.id === id)?.acts, input).map(({ act, resource }) => [act, resource]);
+  const update = "drive.file.update", create = "drive.folder.create";
+  assert.deepEqual(selected(update, { id: "file", name: "Plans" }), [["edit", "drive.file"]]);
+  assert.deepEqual(selected(update, { id: "file", folder: null }), [["edit", "drive.file"], ["move", "drive.file"]]);
+  assert.deepEqual(selected(update, { id: "file", folder: "plans" }), [["edit", "drive.file"], ["move", "drive.file"]]);
+  assert.deepEqual(selected(create, { name: "Plans", project: false }), [["create", "drive.folder"]]);
+  assert.deepEqual(selected(create, { name: "Plans", project: true }), [["create", "drive.folder"], ["create", "drive.drive"]]);
 });
 
 test("projects get a first manager through browser import, HTTP creation, and the folder capability", async (context) => {

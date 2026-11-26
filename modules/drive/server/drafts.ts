@@ -167,6 +167,7 @@ export function draftsOf(options: DraftsOptions) {
   const capabilities: Capability[] = [
     run<{ id: string; content: unknown; preview?: string; base?: number; reason?: DraftReason }>({
       ...command, id: draftOperations.keep, idempotent: true,
+      acts: [{ act: "edit", resource: "drive.draft" }],
       description: "Keeps the caller's unsaved changes to a file as their draft beside it (ENT-001, ENT-002): what an editor holds when a save was refused because the file moved on, or saving kept failing. Needs read access to the file; one draft per person and file, a newer one replaces it, and only its person sees it. A protected file keeps no draft. Answers with the draft, without its content.",
       input: {
         type: "object", required: ["id", "content"], additionalProperties: false,
@@ -183,24 +184,28 @@ export function draftsOf(options: DraftsOptions) {
     }, (input, caller) => keep(caller, input)),
     run<{ id?: string }>({
       ...query, id: draftOperations.list,
+      acts: [{ act: "read", resource: "drive.draft" }],
       description: "Lists the caller's drafts: unsaved changes kept beside files after a conflict or a failed save, newest first, of files they may still read. Each names the file, why it was kept, when, and its size, without its content. With an id, only that file's draft, or none.",
       input: { type: "object", additionalProperties: false, properties: { id: { ...fileId, description: "Only this file's draft." } } },
       output: { type: "array", items: draftOutput },
     }, ({ id }, caller) => list(caller, id)),
     run<{ id: string }>({
       ...query, id: draftOperations.get,
+      acts: [{ act: "read", resource: "drive.draft" }],
       description: "Reads the caller's draft of a file with its content, the editor's snapshot as it was kept, to compare it with the file. Needs read access to the file, and for a program what reading the file's content needs; a program's read is recorded in the audit as a download. A protected file has no draft.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: fileId } },
       output: draftOutput,
     }, ({ id }, caller) => get(caller, id)),
     run<{ id: string }>({
       ...command, id: draftOperations.discard, idempotent: true,
+      acts: [{ act: "delete", resource: "drive.draft" }],
       description: "Discards the caller's draft of a file: they keep the file as it is now. Answers whether there was a draft. Running it again changes nothing.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: fileId } },
       output: { type: "object", required: ["fileId", "removed"], properties: { fileId: { type: "string", description: "The file." }, removed: { type: "boolean", description: "Whether a draft was there to discard." } } },
     }, ({ id }, caller) => discard(caller, id)),
     run<{ id: string; name?: string }>({
       ...command, id: draftOperations.copy, idempotent: false,
+      acts: [{ act: "copy", resource: "drive.draft" }],
       description: "Keeps the caller's draft of a file as a copy: a new file next to the original (at the top of their files when they may not add to its folder) with the draft as its content, named \"<name> (my changes)\" unless a name is given. The draft goes. Needs what copying the file needs. Answers with the new file.",
       input: {
         type: "object", required: ["id"], additionalProperties: false,

@@ -1,0 +1,139 @@
+import { randomUUID } from "node:crypto";
+import type { PlatformIdentified, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
+import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
+import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
+import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
+import { backoff, RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import type { ChatPlatformServices } from "./chat-platform-installations.ts";
+import type { ChatPlatformRepository, StoredInstallation } from "./chat-platform-repository.ts";
+
+const sendTask = "identity.platform.send";
+const identifyTask = "identity.platform.identify";
+export const revokedNotice = "identity.platform.revoked";
+
+/** Connectors build these requests without credentials. Only the worker adds the current bearer. */
+export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: string, request: PlatformRequest) {
+  if (request.kind === "unsupported") return request;
+  return tasks.enqueue(sendTask, { id, request }, as);
+}
+
+interface QueuedIdentification {
+  id: string;
+  tokenRef: string;
+  activate: boolean;
+  updatedAt: number;
+}
+
+export function chatPlatformSender(chat: ChatPlatformServices, transport: GuardedOutsideTransport, tasks: Tasks, audit: AuditRepository) {
+  const { repository, platforms, secrets, events, now } = chat;
+
+  async function transmit<T extends PlatformSent | PlatformIdentified>(request: Extract<PlatformRequest, { kind: "request" }>, token: string,
+    interpret: (response: PlatformResponse) => T) {
+    let response;
+    let result;
+    try {
+      response = await transport({ method: request.method, url: request.url, body: request.body,
+        headers: { ...request.headers, authorization: `Bearer ${token}` }, timeoutMs: ATTEMPT_TIMEOUT });
+      result = interpret(response);
+    } catch {
+      // A transport or parser error may contain the authorization header or the platform's raw response.
+      throw new WorkspaceError("unavailable", "The chat platform could not answer the request.");
+    }
+    if (("botUserId" in result && result.botUserId.includes(token)) || ("message" in result && result.message.includes(token))) {
+      throw new WorkspaceError("invalid_input", "The chat platform returned an invalid identifier.");
+    }
+    if ("failed" in result && result.failed === "rate_limited") {
+      const message = "The chat platform asked to retry later.";
+      if (response.retryAfterMs !== undefined) throw new RetryLater(message, response.retryAfterMs);
+      throw new WorkspaceError("rate_limited", message);
+    }
+    return result;
+  }
+
+  function connector(row: StoredInstallation) {
+    const entry = platforms.get(row.platform);
+    if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
+    return entry.connect(row.botUserId);
+  }
+
+  function system(as: ExecutionContext): ExecutionContext {
+    return { workspace: as.workspace, actor: SYSTEM_ACTOR, channel: "automation", scopes: [], requestId: as.requestId,
+      correlationId: as.correlationId ?? as.requestId, localization: as.localization };
+  }
+
+  const changed = (row: StoredInstallation, as: ExecutionContext) => events.publish(as, chatPlatformEvents.changed.type,
+    { id: row.id, platform: row.platform, installation: row.installation, change: "updated" }, { subject: row.id });
+
+  async function revoke(store: ChatPlatformRepository, row: StoredInstallation, from: ExecutionContext) {
+    if (row.state === "off") return;
+    const as = system(from);
+    row.state = "off";
+    row.updatedAt = now();
+    await store.update(row);
+    await changed(row, as);
+    await audit.add({ id: randomUUID(), workspace: row.workspace, at: row.updatedAt, actor: as.actor, channel: as.channel,
+      capability: revokedNotice, requestId: as.requestId, correlationId: as.correlationId, outcome: "done",
+      operation: { resource: { workspace: row.workspace, type: "identity.platform.installation", id: row.id }, ending: "revoked" } });
+    await tasks.enqueue(revokedNotice, { id: row.id, platform: row.platform, installation: row.installation }, as,
+      { idempotencyKey: row.id });
+  }
+
+  tasks.define({ kind: sendTask, queue: OUTSIDE_QUEUE, description: "Send a connector request with the installation's current bot token.",
+    async run({ id, request }: { id: string; request: PlatformRequest }, { context }) {
+      if (request.kind === "unsupported") return request;
+      const row = await repository.installation(context.workspace, id);
+      if (row?.state !== "active" || !row.tokenRef) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
+      const token = await secrets.read(row.tokenRef);
+      if (!token) throw new WorkspaceError("not_configured", "The installation has no bot token.");
+      const platform = connector(row);
+      const result = await transmit(request, token, response => platform.sent(response));
+      if ("failed" in result && result.failed === "revoked") {
+        await repository.atomically(async store => {
+          const current = await store.installation(context.workspace, id);
+          // A refusal for a token replaced while this request was in flight cannot disable its replacement.
+          if (current && current.tokenRef === row.tokenRef) await revoke(store, current, context);
+        });
+      }
+      return result;
+    },
+  });
+
+  async function identify(row: StoredInstallation, token: string) {
+    const platform = connector(row);
+    const request = platform.identify();
+    if (request.kind === "unsupported") return request;
+    return transmit(request, token, response => platform.identified(response));
+  }
+
+  tasks.define({ kind: identifyTask, queue: OUTSIDE_QUEUE, description: "Finish identifying a rate-limited installation with its configured token.",
+    async run(input: QueuedIdentification, { context }) {
+      const row = await repository.installation(context.workspace, input.id);
+      if (!row || row.tokenRef !== input.tokenRef || row.botUserId) return;
+      const token = await secrets.read(input.tokenRef);
+      if (!token) return;
+      const result = await identify(row, token);
+      await repository.atomically(async store => {
+        const current = await store.installation(context.workspace, input.id);
+        if (!current || current.tokenRef !== input.tokenRef || current.botUserId) return;
+        if ("failed" in result && result.failed === "revoked") return revoke(store, current, context);
+        if (!("botUserId" in result)) throw new WorkspaceError("invalid_input", "The platform could not identify a bot for this token.");
+        current.botUserId = result.botUserId;
+        if (input.activate && current.state === "pending" && current.signingRef && current.updatedAt === input.updatedAt) current.state = "active";
+        current.updatedAt = now();
+        await store.update(current);
+        await changed(current, context);
+      });
+    },
+  });
+
+  return { identify, revoke, connector,
+    retryIdentification(as: ExecutionContext, input: QueuedIdentification, error: RetryLater | WorkspaceError) {
+      return tasks.enqueue(identifyTask, input, system(as), { runAfter: now() + (error instanceof RetryLater ? error.afterMs : backoff(1)) });
+    },
+  };
+}
+
+export type ChatPlatformSender = ReturnType<typeof chatPlatformSender>;

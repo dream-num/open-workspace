@@ -112,14 +112,31 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
       await edit.check();
       await expect(selectAll).toBeChecked({ indeterminate: true });
       await expect(grace.getByRole("button", { name: "Allow editing Sales forecast for 30 days" })).toBeEnabled();
+      await duration.evaluate(field => field.scrollIntoView({ block: "center" }));
       await duration.click();
-      await expect(duration.getByRole("option", { name: "Once", exact: true })).toBeVisible();
+      const firstChoice = duration.getByRole("option", { name: "Once", exact: true });
+      await expect(firstChoice).toBeInViewport();
+      const menuTop = (await firstChoice.boundingBox())!.y;
+      const field = (await duration.boundingBox())!;
+      const sentence = (await fileName.boundingBox())!;
+      expect(menuTop).toBeGreaterThanOrEqual(field.y + field.height);
+      expect(menuTop).toBeGreaterThanOrEqual(sentence.y + sentence.height);
       await capture("one");
       await duration.press("Escape");
       await read.check();
       await expect(selectAll).toBeChecked();
       await expect(grace.getByRole("button", { name: "Allow 2 items" })).toBeEnabled();
       await capture("two");
+      if (viewport.width === 390) {
+        const lastField = row.getByRole("combobox", { name: "Duration" });
+        await lastField.evaluate(field => field.scrollIntoView({ block: "end" }));
+        await lastField.click();
+        const lastChoice = lastField.getByRole("option", { name: "30 days" });
+        await expect(lastChoice).toBeInViewport();
+        const menuEnd = (await lastChoice.boundingBox())!;
+        expect(menuEnd.y + menuEnd.height).toBeLessThanOrEqual((await row.boundingBox())!.y);
+        await lastField.press("Escape");
+      }
       await selectAll.uncheck();
       await row.getByText("See access details").click();
       await expect(row.getByText("Audience: this organization")).toBeVisible();

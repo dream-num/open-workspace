@@ -273,8 +273,19 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-duration select { min-height: var(--ow-control-height-32); padding-inline: 8px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: inherit; font: inherit; }
 /* Where supported, the open picker is part of the page and follows the same skin as the closed control. */
 @supports (appearance: base-select) {
+  .consent-items li { anchor-name: --consent-row; anchor-scope: --consent-row, --duration-field; }
+  .consent-duration select { anchor-name: --duration-field; }
   .consent-duration select, .consent-duration select::picker(select) { appearance: base-select; }
-  .consent-duration select::picker(select) { border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+  .consent-duration select::picker(select) {
+    position-anchor: --duration-field; inset: auto; position-area: block-end span-inline-end; place-self: start;
+    min-block-size: max-content; position-try-order: normal; position-try-fallbacks: --above-consent-row, --scroll-duration;
+    border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
+  }
+  /* If the list cannot fit below the field, keep the row's sentence and details visible below the list. */
+  @position-try --above-consent-row {
+    position-area: none; inset-inline-start: anchor(start); inset-block-end: anchor(--consent-row start); align-self: end;
+  }
+  @position-try --scroll-duration { min-block-size: 0; max-block-size: 100%; }
   .consent-duration option { min-height: var(--ow-control-height-32); padding-inline: 8px; font: inherit; }
 }
 .consent-grants .consent-actions { flex-wrap: wrap; }

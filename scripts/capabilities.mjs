@@ -145,7 +145,7 @@ export async function loadCatalog(extra = []) {
       await server.close();
     }
   } finally {
-    rmSync(data, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 

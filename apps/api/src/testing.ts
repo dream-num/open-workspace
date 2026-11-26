@@ -34,7 +34,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
   context.after(async () => {
     await server.close();
     await database.close();
-    if (temporary) rmSync(data, { recursive: true, force: true });
+    if (temporary) rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
   async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {

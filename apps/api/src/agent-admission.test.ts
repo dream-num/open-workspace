@@ -54,6 +54,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         resources: (input, { workspace }) => [{ resource: { workspace, type: "drive.file", id: String(input.id) }, action: "edit" },
           { resource: { workspace, type: "models.use", id: "apfixture.summary" }, action: "read" }],
         run: () => ({ summarized: true }),
+      }, {
+        definition: {
+          id: "apfixture.record.read", module: "apfixture", version: 1, kind: "query", effect: "none", execution: "inline",
+          description: "Reads a stored fixture record whose module supplies no resolver.", channels: ["http", "mcp"], requires: { scopes: ["read"] },
+          acts: [{ act: "read", resource: "test.fixture" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+          output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+        },
+        run: input => ({ id: input.id }),
       }] };
     },
   };
@@ -109,6 +118,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       };
       const scenario = (name: string, run: () => Promise<void>) => t.test(channel + ": " + name, run);
 
+      await scenario("a matching item cannot authorize an unresolved stored resource (AGP-011)", async () => {
+        const id = randomUUID();
+        const read = "apfixture.record.read";
+        assert.deepEqual((await call(read, { id }, member)).value, { id });
+        await add(id, "read", "test.fixture");
+        const detail = await refuses(read, { id }, "forbidden", "approve_yourself");
+        assert.equal(detail.act, "read");
+      });
       await scenario("sign in after a missing or lapsed token (AGP-AT-06)", async () => {
         await refuses("drive.file.read", { id: "unknown" }, "unauthenticated", "sign_in", bearer("expired"));
       });

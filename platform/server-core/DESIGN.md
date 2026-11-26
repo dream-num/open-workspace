@@ -54,6 +54,18 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Outside subscriptions (X1, [decision 0038](../../docs/decisions/0038-outside-subscriptions.md)): the bus hands every event to `workspace.subscriptions`, which makes a task on `events.outside` for each active subscription that takes it, keyed by both. The task asks for the owner as they are now (the grant through `Identity.delegation`, or the administrator's role) and their read access to the resource the subscription is narrowed to and to what the event is about; then it POSTs the envelope signed by Standard Webhooks, with the subscription's secret and, for a day after a rotation, the previous one. A failed attempt is tried again on a schedule of about a day and a half, or after `Retry-After`; the last failure, or 410 Gone, pauses the subscription and publishes `workspace.subscription.paused`. A host name is resolved again for every attempt and the connection goes only to an address that may be reached: public, or private where the deployment allows it. A callback is a subscription of the kind `callback` made before the task it waits for; the task publishes its end in the transaction that ends it.
 - Configuration (W6): definitions are declared in manifests; a value is resolved through the layers of the architecture's section 12 and answered with its source and lock (`config/service.ts`).
 
+## Grant containment
+
+For each selected act on a stored kind, admission checks the person's access and then the app's current grant items. A kind-wide item covers the resources the person may use. An exact item covers a target verified by the capability. With no verified ID, including a collection or search, admission requires a kind-wide item. An item on a different ID can cover the target only through its current placement in a container.
+
+| Stored kind in the composed server | What a grant on a container covers |
+| --- | --- |
+| `drive.file` | Files and folders currently beneath the granted folder or shared drive. Moving a file changes its coverage on the next call. |
+| `calendar.calendar`, `calendar.event`, `chat.conversation`, `copilot.agent`, `copilot.session`, `mail.mailbox`, `meet.meeting`, `organization.organization`, `recording.recording`, `rtc.call`, `sites.site`, `todos.list`, `workspace.task` | These resolvers check access and return no parents. Each kind supports exact or kind-wide grants. |
+| Remaining 113 of the 127 stored kinds | The owning module checks access. Exact and kind-wide grants work without a placement resolver. A module introducing containers must supply their IDs in the target's resolved parents for a container grant to cover its contents. |
+
+The transient `office.input` kind participates in policy decisions and needs no stored grant item.
+
 ## The bus between machines (N3)
 
 - One interface, `Bus` (`bus/bus.ts`): `publish` and `subscribe` on named channels, presence with an expiry, `state`, `ready` (a retryable `unavailable`, 503, with `retryAfter` 5 seconds, while the bus is down), and `onResume`, told since when it was down. Messages are hints: publishing while down answers `false` and throws nothing. `shared` says whether messages leave the process.

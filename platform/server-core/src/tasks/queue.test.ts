@@ -156,7 +156,7 @@ test("a task whose actor left the organization does not run, and one a stopped p
   left.tasks.define(kind(async () => "ran"));
   const task = await left.tasks.enqueue("test.thing.do", {}, ada);
   await left.tasks.tick(); await left.tasks.idle();
-  assert.deepEqual((await left.tasks.get(task.id))!.error, { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." });
+  assert.deepEqual((await left.tasks.get(task.id))!.error, { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization.", detail: { resolution: "ask_admin" } });
 
   // A process took a task and stopped: its lease runs out and another takes it.
   const { tasks, repository, advance } = setup();
@@ -197,7 +197,7 @@ test("a task of a module its organization turned off stops at its next attempt, 
   await tasks.tick();
   await tasks.idle();
   const stopped = (await tasks.get(mine.id))!;
-  assert.deepEqual([stopped.state, stopped.error?.code], ["failed", "not_enabled"]);
+  assert.deepEqual([stopped.state, stopped.error?.code, stopped.error?.detail], ["failed", "not_enabled", { resolution: "not_enabled" }]);
   assert.match(stopped.error!.message, /turned test off/);
   assert.deepEqual([(await tasks.get(theirs.id))!.state, runs], ["done", 1]);
 });

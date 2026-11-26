@@ -445,7 +445,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     await checkAccess(context, definition, uses);
 
     const { acts } = definition;
-    if (acts && agentCall(context) && (!targets.length || (context.actor.kind === "agent" && !context.delegation))) throw missingGrant();
+    if (acts && agentCall(context) && !targets.length) {
+      throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
+    }
+    if (acts && context.actor.kind === "agent" && !context.delegation) throw missingGrant();
     const delegated = context.delegation && context.actor.kind !== "service";
     if (delegated && grants && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };

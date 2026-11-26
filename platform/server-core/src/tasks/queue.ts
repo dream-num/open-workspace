@@ -250,15 +250,15 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     const module = task.kind.split(".")[0];
-    if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: { code: "not_enabled", message: turnedOffReason(module) } });
+    if ((await options.modulesOff?.(task.workspace))?.has(module)) return end(task, "failed", { error: new WorkspaceError("not_enabled", turnedOffReason(module)).toBody() });
     // A context that cannot be made says why, as a refusal: the grant of the app that asked was taken back, say.
     const context = await contextOf(task).catch((error: unknown) => isWorkspaceError(error) ? error : undefined);
     if (isWorkspaceError(context)) {
       const body = context.toBody();
-      if (task.grantId && body.code === "forbidden" && !body.detail) body.detail = { resolution: "approve_yourself" };
+      if (task.grantId && body.code === "forbidden" && !body.detail) body.detail = { resolution: task.actor.kind === "service" ? "ask_admin" : "approve_yourself" };
       return end(task, "failed", { error: body });
     }
-    if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization." } });
+    if (!context) return end(task, "failed", { error: { code: "forbidden", message: "Whoever asked for it no longer belongs to the organization.", detail: { resolution: "ask_admin" } } });
 
     const controller = new AbortController();
     let why: "timeout" | "cancelled" | "lost" | undefined;

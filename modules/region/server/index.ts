@@ -160,13 +160,13 @@ const nothing = { type: "object", additionalProperties: false, properties: {} } 
 
 export const regionOperations = {
   listRegions: {
-    ...query, id: "region.region.list",
+    ...query, id: "region.region.list", acts: { act: "read", resource: "region.region" },
     description: "Lists the regions of this deployment: the one it runs in and those its operator registered, each with its id, where it is, what it can keep and compute, and how many organizations belong to it.",
     input: nothing,
     output: { type: "object", additionalProperties: false, required: ["home", "regions"], properties: { home: { ...regionIdSchema, description: "The region this deployment runs in." }, regions: { type: "array", items: regionSchema } } },
   },
   getAssignment: {
-    ...query, id: "region.assignment.get",
+    ...query, id: "region.assignment.get", acts: { act: "read", resource: "region.assignment" },
     description: "Says which region the caller's organization belongs to and since when, the residency policy in effect for storing, processing and sending its data, and whether a move to another region is planned or under way. Changing a language or a time zone never changes any of it.",
     input: nothing,
     output: {
@@ -181,7 +181,7 @@ export const regionOperations = {
     },
   },
   checkResidency: {
-    ...query, id: RESIDENCY_CHECK,
+    ...query, id: RESIDENCY_CHECK, acts: { act: "read", resource: "region.assignment" },
     description: "Asks whether the organization's residency policy would allow its data to be stored or processed in a region, or sent to a region or a host, without doing anything. It answers allowed or not, with the reason and what the policy allows instead. The same check stops the real operation before it runs.",
     input: {
       type: "object", additionalProperties: false, required: ["action"],
@@ -195,6 +195,7 @@ export const regionOperations = {
   },
   registerRegion: {
     ...administration, id: "region.region.register", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: { act: "edit", resource: "region.region" },
     description: "Registers a region of the deployment, or changes one: its name, where it physically is, and what it can keep and compute. Give expectedVersion 0 for a new region, else the version it was read at. For the deployment's administrators. Registering a region moves nothing.",
     input: {
       type: "object", additionalProperties: false, required: ["id", "name", "expectedVersion"],
@@ -208,42 +209,49 @@ export const regionOperations = {
   },
   removeRegion: {
     ...administration, id: "region.region.remove", kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] },
+    acts: { act: "delete", resource: "region.region" },
     description: "Removes a registered region from the deployment's list. Refused for the region the deployment runs in, for one an organization belongs to, and for one a move starts from or goes to. For the deployment's administrators. No data is touched.",
     input: { type: "object", additionalProperties: false, required: ["id", "expectedVersion"], properties: { id: regionIdSchema, expectedVersion: { type: "integer", minimum: 1 } } },
     output: { type: "object", additionalProperties: false, required: ["id", "removed"], properties: { id: regionIdSchema, removed: { type: "boolean" } } },
   },
   planMigration: {
     ...administration, id: "region.migration.plan", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: { act: "create", resource: "region.migration", undo: "region.migration.cancel" },
     description: "Plans moving the caller's organization to another region, without moving anything: checks the source, the target, the residency policy, the tasks in progress, the providers and what carries the data, and keeps the plan with what it found to be reviewed. Refused outright where the policy forbids keeping the data in the target. For the organization's administrators.",
     input: { type: "object", additionalProperties: false, required: ["target"], properties: { target: regionIdSchema, note: { type: "string", maxLength: 500, description: "Why, for whoever reviews the plan." } } },
     output: migrationSchema,
   },
   getMigration: {
     ...administration, id: "region.migration.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "region.migration" },
     description: "Reads one move of the organization: between which regions, where it stands, what its checks found, what was copied, its recovery point, what became of the old copies and every state it passed. For the organization's administrators.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
     output: migrationSchema,
   },
   listMigrations: {
     ...administration, id: "region.migration.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "region.migration" },
     description: "Lists the organization's moves between regions, newest first, each with where it stands and what its checks found. For the organization's administrators.",
     input: { type: "object", additionalProperties: false, properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
     output: { type: "array", items: migrationSchema },
   },
   executeMigration: {
     ...administration, id: "region.migration.execute", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: { act: "run_once", resource: "region.migration" },
     description: "Starts a planned move at the version that was reviewed. It answers at once with the move queued and its task; the copy, the cut-over, the switch and the old copies follow in the worker, and region.migration.get says where it stands. Refused while a check blocks the plan. For the deployment's administrators.",
     input: { type: "object", additionalProperties: false, required: ["id", "expectedVersion"], properties: { id: { type: "string" }, expectedVersion: { type: "integer", minimum: 1, description: "The plan's version as it was read." } } },
     output: migrationSchema,
   },
   cancelMigration: {
     ...administration, id: "region.migration.cancel", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: { act: "cancel", resource: "region.migration" },
     description: "Cancels a move that is planned, queued or copying: the organization stays where it is and what was copied is removed. Refused during the switch, which ends by itself, and for a move that has ended. For the organization's administrators.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string" } } },
     output: migrationSchema,
   },
   getOperations: {
     ...administration, id: "region.operations.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "workspace.deployment" },
     description: "Reports what this server runs on and what it cannot do: the versions of Node.js, ICU, Unicode and the time zone database, which interface languages have texts and formats, the fonts it manages, where each declared provider keeps and computes data, settings waiting for a restart, and for each check whether a shortcoming only changes what is shown or stops work. For the deployment's administrators.",
     input: nothing,
     output: {

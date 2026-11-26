@@ -46,6 +46,9 @@ if (process.platform === "win32" && !data) {
     "localization",
     "nextcloud",
     "organization",
+    "region",
+    "regionfixture",
+    "regiontarget",
   ];
   for (const module of modules) await t.test(module, () => {
     const entries = definitions.filter(entry => entry.module === module);

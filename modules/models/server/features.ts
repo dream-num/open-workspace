@@ -338,7 +338,7 @@ export function createFeatures(options: FeatureOptions) {
 
     capability<{ feature: string; expectedVersion: number; uses?: UseChoice[] }>({
       ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.feature.enable",
-      acts: [{ act: "enable", resource: "models.feature", undo: "models.feature.disable" }],
+      acts: [{ act: "enable", resource: "models.feature" }],
       description: "Turns an AI feature on for the caller's organization, confirming the model of each of its uses: the one given in `uses`, else the one it holds, else its kind's default as proposed. Refused when a use would have no model. Against the version it was read at, 0 before its first change. For the organization's administrators.",
       input: {
         type: "object", required: ["feature", "expectedVersion"], additionalProperties: false,

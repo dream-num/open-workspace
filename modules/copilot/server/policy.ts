@@ -150,7 +150,11 @@ export function createPolicy(configuration: ConfigurationService, effectOf: (cap
 
   const policy: Policy = {
     async decide(context, capability) {
-      const { decision, rule, because } = await policy.explain(context, capability.id);
+      const { decision, rule } = await policy.explain(context, capability.id);
+      const source = `${rule.key} is ${String(rule.value)}, set by ${levelWords(rule.level, rule.groups)}`;
+      const reason = capability.effect === "external" ? "It reaches outside the workspace. " : capability.effect === "destructive" ? "It cannot be undone. " : "";
+      const because = decision === "ask" ? `${reason}The agent asks first: ${source}.`
+        : decision === "forbidden" ? `The agent's rules forbid this call: ${source}. Do not try it again.` : source;
       return { decision, rule: { key: rule.key, level: rule.level }, because };
     },
     async rules(context) {

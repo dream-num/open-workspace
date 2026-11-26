@@ -10,7 +10,7 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
     assert.ok(await repo.create(installation));
     assert.equal(await repo.create({ ...installation, id: "second" }), false);
     assert.equal(await repo.installation("elsewhere", "first"), undefined);
-    const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "refused", outcome: "from_a_bot" };
+    const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "ignored", outcome: "from_a_bot" };
     assert.deepEqual((await Promise.all([repo.claim(row), repo.claim(row)])).sort(), [false, true]);
     assert.ok(await repo.create({ ...installation, id: "second", installation: "another-team" }));
     assert.ok(await repo.claim({ ...row, installationId: "second" }));

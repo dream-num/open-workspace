@@ -1,5 +1,5 @@
 import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
-import { EVENT_TYPE_FILTER, type EventDefinition, type EventEnvelope } from "./event.ts";
+import type { EventDefinition, EventEnvelope } from "./event.ts";
 
 /*
  * Outside subscriptions (X1; AGF-004, AGF-005, decision 0028). An app with a grant, or an organization's
@@ -37,7 +37,7 @@ export type SubscriptionState = "active" | "paused" | "ended";
 export type PauseReason = "failing" | "gone" | "lapsed" | "asked";
 
 /** A kind of event, a module's every kind (`files.*`), or every kind (`*`). */
-export const EVENT_PATTERN = EVENT_TYPE_FILTER.source;
+export const EVENT_PATTERN = "^(\\*|[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)*\\.\\*|[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*){2,})$";
 
 /** Whether a pattern of a subscription takes an event's type. */
 export const takesType = (pattern: string, type: string) =>

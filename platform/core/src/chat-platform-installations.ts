@@ -34,7 +34,7 @@ export const chatInstallationSchema = object({
   id, platform: id, installation: id, botUserId: id, state, signingSecretSet: flag, botTokenSet: flag, createdAt: time, updatedAt: time, createdBy: id,
 }, ["id", "platform", "installation", "state", "signingSecretSet", "botTokenSet", "createdAt", "updatedAt", "createdBy"]);
 
-const prefix = "identity.chatPlatform";
+const prefix = "identity.platform";
 const base = {
   module: "identity", version: 1, administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
   execution: "inline", openWorld: false,

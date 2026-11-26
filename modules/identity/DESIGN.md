@@ -150,11 +150,12 @@ An off or unknown installation returns the same 404. An active installation chec
 
 Identity validates activation before writing credentials. The configuration repository joins the installation transaction on both databases, so a failure to publish the change rolls back the installation and its secret writes together.
 
+The installation capabilities and events use the lowercase `identity.platform` namespace. [AP8 decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184875420).
+
+Creation returns a pending installation. The bot user id is optional until activation, which requires it and both credentials. While pending, the receiver answers signed challenges and acknowledges other signed deliveries with 200 without storing them. Active installations store a mention as `handed` in the event transaction or an ignored delivery as `ignored` with its reason. Disabled installations return the same 404 as unknown installations.
+
 ## Open
 
-- Should the capability ids and event types follow the platform's lowercase rule? Identity currently publishes the specified `identity.chatPlatform.*` spelling. `CAPABILITY_ID`, `EVENT_TYPE` and the live and subscription filters accept it. [AP8 review question 1](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184829065).
-- When should the administrator supply the bot user id? Creation currently returns the manifest with the id optional. The administrator can set the id through an update after Slack creates the app. Activation requires the id and both credentials. [AP8 review question 2](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184829065).
-- Which installation and delivery states should the receiver use? Currently `pending` answers signed challenges only, `active` also accepts signed events for its installation, and `off` returns 404. The receiver writes `handed` when it commits a mention with its outbox event and `refused` for a claimed ignored event. It never writes `received`. [AP8 review question 3](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184829065).
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)
 - ENT-011's "the provider is asked again when a session is renewed": sessions here are not renewed, they end at their organization's maximum and the person signs in again at the provider, which is asked then. A sliding session renewed by a refresh at the provider would need the provider's refresh token kept, sealed; not built (EN1)

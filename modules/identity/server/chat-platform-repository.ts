@@ -16,7 +16,7 @@ export interface StoredChatDelivery {
   receivedAt: number;
   outcome: "mention" | PlatformIgnoreReason;
   mention?: PlatformMention;
-  state: "received" | "handed" | "refused";
+  state: "handed" | "ignored";
 }
 
 export interface ChatPlatformRepository {
@@ -36,7 +36,7 @@ export interface ChatPlatformRepository {
 export const CHAT_PLATFORM_REPOSITORY = token<ChatPlatformRepository>("identity.chat-platform-repository", "chat installations and their received deliveries");
 
 export const chatDeliveryRetention = {
-  key: "identity.chatDeliveryRetentionDays", version: 1, type: "integer", label: "Chat delivery retention in days",
+  key: "identity.platform.deliveryRetentionDays", version: 1, type: "integer", label: "Chat delivery retention in days",
   description: "How long to keep signed chat deliveries and their mention text for this organization.",
   default: 7, minimum: 1, scopes: ["organization"], effect: "live",
 } satisfies ConfigDefinition;

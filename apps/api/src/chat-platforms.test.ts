@@ -193,7 +193,9 @@ for (const engine of engines) {
     assert.equal(malformed.statusCode, 401);
     assert.deepEqual((await send(first.path, challenge)).body, { challenge: challenge.challenge });
     assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
-    assert.equal((await send(first.path, mention)).status, 404);
+    assert.equal((await send(first.path, mention)).status, 200);
+    assert.equal(await saved(first.id), undefined);
+    assert.deepEqual(await handovers("default"), []);
     await change(first.id, { botUserId, botToken: fakeToken, state: "active" }, admin);
     assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
     assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
@@ -222,11 +224,14 @@ for (const engine of engines) {
     const ignored = { ...mention, event_id: "ignored-delivery", event: { type: "reaction_added" } };
     assert.equal((await send(first.path, ignored)).status, 401);
     assert.equal((await send(first.path, ignored, rotated)).status, 200);
+    assert.equal((await saved(first.id, ignored.event_id))?.state, "ignored");
     assert.equal((await saved(first.id, ignored.event_id))?.outcome, "not_a_mention");
     assert.equal((await handovers("default")).length, 1);
     await change(first.id, { state: "off" }, admin);
     assert.equal((await send(first.path, challenge, rotated)).status, 404);
-    assert.equal((await send(first.path, mention, rotated)).status, 404);
+    const off = await send(first.path, mention, rotated);
+    assert.equal(off.status, unknown.status);
+    assert.deepEqual(off.body, unknown.body);
     for (const workspace of ["default", "second"]) {
       noCredentials(await ws.database.work.outbox.list({ workspace, limit: 100 }));
       noCredentials(await ws.database.work.audit.list({ workspace, limit: 100 }));
@@ -242,10 +247,10 @@ for (const engine of engines) {
     for (const org of ["default", "second"]) {
       await store.create({ id: org, workspace: org, platform: "slack", installation: org, botUserId, state: "pending",
         createdAt: now, updatedAt: now, createdBy: "test-admin" });
-      for (const age of [0, 2, 8]) await store.claim({ installationId: org, deliveryId: String(age), receivedAt: now - age * day, outcome: "from_a_bot", state: "refused" });
+      for (const age of [0, 2, 8]) await store.claim({ installationId: org, deliveryId: String(age), receivedAt: now - age * day, outcome: "from_a_bot", state: "ignored" });
     }
     const owner = await ws.person("other-admin", "owner", "second");
-    const change = await ws.capability("admin.setting.change", { key: "identity.chatDeliveryRetentionDays", value: 1, expectedVersion: 0 }, owner);
+    const change = await ws.capability("admin.setting.change", { key: "identity.platform.deliveryRetentionDays", value: 1, expectedVersion: 0 }, owner);
     assert.equal(change.status, 200);
     const worker = await compose({ ...ws.config, worker: "only", workerInterval: 20 });
     try {

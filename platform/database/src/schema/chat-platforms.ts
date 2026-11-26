@@ -22,7 +22,7 @@ const tables = (time: string) => `
     received_at ${time} NOT NULL,
     outcome TEXT NOT NULL,
     mention TEXT,
-    state TEXT NOT NULL CHECK (state IN ('received','handed','refused')),
+    state TEXT NOT NULL CHECK (state IN ('handed','ignored')),
     PRIMARY KEY (installation_id, delivery_id)
   );
   CREATE INDEX chat_platform_deliveries_age ON chat_platform_deliveries(installation_id, received_at);

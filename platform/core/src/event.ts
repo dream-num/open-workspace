@@ -28,11 +28,8 @@ export interface EventDefinition {
   data: JsonSchema & { type: "object" };
 }
 
-/** AP8 publishes its two events under the case-sensitive identity.chatPlatform namespace. */
-const eventType = /[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,}|identity\.chatPlatform\.(?:installation\.changed|mention\.received)/;
-export const EVENT_TYPE = new RegExp("^(?:" + eventType.source + ")$");
-const wildcard = /\*|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*\.\*|identity\.chatPlatform(?:\.(?:installation|mention))?\.\*/;
-export const EVENT_TYPE_FILTER = new RegExp("^(?:" + eventType.source + "|" + wildcard.source + ")$");
+/** The form of an event's type: the same as a capability's id. */
+export const EVENT_TYPE = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/;
 
 /**
  * An event as it is published: the attributes of CloudEvents 1.0 and, as CloudEvents extensions (lower-case

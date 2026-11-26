@@ -33,14 +33,14 @@ export function serveChatPlatformEvents({ app }: ServerContext, { platforms, rep
         if (!secret || !connector.verify(delivery, secret, at)) return { status: 401 };
         const event = connector.read(delivery);
         if (event.kind === "challenge") return { status: 200, body: { challenge: event.challenge } };
-        if (row.state !== "active") return { status: 404 };
+        if (row.state === "pending") return { status: 200 };
         const deliveryId = connector.deliveryId(delivery);
         if (!deliveryId) return { status: 400 };
         // Installations of the same app may share its signing secret. Bind even ignored events to the signed destination.
         if (registered.installation(delivery) !== row.installation) return { status: 404 };
         const mention = event.kind === "mention" ? event.mention : undefined;
         const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
-          outcome: event.kind === "mention" ? "mention" : event.reason, state: mention ? "handed" : "refused", mention });
+          outcome: event.kind === "mention" ? "mention" : event.reason, state: mention ? "handed" : "ignored", mention });
         if (claimed && mention) {
           await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id }, chatPlatformEvents.mention.type,
             { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId }, { subject: row.id });

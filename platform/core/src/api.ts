@@ -128,6 +128,16 @@ export interface User { id: string; name: string; email?: string; picture?: stri
 /** What a caller may do at all: read, change, and administer the deployment (Admin). */
 export type Scope = "read" | "write" | "admin";
 
+/** The identity bound to a mention's opaque access token. Grants are looked up on each call (AGP-084). */
+export interface TaskCredential {
+  person: string;
+  /** The mentioned connector is the OAuth client. */
+  client: string;
+  workspace: string;
+  task: string;
+  scopes: ("read" | "write")[];
+}
+
 /**
  * Whoever a request acts for, and what it may do. A person signs in; an agent is a program with an account of
  * its own; a service is a service account, an organization's own caller that works for no person (decision 0056).

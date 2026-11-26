@@ -47,6 +47,7 @@
     "./sign-in-service": "./src/sign-in-service.ts",
     "./subscription": "./src/subscription.ts",
     "./surface": "./src/surface.ts",
+    "./mention-task": "./src/mention-task.ts",
     "./task": "./src/task.ts",
     "./office-jobs": "./src/office-jobs.ts",
     "./office-locale": "./src/office-locale.ts",

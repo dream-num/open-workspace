@@ -5,6 +5,7 @@ import type { Scope } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
+import { admittedReach, itemCeiling, missingGrant, type GrantContext, type TaskReach } from "../agent-grants.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
@@ -103,6 +104,7 @@ export interface QueueStats {
 }
 
 export interface Tasks {
+  registerAgentCheck(check: (context: ExecutionContext, reach: TaskReach) => Promise<void>): void;
   defineQueue(queue: QueueDefinition): void;
   define(kind: TaskKind): void;
   /** Adds a task to its queue, as the context's actor. Refused when the queue or the organization's share of it is full. */
@@ -198,9 +200,24 @@ export function createTasks(options: TaskOptions): Tasks {
   let passing: Promise<void> | undefined;
   let wanted = false;
 
-  const contextOf = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
+  let agentCheck: ((context: ExecutionContext, reach: TaskReach) => Promise<void>) | undefined;
+  const resolveContext = options.contextOf ?? (async (task: TaskRecord): Promise<ExecutionContext> => ({
     workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
   }));
+
+  async function contextOf(task: TaskRecord, recheck = true): Promise<GrantContext | undefined> {
+    const { reach, ...actor } = task.actor;
+    const current = await resolveContext({ ...task, actor });
+    if (!current) return undefined;
+    if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
+      || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw missingGrant();
+    const context = { ...current, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [] };
+    if (reach && recheck) {
+      if (!agentCheck) throw missingGrant();
+      await agentCheck(context, reach);
+    }
+    return context;
+  }
 
   async function view(task: TaskRecord) {
     return viewOf(task, task.state === "queued" ? await repository.ahead(task) : undefined);
@@ -266,6 +283,7 @@ export function createTasks(options: TaskOptions): Tasks {
       };
       const output = await Promise.race([kind.run(task.input, run), aborted]);
       breaker(task.queue).failures = 0;
+      if (task.actor.reach && !await contextOf(task)) throw missingGrant();
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {
       if (why === "lost") return;
@@ -362,17 +380,22 @@ export function createTasks(options: TaskOptions): Tasks {
       if (!queues.has(kind.queue)) throw new Error(`The kind of task ${kind.kind} names the queue ${kind.queue}, which is not defined.`);
       kinds.set(kind.kind, kind);
     },
+    registerAgentCheck(check) {
+      if (agentCheck) throw new Error("Two registries check agent tasks.");
+      agentCheck = check;
+    },
     async enqueue(kindId, input, context, enqueueOptions = {}) {
       const kind = kinds.get(kindId);
       if (!kind) throw new WorkspaceError("not_found", `There is no kind of task ${kindId}.`);
       const queue = queues.get(kind.queue)!;
       const at = now();
       const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;
+      const reach = (context as GrantContext)[admittedReach];
       const record: TaskRecord = {
         id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
-        actor: context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
+        actor: reach ? { ...context.actor, reach } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
       };
       const task = await repository.atomically(async (store) => {
@@ -394,8 +417,8 @@ export function createTasks(options: TaskOptions): Tasks {
     async ownedTask(id, caller, required = "read") {
       const record = await repository.get(id);
       if (!record || record.workspace !== caller.workspace || record.actor.id !== caller.actor.id
-        || record.actor.kind !== caller.actor.kind || record.grantId !== caller.delegation?.grant) return undefined;
-      const current = await contextOf(record);
+        || record.actor.kind !== caller.actor.kind || record.actor.agent?.id !== caller.actor.agent?.id || record.grantId !== caller.delegation?.grant) return undefined;
+      const current = await contextOf(record, record.state !== "failed" && record.state !== "cancelled");
       if (!current?.scopes.includes(required)) return undefined;
       return { kind: record.kind, state: record.state, checkpoint: record.checkpoint };
     },

@@ -21,8 +21,18 @@ export interface AgentResources {
 
 export const missingGrant = () => new WorkspaceError("forbidden", "Approve this act on this resource for the app.", { detail: { resolution: "approve_yourself" } });
 
+/** Stored with the task principal. Only identifiers and the actions to recheck are retained. */
+export interface TaskReach {
+  capability: string;
+  channel: ExecutionContext["channel"];
+  items: readonly string[];
+  uses: ResourceUse[];
+  targets: ResourceRef[];
+}
+
+export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
-export type GrantContext = ExecutionContext & { [itemCeiling]?: readonly string[] };
+export type GrantContext = ExecutionContext & { [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 export async function currentItems(store: GrantStore, context: GrantContext, at: number) {
   const app = context.delegation;

@@ -6,7 +6,7 @@ import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { checkItems, currentItems, itemCeiling, missingGrant, type AgentResources, type GrantContext, type GrantStore } from "./agent-grants.ts";
+import { admittedReach, checkItems, currentItems, itemCeiling, missingGrant, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
@@ -99,6 +99,7 @@ export class Picture {
 }
 
 export interface CapabilityRegistry {
+  recheckTask(context: ExecutionContext, reach: TaskReach): Promise<void>;
   registerGrantStore(store: GrantStore): void;
   registerAgentResources(resources: AgentResources): void;
   registerAgentPolicy(policy: AgentPolicy): void;
@@ -272,6 +273,18 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
+    async recheckTask(caller, reach) {
+      const entry = entries.get(reach.capability);
+      if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
+      const context = { ...caller, channel: reach.channel, [itemCeiling]: reach.items };
+      await checkCaller(entry.capability, entry.definition, context, {});
+      await checkAccess(context, entry.definition, reach.uses);
+      const acts = entry.definition.acts;
+      if (acts && context.delegation && context.actor.kind !== "service") {
+        if (!grants || !resources) throw missingGrant();
+        await checkItems(grants, resources.covers, context, acts.act, reach.targets, now, false);
+      }
+    },
     registerGrantStore(store) {
       if (grants) throw new Error("Two modules provide agent grant items.");
       grants = store;
@@ -364,6 +377,39 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }).catch(() => undefined);
   }
 
+  async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
+    operation: NonNullable<AuditRecord["operation"]>, input?: unknown) {
+    const { id } = definition;
+    if (agentCall(context)) {
+      const ruling = await policy.decide(context, definition);
+      if (!definition.acts) operation.scopeFallback = true;
+      if (ruling.decision === "forbidden") {
+        operation.rule = auditedRule(ruling);
+        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
+      }
+      if (ruling.decision === "ask" && (context.delegation || (context as ExecutionContext & { [approval]?: string })[approval] !== fingerprintOf(id, input))) {
+        operation.rule = auditedRule(ruling);
+        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "approve_yourself" } });
+      }
+    }
+    const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
+    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
+    const availability = await availabilityOf(capability, await offFor(context), context);
+    if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
+    await options.gate?.(id, definition, context);
+  }
+
+  async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[]) {
+    try {
+      await options.authorize?.(context, definition, uses);
+    } catch (error) {
+      if (agentCall(context) && error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden") && !error.toBody().detail) {
+        throw new WorkspaceError("forbidden", "The resource owner or manager must grant this access.", { detail: { resolution: "ask_resource_owner" } });
+      }
+      throw error;
+    }
+  }
+
   /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
   async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}) {
     const entry = entries.get(id);
@@ -375,23 +421,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
-    if (agentCall(context)) {
-      const ruling = await policy.decide(context, definition);
-      if (!definition.acts) operation.scopeFallback = true;
-      if (ruling.decision === "forbidden") {
-        operation.rule = auditedRule(ruling);
-        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
-      }
-      if (ruling.decision === "ask" && (context.delegation || (context as ExecutionContext & { [approval]?: string })[approval] !== fingerprintOf(id, input))) {
-        operation.rule = auditedRule(ruling);
-        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
-      }
-    }
-    const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
-    const availability = await availabilityOf(capability, await offFor(context), context);
-    if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
-    await options.gate?.(id, definition, context);
+    await checkCaller(capability, definition, context, operation, input);
     let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     // The address to tell when a task ends is the pipeline's, not the capability's.
@@ -406,16 +436,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const binding = resources?.targets(definition, given as Record<string, unknown>, context);
       if (binding) ({ uses, targets } = binding);
     }
-    try {
-      await options.authorize?.(context, definition, uses);
-    } catch (error) {
-      if (agentCall(context) && error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden") && !error.toBody().detail) {
-        throw new WorkspaceError("forbidden", "The resource owner or manager must grant this access.", { detail: { resolution: "ask_resource_owner" } });
-      }
-      throw error;
-    }
+    await checkAccess(context, definition, uses);
 
     const { acts } = definition;
+    if (acts && agentCall(context) && (!targets.length || (context.actor.kind === "agent" && !context.delegation))) throw missingGrant();
     const delegated = context.delegation && context.actor.kind !== "service";
     if (delegated && grants && !context[itemCeiling]) {
       context = { ...context, [itemCeiling]: (await currentItems(grants, context, now())).map(item => item.id) };
@@ -426,6 +450,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await checkItems(grants, resources.covers, context, acts.act, targets, now, consume);
     };
     await grantCheck(false);
+    if (agentCall(context)) context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses } };
     return { entry, capability, definition, given, callback, context, grantCheck };
   }
 

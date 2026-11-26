@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { toolName, type Availability, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
-import { CALLS, OPERATIONS, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
+import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
@@ -13,7 +13,8 @@ import {
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
-import type { AgentRuns } from "@open-workspace/server-core/agent-runs";
+import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
@@ -87,14 +88,13 @@ const isWorkSession = (id: string) => id.startsWith("agent-work:");
 const KEEP_MS = 10 * 60_000;
 const DAY = 24 * 60 * 60_000;
 
-type TaskRunRequest = Parameters<AgentRuns["start"]>[0];
-const taskSession = (request: TaskRunRequest) => request.connector !== undefined
+const taskSession = (request: AgentRunRequest) => request.connector !== undefined
   ? `mention-${fingerprintOf(request.connector, request.task)}` : `own-${fingerprintOf("own", request.task)}`;
 
 interface Live {
   record: StoredRun;
   base: ExecutionContext;
-  mention?: TaskRunRequest;
+  mention?: AgentRunRequest;
   role: ExecutionContext["role"];
   scopes: ExecutionContext["scopes"];
   events: RunEvent[];
@@ -130,6 +130,7 @@ export interface RunsOptions {
   events?: Events;
   memberships?: Memberships;
   tasks?: Pick<Tasks, "get">;
+  audit?: Pick<AuditRepository, "atomically">;
   delegation?: Identity["delegation"];
   isOn?(workspace: string): Promise<boolean>;
   /** The person's Workspace Agent, which the run is, and its rules. Without them a call that leaves or cannot be undone is asked. */
@@ -167,15 +168,21 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
     ? { workspace, type: FILE_RESOURCE, id: entry.id } : undefined;
 }
 
+/** Once an input cannot be identified, a partial source list can never make the answer shareable. */
+function forgetTaskReads(record: StoredRun) {
+  if (record.context && "mentionRead" in record.context) delete record.context;
+}
+
 export function createRuns(options: RunsOptions): CopilotRuns & {
-  start(input: StartRun, context: ExecutionContext, mention?: TaskRunRequest, signal?: AbortSignal): Promise<RunView & { resumeAfter?: number }>;
+  start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal): Promise<RunView & { resumeAfter?: number }>;
   sessions(context: ExecutionContext, limit: number): Promise<SessionSummary[]>;
   session(id: string, context: ExecutionContext): Promise<SessionView>;
   removeSession(id: string, context: ExecutionContext): Promise<boolean>;
   /** Reconcile an unfinished task run only when its own queue task proves that it failed or was cancelled. */
   recover(): Promise<number>;
   /** Stop only the matching task on this worker, including after its source is no longer readable. */
-  stopTask(request: TaskRunRequest, context: ExecutionContext): Promise<void>;
+  stopTask(request: AgentRunRequest, context: ExecutionContext): Promise<void>;
+  taskOutcome(request: AgentRunRequest, context: ExecutionContext): Promise<AgentRunUpdate | undefined>;
   lapse(workspace: string, person: string): number;
   /** Runs the agent on its own, as its person, and answers once the run has ended (WA2). */
   background(input: BackgroundTask, context: ExecutionContext, signal: AbortSignal): Promise<{ id: string; state: RunState; error?: string; answer?: unknown; answered?: boolean; called: string[] }>;
@@ -198,8 +205,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   const view = (record: StoredRun, live?: Live): RunView => {
     const ask = live && [...live.asks.values()][0]?.ask;
-    const { workspace: _workspace, user: _user, artifacts: _artifacts, ...shown } = record;
-    return { ...structuredClone(shown), ...(ask ? { ask } : {}) };
+    const { workspace: _workspace, user: _user, artifacts: _artifacts, context, ...shown } = record;
+    return { ...structuredClone(shown), ...(context && !("mentionRead" in context) ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
   };
   const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
 
@@ -228,13 +235,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /** A run of the caller's, live or kept. Someone else's is not found, as if it did not exist. */
-  async function own(run: string, context: ExecutionContext, active = false): Promise<{ record: StoredRun; live?: Live }> {
+  async function own(run: string, context: ExecutionContext, active = false): Promise<{ record: StoredRun; stored: StoredRun; live?: Live }> {
     await requireEnabled(context.workspace);
     const live = lives.get(runKey(context.workspace, run));
     const record = await repository.run(context.workspace, run);
     if (!record || record.workspace !== context.workspace || record.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such run of yours.");
     if (record.session.startsWith("mention-")) await requireMentionAccess(run, context, active);
-    return { record: live?.record ?? record, ...(live ? { live } : {}) };
+    return { record: live?.record ?? record, stored: record, ...(live ? { live } : {}) };
   }
 
   /**
@@ -282,7 +289,17 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.mention?.connector !== undefined && as && !live.mention.operations.includes(as.operation)) {
             throw new WorkspaceError("forbidden", "This operation is no longer allowed for the task.");
           }
+          const started = now();
           const output = await registry.execute(entry.id, input, context, signal);
+          if (connector && as && live.record.context && "mentionRead" in live.record.context) {
+            const ref = await outsideSource(connector, as, output, context, options.audit, started).catch(() => undefined);
+            if (!ref) forgetTaskReads(live.record);
+            else if (live.record.context && "mentionRead" in live.record.context) {
+              const read = live.record.context.mentionRead;
+              // Every tool in this run belongs to one connector. An operation through two accounts has two sources.
+              if (!read.some(item => item.source?.connection === ref.source?.connection && item.source?.id === ref.source?.id)) read.push(ref);
+            }
+          }
           const made = entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined;
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
           // What the agent did on its own is in its person's activity list, with what undoes it (WSA-013).
@@ -291,6 +308,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
+          forgetTaskReads(live.record);
           const text = isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
           if (live.background && entry.effect !== "none") {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, reason: text }).catch(() => undefined);
@@ -385,7 +403,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   function hooks(live: Live): AgentHooks {
-    const decide = (call: string, answer: GateAnswer) => { live.gates.set(call, answer); return answer; };
+    const decide = (call: string, answer: GateAnswer) => {
+      if (!answer.allow) forgetTaskReads(live.record);
+      live.gates.set(call, answer);
+      return answer;
+    };
     return {
       async before({ id, tool, input }, signal) {
         // The answer a run gives of the shape it was asked for is no capability: it reaches nothing (WA4).
@@ -458,6 +480,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           emit(live, { type: "tool.started", call: event.call, capability: step.capability, title: step.title, effect: step.effect, input: event.input, target: step.target });
           void save(live);
         } else {
+          if (event.isError) forgetTaskReads(live.record);
           const step = live.record.steps.find((entry) => entry.call === event.call);
           const gate = live.gates.get(event.call);
           const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
@@ -554,7 +577,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       return { frame, mentions: readTimes(text, frame, options.time, calendar?.rules) };
     },
 
-    async start(input: StartRun, context: ExecutionContext, mention?: TaskRunRequest, signal?: AbortSignal): Promise<RunView & { resumeAfter?: number }> {
+    async start(input: StartRun, context: ExecutionContext, mention?: AgentRunRequest, signal?: AbortSignal): Promise<RunView & { resumeAfter?: number }> {
       await requireEnabled(context.workspace);
       const prompt = input.prompt.trim();
       if (!prompt) throw new WorkspaceError("invalid_input", "Say what Copilot should do.");
@@ -591,9 +614,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
       const chosen = connectorMention ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
       const used = chosen?.used.length ? { skills: chosen.used } : {};
+      const preferences = profile.items.instructions;
+      const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
+        && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
       const record: StoredRun = {
         id: mention?.task ?? randomUUID(), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
         ...(target ? { target } : {}), ...used, ...(timing.time ? { time: timing.time } : {}),
+        ...(traced ? { context: { mentionRead: [] } } : {}),
         ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
@@ -719,12 +746,24 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
       }
       // Said or typed, it reaches the run the same way (VOI-021): only the event tells them apart.
+      forgetTaskReads(live.record);
       live.agent.steer(text.trim());
       emit(live, { type: "steered", text: text.trim(), ...said });
       return view(record, live);
     },
 
-    async stopTask(request: TaskRunRequest, context: ExecutionContext) {
+    async taskOutcome(request: AgentRunRequest, context: ExecutionContext): Promise<AgentRunUpdate | undefined> {
+      const { stored } = await own(request.task, context);
+      if (stored.session !== taskSession(request)) throw new WorkspaceError("conflict", "The task id already belongs to another run.");
+      if (stored.state === "done") {
+        const read = request.connector !== undefined && stored.context && "mentionRead" in stored.context ? stored.context.mentionRead : undefined;
+        return { state: "completed", answer: stored.answer, ...(read ? { read: structuredClone(read) } : {}) };
+      }
+      if (stored.state === "failed") return { state: "failed", reason: stored.error ?? "The agent stopped before it answered." };
+      if (stored.state === "cancelled") return { state: "cancelled" };
+    },
+
+    async stopTask(request: AgentRunRequest, context: ExecutionContext) {
       if (context.actor.kind !== "person" || agentCall(context) || !context.scopes.includes("write")) return;
       const live = lives.get(runKey(context.workspace, request.task));
       if (!live?.mention || live.record.user !== context.actor.id || live.record.session !== taskSession(request)) return;

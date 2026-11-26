@@ -5,16 +5,17 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { AgentRuns, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
+import { memoryAudit } from "@open-workspace/server-core/audit";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
-import { createConfiguration } from "@open-workspace/server-core/config/service";
+import { createConfiguration, placesOf } from "@open-workspace/server-core/config/service";
 import type { AgentProvider, AgentRun } from "./agent.ts";
 import { createContexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
 import { createMentionRuns } from "./mention-runs.ts";
 import { createPolicy, policySettings } from "./policy.ts";
-import { createProfiles, profileSettings } from "./profile.ts";
+import { createProfiles, POLICY, profileSettings } from "./profile.ts";
 import { createRuns } from "./runs.ts";
 import { createAgents } from "./workspace-agent.ts";
 
@@ -25,22 +26,27 @@ const author: ExecutionContext = {
 const request = { task: "task-001", prompt: "Write the report", connector: "sales", operations: ["write", "unused"] };
 const own = { task: "task-002", prompt: "List my tools", tools: "own" } as const;
 
-function setup(availability: AvailabilityState = "ready", approvalsInProcess = true) {
+function setup(availability: AvailabilityState = "ready", approvalsInProcess = true, repository = memoryCopilot()) {
   const config = memoryConfig();
   const configuration = createConfiguration({ definitions: [...policySettings, ...profileSettings], repository: config,
     secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
-  const repository = memoryCopilot();
+  const audit = memoryAudit();
   const profiles = createProfiles(configuration);
   const agents = createAgents({ repository, configuration, policy: createPolicy(configuration, () => undefined) });
   const source = { readable: true, withdrawBeforeWrite: false };
-  const model: { availability: AvailabilityState; held?: Promise<void> } = { availability };
+  const model: { availability: AvailabilityState; held?: Promise<void>; calls?: string[]; system?: string } = { availability };
+  const operations = [{ connector: "sales", connectorName: "Sales", connection: "ada-sales", operation: "write", kind: "personal", reads: false }];
+  const service = {
+    personal: "ada-sales", calls: [] as string[],
+    replies: new Map<string, "no receipt" | "other call" | "tool error" | "malformed" | "unavailable">(),
+  };
   const finished: AgentRun["done"][] = [];
   const writes: string[] = [];
   const prompts: string[] = [];
   const registry = {
     agentDecision: defaultAgentPolicy.decide,
     async catalog() {
-      return ["drive.file.list", "automation.connection.write", "automation.connection.operations"].map((id): CatalogEntry => ({
+      return ["drive.file.list", "automation.connection.read", "automation.connection.write", "automation.connection.operations"].map((id): CatalogEntry => ({
         version: 1, execution: "inline", kind: id.endsWith(".write") ? "command" : "query", requires: { scopes: ["read"] },
         output: { type: "object" }, idempotent: !id.endsWith(".write"), openWorld: id.endsWith(".write"),
         id, module: id.split(".")[0], channels: ["mcp"], input: { type: "object" }, availability: { state: "ready" },
@@ -50,45 +56,74 @@ function setup(availability: AvailabilityState = "ready", approvalsInProcess = t
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
       if (id === mentionTaskCapabilities.get) return { id: input.id, ...(source.readable && { author: author.actor.id }), state: "running" };
       if (id === "automation.connector.list") return { connectors: [{ id: "sales", kind: "mcp", enabled: true, places: ["chat"] }] };
-      if (id === "automation.connection.operations") return [{ connector: "sales", connectorName: "Sales", connection: "ada-sales", operation: "write", kind: "personal", reads: false }];
-      assert.equal(id, "automation.connection.write");
+      if (id === "automation.connection.operations") return operations;
+      assert.ok(id === "automation.connection.read" || id === "automation.connection.write");
       assert.equal(context.actor.id, author.actor.id);
       assert.ok(context.actor.agent);
-      writes.push(String(input.operation));
-      return {};
+      assert.ok(context.taskId);
+      const operation = String(input.operation), connection = String(input.connection ?? service.personal);
+      service.calls.push(operation);
+      if (id === "automation.connection.write") writes.push(operation);
+      const reply = service.replies.get(operation);
+      if (reply === "unavailable") throw new Error("The outside call lost its response.");
+      if (reply !== "no receipt") {
+        await audit.add({
+          id: `receipt-${service.calls.length}`, at: Date.now(), workspace: context.workspace, actor: context.actor, channel: context.channel,
+          requestId: reply === "other call" ? "different-request" : context.requestId, taskId: context.taskId, correlationId: context.correlationId,
+          capability: id, outcome: "done", operation: {
+            connection, service: `sales:${operation}`, onBehalfOf: context.actor.id, ending: reply === "tool error" ? "tool_error" : "answered",
+            resource: { workspace: context.workspace, type: "automation.connector", id: "sales" },
+            parent: { workspace: context.workspace, type: "copilot.run", id: context.taskId },
+          },
+        });
+      }
+      const data = `${connection} ${operation}`;
+      if (reply === "malformed") return { data };
+      return { connector: "Sales", operation, data, note: "Outside data", ...(reply === "tool error" && { failed: true }) };
     },
   } as unknown as CapabilityRegistry;
   const provider: AgentProvider = {
     id: "test", supports: { streaming: false, tools: true, state: false, cancel: true, resume: false },
     start(task, tools, hooks) {
       prompts.push(task.prompt);
+      model.system = task.system;
+      let steering: string | undefined;
       const done = async () => {
         if (model.held) await model.held;
         if (task.prompt === own.prompt) return { state: "done" as const, answer: tools.map(t => t.capability).sort().join(",") };
-        assert.deepEqual(tools.map(t => t.name), ["sales__write"]);
-        const call = { id: "write", tool: tools[0], input: {} };
-        const decision = await hooks.before(call);
-        if (!decision.allow) return { state: "done" as const, answer: "Declined" };
-        if (source.withdrawBeforeWrite) source.readable = false;
-        const result = await call.tool.execute(call.id, call.input, AbortSignal.timeout(5000));
-        return { state: "done" as const, answer: result.isError ? result.text : "Written" };
+        if (!model.calls) assert.deepEqual(tools.map(t => t.name), ["sales__write"]);
+        const answers: string[] = [];
+        for (const name of model.calls ?? ["sales__write"]) {
+          const tool = tools.find(tool => tool.name === name);
+          assert.ok(tool, `offered ${name}`);
+          const call = { id: `call-${answers.length}`, tool, input: {} };
+          hooks.event({ type: "tool.started", call: call.id, tool, input: call.input });
+          const decision = await hooks.before(call);
+          if (!decision.allow) return { state: "done" as const, answer: "Declined" };
+          if (source.withdrawBeforeWrite) source.readable = false;
+          const result = await tool.execute(call.id, call.input, AbortSignal.timeout(5000));
+          await hooks.after(call, result);
+          hooks.event({ type: "tool.ended", call: call.id, tool, ...result });
+          answers.push(model.calls === undefined && !result.isError ? "Written" : result.text);
+        }
+        return { state: "done" as const, answer: answers.join("\n") || steering || task.prompt };
       };
       let abort = () => {};
       const stopped = new Promise<{ state: "cancelled"; answer: string }>(resolve => { abort = () => resolve({ state: "cancelled", answer: "" }); });
       const outcome = Promise.race([done(), stopped]);
       finished.push(outcome);
-      return { abort, steer() {}, done: outcome };
+      return { abort, steer(text) { steering = text; }, done: outcome };
     },
   };
   const runs = createRuns({
-    repository, registry, profiles, agents, provider, approvalsInProcess, contexts: createContexts({ offered: async () => true }),
+    repository, registry, profiles, agents, provider, approvalsInProcess, audit, contexts: createContexts({ offered: async () => true }),
     taskModel: async () => ({ state: model.availability }), settings: async () => ({ maxTurns: 3, retentionDays: 7 }),
   });
   const port = createMentionRuns(runs);
   const updates: AgentRunUpdate[] = [];
   const report = async (update: AgentRunUpdate) => { updates.push(update); };
   const start = (input: Parameters<AgentRuns["start"]>[0], signal?: AbortSignal) => port.start(input, author, report, signal);
-  return { runs, repository, start, port, updates, prompts, writes, source, model, finished };
+  return { runs, repository, start, port, updates, prompts, writes, source, model, finished, operations, service, configuration };
 }
 
 test("both forms return no_model before making an agent, a run or an update", async () => {
@@ -116,14 +151,127 @@ test("a waiting write releases the attempt, survives expiry and completes once (
   assert.deepEqual(site.updates.at(-1), answer);
   await site.start(own);
   assert.deepEqual(site.updates.at(-1), answer);
+  await checkColdReplay(site, own);
   await site.port.answer({ task: request.task, ask: waiting.ask, allow: true }, author);
   await site.start({ ...request, operations: ["write"] });
   site.model.availability = "not_configured";
   await site.start({ ...request, operations: [] });
-  assert.deepEqual(site.updates.at(-1), { state: "completed", answer: "Written" });
+  assert.deepEqual(site.updates.at(-1), {
+    state: "completed", answer: "Written", read: [{ workspace: author.workspace, type: "automation.connector", id: "sales", source: { connection: "ada-sales", id: "write" } }],
+  });
+  await checkColdReplay(site, { ...request, operations: [] });
   assert.deepEqual(site.writes, ["write"]);
   assert.deepEqual(site.prompts, [request.prompt, own.prompt]);
   await assert.rejects(site.port.answer({ task: request.task, ask: waiting.ask, allow: true }, author), /no longer waiting/);
+});
+
+async function checkColdReplay(site: ReturnType<typeof setup>, input: Parameters<AgentRuns["start"]>[0]) {
+  const cold = setup("not_configured", true, site.repository);
+  await cold.start(input);
+  assert.deepEqual(cold.updates, [site.updates.at(-1)]);
+  assert.deepEqual(cold.prompts, []);
+  assert.deepEqual(cold.service.calls, []);
+}
+
+test("a completed mention reports each source actually used, including an outside service's error data", async () => {
+  const site = setup();
+  site.operations.push(
+    { ...site.operations[0], operation: "forecast", reads: true },
+    { ...site.operations[0], operation: "quota", connection: "team-sales", kind: "organization", reads: true },
+  );
+  // The personal link changed after discovery. The call receipt names the link that served the data.
+  site.service.personal = "replacement-sales";
+  site.service.replies.set("quota", "tool error");
+  site.model.calls = ["sales__forecast", "sales__quota"];
+  const task = { ...request, operations: ["write", "forecast", "quota"] };
+  await site.start(task);
+  const completed = site.updates.at(-1);
+  assert.ok(completed?.state === "completed");
+  assert.match(completed.answer, /replacement-sales forecast/);
+  assert.match(completed.answer, /team-sales quota/);
+  assert.deepEqual(completed.read, [
+    { workspace: author.workspace, type: "automation.connector", id: "sales", source: { connection: "replacement-sales", id: "forecast" } },
+    { workspace: author.workspace, type: "automation.connector", id: "sales", source: { connection: "team-sales", id: "quota" } },
+  ]);
+  assert.deepEqual(site.service.calls, ["forecast", "quota"]);
+  assert.equal((await site.runs.read(task.task, author)).context, undefined, "source receipts are not app surface context");
+  await checkColdReplay(site, { ...task, operations: [] });
+});
+
+test("a connector run that answers from the prompt alone reports a known empty list on completion and replay", async () => {
+  const site = setup();
+  site.model.calls = [];
+  await site.start(request);
+  assert.deepEqual(site.updates.at(-1), { state: "completed", answer: request.prompt, read: [] });
+  assert.deepEqual(site.service.calls, []);
+  await checkColdReplay(site, request);
+});
+
+test("a completed run saved without a source report stays private on replay", async () => {
+  const site = setup();
+  site.model.calls = [];
+  await site.start(request);
+  const run = await site.repository.run(author.workspace, request.task);
+  assert.ok(run);
+  // A pre-report record with no tool steps cannot establish where its answer came from.
+  await site.repository.putRun({
+    id: run.id, session: run.session, workspace: run.workspace, user: run.user, state: "done", prompt: run.prompt,
+    answer: "Private answer", profileVersion: run.profileVersion, provider: run.provider, use: run.use, startedAt: run.startedAt,
+    endedAt: run.endedAt, steps: [], artifacts: [],
+  });
+  const cold = setup("not_configured", true, site.repository);
+  await cold.start(request);
+  assert.deepEqual(cold.updates, [{ state: "completed", answer: "Private answer" }]);
+  assert.deepEqual(cold.prompts, []);
+  assert.deepEqual(cold.service.calls, []);
+});
+
+test("one unknown source withholds the entire read list on completion and cold replay", async () => {
+  for (const reply of ["no receipt", "other call", "malformed", "unavailable"] as const) {
+    const site = setup();
+    site.operations.push(
+      { ...site.operations[0], operation: "quota", connection: "team-sales", kind: "organization", reads: true },
+      { ...site.operations[0], operation: "forecast", reads: true },
+    );
+    site.service.replies.set("forecast", reply);
+    const operations = reply === "other call" ? ["forecast", "quota"] : ["quota", "forecast"];
+    site.model.calls = operations.map(name => `sales__${name}`);
+    const task = { ...request, operations };
+    await site.start(task);
+    const completed = site.updates.at(-1);
+    assert.ok(completed?.state === "completed");
+    assert.match(completed.answer, /team-sales quota/);
+    assert.match(completed.answer, reply === "unavailable" ? /lost its response/ : /ada-sales forecast/);
+    assert.equal("read" in completed, false, reply);
+    assert.deepEqual(site.service.calls, operations);
+    await checkColdReplay(site, task);
+  }
+});
+
+test("organization policy text given to a connector run keeps a no-call answer private on replay", async () => {
+  const site = setup();
+  await site.configuration.change(POLICY, "organization", placesOf(author.workspace), { value: "Confidential project embargo", expectedVersion: 0, actor: "admin" });
+  site.model.calls = [];
+  await site.start(request);
+  assert.match(site.model.system ?? "", /Confidential project embargo/);
+  assert.deepEqual(site.updates.at(-1), { state: "completed", answer: request.prompt });
+  await checkColdReplay(site, request);
+});
+
+test("private steering during a connector run leaves the answer's sources unknown after restart", async () => {
+  const site = setup();
+  site.model.calls = [];
+  let resume = () => {};
+  site.model.held = new Promise<void>(resolve => { resume = resolve; });
+  await site.port.start(request, author, async update => {
+    site.updates.push(update);
+    if (update.state === "running") {
+      try { await site.runs.steer(request.task, "Include my private forecast", { ...author, channel: "http" }); }
+      finally { resume(); }
+    }
+  });
+  assert.deepEqual(site.updates.at(-1), { state: "completed", answer: "Include my private forecast" });
+  await checkColdReplay(site, request);
 });
 
 test("a worker without an API fails an approval without writing or publishing a question", async () => {

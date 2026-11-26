@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { automationModule } from "@open-workspace/automation-server";
 import { sendOutside } from "@open-workspace/automation-server/testing";
@@ -8,8 +8,9 @@ import { routes } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import type { MentionTaskView } from "@open-workspace/core/mention-task";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
+import { finished } from "@open-workspace/core/task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { AGENT_RUNS, type AgentRuns, type AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import { AGENT_RUNS, type AgentRuns, type AgentRunRequest, type AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import { contextFor } from "@open-workspace/server-core/capabilities";
 import { MENTION_TASKS, type MentionTasks } from "@open-workspace/server-core/mention-tasks";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -78,6 +79,29 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
     assert.equal(catalog.status, 200);
     return (catalog.body as CatalogEntry[]).find((entry) => entry.id === "copilot.run.start")!.availability;
   };
+  async function stopPendingRun(request: AgentRunRequest, caller: Parameters<AgentRuns["start"]>[1]) {
+    const saved = await server.database.copilot.run("default", request.task);
+    if (!saved || saved.endedAt !== undefined) return;
+    // A parked run can outlive its worker attempt, even after its author has left Chat.
+    await runs.start(request, caller, async () => {}, AbortSignal.abort());
+    assert.ok((await server.database.copilot.run("default", request.task))?.endedAt, "Copilot did not settle the pending run");
+  }
+  async function mentionTask(t: TestContext, message: string) {
+    const task = await until(async () => (await server.database.automation.mentionTaskFor("default", message, id))?.id, "Chat did not create a task");
+    t.after(async () => {
+      try {
+        const queued = await setup("workspace.task.get", { id: task }, ada);
+        if (!finished(queued.state)) {
+          await setup(mentionTaskCapabilities.cancel, { id: task }, ada);
+          await until(async () => finished((await setup("workspace.task.get", { id: task }, ada)).state) || undefined, "The queue did not settle the mention");
+        }
+      } finally {
+        const delivery = starts().find(([request]) => request.task === task);
+        if (delivery) await stopPendingRun(delivery[0], delivery[1]);
+      }
+    });
+    return task;
+  }
   const unavailable = await ready();
   assert.notEqual(unavailable.state, "ready");
   assert.ok(unavailable.reason);
@@ -87,12 +111,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
   });
   const { id } = await add("Sales");
   const other = await add("Other service");
-  for (const connector of [id, other.id]) await setup("automation.connector.connect", { connector, key: "key-ada" }, ada);
+  const { connection: personal } = await setup("automation.connector.connect", { connector: id, key: "key-ada" }, ada);
+  await setup("automation.connector.connect", { connector: other.id, key: "key-ada" }, ada);
+  const outsideRead = (connection: string, operation: string) => ({ workspace: "default", type: "automation.connector", id, source: { connection, id: operation } });
   const context = contextFor({ kind: "person", user: { id: "ada", name: "ada" }, workspace: { id: "default", name: "default", role: "member" }, scopes: ["read", "write"] }, "automation");
-  await t.test("both forms of agent run report no_model before creating a run or calling the model", async () => {
+  await t.test("both forms of agent run report no_model before creating a run or calling the model", async t => {
     for (const tools of [{ tools: "own" } as const, { connector: id, operations: ["list_opportunities"] }]) {
       const task = randomUUID();
-      const outcome = await runs.start({ task, prompt: "Read", ...tools }, context, async update => { assert.fail("An unstarted run reported " + update.state); });
+      const request = { task, prompt: "Read", ...tools };
+      t.after(() => stopPendingRun(request, context));
+      const outcome = await runs.start(request, context, async update => { assert.fail("An unstarted run reported " + update.state); });
       assert.deepEqual(outcome, { reason: "no_model" });
       assert.ok(!await server.database.copilot.run("default", task));
     }
@@ -113,19 +141,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
   await turnOnWithDefaults((id, input) => server.capability(id, input, admin), ["copilot.assistant"]);
   assert.equal((await ready()).state, "ready");
 
-  await t.test("a person's own tools can be used without mentioning a connector", async () => {
+  await t.test("a person's own tools can be used without mentioning a connector", async t => {
     const base = "http://127.0.0.1:" + model.port;
     await fetch(base + "/stub/reset", { method: "POST" });
     await fetch(base + "/stub/script", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: "Ready to help." }] }) });
     const request = { task: randomUUID(), prompt: "What can you do for me?", tools: "own" } as const;
+    t.after(() => stopPendingRun(request, context));
     const updates: AgentRunUpdate[] = [];
     const report = async (update: AgentRunUpdate) => { updates.push(update); };
     await runs.start(request, context, report);
-    await until(async () => updates.find(update => update.state === "completed"), "The own-tools run did not complete");
+    const completed = await until(async () => updates.find(update => update.state === "completed"), "The own-tools run did not complete");
+    assert.deepEqual(completed, { state: "completed", answer: "Ready to help." });
     const replay: AgentRunUpdate[] = [];
     await runs.start(request, context, async update => { replay.push(update); });
-    assert.ok(replay.length === 1 && replay[0].state === "completed" && replay[0].answer === "Ready to help.");
+    assert.deepEqual(replay, [completed]);
     const requests = await (await fetch(base + "/stub/requests")).json() as { path: string; tools: string[] }[];
     const turns = requests.filter(entry => entry.path === "/v1/chat/completions");
     assert.equal(turns.length, 1);
@@ -148,7 +178,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       assert.equal(answer.error, false, id + ": " + answer.value.message);
       return answer.value;
     }
-    for (const decision of ["approve", "decline", "remove author"]) await t.test(decision, async () => {
+    for (const decision of ["approve", "decline", "remove author"]) await t.test(decision, async t => {
       const allow = decision !== "decline";
       const conversation = (await ok("chat.conversation.create", { name: channel, kind: "space", people: ["bob"] })).id;
       const thread = (await ok("chat.message.send", { conversation, text: "Sales follow-up" })).id;
@@ -168,7 +198,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       }) });
       const send = { ...input, id: randomUUID() };
       const message = (await ok("chat.message.send", send)).id;
-      const task = await until(async () => (await server.database.automation.mentionTaskFor("default", message, id))?.id, "Chat did not create a task");
+      const task = await mentionTask(t, message);
       const get = (who = ada): Promise<MentionTaskView> => ok(mentionTaskCapabilities.get, { id: task }, who);
       const waiting = await until(async () => {
         const view = await get();
@@ -193,11 +223,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       const otherView = await get(bob);
       assert.equal(otherView.state, waiting.state);
       assert.equal(otherView.ask, undefined);
-      await until(async () => {
+      assert.equal(otherView.question, undefined);
+      const waitingRows = await until(async () => {
         const { messages } = await ok("chat.message.list", { conversation, thread }, bob);
-        return messages.find((reply: { sender: { kind: string; id: string }; task?: { task: string; state: string } }) =>
-          reply.sender.kind === "app" && reply.sender.id === id && reply.task?.task === task && reply.task.state === "waiting_for_input");
+        return messages.some((reply: { sender: { kind: string; id: string }; task?: { task: string; state: string } }) =>
+          reply.sender.kind === "app" && reply.sender.id === id && reply.task?.task === task && reply.task.state === "waiting_for_input") ? messages : undefined;
       }, "The app did not post its waiting state in the thread");
+      assert.ok(!JSON.stringify(waitingRows).includes(waiting.ask.id));
+      assert.ok(!JSON.stringify(waitingRows).includes(JSON.stringify(waiting.question).slice(1, -1)));
       const approval = { id: task, ask: waiting.ask.id, allow };
       assert.ok((await call(mentionTaskCapabilities.answer, approval, bob)).error);
       assert.ok((await call(mentionTaskCapabilities.answer, { ...approval, ask: randomUUID() })).error);
@@ -224,11 +257,19 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       }, "The task did not complete after the decision");
       const expectedCalls = allow ? [["ada", "list_opportunities"], ["ada", "create_task"]] : [["ada", "list_opportunities"]];
       assert.deepEqual(await calls(), expectedCalls);
-      await until(async () => {
+      const completedRows = await until(async () => {
         const rows = (await ok("chat.message.list", { conversation, thread }, bob)).messages as { sender: object; text: string; task?: { state: string; task: string } }[];
         return rows.some(reply => reply.task?.task === task && reply.task.state === "completed") ? rows : undefined;
       }, "The completed state was absent from the thread");
-      assert.equal((await get()).answer, answer);
+      const own = await get();
+      assert.equal(own.answer, answer);
+      // A declined write gives the model a private gate response without a resource reference.
+      const read = allow ? [outsideRead(personal.id, "list_opportunities"), outsideRead(personal.id, "create_task")] : undefined;
+      assert.deepEqual(own.read, read);
+      const shared = await get(bob);
+      assert.equal(shared.state, "completed");
+      assert.equal(shared.answer, undefined);
+      assert.ok(!JSON.stringify(completedRows).includes(answer));
       const logged = await server.database.work.audit.list({ workspace: "default", actor: "ada", capability: "automation.connection.write", limit: 20 });
       assert.equal(logged.some((record) => record.taskId === task && record.actor.agent?.id && record.outcome === "done"), allow);
       const count = (await modelTurns()).length;
@@ -247,82 +288,113 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
       const updates: AgentRunUpdate[] = [];
       const report = async (update: AgentRunUpdate) => { updates.push(update); };
       await runs.start(request, context, report);
-      assert.equal(updates.length, 1);
-      assert.ok(updates[0].state === "completed" && updates[0].answer === answer);
+      assert.deepEqual(updates, [{ state: "completed", answer, ...(read && { read }) }]);
       assert.equal((await modelTurns()).length, count);
       assert.deepEqual(await calls(), expectedCalls);
     });
-  });
-  // A read-only mention completes without a human decision. Withdrawing its unused write
-  // later narrows what a replay could do, while preserving the original read and answer.
-  await t.test("a completed personal read", async t => {
-    const modelBase = "http://127.0.0.1:" + model.port;
-    await fetch(sales.url + "/stub/reset", { method: "POST" });
-    await fetch(modelBase + "/stub/reset", { method: "POST" });
-    const answer = "Ada's private sales opportunities include Acme renewal.";
-    await fetch(modelBase + "/stub/script", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
-        model: "gpt-4.1", responses: [{ toolCalls: [{ name: "sales__list_opportunities", arguments: {} }] }, { text: answer }],
-      }),
+    // A read-only mention completes without a human decision. Withdrawing its unused write
+    // later narrows what a replay could do, while preserving the original read and answer.
+    await t.test("a completed personal read", async t => {
+      const modelBase = "http://127.0.0.1:" + model.port;
+      await fetch(sales.url + "/stub/reset", { method: "POST" });
+      await fetch(modelBase + "/stub/reset", { method: "POST" });
+      const answer = "Ada's private sales opportunities include Acme renewal.";
+      await fetch(modelBase + "/stub/script", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+          model: "gpt-4.1", responses: [{ toolCalls: [{ name: "sales__list_opportunities", arguments: {} }] }, { text: answer }],
+        }),
+      });
+      const conversation = (await ok("chat.conversation.create", { name: "Private read", kind: "space", people: ["bob"] })).id;
+      const thread = (await ok("chat.message.send", { conversation, text: "Today's sales" })).id;
+      const source = await ok("chat.message.send", { conversation, thread, text: "@Sales list opportunities", mentions: [
+        { ref: { kind: "connector", id, resource: { type: "chat.conversation", workspace: "default", id: conversation } }, start: 0, length: 6 },
+      ] });
+      const task = await mentionTask(t, source.id);
+      await until(async () => {
+        const view: MentionTaskView = await ok(mentionTaskCapabilities.get, { id: task });
+        if (view.state === "failed") assert.fail(view.reason);
+        return view.state === "completed" || undefined;
+      }, "The personal read did not complete");
+      await t.test("B1: only the author can read the answer from their personal sales account", async () => {
+        const own: MentionTaskView = await ok(mentionTaskCapabilities.get, { id: task });
+        assert.equal(own.answer, answer);
+        assert.deepEqual(own.read, [outsideRead(personal.id, "list_opportunities")]);
+        const shared: MentionTaskView = await ok(mentionTaskCapabilities.get, { id: task }, bob);
+        assert.equal(shared.state, "completed");
+        assert.equal(shared.answer, undefined);
+        const messages = await until(async () => {
+          const { messages } = await ok("chat.message.list", { conversation, thread }, bob);
+          return messages.some((row: { task?: { task: string; state: string } }) => row.task?.task === task && row.task.state === "completed") ? messages : undefined;
+        }, "Bob did not receive the completed state in the thread");
+        assert.ok(!JSON.stringify(messages).includes(answer));
+      });
+      await t.test("C4: withdrawing an unused operation preserves the saved result on redelivery", async t => {
+        const current = await server.database.automation.connector("default", id);
+        assert.ok(current);
+        const narrowed = await setup("automation.admin.connector.update", { id, expectedVersion: current.version, disallow: ["create_task"] });
+        t.after(() => setup("automation.admin.connector.update", { id, expectedVersion: narrowed.version, allow: ["create_task"] }));
+        const delivery = starts().find(([request]) => request.task === task);
+        assert.ok(delivery);
+        const [request, caller] = delivery;
+        assert.ok(!("tools" in request));
+        assert.equal(request.connector, id);
+        assert.ok(request.operations.includes("create_task"));
+        const updates: AgentRunUpdate[] = [];
+        const report = async (update: AgentRunUpdate) => { updates.push(update); };
+        await runs.start({ ...request, operations: ["list_opportunities"] }, caller, report);
+        assert.deepEqual(updates, [{ state: "completed", answer, read: [outsideRead(personal.id, "list_opportunities")] }]);
+        await runs.start({ ...request, connector: other.id }, caller, report);
+        assert.equal(updates.at(-1)?.state, "failed");
+        const requests = await (await fetch(modelBase + "/stub/requests")).json() as { path: string }[];
+        assert.equal(requests.filter(entry => entry.path === "/v1/chat/completions").length, 2);
+        const calls = await (await fetch(sales.url + "/stub/calls")).json() as { tool: string }[];
+        assert.deepEqual(calls.map(entry => entry.tool), ["list_opportunities"]);
+      });
+      await t.test("C1: leaving the source conversation removes the completed turn from Copilot history", async () => {
+        const stored = await server.database.copilot.run("default", task);
+        assert.ok(stored);
+        await ok("chat.conversation.leave", { conversation });
+        for (const [capability, input] of [
+          ["copilot.run.read", { id: task, after: 0 }], ["copilot.session.read", { id: stored.session }], [mentionTaskCapabilities.get, { id: task }],
+        ] as const) {
+          const response = await call(capability, input);
+          assert.ok(response.error, capability);
+          assert.ok(["forbidden", "not_found"].includes(response.value.code), capability);
+        }
+        const sessions = await ok("copilot.session.list", {});
+        assert.ok(!sessions.some((entry: { id: string }) => entry.id === stored.session));
+      });
     });
-    const conversation = (await setup("chat.conversation.create", { name: "Private read", kind: "space", people: ["bob"] }, ada)).id;
-    const thread = (await setup("chat.message.send", { conversation, text: "Today's sales" }, ada)).id;
-    const source = await setup("chat.message.send", { conversation, thread, text: "@Sales list opportunities", mentions: [
+  });
+  await t.test("a prompt-only connector answer has no external sources on completion or replay", async t => {
+    const answer = "Team meeting on Friday.";
+    await fetch(sales.url + "/stub/reset", { method: "POST" });
+    await fetch("http://127.0.0.1:" + model.port + "/stub/script", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: answer }] }),
+    });
+    const conversation = (await setup("chat.conversation.create", { name: "Team meeting", kind: "space", people: ["bob"] }, ada)).id;
+    const source = await setup("chat.message.send", { conversation, text: "@Sales restate: team meeting on Friday.", mentions: [
       { ref: { kind: "connector", id, resource: { type: "chat.conversation", workspace: "default", id: conversation } }, start: 0, length: 6 },
     ] }, ada);
-    const task = await until(async () => {
-      const task = await server.database.automation.mentionTaskFor("default", source.id, id);
-      if (task?.state === "failed") assert.fail(task.reason);
-      return task?.state === "completed" ? task.id : undefined;
-    }, "The personal read did not complete");
-    await t.test("B1: only the author can read the answer from their personal sales account", async () => {
-      const own: MentionTaskView = await setup(mentionTaskCapabilities.get, { id: task }, ada);
-      assert.equal(own.answer, answer);
-      const shared: MentionTaskView = await setup(mentionTaskCapabilities.get, { id: task }, bob);
-      const { messages } = await setup("chat.message.list", { conversation, thread }, bob);
-      const posted = messages.some((message: { text: string }) => message.text.includes(answer));
-      assert.deepEqual({ state: shared.state, hasAnswer: shared.answer !== undefined, posted }, { state: "completed", hasAnswer: false, posted: false });
-    });
-    await t.test("C4: withdrawing an unused operation preserves the saved result on redelivery", async () => {
-      const current = await server.database.automation.connector("default", id);
-      assert.ok(current);
-      const narrowed = await setup("automation.admin.connector.update", { id, expectedVersion: current.version, disallow: ["create_task"] });
-      const delivery = starts().find(([request]) => request.task === task);
-      assert.ok(delivery);
-      const [request, caller] = delivery;
-      assert.ok(!("tools" in request));
-      assert.equal(request.connector, id);
-      assert.ok(request.operations.includes("create_task"));
-      const updates: AgentRunUpdate[] = [];
-      const report = async (update: AgentRunUpdate) => { updates.push(update); };
-      await runs.start({ ...request, operations: ["list_opportunities"] }, caller, report);
-      assert.equal(updates.length, 1);
-      assert.ok(updates[0].state === "completed" && updates[0].answer === answer);
-      await runs.start({ ...request, connector: other.id }, caller, report);
-      assert.equal(updates.at(-1)?.state, "failed");
-      const requests = await (await fetch(modelBase + "/stub/requests")).json() as { path: string }[];
-      assert.equal(requests.filter(entry => entry.path === "/v1/chat/completions").length, 2);
-      const calls = await (await fetch(sales.url + "/stub/calls")).json() as { tool: string }[];
-      assert.deepEqual(calls.map(entry => entry.tool), ["list_opportunities"]);
-      await setup("automation.admin.connector.update", { id, expectedVersion: narrowed.version, allow: ["create_task"] });
-    });
-    await t.test("C1: leaving the source conversation removes the completed turn from Copilot history", async () => {
-      const stored = await server.database.copilot.run("default", task);
-      assert.ok(stored);
-      await setup("chat.conversation.leave", { conversation }, ada);
-      for (const [capability, input] of [
-        ["copilot.run.read", { id: task, after: 0 }], ["copilot.session.read", { id: stored.session }], [mentionTaskCapabilities.get, { id: task }],
-      ] as const) {
-        const response = await server.capability(capability, input, ada);
-        assert.ok([403, 404].includes(response.status), capability);
-      }
-      const sessions = await setup("copilot.session.list", {}, ada);
-      assert.ok(!sessions.some((entry: { id: string }) => entry.id === stored.session));
-    });
+    const task = await mentionTask(t, source.id);
+    const shared = await until(async () => {
+      const view: MentionTaskView = await setup(mentionTaskCapabilities.get, { id: task }, bob);
+      if (view.state === "failed") assert.fail((await setup(mentionTaskCapabilities.get, { id: task }, ada)).reason);
+      return view.state === "completed" ? view : undefined;
+    }, "Bob did not receive the prompt-only answer");
+    assert.equal(shared.answer, answer);
+    assert.deepEqual(shared.read, []);
+    const delivery = starts().find(([request]) => request.task === task);
+    assert.ok(delivery);
+    const updates: AgentRunUpdate[] = [];
+    await runs.start(delivery[0], delivery[1], async update => { updates.push(update); });
+    assert.deepEqual(updates, [{ state: "completed", answer, read: [] }]);
+    assert.deepEqual(await (await fetch(sales.url + "/stub/calls")).json(), []);
   });
-  await t.test("a member can use an organization connection they are named on", async () => {
+  await t.test("a member can use an organization connection they are named on", async t => {
     await setup("automation.connector.disconnect", { connector: id }, ada);
-    await setup("automation.admin.connector.connection.create", {
+    const organization = await setup("automation.admin.connector.connection.create", {
       connector: id, key: "key-cleo", name: "Sales team", users: { people: ["ada"] },
     });
     await fetch(sales.url + "/stub/reset", { method: "POST" });
@@ -335,11 +407,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
     const message = await setup("chat.message.send", { conversation, text: "@Sales list opportunities", mentions: [
       { ref: { kind: "connector", id, resource: { type: "chat.conversation", workspace: "default", id: conversation } }, start: 0, length: 6 },
     ] }, ada);
-    await until(async () => {
-      const task = await server.database.automation.mentionTaskFor("default", message.id, id);
-      if (task?.state === "failed") assert.fail(task.reason);
-      return task?.state === "completed" ? task.id : undefined;
+    const task = await mentionTask(t, message.id);
+    const completed = await until(async () => {
+      const view: MentionTaskView = await setup(mentionTaskCapabilities.get, { id: task }, ada);
+      if (view.state === "failed") assert.fail(view.reason);
+      return view.state === "completed" ? view : undefined;
     }, "The organization connection task did not complete");
+    assert.deepEqual(completed.read, [outsideRead(organization.id, "list_opportunities")]);
     const calls = await (await fetch(sales.url + "/stub/calls")).json() as { user: string; tool: string }[];
     assert.deepEqual(calls.map(({ user, tool }) => [user, tool]), [["cleo", "list_opportunities"]]);
   });

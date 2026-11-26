@@ -25,7 +25,8 @@ export interface StoredRun {
   input?: "voice";
   answer: string;
   target?: RunTarget;
-  context?: RunView["context"];
+  /** Task-only source receipts share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
+  context?: RunView["context"] | { mentionRead: ResourceRef[] };
   profileVersion: string;
   provider: string;
   use: string;

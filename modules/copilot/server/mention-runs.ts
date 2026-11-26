@@ -1,12 +1,6 @@
 import type { RunView } from "@open-workspace/copilot-contracts";
-import type { AgentRuns, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import type { AgentRuns } from "@open-workspace/server-core/agent-runs";
 import { NoTaskModel, type Runs } from "./runs.ts";
-
-function terminal(run: RunView): AgentRunUpdate | undefined {
-  if (run.state === "done") return { state: "completed", answer: run.answer };
-  if (run.state === "failed") return { state: "failed", reason: run.error ?? "The agent stopped before it answered." };
-  if (run.state === "cancelled") return { state: "cancelled" };
-}
 
 /** The queue aborts attempts for "timeout", "lost" or "cancelled". Only the last cancels the underlying task. */
 function cancelled(signal?: AbortSignal) {
@@ -39,7 +33,7 @@ export function createMentionRuns(runs: Runs): AgentRuns {
         if (cancelled(signal)) return await cancelRun();
         signal?.throwIfAborted();
         if (run.resumeAfter !== undefined) {
-          const ended = terminal(run);
+          const ended = await runs.taskOutcome(request, context);
           if (ended) return await report(ended);
           if (run.ask) return await report({ state: "waiting_for_input", question: run.ask.question, ask: run.ask.id });
         }
@@ -55,7 +49,7 @@ export function createMentionRuns(runs: Runs): AgentRuns {
         if (cancelled(signal)) return await cancelRun();
         signal?.throwIfAborted();
         // A redelivery on another process sees the stored state; its worker still owns the run.
-        const ended = terminal(await runs.read(request.task, context));
+        const ended = await runs.taskOutcome(request, context);
         if (ended) await report(ended);
       } finally {
         signal?.removeEventListener("abort", stopIfCancelled);

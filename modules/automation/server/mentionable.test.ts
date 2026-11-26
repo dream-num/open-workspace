@@ -36,13 +36,23 @@ test("list and lookup expose only the reviewed connector admitted here for this 
     await repository.putConnector({ ...poll, ...change }, poll.version);
     await hidden();
   }
-  const tool: Connector = { ...poll, kind: "mcp", review: undefined, card: undefined,
+  const tool: Connector = { ...poll, id: "lookup", kind: "mcp", review: undefined, card: undefined,
     operations: [{ name: "read", reads: true, input: { type: "object" }, state: "allowed", seenAt: 1 }] };
-  await repository.putConnector(tool, poll.version);
-  const picker = mentionableConnectors(repository, undefined, async () => true, async () => on);
+  await repository.putConnector(poll, poll.version);
+  await repository.putConnector(tool);
+  const picker = mentionableConnectors(repository, undefined, async () => true, async (workspace, person) => {
+    assert.equal(workspace, "one");
+    assert.equal(person, "ada");
+    return on;
+  });
   on = false;
-  assert.equal((await picker.list("one", "ada", "chat"))[0]?.kind, "mcp");
+  const listed = async () => (await picker.list("one", "ada", "chat")).map(item => item.id).sort();
+  assert.deepEqual(await listed(), ["lookup", "poll"]);
+  assert.deepEqual(await picker.get("one", "ada", "chat", poll.id), offered);
   assert.equal(await picker.get("one", "ada", "chat", tool.id), undefined);
   on = true;
   assert.equal((await picker.get("one", "ada", "chat", tool.id))?.kind, "mcp");
+  await repository.putConnector({ ...tool, operations: tool.operations.map(operation => ({ ...operation, state: "off" })) }, tool.version);
+  assert.deepEqual(await listed(), ["poll"]);
+  assert.equal(await picker.get("one", "ada", "chat", tool.id), undefined);
 });

@@ -23,6 +23,8 @@ export interface ChatInstallation {
 }
 
 const id = { type: "string", minLength: 1 };
+// Dot segments are normalized away in the callback URL. NUL and unpaired surrogates cannot round-trip through both databases.
+const installationId = { ...id, pattern: "^(?!\\.{1,2}$)[^\\u0000\\uD800-\\uDFFF]+$" };
 const flag = { type: "boolean" };
 const state = { type: "string", enum: installationStates };
 const time = { type: "integer" };
@@ -47,7 +49,7 @@ export const chatPlatformCapabilities = {
   },
   create: {
     ...command, id: `${prefix}.installation.create`, description: "Creates a pending installation in the administrator's organization and returns the platform manifest and public events URL for setup.",
-    input: object({ platform: id, installation: id, botUserId: id, appName: id }, ["platform", "installation", "botUserId"]),
+    input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform", "installation", "botUserId"]),
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }),
   },
   update: {

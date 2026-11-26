@@ -54,6 +54,9 @@ for (const engine of engines) {
       assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
         { threads: true, editAnswer: true, states: true, directMessages: false, files: false });
       const input = { platform: "slack", installation: "test-team", botUserId };
+      for (const installation of [".", "..", "\u0000", "\ud800"]) {
+        assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);
+      }
       const created = await call(ops.create.id, input);
       assert.equal(created.status, 200);
       const { installation, manifest, requestUrl } = created.body;

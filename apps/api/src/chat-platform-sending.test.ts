@@ -243,7 +243,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
     assert.equal(events.filter(event => event.actorkind === "system").length, 1);
     checkSecrets([events, audit]);
-    await ws.send(id);
+    const secondRefusal = await ws.send(id);
+    await ws.drive();
+    assert.deepEqual((await ws.tasks.get(secondRefusal))?.output, { failed: "revoked" });
     await ws.drive();
     const notices = await ws.call("notifications.notification.list", {}, ws.owner);
     assert.equal(notices.body.notifications.length, 2, "revoking a replacement token sends a new notice");

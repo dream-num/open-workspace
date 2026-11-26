@@ -18,7 +18,7 @@
 // Usage: node --experimental-strip-types scripts/capabilities.mjs [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
-import { capabilityActsSchema } from "../platform/core/src/capability.ts";
+import { actConditionProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -65,7 +65,10 @@ const validActs = new Ajv().compile(capabilityActsSchema);
 /** Every rule one capability's definition breaks, each starting with its id. */
 export function capabilityProblems(definition) {
   const found = [];
-  if (definition.acts !== undefined && !validActs(definition.acts)) found.push("the acts declaration must describe an act and its resource kind");
+  if (definition.acts !== undefined) {
+    if (validActs(definition.acts)) found.push(...actConditionProblems(definition.acts, definition.input));
+    else found.push(`invalid acts declaration: ${validActs.errors.map(error => error.message).join(", ")}`);
+  }
   const { kind, effect, idempotent, openWorld } = definition;
   found.push(...fieldProblems(definition.input, "the input"));
   found.push(...outputProblems(definition.output));

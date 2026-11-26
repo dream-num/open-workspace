@@ -17,20 +17,39 @@ export type Channel = "http" | "mcp" | "cli" | "automation";
 export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /** The module's description of one grantable act. Undo names the capability that reverses it. */
-export interface CapabilityActs {
+export interface CapabilityAct {
   act: string;
   resource: string;
-  reaches?: readonly ("people" | "outside")[];
+  reaches?: ("people" | "outside")[];
   undo?: string;
+  when?: string;
 }
 export const capabilityActsSchema = {
-  type: "object", additionalProperties: false, required: ["act", "resource"],
-  properties: {
-    act: { type: "string", minLength: 1, pattern: "\\S" }, resource: { type: "string", minLength: 1, pattern: "\\S" },
-    reaches: { type: "array", uniqueItems: true, items: { enum: ["people", "outside"] } },
-    undo: { type: "string", pattern: CAPABILITY_ID.source },
+  type: "array", minItems: 1,
+  items: {
+    type: "object", additionalProperties: false, required: ["act", "resource"],
+    properties: {
+      act: { type: "string", minLength: 1, pattern: "\\S" }, resource: { type: "string", minLength: 1, pattern: "\\S" },
+      reaches: { type: "array", uniqueItems: true, items: { enum: ["people", "outside"] } },
+      undo: { type: "string", pattern: CAPABILITY_ID.source }, when: { type: "string" },
+    },
   },
 };
+
+/** The schema checks each entry's shape. Its condition must also refer to the capability's own input. */
+export function actConditionProblems(acts: readonly CapabilityAct[], input: JsonSchema): string[] {
+  return acts.flatMap(({ when }) => when !== undefined && !Object.hasOwn(input?.properties ?? {}, when)
+    ? [`acts.when "${when}" must name a declared input property`] : []);
+}
+
+export function selectCapabilityActs(acts: readonly CapabilityAct[] | undefined, input: Readonly<Record<string, unknown>>): CapabilityAct[] {
+  return (acts ?? []).filter(({ when }) => {
+    if (when === undefined) return true;
+    if (!Object.hasOwn(input, when)) return false;
+    const value = input[when];
+    return value !== false && value !== null && !(Array.isArray(value) && value.length === 0);
+  });
+}
 
 export interface CapabilityDefinition {
   /** `<module>.<noun>.<verb>` in lower case, such as `drive.file.list`. Stable: a new meaning gets a new id or version. */
@@ -49,7 +68,7 @@ export interface CapabilityDefinition {
   /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
   toolsets?: readonly string[];
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
-  acts?: CapabilityActs;
+  acts?: readonly CapabilityAct[];
   requires: { scopes: readonly Scope[] };
   /**
    * What running it does outside the answer, so that a client can ask before it runs a destructive one. `none` is the

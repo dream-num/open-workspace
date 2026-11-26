@@ -144,7 +144,7 @@ export const office: ServerModule = {
       }, ({ id: given, sheet: name, range }, context) => inWorkbook(context, given, undefined,
         (_api, workbook) => readSheet(workbook, present(name), present(range)))),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
-        ...command, id: "office.sheet.write", acts: { act: "edit", resource: "drive.file" }, idempotent: true,
+        ...command, id: "office.sheet.write", acts: [{ act: "edit", resource: "drive.file" }], idempotent: true,
         description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",
         input: {
           type: "object", required: ["id", "rows"],

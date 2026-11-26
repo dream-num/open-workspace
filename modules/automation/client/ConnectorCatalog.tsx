@@ -1,3 +1,4 @@
+// Both connector kinds share one catalog so administrators can filter and manage them by the same state and audience.
 import { useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import type { ConnectorAudience, ConnectorView } from "@open-workspace/automation-contracts/connectors";

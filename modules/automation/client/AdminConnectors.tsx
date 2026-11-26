@@ -1,3 +1,8 @@
+/*
+ * Admin › Apps › Connections governs outside MCP servers and their tools (X8, AGF-022 to AGF-025 and AGF-028)
+ * and outside agents, their review, audience and places (AGP-081 to AGP-083). The Agent access management
+ * comparison is in docs/ui/admin.md. Agent claims are rendered as text, and no picture is loaded from their address.
+ */
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { ConnectorConnectionView, ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { callCapability } from "@open-workspace/client-core/capabilities";

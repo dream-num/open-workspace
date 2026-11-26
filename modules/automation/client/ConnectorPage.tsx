@@ -1,3 +1,4 @@
+// Review the agent-reported card and edit who can use it at the connector version the administrator has seen.
 import { useState, type ReactNode } from "react";
 import type { ConnectorAudience, ConnectorView } from "@open-workspace/automation-contracts/connectors";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";

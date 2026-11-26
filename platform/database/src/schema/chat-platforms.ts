@@ -33,6 +33,10 @@ export const chatPlatformMigration: Migration = {
 };
 
 const linkTables = (time: string, hashCheck: string) => `
+  ALTER TABLE chat_platform_installations ADD COLUMN app_name TEXT NOT NULL DEFAULT 'Open Workspace';
+  ALTER TABLE chat_platform_installations ADD COLUMN verified_at ${time};
+  ALTER TABLE chat_platform_installations ADD COLUMN reason TEXT CHECK (reason = 'revoked');
+  ALTER TABLE chat_platform_installations ADD COLUMN revoked_at ${time};
   CREATE TABLE chat_platform_links (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     platform TEXT NOT NULL,

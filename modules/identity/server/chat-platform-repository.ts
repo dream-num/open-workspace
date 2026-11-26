@@ -4,10 +4,14 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { token } from "@open-workspace/server-core/module";
 
-export interface StoredInstallation extends Omit<ChatInstallation, "signingSecretSet" | "botTokenSet"> {
+export interface StoredInstallation extends Omit<ChatInstallation, "signingSecretSet" | "botTokenSet" | "manifest" | "requestUrl"> {
   workspace: string;
   signingRef?: string;
   tokenRef?: string;
+}
+
+export function enabledState(row: StoredInstallation) {
+  return row.signingRef && row.tokenRef && row.botUserId ? "active" : "pending";
 }
 
 export interface StoredChatDelivery {

@@ -5,7 +5,7 @@ import type { ChatPlatformRepository, StoredChatDelivery, StoredInstallation } f
 export function chatPlatformRepositoryContract(engine: string, open: (t: TestContext) => Promise<ChatPlatformRepository>) {
   test(`${engine}: chat installations scope concurrent claims, rollback and expiry`, async t => {
     const repo = await open(t);
-    const installation: StoredInstallation = { id: "first", installation: "test-team", platform: "test-chat", workspace: "default",
+    const installation: StoredInstallation = { id: "first", appName: "Test", installation: "test-team", platform: "test-chat", workspace: "default",
       state: "pending", botUserId: "test-bot", createdBy: "test-admin", createdAt: 10, updatedAt: 10 };
     assert.ok(await repo.create(installation));
     assert.equal(await repo.create({ ...installation, id: "second" }), false);

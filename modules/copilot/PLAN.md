@@ -164,7 +164,9 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 
 ## AP6.2b Tools mentioned in Chat
 
-The server registers `AGENT_RUNS` for Automation. `server/connections.ts` narrows the outside tools by connector and operation, and `server/mention-runs.ts` reports questions, state and the final answer. The test in `tests/verification/chat/mentioned-tool.integration.ts` exercises real Automation tasks and Copilot runs together over HTTP and MCP, including a write the author allows and one they decline (AGP-AT-08).
+Copilot provides `AGENT_RUNS` for an author's Chat mention and for AP8's own-tools request. The provider checks model availability before a new run, binds a retry to the existing run, and reports the live question or terminal result. A Chat mention also checks the author's access to the source before disclosing its run or acting on an approval.
+
+`apps/api/src/mentioned-tool.test.ts` exercises real Automation tasks and Copilot runs over HTTP and MCP on SQLite and PostgreSQL (AGP-AT-08). Automation owns parking the task on a question, reattaching after the answer and deciding which readers may see the result. AP3's confirmations (AGP-031) own approval delivery across processes.
 
 ## AP2.1 One decision for every way in
 

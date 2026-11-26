@@ -195,7 +195,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.remove(context, id(input))),
     command({
       id: "chat.conversation.join", idempotent: true,
-      acts: [{ act: "join", resource: "chat.conversation", reaches: ["people"], undo: "chat.conversation.leave" }],
+      acts: [{ act: "join", resource: "chat.conversation", reaches: ["people"] }],
       description: "Joins a space the organization's members can find, with the earlier history the organization gives new members. Find spaces with chat.conversation.browse. Guests cannot join this way.",
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.join(context, id(input))),
@@ -343,13 +343,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.removeMessage(context, input as { conversation: string; message: string })),
     command({
       id: "chat.reaction.add", idempotent: true,
-      acts: [{ act: "react", resource: "chat.message", reaches: ["people"], undo: "chat.reaction.remove" }],
+      acts: [{ act: "react", resource: "chat.message", reaches: ["people"] }],
       description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: true })),
     command({
       id: "chat.reaction.remove", idempotent: true,
-      acts: [{ act: "react", resource: "chat.message", reaches: ["people"], undo: "chat.reaction.add" }],
+      acts: [{ act: "react", resource: "chat.message", reaches: ["people"] }],
       description: "Takes back the caller's emoji reaction to a message. Answers the message with its reactions.",
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: false })),

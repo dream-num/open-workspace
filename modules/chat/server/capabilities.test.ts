@@ -20,6 +20,9 @@ test("Chat grants posting a file link separately from sharing the file", () => {
     }
   }
   const acts = (id: string) => definitions.find(entry => entry.id === id)?.acts;
+  for (const id of ["chat.conversation.join", "chat.reaction.add", "chat.reaction.remove"]) {
+    assert.equal(acts(id)?.[0].undo, undefined, id);
+  }
   const send = acts("chat.message.send");
   const post = { act: "post", resource: "chat.conversation", reaches: ["people"], undo: "chat.message.remove" };
   const reply = { act: "reply", resource: "chat.thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" };

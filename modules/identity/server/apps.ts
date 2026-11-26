@@ -751,6 +751,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
   return [
     capability<Record<string, never>>({
       ...base, id: "identity.app.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      acts: { act: "read", resource: "identity.app" },
       description: "The apps the caller gave access to their account, one entry for each organization a grant is for, with that organization's name, what the app may do there and when it last did something.",
       output: { type: "array", items: appSchema },
     }, async (_input, context) => {
@@ -762,6 +763,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<{ grant: string }>({
       ...base, id: "identity.app.revoke", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: { act: "revoke", resource: "identity.grant" },
       input: { type: "object", required: ["grant"], properties: { grant: { type: "string", description: "The grant, as identity.app.list gives it." } }, additionalProperties: false },
       description: "Takes back an app's access to the caller's account: its tokens stop working at once, and its tasks stop at their next step.",
       output: { type: "object", required: ["revoked"], properties: { revoked: { type: "boolean" } } },
@@ -796,6 +798,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<Record<string, never>>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, input: none,
+      acts: { act: "read", resource: "identity.app" },
       description: "The apps the organization's people use, and those its administrators trusted or blocked, with how many people use each.",
       output: { type: "array", items: clientSchema },
     }, async (_input, context) => {
@@ -806,6 +809,7 @@ export function appCapabilities(repository: AppsRepository, events?: Events): Ca
     }),
     capability<{ id: string; policy: AppPolicy | null }>({
       ...base, administrative: true, leftOut: administrationLeftOut, id: "identity.client.policy", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+      acts: { act: "set_policy", resource: "identity.app" },
       input: {
         type: "object", required: ["id", "policy"], additionalProperties: false,
         properties: { id: { type: "string", description: "The app's id." }, policy: { enum: ["trusted", "blocked", null], description: "trusted, blocked, or null to take the organization's word back." } },

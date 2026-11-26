@@ -272,6 +272,7 @@ export const protectionCapabilities = {
   },
   browsers: {
     ...people, module: "identity", id: "identity.browser.list", kind: "query", effect: "none", idempotent: true,
+    acts: { act: "read", resource: "identity.browser" },
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
     leftOut: { automation: "A person's browsers are theirs to look after on the account's security page; a flow has no use for them." },
     description: "Lists the caller's own browsers that asked to open protected files: what each is, whether its key is hardware-bound, when it was last verified, whether it is the browser that asks, and its approvals with when each lapses. Names no key material.",

@@ -103,11 +103,12 @@ export function grantCapabilities(repository: AppsRepository, events?: Events): 
   const read = { ...common, kind: "query", effect: "none", requires: { scopes: ["read"] } } as const;
   const change = { ...common, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
   return [
-    { definition: { ...read, id: "identity.app.grant.list",
+    { definition: { ...read, id: "identity.app.grant.list", acts: { act: "read", resource: "identity.grant.item" },
       description: "List the caller's resource grant items in the active organization, optionally filtered by application id. Each item names its parent grant.",
       input: { type: "object", properties: { app: id }, additionalProperties: false }, output: list },
       run: ({ app }, context) => repository.grantItemsOf(who(context), context.workspace, app as string | undefined) },
     { definition: { ...read, id: "identity.grant.item.list", administrative: true, channels: ["http", "cli"], leftOut: administrationLeftOut,
+    acts: { act: "read", resource: "identity.grant.item" },
       description: "List resource items of a specified parent grant for an administrator in the active organization, including their expiration and revocation times.",
       input: { type: "object", required: ["grant"], properties: { grant: id }, additionalProperties: false }, output: list },
       run: async ({ grant }, context) => {
@@ -116,7 +117,7 @@ export function grantCapabilities(repository: AppsRepository, events?: Events): 
         if (parent?.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such grant in this organization.");
         return repository.grantItems(parent.id);
       } },
-    { definition: { ...change, id: "identity.app.grant.revoke",
+    { definition: { ...change, id: "identity.app.grant.revoke", acts: { act: "revoke", resource: "identity.grant.item" },
       description: "Revoke one resource grant item for the caller in the active organization. Returns whether the item changed. Other items and tokens remain valid.",
       input: { type: "object", required: ["id"], properties: { id }, additionalProperties: false },
       output: { type: "object", required: ["revoked"], properties: { revoked: { type: "boolean" } } } },
@@ -126,10 +127,11 @@ export function grantCapabilities(repository: AppsRepository, events?: Events): 
         await events?.publish(context, grantRevoked.type, { grant: item.grant, item: item.id }, { subject: item.id });
         return { revoked: true };
       }) },
-    { definition: { ...change, id: "identity.app.grant.narrow",
+    { definition: { ...change, id: "identity.app.grant.narrow", acts: { act: "narrow", resource: "identity.grant.item" },
       description: "Narrow one of the caller's standing items by dropping actions, shortening its end or requiring confirmation. Returns the resulting item.",
       input: { type: "object", additionalProperties: false, required: ["id"], properties: {
-        id, acts: { type: "array", minItems: 1, uniqueItems: true, items: id }, expiresAt: { type: "integer", minimum: 0 }, confirm: { type: "boolean" },
+        id, expiresAt: { type: "integer", minimum: 0 }, confirm: { type: "boolean" },
+        acts: { type: "array", minItems: 1, uniqueItems: true, items: id },
       } }, output: grantItemSchema },
       run: (input, context) => repository.atomically(async store => {
         const item = (await store.grantItemsOf(who(context), context.workspace)).find(item => item.id === input.id);

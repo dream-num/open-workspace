@@ -145,6 +145,7 @@ export interface AppEmbedSession extends EmbedGrant {
 
 export const createAppEmbedSession = {
   id: "identity.embed.session.create", version: 1, oneTimeResult: true, module: "identity", kind: "command", effect: "write", execution: "inline",
+  acts: { act: "create", resource: "identity.session" },
   idempotent: false, openWorld: false, requires: { scopes: ["read"] }, channels: ["http", "cli"],
   leftOut: {
     mcp: "The result is a credential a native app hands its WebView. It must stay out of tool transcripts.",

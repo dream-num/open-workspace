@@ -39,12 +39,14 @@ export const developerCapabilities = {
   },
   grants: {
     ...admin, id: "identity.grant.list", kind: "query", effect: "none", requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "identity.grant" },
     description: "Lists the active grants of one OAuth app in the caller's organization, with the person, scopes and times. Continue after the last returned grant using its cursor.",
     input: { type: "object", required: ["app"], additionalProperties: false, properties: { app: id, after: id, limit: { type: "integer", minimum: 1, maximum: 100 } } },
     output: { type: "object", additionalProperties: false, required: ["grants"], properties: { grants: { type: "array", items: entry }, nextCursor: id } },
   },
   revoke: {
     ...admin, id: "identity.grant.revoke", kind: "command", effect: "write", requires: { scopes: ["write"] },
+    acts: { act: "revoke", resource: "identity.grant" },
     description: "Revokes one person's OAuth grant in the administrator's current organization. Tokens issued under the grant stop working immediately; other people and organizations keep their own grants.",
     input: { type: "object", additionalProperties: false, required: ["grant", "expectedWorkspace"], properties: { grant: id, expectedWorkspace: id, expectedGrantedAt: { type: "number", description: "When supplied, refuses if the person has since granted the app access again." } } },
     output: { type: "object", required: ["revoked"], additionalProperties: false, properties: { revoked: { type: "boolean" } } },

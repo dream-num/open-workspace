@@ -47,6 +47,8 @@ if (process.platform === "win32" && !data) {
     "models",
     "modelsfixture",
     "nextcloud",
+    "notifications",
+    "notificationsfixture",
     "organization",
     "region",
     "regionfixture",

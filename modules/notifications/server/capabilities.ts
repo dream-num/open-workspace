@@ -35,7 +35,7 @@ const device = answer({
 
 const definitions = {
   list: {
-    ...query, id: "notifications.notification.list",
+    ...query, id: "notifications.notification.list", acts: { act: "read", resource: "notifications.notification" },
     description: "Lists the caller's notifications, newest first, each written in the caller's language and time zone, with how many are unread in all. Pass `next` as `before` to read on. Mark them with notifications.notification.read.",
     input: { ...object({
       limit: { type: "integer", minimum: 1, maximum: 100, description: "How many to answer with; 20 unless said." }, before: { type: "string", description: "The id of a notification: answer the ones older than it." },
@@ -44,12 +44,13 @@ const definitions = {
     output: answer({ notifications: { type: "array", items: notification }, unread, next: { type: "string" } }, ["notifications", "unread"]),
   },
   count: {
-    ...query, id: "notifications.notification.count",
+    ...query, id: "notifications.notification.count", acts: { act: "read", resource: "notifications.notification" },
     description: "Answers how many of the caller's notifications are unread, for a badge on a bell or an app's icon. Read them with notifications.notification.list.",
     input: object({}), output: answer({ unread }),
   },
   read: {
     ...command, id: "notifications.notification.read", idempotent: true,
+    acts: { act: "mark_read", resource: "notifications.notification" },
     description: "Marks notifications of the caller read, or unread again with read: false: those named by id, as notifications.notification.list gives them, or all. Answers the ids that changed and how many stay unread.",
     input: object({
       ids: { type: "array", items: { type: "string" }, maxItems: 500, description: "The notifications to mark." }, all: { type: "boolean", description: "Every notification of the caller." },
@@ -59,33 +60,36 @@ const definitions = {
   },
   remove: {
     ...command, id: "notifications.notification.remove", effect: "destructive", idempotent: true,
+    acts: { act: "delete", resource: "notifications.notification" },
     description: "Removes notifications from the caller's list for good, by the ids notifications.notification.list gives. Answers the ids that were removed and how many stay unread.",
     input: object({ ids: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 500 } }, ["ids"]),
     output: answer({ removed: { type: "array", items: { type: "string" } }, unread }),
   },
   test: {
     ...command, id: "notifications.notification.test", effect: "external", idempotent: false, openWorld: true,
+    acts: { act: "notify", resource: "notifications.notification", reaches: ["outside"] },
     description: "Sends the caller a test notification: it shows in their list and goes to every phone they registered, through each phone's push service. Answers the notification, to see with notifications.notification.list.",
     input: object({}), output: answer({ notification: { type: "string", description: "Empty when the caller turned notifications of this kind off." } }),
   },
   preferences: {
-    ...query, id: "notifications.preference.get",
+    ...query, id: "notifications.preference.get", acts: { act: "read", resource: "notifications.preference" },
     description: "Answers what each app may tell the caller: whether its notifications show in their list and whether they go to their phones, for every app that sends any. Change one with notifications.preference.update.",
     input: object({}), output: preferences,
   },
   prefer: {
-    ...command, id: "notifications.preference.update", idempotent: true,
+    ...command, id: "notifications.preference.update", acts: { act: "edit", resource: "notifications.preference" }, idempotent: true,
     description: "Changes what one app may tell the caller: in their list (inApp), on their phones (push). An app turned off for the list reaches no phone either. Answers every app's choice, as notifications.preference.get does.",
     input: object({ app: { type: "string", minLength: 1, maxLength: 64, description: "The app, as notifications.preference.get lists it." }, inApp: { type: "boolean" }, push: { type: "boolean" } }, ["app"]),
     output: preferences,
   },
   devices: {
-    ...query, id: "notifications.device.list",
+    ...query, id: "notifications.device.list", acts: { act: "read", resource: "notifications.device" },
     description: "Lists the phones the caller registered for push notifications, with the app that registered each and whether it was revoked and by what. Tokens are never shown. Remove one with notifications.device.revoke.",
     input: object({}), output: { type: "array", items: device },
   },
   register: {
     ...command, id: "notifications.device.register", idempotent: true,
+    acts: { act: "connect", resource: "notifications.device", undo: "notifications.device.unregister" },
     description: "Registers the device an app runs on for push notifications, with the token its push service gave the app; registering a token again renews it. The device belongs to the caller, and to the mobile app's OAuth grant: the grant taken back, it gets nothing. notifications.status.get says which services are set up.",
     input: { ...object({
       service: { type: "string", enum: [...pushServices], description: "apns for iOS; fcm for Android with Google's messaging; the phone maker's service where that is not available." },
@@ -97,13 +101,13 @@ const definitions = {
     output: device,
   },
   revoke: {
-    ...command, id: "notifications.device.revoke", idempotent: true,
+    ...command, id: "notifications.device.revoke", acts: { act: "revoke", resource: "notifications.device" }, idempotent: true,
     description: "Stops push notifications to one of the caller's devices, by the id notifications.device.list gives: nothing more is sent to it until its app registers again. Answers the device as it is now. A device outside the caller’s own list returns not_found.",
     input: object({ device: { type: "string", description: "The device, as notifications.device.list gives it." } }, ["device"]),
     output: device,
   },
   status: {
-    ...query, id: "notifications.status.get",
+    ...query, id: "notifications.status.get", acts: { act: "read", resource: "workspace.deployment" },
     description: "Answers which push services the caller's organization can send through now, whether it sends to phones at all, and the version of the push payload, so that an app registers with a service that is set up (notifications.device.register).",
     input: object({}),
     output: answer({

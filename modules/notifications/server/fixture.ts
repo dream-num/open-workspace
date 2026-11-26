@@ -18,8 +18,8 @@ import { testOutbox, testServer } from "./test-mail.ts";
  */
 
 const MODULE = "notificationsfixture";
-const definition = (id: string, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
-  id, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: false, execution: "inline",
+const definition = (id: string, acts: NonNullable<CapabilityDefinition["acts"]>, description: string, input: CapabilityDefinition["input"], output: CapabilityDefinition["output"]): CapabilityDefinition => ({
+  id, acts, version: 1, module: MODULE, kind: "command", effect: "write", idempotent: false, execution: "inline",
   channels: ["http", "mcp", "cli", "automation"], openWorld: false, requires: { scopes: ["write"] }, description, input, output,
 });
 const told = { type: "object", required: ["told"], properties: { told: { type: "array", items: { type: "string" } } } };
@@ -64,7 +64,7 @@ export const notificationsFixture: ServerModule = {
     });
     return {
       capabilities: [{
-        definition: definition(`${MODULE}.mention.create`, "Publishes a mention of a person in a comment of a file, as a module with mentions does, so that the notifications module tells them. A fixture of the tests.",
+        definition: definition(`${MODULE}.mention.create`, { act: "notify", resource: "notifications.notification", reaches: ["people"] }, "Publishes a mention of a person in a comment of a file, as a module with mentions does, so that the notifications module tells them. A fixture of the tests.",
           { type: "object", required: ["user", "file", "comment"], additionalProperties: false, properties: { user: { type: "string" }, file: { type: "string" }, comment: { type: "string" }, readable: { type: "boolean" } } },
           { type: "object", required: ["event"], properties: { event: { type: "string" } } }),
         async run(input, context) {
@@ -76,7 +76,7 @@ export const notificationsFixture: ServerModule = {
           return { event: event.id };
         },
       }, {
-        definition: definition(`${MODULE}.meeting.invite`, "Tells people of a meeting through the notifications port, with its start as an instant and the zone it was planned in. A fixture of the tests.",
+        definition: definition(`${MODULE}.meeting.invite`, { act: "send_invitation", resource: "notifications.notification", reaches: ["people"] }, "Tells people of a meeting through the notifications port, with its start as an instant and the zone it was planned in. A fixture of the tests.",
           { type: "object", required: ["users", "title", "start", "key"], additionalProperties: false, properties: { users: { type: "array", items: { type: "string" } }, title: { type: "string" }, start: instantSchema, timeZone: timeZoneSchema, key: { type: "string" } } }, told),
         run(input, context) {
           const { users, title, start, timeZone, key } = input as { users: string[]; title: string; start: string; timeZone?: string; key: string };
@@ -87,7 +87,7 @@ export const notificationsFixture: ServerModule = {
           });
         },
       }, {
-        definition: definition(`${MODULE}.call.ring`, "Rings people for a call through the notifications port, or stops the ringing with stop: true. A fixture of the tests.",
+        definition: definition(`${MODULE}.call.ring`, { act: "notify", resource: "notifications.notification", reaches: ["people"] }, "Rings people for a call through the notifications port, or stops the ringing with stop: true. A fixture of the tests.",
           { type: "object", required: ["users", "call"], additionalProperties: false, properties: { users: { type: "array", items: { type: "string" } }, call: { type: "string" }, stop: { type: "boolean" }, seconds: { type: "integer" } } }, told),
         run(input, context) {
           const { users, call, stop, seconds = 30 } = input as { users: string[]; call: string; stop?: boolean; seconds?: number };
@@ -98,7 +98,7 @@ export const notificationsFixture: ServerModule = {
           });
         },
       }, {
-        definition: definition(`${MODULE}.mail.catch`, "Keeps the notification mail this server sends, instead of sending none, and forgets what was kept before; with on: false, stops. A fixture of the tests.",
+        definition: definition(`${MODULE}.mail.catch`, { act: "edit", resource: "outbound.sender" }, "Keeps the notification mail this server sends, instead of sending none, and forgets what was kept before; with on: false, stops. A fixture of the tests.",
           { type: "object", additionalProperties: false, properties: { on: { type: "boolean" } } }, { type: "object", required: ["on"], properties: { on: { type: "boolean" } } }),
         run(input) {
           testOutbox.on = (input as { on?: boolean }).on !== false;
@@ -106,12 +106,12 @@ export const notificationsFixture: ServerModule = {
           return { on: testOutbox.on };
         },
       }, {
-        definition: definition(`${MODULE}.mail.list`, "The notification mail kept since mail.catch, in the order it was sent, with each message's recipient, subject, text, language and iCalendar part. A fixture of the tests.",
+        definition: definition(`${MODULE}.mail.list`, { act: "read", resource: "outbound.sender" }, "The notification mail kept since mail.catch, in the order it was sent, with each message's recipient, subject, text, language and iCalendar part. A fixture of the tests.",
           { type: "object", additionalProperties: false, properties: {} },
           { type: "object", required: ["sent"], properties: { sent: { type: "array", items: { type: "object" } } } }),
         run() { return { sent: [...testOutbox.sent] }; },
       }, {
-        definition: definition(`${MODULE}.server.offer`, "Turns the stand-in of an organization's own mail server on or off for the workspace's own mail, and forgets what it kept. A fixture of the tests.",
+        definition: definition(`${MODULE}.server.offer`, { act: "edit", resource: "outbound.sender" }, "Turns the stand-in of an organization's own mail server on or off for the workspace's own mail, and forgets what it kept. A fixture of the tests.",
           { type: "object", additionalProperties: false, properties: { ready: { type: "boolean" } } }, { type: "object", required: ["ready"], properties: { ready: { type: "boolean" } } }),
         run(input) {
           testServer.ready = (input as { ready?: boolean }).ready !== false;
@@ -119,12 +119,12 @@ export const notificationsFixture: ServerModule = {
           return { ready: testServer.ready };
         },
       }, {
-        definition: definition(`${MODULE}.server.list`, "The messages submitted through the stand-in of an organization's own mail server since server.offer, in order, each with its sender. A fixture of the tests.",
+        definition: definition(`${MODULE}.server.list`, { act: "read", resource: "outbound.sender" }, "The messages submitted through the stand-in of an organization's own mail server since server.offer, in order, each with its sender. A fixture of the tests.",
           { type: "object", additionalProperties: false, properties: {} },
           { type: "object", required: ["sent"], properties: { sent: { type: "array", items: { type: "object" } } } }),
         run() { return { sent: [...testServer.sent] }; },
       }, {
-        definition: definition(`${MODULE}.push.point`, "Points the push providers at the tests' stand-in: the addresses given replace the settings' until the server stops. A fixture of the tests.",
+        definition: definition(`${MODULE}.push.point`, { act: "edit", resource: "notifications.device" }, "Points the push providers at the tests' stand-in: the addresses given replace the settings' until the server stops. A fixture of the tests.",
           { type: "object", required: ["endpoints"], additionalProperties: false, properties: { endpoints: { type: "object", description: "Addresses by setting key, such as notifications.apns.endpoint." } } },
           { type: "object", required: ["pointed"], properties: { pointed: { type: "integer" } } }),
         run(input) {

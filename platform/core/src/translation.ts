@@ -1,6 +1,7 @@
 import type { Availability, CapabilityDefinition } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { FILE_RESOURCE_TYPE, fileEntrySchema } from "./files.ts";
+import { mentionRefSchema, type MentionRef } from "./mention.ts";
 
 /** Language tags are BCP 47. Omit from to let the selected translator detect the source language. */
 export interface TranslationLanguages {
@@ -34,7 +35,7 @@ export interface TranslatedMessage {
 }
 
 /** A mention, as Chat keeps one: who, and which part of the text names them, in UTF-16 code units. */
-export interface TranslatedMention { user: string; start: number; length: number }
+export interface TranslatedMention { ref: MentionRef; start: number; length: number }
 
 /** Several messages of one conversation, as a page shows them (A5; CHAT-016). */
 export interface TranslateMessagesInput extends TranslationLanguages {
@@ -99,8 +100,8 @@ const languages = {
   from: { ...language, description: "Source language tag. Omit it to detect the source." },
   to: language, glossary: { ...id, description: "A glossary in this organization for this language pair." },
 };
-const mention = { type: "object", additionalProperties: false, required: ["user", "start", "length"], properties: {
-  user: id, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 },
+const mention = { type: "object", additionalProperties: false, required: ["ref", "start", "length"], properties: {
+  ref: mentionRefSchema, start: { type: "integer", minimum: 0 }, length: { type: "integer", minimum: 1 },
 } };
 const single = { type: "object", additionalProperties: false, required: ["conversation", "message", "to", "text"], properties: {
   conversation: id, message: id, to: language, text: { type: "string" },
@@ -144,7 +145,7 @@ export const translationCapabilities = {
     output: fileEntrySchema,
   },
   message: {
-    ...base, id: "translation.message.translate", execution: "inline", requires: { scopes: ["read"] },
+    ...base, id: "translation.message.translate", version: 2, execution: "inline", requires: { scopes: ["read"] },
     description: "Translates chat messages for the requesting reader using the organization's selected translator. Name one `message`, or up to 50 `messages` of the conversation as a page shows them. Requires current access to the conversation and each message. Answers privately with the translated text and the language found; with `messages`, each answer says instead when the message needs no translation (the reader's language, their own message, no text) or why it was not given. The messages as posted never change.",
     input: { type: "object", additionalProperties: false, required: ["conversation", "to"], properties: {
       conversation: id,

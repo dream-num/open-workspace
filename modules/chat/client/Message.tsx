@@ -178,13 +178,6 @@ export { describeHistory };
 /** A message as its reader reads it in their language: the text, the language it was written in, its mentions there. */
 export interface Translation { text: string; from?: string; mentions: TranslatedMention[] }
 
-function translatedMentions(message: ChatMessage, translation: Translation) {
-  return translation.mentions.flatMap(({ user, start, length }) => {
-    const mention = message.mentions.find(({ ref }) => ref.kind === "person" && ref.id === user);
-    return mention ? [{ ref: mention.ref, start, length }] : [];
-  });
-}
-
 export interface MessageActions {
   /** Translates the message by hand for its reader, where a translator is offered (CHAT-016). */
   translate?(message: ChatMessage): Promise<Translation>;
@@ -280,7 +273,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
         {message.voice ? <VoiceMessage message={message}/>
           : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
-          : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translatedMentions(message, translation)} everyone={message.everyone} people={people} me={me}/></div>
+          : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
         {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
         {asking && !translation && <div className="ch-translation">

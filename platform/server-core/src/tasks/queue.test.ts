@@ -211,7 +211,7 @@ test("a context that can no longer be made ends the task with the reason, and th
   await tasks.tick();
   await tasks.idle();
   const ended = (await tasks.get(asked.id))!;
-  assert.deepEqual([ended.state, ended.error, runs], ["failed", { code: "forbidden", message: "The access of the app that asked for it was taken back." }, 0]);
+  assert.deepEqual([ended.state, ended.error, runs], ["failed", { code: "forbidden", message: "The access of the app that asked for it was taken back.", detail: { resolution: "approve_yourself" } }, 0]);
 });
 
 test("a worker asked to stop takes nothing new, lets what it holds finish in time, and gives back the rest at once (N5, CL-10)", async () => {

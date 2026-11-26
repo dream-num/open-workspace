@@ -4,11 +4,15 @@ import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/aud
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
-import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
+import { chatPlatformEvents, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import { TIME } from "@open-workspace/server-core/time";
 import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
+import { CHAT_PRIVATE_SEND, linkCapabilities } from "./chat-platform-links.ts";
+import { servePlatformLinkPage } from "./chat-platform-link-routes.ts";
+export { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
 import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
@@ -96,10 +100,10 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, TIME],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_PRIVATE_SEND, LOCALIZATION, TIME],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [...Object.values(chatPlatformEvents), organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
@@ -120,8 +124,10 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (repository && platforms && secrets && events) {
         const time = services.find(TIME);
         const chat = { repository, platforms, secrets, events, now: time ? () => Date.parse(time.now()) : Date.now };
-        serveChatPlatformEvents(context, chat);
-        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(chat, context.config.url)];
+        serveChatPlatformEvents(context, chat, services.find(CHAT_PRIVATE_SEND), services.find(CONFIGURATION), services.find(LOCALIZATION));
+        const page = installation?.origin ?? context.config.url;
+        if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities(chat, context.config.url), ...linkCapabilities(chat)];
       }
       return running;
     },
@@ -159,7 +165,7 @@ const everyoneInFirst: Memberships = {
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
   extra: { apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
-  { identity: Identity; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
+  { identity: Identity; sessionCookie: string; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
@@ -497,5 +503,5 @@ export function accounts(config: Config, repository: AccountsRepository, members
       };
     },
   };
-  return { identity, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
+  return { identity, sessionCookie, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
 }

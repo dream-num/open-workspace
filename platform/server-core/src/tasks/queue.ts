@@ -5,7 +5,7 @@ import type { Scope } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
-import { admittedReach, approval, itemCeiling, missingGrant, taskAuthorityLost, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
+import { admittedReach, approval, itemCeiling, missingGrant, receiptRoot, taskAuthorityLost, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
 import { agentCall } from "../agents.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
@@ -87,6 +87,8 @@ const final = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden
 export interface EnqueueOptions {
   /** The task's id, for a caller that must name the task before it exists, as a callback made for it does. */
   id?: string;
+  /** The executing task asking for this work. Its descendants share its root receipt. */
+  parent?: string;
   priority?: TaskPriority;
   /** Asking again with the same key answers the task asked for first. */
   idempotencyKey?: string;
@@ -207,12 +209,15 @@ export function createTasks(options: TaskOptions): Tasks {
   }));
 
   async function contextOf(task: TaskRecord, recheck = true): Promise<GrantContext | undefined> {
-    const { reach, ...actor } = task.actor;
+    const { reach, rootTask, ...actor } = task.actor;
     const current = await resolveContext({ ...task, actor });
     if (!current) return undefined;
     if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
       || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw taskAuthorityLost(actor.kind);
-    const context = { ...current, taskId: task.id, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
+    const root = rootTask ? await repository.get(rootTask) : task;
+    if (rootTask && (!root?.actor.reach || root.workspace !== task.workspace || root.grantId !== task.grantId
+      || root.actor.id !== actor.id || root.actor.kind !== actor.kind)) throw taskAuthorityLost(actor.kind);
+    const context = { ...current, taskId: task.id, [receiptRoot]: root?.actor.reach && { id: root.id, reach: root.actor.reach, descendant: rootTask !== undefined }, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
     if (reach && recheck) {
       if (!agentCheck) throw taskAuthorityLost(actor.kind);
       await agentCheck(context, reach);
@@ -403,11 +408,16 @@ export function createTasks(options: TaskOptions): Tasks {
       const at = now();
       const localization = context.localization ?? await options.localize?.(subjectOf(context)) ?? productLocalization;
       const reach = (context as GrantContext)[admittedReach];
+      const parent = systemEvent ? undefined : taskPrincipal.getStore();
+      if (enqueueOptions.parent !== undefined && enqueueOptions.parent !== parent?.taskId) {
+        throw new WorkspaceError("forbidden", "Only the executing task can start work as its child.");
+      }
+      const rootTask = parent?.[receiptRoot]?.id;
       const record: TaskRecord = {
         id: enqueueOptions.id ?? randomUUID(), workspace: context.workspace, kind: kindId, queue: queue.name, priority: enqueueOptions.priority ?? "batch", state: "queued",
         input: JSON.parse(JSON.stringify(input ?? null)), attempts: 0, maxAttempts: enqueueOptions.maxAttempts ?? kind.maxAttempts ?? 5,
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
-        actor: reach ? { ...context.actor, reach } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
+        actor: reach ? { ...context.actor, reach, ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
       };
       const task = await repository.atomically(async (store) => {

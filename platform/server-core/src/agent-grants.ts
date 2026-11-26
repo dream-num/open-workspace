@@ -10,10 +10,13 @@ import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
 import { fingerprintOf } from "./idempotency.ts";
 
+/** The current operation can also present its ancestor's receipt on verified targets. */
+export interface GrantReceiptScope { root?: string; inheritedOperation?: string }
+
 /** The projection of the AP1 repository needed by admission. */
 export interface GrantStore {
-  items(context: ExecutionContext, at: number, operation?: string): Promise<GrantItem[]>;
-  consume(context: ExecutionContext, at: number, items: ReadonlyMap<string, Set<string>>, operation: string): Promise<void>;
+  items(context: ExecutionContext, at: number, operation?: string, receipt?: GrantReceiptScope): Promise<GrantItem[]>;
+  consume(context: ExecutionContext, at: number, items: ReadonlyMap<string, Set<string>>, operation: string, receipt?: GrantReceiptScope): Promise<void>;
   bindTask(grant: string, operation: string, task: string): Promise<void>;
 }
 
@@ -38,7 +41,8 @@ export function taskAuthorityLost(kind: ExecutionContext["actor"]["kind"]) {
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
-export type GrantContext = ExecutionContext & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export const receiptRoot = Symbol("root of this queued use");
+export type GrantContext = ExecutionContext & { [receiptRoot]?: { id: string; reach: TaskReach; descendant: boolean }; [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 /** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
 export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
@@ -50,7 +54,7 @@ export function withinTask(caller: GrantContext): GrantContext {
     || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
     || task.delegation?.task !== caller.delegation?.task) throw taskAuthorityLost(task.actor.kind);
   return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)),
-    [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
+    [receiptRoot]: task[receiptRoot], [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
 }
 
 export function sameResource(a: ResourceRef, b: ResourceRef) {
@@ -72,8 +76,8 @@ export function checkServiceTaskTargets(capability: string, input: unknown, acts
   }
 }
 
-export async function currentItems(store: GrantStore, context: GrantContext, at: number, operation?: string) {
-  const items = await store.items(context, at, operation);
+export async function currentItems(store: GrantStore, context: GrantContext, at: number, operation?: string, receipt?: GrantReceiptScope) {
+  const items = await store.items(context, at, operation, receipt);
   return items.filter(item => !context[itemCeiling] || context[itemCeiling].includes(item.id));
 }
 
@@ -83,7 +87,13 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
   audience?: (audience: NonNullable<GrantItem["audience"]>) => Promise<boolean>) {
   if (!acts.length) return;
   if (!store) throw missingGrant(acts[0].act);
-  const items = await currentItems(store, context, clock(), operation);
+  const root = context[receiptRoot];
+  // Only a descendant may present the original operation for a different call. Its verified targets must still fit.
+  const inherited = root?.descendant && targets.length > 0
+    && acts.every(act => targets.some(target => target.type === act.resource))
+    && targets.every(target => root.reach.targets.some(original => sameResource(original, target)));
+  const receipt = { root: root?.id ?? context.taskId, inheritedOperation: inherited ? root.reach.operation?.key : undefined };
+  const items = await currentItems(store, context, clock(), operation, receipt);
   const used = new Map<string, Set<string>>();
   for (const { act, resource, reaches } of acts) {
     const matching = targets.filter(target => target.type === resource);
@@ -106,5 +116,5 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
       used.set(found.id, required);
     }
   }
-  if (consume) await store.consume(context, clock(), used, operation!);
+  if (consume) await store.consume(context, clock(), used, operation!, receipt);
 }

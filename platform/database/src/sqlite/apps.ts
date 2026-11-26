@@ -181,14 +181,14 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const byGrant = database.prepare(`SELECT * FROM oauth_grant_items WHERE grant_id = ? ORDER BY created_at,id`);
   const byPerson = database.prepare(`SELECT i.* FROM oauth_grant_items i JOIN oauth_grants g ON i.grant_id = g.id
     WHERE g.user_id = ? AND g.workspace_id = COALESCE(?,g.workspace_id) AND g.client_id = COALESCE(?,g.client_id) ORDER BY i.created_at,i.id`);
-  const revokeItem = database.prepare(`UPDATE oauth_grant_items SET revoked_at = ?, use_operation = NULL, use_task = NULL WHERE id = ? AND (revoked_at IS NULL OR use_operation IS NOT NULL)`);
-  const recordReceipt = database.prepare("UPDATE oauth_grant_items SET use_operation = ?, use_task = ? WHERE id = ? AND single_use = 1");
+  const revokeItem = database.prepare(`UPDATE oauth_grant_items SET revoked_at = ?, use_operation = NULL, use_task = NULL, use_acts = NULL WHERE id = ? AND (revoked_at IS NULL OR use_operation IS NOT NULL)`);
+  const recordReceipt = database.prepare("UPDATE oauth_grant_items SET use_acts = ?, use_operation = ?, use_task = ? WHERE id = ? AND single_use = 1");
   const bindReceipts = database.prepare("UPDATE oauth_grant_items SET use_task = ? WHERE grant_id = ? AND use_operation = ? AND use_task IS NULL");
-  const receipts = database.prepare("SELECT id FROM oauth_grant_items WHERE grant_id = ? AND use_operation = ? AND use_task IS ?");
+  const receipts = database.prepare("SELECT id, COALESCE(use_acts, CASE WHEN use_operation = ? THEN acts ELSE '[]' END) AS spent FROM oauth_grant_items WHERE grant_id = ? AND use_operation IN (?, ?) AND use_task IS ?");
   const touchItem = database.prepare(`UPDATE oauth_grant_items SET used_at = ?, revoked_at = CASE WHEN single_use = 1 THEN ? ELSE NULL END
     WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`);
   const narrowItem = database.prepare(`UPDATE oauth_grant_items SET acts = ?, expires_at = ?, confirm = ? WHERE id = ? AND revoked_at IS NULL`);
-  const endItems = database.prepare(`UPDATE oauth_grant_items SET revoked_at = ?, use_operation = NULL, use_task = NULL WHERE grant_id = ? AND (revoked_at IS NULL OR use_operation IS NOT NULL)`);
+  const endItems = database.prepare(`UPDATE oauth_grant_items SET revoked_at = ?, use_operation = NULL, use_task = NULL, use_acts = NULL WHERE grant_id = ? AND (revoked_at IS NULL OR use_operation IS NOT NULL)`);
   const putGrant = database.prepare(`INSERT INTO oauth_grants (id, workspace_id, user_id, client_id, scopes, created_at, used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET scopes = excluded.scopes, created_at = excluded.created_at, used_at = excluded.used_at, revoked_at = excluded.revoked_at`);
   const grantsOf = database.prepare(grantsOfQuery("?"));
@@ -276,9 +276,12 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     grantItems: id => (byGrant.all(id) as ItemRow[]).map(itemOf),
     grantItemsOf: (user, workspace, app) => (byPerson.all(user, workspace ?? null, app ?? null) as ItemRow[]).map(itemOf),
     revokeGrantItem: (id, now) => revokeItem.run(now, id).changes === 1,
-    recordGrantReceipt: (id, operation, task) => void recordReceipt.run(operation, task ?? null, id),
+    recordGrantReceipt: (id, acts, operation, task) => void recordReceipt.run(JSON.stringify(acts), operation, task ?? null, id),
     bindGrantReceipts: (grant, operation, task) => void bindReceipts.run(task, grant, operation),
-    grantReceipts: (grant, operation, task) => (receipts.all(grant, operation, task ?? null) as { id: string }[]).map(row => row.id),
+    grantReceipts: (grant, operation, root, inherited) => {
+      const rows = receipts.all(operation, grant, operation, inherited ?? null, root ?? null) as { id: string; spent: string }[];
+      return new Map(rows.map(row => [row.id, JSON.parse(row.spent) as string[]]));
+    },
     touchGrantItem: (id, now) => touchItem.run(now, now, id, now).changes === 1,
     narrowGrantItem: (id, acts, expiresAt, confirm) => void narrowItem.run(JSON.stringify(acts), expiresAt ?? null, Number(confirm), id),
     putGrant: (entry) => void putGrant.run(entry.id, entry.workspace, entry.userId, entry.clientId, entry.scopes.join(" "), entry.createdAt, entry.usedAt ?? null, entry.revokedAt ?? null),

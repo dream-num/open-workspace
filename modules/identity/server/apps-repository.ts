@@ -199,10 +199,10 @@ export interface AppsRepository {
   grantItems(grantId: string): Promise<GrantItem[]>;
   grantItemsOf(userId: string, workspace?: string, app?: string): Promise<GrantItem[]>;
   revokeGrantItem(id: string, now: number): Promise<boolean>;
-  /** An operation can resume its own single use on the task to which it was bound. */
-  recordGrantReceipt(id: string, operation: string, task?: string): Promise<void>;
+  /** A single use records the operation, root task and acts that actually consumed the item. */
+  recordGrantReceipt(id: string, acts: string[], operation: string, task?: string): Promise<void>;
   bindGrantReceipts(grant: string, operation: string, task: string): Promise<void>;
-  grantReceipts(grant: string, operation: string, task?: string): Promise<string[]>;
+  grantReceipts(grant: string, operation: string, root?: string, inheritedOperation?: string): Promise<Map<string, string[]>>;
   touchGrantItem(id: string, now: number): Promise<boolean>;
   narrowGrantItem(id: string, acts: string[], expiresAt: number | undefined, confirm: boolean): Promise<void>;
   putGrant(grant: AppGrant): Promise<void>;

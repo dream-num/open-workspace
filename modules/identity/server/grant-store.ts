@@ -4,24 +4,28 @@ import type { AppsRepository } from "./apps-repository.ts";
 /** Identity owns both the grant and its consumption receipt. The registry decides resource coverage. */
 export function grantStore(apps: AppsRepository): GrantStore {
   return {
-    async items(context, at, operation) {
+    async items(context, at, operation, receipt) {
       const app = context.delegation!;
       const items = await apps.grantItemsOf(context.actor.id, context.workspace, app.client);
-      const receipts = operation ? await apps.grantReceipts(app.grant, operation, context.taskId) : [];
+      const receipts = operation ? await apps.grantReceipts(app.grant, operation, receipt?.root, receipt?.inheritedOperation) : new Map<string, string[]>();
       return items.filter(item => item.grant === app.grant && (item.expiresAt === undefined || item.expiresAt > at)
-        && (item.revokedAt === undefined || receipts.includes(item.id)))
-        .map(item => item.revokedAt === undefined ? item : { ...item, revokedAt: undefined });
+        && (item.revokedAt === undefined || receipts.has(item.id)))
+        .map(item => item.revokedAt === undefined ? item : { ...item, acts: item.acts.filter(act => receipts.get(item.id)?.includes(act)), revokedAt: undefined });
     },
     bindTask: (grant, operation, task) => apps.bindGrantReceipts(grant, operation, task),
-    async consume(context, at, used, operation) {
+    async consume(context, at, used, operation, receipt) {
       const app = context.delegation!;
       await apps.atomically(async store => {
-        const receipts = context.taskId ? await store.grantReceipts(app.grant, operation, context.taskId) : [];
+        const receipts = receipt?.root ? await store.grantReceipts(app.grant, operation, receipt.root, receipt.inheritedOperation) : new Map<string, string[]>();
         // Acquire item locks in a stable order. Concurrent narrowing must be visible before the effect runs.
         for (const [id, acts] of [...used].sort(([a], [b]) => a.localeCompare(b))) {
-          if (receipts.includes(id)) continue;
+          const spent = receipts.get(id);
+          if (spent) {
+            for (const act of acts) if (!spent.includes(act)) throw missingGrant(act);
+            continue;
+          }
           if (!await store.touchGrantItem(id, at)) throw missingGrant([...acts][0]);
-          await store.recordGrantReceipt(id, operation, context.taskId);
+          await store.recordGrantReceipt(id, [...acts], operation, receipt?.root);
         }
         const locked = await store.grantItemsOf(context.actor.id, context.workspace, app.client);
         for (const [id, acts] of used) {

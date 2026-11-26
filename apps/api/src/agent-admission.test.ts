@@ -46,7 +46,37 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         type: "models.use",
         resolve: async (_workspace, ids) => new Map(ids.filter(id => id === "apfixture.summary").map(id => [id, { owner: "member", parents: [] }])),
       });
+      tasks.defineQueue({ name: "apfixture", concurrency: 1, timeoutMs: 30_000, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 1 });
+      tasks.define({ kind: "apfixture.delivery.send", queue: "apfixture", description: "Send the next part of this delivery.",
+        async run({ id, part }: { id: string; part: string }, { context, task }) {
+          const read = await registry.check("apfixture.record.read", { id }, context);
+          assert.equal(read.refusal?.code, "forbidden", "the same receipt only covers the act actually spent");
+          const other = await registry.check("apfixture.delivery.reply", { id: "other-thread", part }, context);
+          assert.equal(other.refusal?.code, "forbidden", "a kind-wide item cannot move a spent reply to another thread");
+          const sent = await registry.execute("apfixture.delivery.reply", { id, part }, context);
+          if (part !== "answer") {
+            const next = await tasks.enqueue("apfixture.delivery.send", { id, part: part === "queued" ? "running" : "answer" }, context, { parent: task.id });
+            return { sent, next: next.id };
+          }
+          return { sent };
+        },
+      });
       return { capabilities: [{
+        definition: {
+          id: "apfixture.delivery.reply", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
+          description: "Reply to the admitted delivery.", channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] },
+          acts: [{ act: "reply", resource: "test.fixture" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" }, delivery: { type: "string" }, part: { type: "string" } } }, output: { type: "string" },
+        },
+        resources(input, context) {
+          if (context.actor.id !== "member" || !records.has(String(input.id))) throw new WorkspaceError("not_found", "No such fixture record.");
+          return { targets: [{ workspace: context.workspace, type: "test.fixture", id: String(input.id) }], uses: [] };
+        },
+        async run({ id, part }, context) {
+          if (part) return part;
+          return (await tasks.enqueue("apfixture.delivery.send", { id, part: "queued" }, context, { parent: context.taskId })).id;
+        },
+      }, {
         definition: {
           id: "apfixture.file.process", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
           description: "Processes a file as the caller.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
@@ -78,7 +108,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       }, {
         definition: {
           id: "apfixture.record.read", module: "apfixture", version: 1, kind: "query", effect: "none", execution: "inline", idempotent: true,
-          description: "Reads a stored fixture record whose module supplies no resolver.", channels: ["http", "mcp"], requires: { scopes: ["read"] },
+          description: "Reads a stored fixture record whose module supplies no resolver.", channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] },
           acts: [{ act: "read", resource: "test.fixture" }],
           input: { type: "object", properties: { id: { type: "string" } } },
           output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
@@ -264,9 +294,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         assert.equal((await api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "viewer" }, owner)).status, 200);
         assert.equal((await call("drive.file.read", { id }, service)).ok, true);
         await refuses("apfixture.file.process", { id }, "forbidden", "ask_resource_owner", service);
-        const policy = await refuses("drive.file.trash", { id }, "forbidden", "forbidden_by_policy", service);
-        assert.ok(policy.rule);
-        assert.ok(policy.level);
+        await setting("copilot.agentWriteActions", "ask", channel === "http" ? 0 : 2);
+        try {
+          const policy = await refuses("apfixture.file.process", { id }, "forbidden", "forbidden_by_policy", service);
+          assert.deepEqual([policy.rule, policy.level], ["copilot.agentWriteActions", "organization"]);
+        } finally { await setting("copilot.agentWriteActions", "allowed", channel === "http" ? 1 : 3); }
+        assert.equal((await api.capability(serviceAccountCapabilities.update.id, { id: account.id, expectedVersion: account.version, scopes: ["read"] }, owner)).status, 200);
+        const limited = await api.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret! });
+        assert.equal(limited.body.scope, "read");
+        await refuses("apfixture.file.process", { id }, "forbidden", "ask_admin", bearer(limited.body.access_token));
       });
       await scenario("a service task cannot gain a resource shared after enqueue (AGP-071)", async () => {
         const before = effects;
@@ -306,6 +342,42 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           await add(id, "share");
           assert.equal((await call(summarize, { id, share: true })).value.summarized, true);
         } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
+      });
+      await scenario("one use of reply covers the states and answer of its admitted delivery", async () => {
+        const id = randomUUID();
+        records.add(id);
+        records.add("other-thread");
+        await api.database.apps.putGrantItem({ id: randomUUID(), grant, acts: ["reply", "read"], resource: { kind: "test.fixture" },
+          source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "member" }, true);
+        const reply = "apfixture.delivery.reply";
+        const deliveries = [];
+        for (const delivery of ["first", "second"]) {
+          const admitted = await call(reply, { id, delivery });
+          assert.equal(admitted.ok, true, admitted.value?.message);
+          deliveries.push(admitted.value.id as string);
+        }
+        for (let i = 0; i < deliveries.length; i++) {
+          await tasks.tick();
+          await tasks.idle();
+        }
+        const roots = await Promise.all(deliveries.map(task => tasks.get(task)));
+        assert.deepEqual(roots.map(task => task?.state).sort(), ["done", "failed"]);
+        assert.deepEqual(roots.find(task => task?.state === "failed")?.error?.detail, { resolution: "approve_yourself", act: "reply" });
+        const finish = async (taskId: string) => {
+          await tasks.tick();
+          await tasks.idle();
+          const task = await tasks.get(taskId);
+          assert.equal(task?.state, "done", JSON.stringify(task?.error));
+          return task.output;
+        };
+        let child = roots.find(task => task?.state === "done")?.output as string;
+        await refuses(reply, { id, delivery: "third" }, "forbidden", "approve_yourself");
+        for (const part of ["queued", "running"]) {
+          const state = await finish(child) as { sent: string; next: string };
+          assert.equal(state.sent, part);
+          child = state.next;
+        }
+        assert.deepEqual(await finish(child), { sent: "answer" });
       });
       await scenario("single use survives retry and result delivery only for its own task (AGP-071)", async () => {
         const id = await file("Single use", member);

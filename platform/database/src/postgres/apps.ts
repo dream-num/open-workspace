@@ -42,10 +42,15 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     grantItems: async (on, id) => (await on.query<ItemRow>(`SELECT * FROM oauth_grant_items WHERE grant_id = $1 ORDER BY created_at,id`, [id])).rows.map(itemOf),
     grantItemsOf: async (on, user, workspace, app) => (await on.query<ItemRow>(`SELECT i.* FROM oauth_grant_items i JOIN oauth_grants g ON i.grant_id = g.id
     WHERE g.user_id = $1 AND g.workspace_id = COALESCE($2,g.workspace_id) AND g.client_id = COALESCE($3,g.client_id) ORDER BY i.created_at,i.id`, [user, workspace ?? null, app ?? null])).rows.map(itemOf),
-    revokeGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET revoked_at = $1, use_operation = NULL, use_task = NULL WHERE id = $2 AND (revoked_at IS NULL OR use_operation IS NOT NULL)`, [now, id])).rowCount === 1,
-    recordGrantReceipt: async (on, id, operation, task) => void await on.query("UPDATE oauth_grant_items SET use_operation = $1, use_task = $2 WHERE id = $3 AND single_use = 1", [operation, task ?? null, id]),
+    revokeGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET revoked_at = $1, use_operation = NULL, use_task = NULL, use_acts = NULL WHERE id = $2 AND (revoked_at IS NULL OR use_operation IS NOT NULL)`, [now, id])).rowCount === 1,
+    recordGrantReceipt: async (on, id, acts, operation, task) => void await on.query("UPDATE oauth_grant_items SET use_operation = $1, use_task = $2, use_acts = $4 WHERE id = $3 AND single_use = 1", [operation, task ?? null, id, JSON.stringify(acts)]),
     bindGrantReceipts: async (on, grant, operation, task) => void await on.query("UPDATE oauth_grant_items SET use_task = $1 WHERE grant_id = $2 AND use_operation = $3 AND use_task IS NULL", [task, grant, operation]),
-    grantReceipts: async (on, grant, operation, task) => (await on.query<{ id: string }>("SELECT id FROM oauth_grant_items WHERE grant_id = $1 AND use_operation = $2 AND use_task IS NOT DISTINCT FROM $3 FOR SHARE", [grant, operation, task ?? null])).rows.map(row => row.id),
+    grantReceipts: async (on, grant, operation, root, inherited) => {
+      const { rows } = await on.query<{ id: string; spent: string }>(`SELECT id, COALESCE(use_acts, CASE WHEN use_operation = $2 THEN acts ELSE '[]' END) AS spent
+        FROM oauth_grant_items WHERE grant_id = $1 AND use_operation IN ($2, $4) AND use_task IS NOT DISTINCT FROM $3 ORDER BY id FOR SHARE`,
+        [grant, operation, root ?? null, inherited ?? null]);
+      return new Map(rows.map(row => [row.id, JSON.parse(row.spent) as string[]]));
+    },
     touchGrantItem: async (on, id, now) => (await on.query(`UPDATE oauth_grant_items SET used_at = $1, revoked_at = CASE WHEN single_use = 1 THEN $1 ELSE revoked_at END
     WHERE id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)`, [now, id])).rowCount === 1,
     narrowGrantItem: async (on, id, acts, expiresAt, confirm) => void await on.query(`UPDATE oauth_grant_items SET acts = $1, expires_at = $2, confirm = $3 WHERE id = $4 AND revoked_at IS NULL`, [JSON.stringify(acts), expiresAt ?? null, Number(confirm), id]),
@@ -57,7 +62,7 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     grantsOf: async (on, userId) => (await on.query<GrantsOfRow>(grantsOfQuery("$1"), [userId])).rows.map(grantsOfEntry),
     grantsIn: async (on, workspace, app, after, limit) => (await on.query<OrganizationGrantRow>(grantsInQuery("postgres"), [workspace, app, after, limit])).rows.map(organizationGrantOf),
     async revokeGrant(on, id, now) {
-      await on.query(`UPDATE oauth_grant_items SET revoked_at = $1, use_operation = NULL, use_task = NULL WHERE grant_id = $2 AND (revoked_at IS NULL OR use_operation IS NOT NULL)`, [now, id]);
+      await on.query(`UPDATE oauth_grant_items SET revoked_at = $1, use_operation = NULL, use_task = NULL, use_acts = NULL WHERE grant_id = $2 AND (revoked_at IS NULL OR use_operation IS NOT NULL)`, [now, id]);
       await on.query("UPDATE oauth_grants SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [now, id]);
       await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL", [now, id]);
     },

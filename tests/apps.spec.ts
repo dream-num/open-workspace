@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { organizationDetails, api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * Apps and programs signing in (K1; modules/identity/server/apps.ts), on the server with accounts. Grace gives an
@@ -15,41 +15,103 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
-test("Grace allows an app on the consent screen, it works as her, and stops once she removes it; a program signs in with a device code (K1)", async ({ browser }) => {
+test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an app on the consent screen, it works as her, and stops once she removes it; a program signs in with a device code (K1)", async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
   const stamp = Date.now();
   const [hedy, grace] = accounts;
 
   // The app registers itself and sends Grace's browser to the workspace with a PKCE challenge.
-  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: `Notes app ${stamp}`, redirect_uris: [CALLBACK] } });
+  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: "Sales assistant", redirect_uris: [CALLBACK] } });
   expect(registered.status()).toBe(201);
   const { client_id: client, client_name: name } = await registered.json() as { client_id: string; client_name: string };
   const verifier = randomBytes(32).toString("base64url");
-  const query = new URLSearchParams({
-    authorization_details: JSON.stringify([
-      { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: "sales" } },
-      { type: "open_workspace_grant", actions: ["office.sheet.write"], resource: { kind: "drive.file", id: "quote" } },
-    ]),
-    response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "xyz",
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+  const sales = await make(grace, "sheet", "Sales forecast");
+  const quote = await make(grace, "doc", "Quarterly report");
+  const hidden = await make(hedy, "doc", "Private planning notes");
+  const key = "identity.grantAppRules";
+  const settings = await call<{ key: string; own?: { version: number; value: string[] } }[]>(hedy, "admin.setting.list", { scope: "organization" });
+  const original = settings.find(setting => setting.key === key)?.own;
+  const policy = await call<{ own: { version: number } }>(hedy, "admin.setting.change", {
+    key, expectedVersion: original?.version ?? 0, value: [...original?.value ?? [], `${client} P30D P30D false`],
   });
-  // Where the app listens for the answer, nothing runs in the test: the browser's arrival there is what counts.
-  await grace.route(`${CALLBACK}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "You can close this tab." }));
-  await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
-  await expect(grace.getByRole("heading", { name: `${name} wants to access your Open Workspace account` })).toBeVisible();
-  await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
-  await expect(grace.getByText("Make, change and organize files, as you can")).toBeVisible();
-  await grace.getByRole("checkbox", { name: /office.sheet.write/ }).uncheck();
-  await grace.getByRole("combobox", { name: "Duration" }).first().selectOption("P7D");
-  await grace.getByRole("button", { name: "Allow", exact: true }).click();
-  await grace.waitForURL(`${CALLBACK}**`);
-  const answer = new URL(grace.url());
-  expect(answer.searchParams.get("state")).toBe("xyz");
-  const saved = await (await grace.request.post(api("capabilities/identity.app.grant.list"), { headers: { origin: PAGE }, data: { app: client } })).json();
-  expect(saved).toEqual([
-    expect.objectContaining({ acts: ["drive.file.read"], resource: { kind: "drive.file", id: "sales" } }),
-  ]);
-  expect(saved[0].expiresAt - saved[0].createdAt).toBe(7 * 86_400_000);
+  let answer: URL;
+  try {
+    const query = new URLSearchParams({
+      authorization_details: JSON.stringify([
+        { type: "open_workspace_grant", actions: ["office.sheet.write"], resource: { kind: "drive.file", id: sales } },
+        { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: quote }, audience: "organization" },
+      ]),
+      response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "xyz",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+    });
+    // Where the app listens for the answer, nothing runs in the test: the browser's arrival there is what counts.
+    await grace.route(`${CALLBACK}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "You can close this tab." }));
+    await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
+    await expect(grace.getByRole("heading", { name: `${name} wants to access your Open Workspace account` })).toBeVisible();
+    await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
+    await expect(grace.getByText("Make, change and organize files, as you can")).toBeVisible();
+    const selectAll = grace.getByRole("checkbox", { name: "Select all" });
+    const edit = grace.getByRole("checkbox", { name: "Edit Sales forecast" });
+    const read = grace.getByRole("checkbox", { name: "Read Quarterly report" });
+    const duration = grace.getByRole("combobox", { name: "Duration" });
+    await expect(edit).not.toBeChecked();
+    await expect(read).not.toBeChecked();
+    await expect(duration).toHaveCount(0);
+    await expect(grace.getByRole("button", { name: "Allow", exact: true })).toBeDisabled();
+
+    const privateView = await grace.request.post(api("oauth/request"), { headers: { origin: PAGE }, data: {
+      ...Object.fromEntries(query), authorization_details: JSON.stringify([
+        { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: hidden } },
+      ]),
+    } });
+    expect(privateView.ok()).toBe(true);
+    const [privateItem] = (await privateView.json()).items;
+    expect(privateItem.resourceName).toBeUndefined();
+
+    const title = grace.getByRole("heading", { level: 1 });
+    const options = grace.getByRole("heading", { name: `Select what ${name} can access` });
+    await grace.emulateMedia({ colorScheme: "light" });
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await grace.setViewportSize(viewport);
+      const left = (await title.boundingBox())!;
+      const right = (await options.boundingBox())!;
+      if (viewport.width === 390) {
+        expect(right.y).toBeGreaterThan(left.y + left.height);
+        expect(Math.abs(left.x - right.x)).toBeLessThan(2);
+        expect(await grace.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      } else {
+        expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+      }
+      await grace.screenshot({ path: testInfo.outputPath(`ours-${viewport.width}.png`) });
+    }
+    const row = grace.getByRole("listitem").filter({ has: read });
+    await row.getByText("See access details").click();
+    await expect(row.getByText("Actions: drive.file.read")).toBeVisible();
+    await expect(row.getByText(`Resource: Quarterly report · drive.file · ${quote}`)).toBeVisible();
+    await expect(row.getByText("Audience: this organization")).toBeVisible();
+    await expect(row.getByText("Each use can proceed without confirmation")).toBeVisible();
+    await selectAll.check();
+    await expect(grace.getByRole("button", { name: "Allow 2 items" })).toBeEnabled();
+    await read.uncheck();
+    await expect(duration).toHaveCount(1);
+    await expect(duration).toHaveValue("P30D");
+    await expect(duration.getByRole("option")).toHaveText(["Once", "1 day", "7 days", "30 days"]);
+    await expect(grace.getByRole("button", { name: "Allow editing Sales forecast for 30 days" })).toBeEnabled();
+    await duration.selectOption("P7D");
+    await grace.getByRole("button", { name: "Allow editing Sales forecast for 7 days" }).click();
+    await grace.waitForURL(`${CALLBACK}**`);
+    answer = new URL(grace.url());
+    expect(answer.searchParams.get("state")).toBe("xyz");
+    const saved = await (await grace.request.post(api("capabilities/identity.app.grant.list"), { headers: { origin: PAGE }, data: { app: client } })).json();
+    expect(saved).toEqual([
+      expect.objectContaining({ acts: ["office.sheet.write"], resource: { kind: "drive.file", id: sales } }),
+    ]);
+    expect(saved[0].expiresAt - saved[0].createdAt).toBe(7 * 86_400_000);
+  } finally {
+    await call(hedy, "admin.setting.change", { key, expectedVersion: policy.own.version, value: original?.value });
+    await remove(grace, sales, quote);
+    await remove(hedy, hidden);
+  }
 
   const tokens = await (await grace.request.post(api("oauth/token"), form({
     grant_type: "authorization_code", client_id: client, code: answer.searchParams.get("code")!, redirect_uri: CALLBACK, code_verifier: verifier,
@@ -58,6 +120,7 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   const app = await asApp();
   expect((await app.get(api("files"))).status()).toBe(200);
 
+  await grace.setViewportSize({ width: 1440, height: 900 });
   // In her account menu she finds the app and removes its access; its next call is refused.
   await visit(grace, "#/files");
   await grace.getByRole("button", { name: /^Account: Grace Hopper/ }).click();
@@ -80,7 +143,8 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   await grace.getByLabel("Enter the code shown on your device").fill(device.user_code);
   await grace.getByRole("button", { name: "Next", exact: true }).click();
   await expect(grace.getByText("See your files and what is in them, and your organization's directory")).toBeVisible();
-  await grace.getByRole("button", { name: "Allow", exact: true }).click();
+  await grace.getByRole("checkbox", { name: "Select all" }).check();
+  await grace.getByRole("button", { name: /^Allow reading / }).click();
   await expect(grace.getByRole("heading", { name: "You're signed in" })).toBeVisible();
   const polled = await (await grace.request.post(api("oauth/token"), form({
     grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: cli.client_id, device_code: device.device_code,

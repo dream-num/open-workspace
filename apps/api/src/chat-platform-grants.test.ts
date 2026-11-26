@@ -192,7 +192,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       { installationId: local, deliveryId, text: "Renewal answer" }, graceApp.headers);
     for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "g-task")).error?.code, "forbidden");
     await admit("renewed-task");
-    const sent = [];
+    const sent: string[] = [];
     for (const channel of ["HTTP", "MCP"] as const) {
       const id = (await answer(channel, "renewed-task")).value?.task;
       assert.ok(id);

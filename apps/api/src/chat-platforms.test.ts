@@ -16,11 +16,14 @@ const engines = ["sqlite", "postgres"] as const;
 
 async function fixture(t: TestContext, engine: typeof engines[number]) {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
-  if (postgres) t.after(() => postgres.stop());
   const lines: string[] = [];
   const log = createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } });
-  const server = await accountsServer(t, { WORKSPACE_URL: publicOrigin, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) }, undefined, { log });
-  return { ...server, lines };
+  try {
+    const server = await accountsServer(t, { WORKSPACE_URL: publicOrigin, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) }, undefined, { log });
+    return { ...server, lines };
+  } finally {
+    if (postgres) t.after(() => postgres.stop());
+  }
 }
 
 function noCredentials(value: unknown) {
@@ -188,7 +191,7 @@ for (const engine of engines) {
     const worker = await compose({ ...ws.config, worker: "only", workerInterval: 20 });
     try {
       const deadline = Date.now() + 5000;
-      while (await store.delivery("second", "8") && Date.now() < deadline) await delay(25);
+      while (Date.now() < deadline && (await store.delivery("default", "8") || await store.delivery("second", "8"))) await delay(25);
       assert.equal(await store.delivery("default", "8"), undefined);
       assert.ok(await store.delivery("default", "2"));
       assert.equal(await store.delivery("second", "2"), undefined);

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { approvedGrantItem, grantDurations, type AuthorizationDetail, type GrantDuration } from "@open-workspace/core/grant";
+import { approvedGrantItem, grantDurations, grantItemSchema, type AuthorizationDetail, type GrantDuration } from "@open-workspace/core/grant";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import type { ConfigReader } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { administers } from "@open-workspace/core/organization";
+import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { AppsRepository } from "./apps-repository.ts";
 
@@ -76,4 +78,61 @@ export async function recordGrants(store: AppsRepository, events: Events | undef
     await store.putGrantItem(item, duration === "once");
     await events?.publish(context, grantCreated.type, { grant, item: item.id }, { subject: item.id });
   }
+}
+
+export const grantNarrowed = event("identity.grant.item.narrowed", "A person narrowed the actions, duration or confirmation of a grant item.");
+
+export function grantCapabilities(repository: AppsRepository, events?: Events): Capability[] {
+  const common = { version: 1, module: "identity", channels: ["http", "cli", "mcp"], execution: "inline", openWorld: false, idempotent: true,
+    leftOut: { automation: "Only an authenticated person may manage items in their own grant." } } as const;
+  const list = { type: "array", items: grantItemSchema };
+  const who = (context: ExecutionContext) => {
+    if (context.delegation || context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "A person must manage their own grant items.");
+    return context.actor.id;
+  };
+  const read = { ...common, kind: "query", effect: "none", requires: { scopes: ["read"] } } as const;
+  const change = { ...common, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
+  return [
+    { definition: { ...read, id: "identity.app.grant.list",
+      description: "List the caller's resource grant items in the active organization, optionally filtered by application id. Each item names its parent grant.",
+      input: { type: "object", properties: { app: id }, additionalProperties: false }, output: list },
+      run: ({ app }, context) => repository.grantItemsOf(who(context), context.workspace, app as string | undefined) },
+    { definition: { ...read, id: "identity.grant.item.list", administrative: true,
+      description: "List resource items of a specified parent grant for an administrator in the active organization, including their expiration and revocation times.",
+      input: { type: "object", required: ["grant"], properties: { grant: id }, additionalProperties: false }, output: list },
+      run: async ({ grant }, context) => {
+        if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "An administrator is required.");
+        const parent = await repository.grant(String(grant));
+        if (parent?.workspace !== context.workspace) throw new WorkspaceError("not_found", "There is no such grant in this organization.");
+        return repository.grantItems(parent.id);
+      } },
+    { definition: { ...change, id: "identity.app.grant.revoke",
+      description: "Revoke one resource grant item for the caller in the active organization. Returns whether the item changed. Other items and tokens remain valid.",
+      input: { type: "object", required: ["id"], properties: { id }, additionalProperties: false },
+      output: { type: "object", required: ["revoked"], properties: { revoked: { type: "boolean" } } } },
+      run: ({ id }, context) => repository.atomically(async store => {
+        const item = (await store.grantItemsOf(who(context), context.workspace)).find(item => item.id === id);
+        if (!item || !await store.revokeGrantItem(item.id, Date.now())) return { revoked: false };
+        await events?.publish(context, grantRevoked.type, { grant: item.grant, item: item.id }, { subject: item.id });
+        return { revoked: true };
+      }) },
+    { definition: { ...change, id: "identity.app.grant.narrow",
+      description: "Narrow one of the caller's standing items by dropping actions, shortening its end or requiring confirmation. Returns the resulting item.",
+      input: { type: "object", additionalProperties: false, required: ["id"], properties: {
+        id, acts: { type: "array", minItems: 1, uniqueItems: true, items: id }, expiresAt: { type: "integer", minimum: 0 }, confirm: { type: "boolean" },
+      } }, output: grantItemSchema },
+      run: (input, context) => repository.atomically(async store => {
+        const item = (await store.grantItemsOf(who(context), context.workspace)).find(item => item.id === input.id);
+        if (!item) throw new WorkspaceError("not_found", "There is no such grant item.");
+        const acts = (input.acts as string[] | undefined) ?? item.acts;
+        const confirm = (input.confirm as boolean | undefined) ?? item.confirm;
+        const expiresAt = (input.expiresAt as number | undefined) ?? item.expiresAt;
+        if (item.revokedAt !== undefined || acts.some(act => !item.acts.includes(act)) || (item.confirm && !confirm)
+          || (item.expiresAt !== undefined && expiresAt! > item.expiresAt)) throw new WorkspaceError("forbidden", "A grant item can only be narrowed.");
+        if (item.acts.length === acts.length && expiresAt === item.expiresAt && confirm === item.confirm) return item;
+        await store.narrowGrantItem(item.id, acts, expiresAt, confirm);
+        await events?.publish(context, grantNarrowed.type, { grant: item.grant, item: item.id }, { subject: item.id });
+        return { ...item, acts, confirm, ...(expiresAt === undefined ? {} : { expiresAt }) };
+      }) },
+  ];
 }

@@ -32,6 +32,10 @@ export interface ResolvedResources { targets: ResourceRef[]; uses: ResourceUse[]
 export const missingGrant = (act?: string) => new WorkspaceError("forbidden", act ? "Approve the " + act + " act on this resource for the app." : "Approve this act on this resource for the app.",
   { detail: { resolution: "approve_yourself", ...(act && { act }) } });
 
+export function taskAuthorityLost(kind: ExecutionContext["actor"]["kind"]) {
+  return kind === "service" ? new WorkspaceError("forbidden", "This task no longer has its service account's authority.", { detail: { resolution: "ask_admin" } }) : missingGrant();
+}
+
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
@@ -45,7 +49,7 @@ export function withinTask(caller: GrantContext): GrantContext {
   if (!task) return caller;
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
     || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
-    || task.delegation?.task !== caller.delegation?.task) throw missingGrant();
+    || task.delegation?.task !== caller.delegation?.task) throw taskAuthorityLost(task.actor.kind);
   return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [credentialReach]: task[credentialReach],
     [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
 }

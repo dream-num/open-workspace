@@ -393,7 +393,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const { id } = definition;
     if (agentCall(context)) {
       const ruling = await policy.decide(context, definition);
-      if (ruling.decision === "forbidden") {
+      if (ruling.decision === "forbidden" || (ruling.decision === "ask" && context.actor.kind === "service")) {
         operation.rule = auditedRule(ruling);
         throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
       }
@@ -403,7 +403,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
-    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
+    if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: context.actor.kind === "service" || definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
     const availability = await availabilityOf(capability, await offFor(context), context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     await options.gate?.(id, definition, context);
@@ -417,7 +417,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     try {
       await options.authorize?.(context, definition, uses);
     } catch (error) {
-      if (agentCall(context) && error instanceof WorkspaceError && (error.code === "not_found" || error.code === "forbidden") && !error.toBody().detail) {
+      if (agentCall(context) && error instanceof WorkspaceError && error.code === "forbidden" && !error.toBody().detail) {
         throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_resource_owner" } });
       }
       throw error;

@@ -5,7 +5,7 @@ import type { Scope } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
-import { admittedReach, approval, itemCeiling, missingGrant, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
+import { admittedReach, approval, itemCeiling, missingGrant, taskAuthorityLost, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
 import { agentCall } from "../agents.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
@@ -211,10 +211,10 @@ export function createTasks(options: TaskOptions): Tasks {
     const current = await resolveContext({ ...task, actor });
     if (!current) return undefined;
     if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
-      || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw missingGrant();
+      || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw taskAuthorityLost(actor.kind);
     const context = { ...current, taskId: task.id, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
     if (reach && recheck) {
-      if (!agentCheck) throw missingGrant();
+      if (!agentCheck) throw taskAuthorityLost(actor.kind);
       await agentCheck(context, reach);
     }
     return context;
@@ -289,7 +289,7 @@ export function createTasks(options: TaskOptions): Tasks {
       const work = () => kind.run(task.input, run);
       const output = await Promise.race([agentCall(context) ? taskPrincipal.run(context, work) : work(), aborted]);
       breaker(task.queue).failures = 0;
-      if (task.actor.reach && !await contextOf(task)) throw missingGrant();
+      if (task.actor.reach && !await contextOf(task)) throw taskAuthorityLost(task.actor.kind);
       await end(task, "done", { output: output === undefined ? undefined : JSON.parse(JSON.stringify(output)) });
     } catch (error) {
       if (why === "lost") return;

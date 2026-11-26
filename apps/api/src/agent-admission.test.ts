@@ -199,7 +199,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
       });
       await scenario("ask the resource owner before asking for consent (AGP-AT-06)", async () => {
         const other = await file("Private", owner);
-        await refuses("drive.file.read", { id: other }, "forbidden", "ask_resource_owner");
+        assert.equal((await call("drive.file.read", { id: other })).value.code, "not_found");
+        assert.equal((await api.capability("drive.access.grant", { id: other, subject: { kind: "user", id: "member" }, role: "viewer" }, owner)).status, 200);
+        await refuses("apfixture.file.process", { id: other }, "forbidden", "ask_resource_owner");
       });
       await scenario("ask an administrator for an administrative act (AGP-AT-06)", async () => {
         await refuses("identity.grant.item.list", { grant }, "forbidden", "ask_admin");
@@ -250,7 +252,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         assert.equal((await api.capability("drive.file.update", { id, folder: null }, member)).status, 200);
         await refuses("drive.file.read", { id }, "forbidden", "approve_yourself");
       });
-      await scenario("a service uses its own resource grant without an item (AGP-012)", async () => {
+      await scenario("a service account never receives approve_yourself and uses its own resource grant without an item (AGP-012)", async () => {
         const id = await file("Shared ledger", owner);
         const issued = await api.capability(serviceAccountCapabilities.create.id, { name: "Ledger " + channel, purpose: "Read the ledger", responsible: "owner" }, owner);
         assert.equal(issued.status, 200);
@@ -258,9 +260,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const tokens = await api.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret! });
         assert.equal(tokens.status, 200);
         const service = bearer(tokens.body.access_token);
-        await refuses("drive.file.read", { id }, "forbidden", "ask_resource_owner", service);
+        assert.equal((await call("drive.file.read", { id }, service)).value.code, "not_found");
         assert.equal((await api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "viewer" }, owner)).status, 200);
         assert.equal((await call("drive.file.read", { id }, service)).ok, true);
+        await refuses("apfixture.file.process", { id }, "forbidden", "ask_resource_owner", service);
+        const policy = await refuses("drive.file.trash", { id }, "forbidden", "forbidden_by_policy", service);
+        assert.ok(policy.rule);
+        assert.ok(policy.level);
       });
       await scenario("a service task cannot gain a resource shared after enqueue (AGP-071)", async () => {
         const before = effects;

@@ -59,6 +59,10 @@ Proves: CL-05 (the database's share: transactions of two releases on one store n
 
 Leaves to: N7 (an upgrade one machine at a time, and joining with one release of difference), the load test of CAT-27 on its reference deployment, and locks finer than an organization if it asks for them ([DESIGN](DESIGN.md#open)).
 
+## AP1: Grants bound to acts and resources
+
+- [x] Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

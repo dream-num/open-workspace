@@ -38,6 +38,10 @@ Calls, scoped grants, artifact resources and their state machines are available 
 
 The public `@open-workspace/core/voice` entry defines session requests, the `open-workspace.voice.v1` WebSocket subprotocol and whole-recording requests. It also contains the segment-joining and cursor-insertion rules for Latin and CJK text. Protocol tests live beside the source. See the [voice design](../../docs/design/voice-input.md) for the frame sequence and [V1](https://github.com/dream-num/open-workspace/issues/36) for qualification.
 
+## AP1: Grants bound to acts and resources
+
+- [x] Publish grant item and request schemas, duration calculation and optional capability acts (AGP-020, AGP-023, AGP-024, AGP-032).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

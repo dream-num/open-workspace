@@ -301,7 +301,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

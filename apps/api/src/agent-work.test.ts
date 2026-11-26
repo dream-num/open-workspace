@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
+import { authorizationDetailType } from "@open-workspace/core/grant";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
@@ -180,9 +181,15 @@ copilotScenario("Ada stops her agent: it is stopped until she resumes it, and an
   const { ok, tool, ada, app } = server;
   const bob = await server.person("bob", "member");
   const bobs = await ok<{ id: string }>("copilot.agent.get", {}, bob);
-  const assistant = await app("Ada's assistant", ada);
+  const agent = await ok<{ id: string }>("copilot.agent.get", {}, ada);
+  const assistant = await app("Ada's assistant", ada, { items: [
+    { type: authorizationDetailType, actions: ["disable"], resource: { kind: "copilot.agent", id: agent.id } },
+  ] });
+  const others = await tool<{ detail: { resolution: string } }>("copilot_agent_stop", { all: true }, assistant.headers);
+  assert.deepEqual([others.isError, others.value.detail.resolution], [true, "approve_yourself"]);
   const stopped = await tool<{ stopped: string[] }>("copilot_agent_stop", {}, assistant.headers);
-  assert.equal(stopped.value.stopped.length, 1);
+  assert.equal(stopped.isError, undefined, JSON.stringify(stopped.value));
+  assert.deepEqual(stopped.value.stopped, [agent.id]);
   const status = await ok<Status>("copilot.agent.status", {}, ada);
   assert.equal(status.state, "stopped");
   assert.equal(typeof status.stoppedAt, "number");

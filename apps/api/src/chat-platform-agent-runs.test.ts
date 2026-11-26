@@ -5,9 +5,11 @@ import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import type { DelegatedPlatformMention } from "@open-workspace/core/chat-platform-grants";
 import { chatPlatformCapabilities, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
-import { platformAgentRunTask } from "@open-workspace/core/chat-platform-runs";
+import { platformAgentRunTask, platformTaskCapabilities as taskOps, type PlatformTaskView } from "@open-workspace/core/chat-platform-runs";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { finished, type TaskView } from "@open-workspace/core/task";
+import { privateTaskCapabilities } from "@open-workspace/identity-server/chat-platform-task-page";
+import { CHAT_PLATFORM_REPOSITORY } from "@open-workspace/identity-server/chat-platform-repository";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_RUNS, type AgentRunRequest, type AgentRuns } from "@open-workspace/server-core/agent-runs";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
@@ -29,7 +31,8 @@ function safe(value: unknown) {
   assert.ok([botToken, testSecret, modelKey, privateQuestion].every(secret => !output.includes(secret)), "Private data appeared in output.");
 }
 
-async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: AgentRuns["start"], limitFirstPost = false) {
+async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: AgentRuns["start"], limitFirstPost = false,
+  answer?: Parameters<typeof privateTaskCapabilities>[3]) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const logs: string[] = [];
   const calls: { request: AgentRunRequest; context: ExecutionContext }[] = [];
@@ -48,10 +51,17 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
       return {};
     },
   };
+  const pages: ServerModule = {
+    manifest: { id: "identityplatformtasks", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, CHAT_PLATFORM_REPOSITORY] },
+    start(_context, services) {
+      return { capabilities: privateTaskCapabilities({ get: id => ws.database.work.tasks.get(id) },
+        services.get(CHAT_PLATFORM_REPOSITORY), services.get(TASKS), answer) };
+    },
+  };
   let throttled = false;
-  const ws = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
-    WORKSPACE_MODULES: "agentfixture,slack,authorization,organization,localization,files,drive,models,copilot",
-    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, fixtureModule], {
+  const ws: Awaited<ReturnType<typeof accountsServer>> = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
+    WORKSPACE_MODULES: "identityplatformtasks,agentfixture,slack,authorization,organization,localization,files,drive,models,copilot",
+    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, fixtureModule, pages], {
     log: createLogger({ level: "debug", format: "json", write: line => logs.push(line) }),
     async outsideTransport(request) {
       assert.ok(request.headers.authorization === `Bearer ${botToken}`);
@@ -314,4 +324,126 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(new URL(link).origin, origin);
     assert.ok(link.includes(task.id));
   });
+
+  test(`${engine}: a waiting platform task keeps its question when the agent answer service is unavailable`, async t => {
+    let finish!: () => void;
+    const release = new Promise<void>(resolve => { finish = resolve; });
+    const ws = await fixture(t, engine, async (_request, _as, report) => {
+      await report({ state: "waiting_for_input", question: privateQuestion });
+      await release;
+      await report({ state: "completed", answer: "Finished." });
+    });
+    const ada = await ws.member("ada");
+    await ws.handOver("ada", "no-answer-service");
+    await ws.dispatch();
+    try {
+      await t.waitFor(async () => {
+        await ws.tasks.tick();
+        assert.ok(ws.messages.some(message => message.text.includes("#/platform-task/")));
+      }, { timeout: 10_000, interval: 20 });
+      const id = ws.calls[0].request.task;
+      const result = await ws.capability(taskOps.answer.id, { id, answer: "Private answer" }, ada);
+      assert.equal(result.body.code, "not_configured");
+      safe(result.body);
+      const view = await ws.capability(taskOps.get.id, { id }, ada);
+      assert.equal(view.body.state, "waiting_for_input");
+      assert.equal(view.body.question, privateQuestion);
+    } finally {
+      finish();
+      await ws.done(1);
+    }
+  });
+
+  for (const protocol of ["http", "mcp"] as const) {
+    test(`${engine}: the signed-in platform task owner reads, answers and cancels over ${protocol}`, async t => {
+      const question = "Which quarter should I use?", text = "Use the second quarter.";
+      const answers = new Map<string, (text: string) => void>();
+      let continued = "", aborted = false;
+      const ws = await fixture(t, engine, async (request, _as, report, signal) => {
+        await report({ state: "waiting_for_input", question });
+        const value = await new Promise<string>(resolve => {
+          answers.set(request.task, resolve);
+          signal!.addEventListener("abort", () => { aborted = true; resolve(""); }, { once: true });
+        });
+        if (signal?.aborted) return;
+        continued = value;
+        await report({ state: "completed", answer: "The summary is ready." });
+      }, false, async (task, value, owner) => {
+        assert.equal(owner.actor.id, "ada");
+        if (value === "Try again") throw new Error(modelKey);
+        const resume = answers.get(task.id);
+        assert.ok(resume);
+        answers.delete(task.id);
+        resume(value);
+      });
+      const ada = await ws.member("ada");
+      const member = await ws.person("same-team", "member"), admin = await ws.person("administrator", "admin");
+      await ws.organization("another", "Second organization");
+      const outside = await ws.person("other-member", "member", "another");
+      async function call(action: keyof typeof taskOps, id: string, who: Headers, value = text) {
+        const op = taskOps[action].id, input = action === "answer" ? { id, answer: value } : { id };
+        if (protocol === "http") {
+          const result = await ws.capability(op, input, who);
+          return result.status === 200 ? { value: result.body } : { error: result.body, status: result.status };
+        }
+        const { body } = await ws.mcp("tools/call", { name: toolName(op), arguments: input }, who);
+        return body.result.isError ? { error: body.result.structuredContent } : { value: JSON.parse(body.result.content[0].text) };
+      }
+      async function waiting(delivery: string) {
+        await ws.handOver("ada", delivery);
+        await ws.dispatch();
+        let view!: PlatformTaskView;
+        await t.waitFor(async () => {
+          await ws.tasks.tick();
+          const mine = await ws.tasks.list({ workspace, actor: "ada", limit: 100 });
+          const task = mine.find(entry => entry.kind === platformAgentRunTask && entry.state === "running");
+          assert.ok(task);
+          view = (await call("get", task.id, ada)).value;
+          assert.equal(view.state, "waiting_for_input");
+          assert.equal(view.question, question);
+          assert.ok(answers.has(task.id));
+        }, { timeout: 10_000, interval: 20 });
+        return view;
+      }
+      const run = await waiting("owner-answer");
+      assert.deepEqual(run, { id: run.id, state: "waiting_for_input", mention: "Prompt for owner-answer",
+        platform: "slack", installation: ws.botName, conversation: mention.event.channel, question });
+      safe(run);
+      await ws.post("ada", "unrelated-thread-content", "message");
+      for (const op of ["get", "answer", "cancel"] as const) {
+        const missing = await call(op, "unknown", ada);
+        assert.equal(missing.error.code, "not_found");
+        if (protocol === "http") assert.equal(missing.status, 404);
+        for (const stranger of [member, admin, outside]) assert.deepEqual(await call(op, run.id, stranger), missing);
+      }
+      const publicOutput = [await ws.capability("workspace.task.get", { id: run.id }, admin),
+        await ws.events.list({ workspace, limit: 100 }), ws.messages].map(entry => JSON.stringify(entry)).join(" ");
+      assert.ok(!publicOutput.includes(question) && !publicOutput.includes("unrelated-thread-content"));
+      const refused = await call("answer", run.id, ada, "Try again");
+      assert.equal(refused.error.code, "unavailable");
+      safe(refused);
+      assert.equal((await call("get", run.id, ada)).value.state, "waiting_for_input");
+      assert.ok((await call("answer", run.id, ada)).value);
+      await ws.done(1);
+      assert.equal(continued, text);
+      const completed = (await call("get", run.id, ada)).value;
+      assert.equal(completed.state, "done");
+      assert.equal("question" in completed, false);
+      assert.equal((await call("answer", run.id, ada)).error.code, "conflict");
+      const second = await waiting("owner-cancel");
+      const stopped = (await call("cancel", second.id, ada)).value;
+      assert.ok(stopped.state === "cancelling" || stopped.state === "cancelled");
+      await t.waitFor(async () => {
+        await ws.tasks.tick();
+        assert.equal((await call("get", second.id, ada)).value.state, "cancelled");
+      }, { timeout: 20_000, interval: 50 });
+      assert.ok(aborted);
+      assert.equal((await call("answer", second.id, ada)).error.code, "conflict");
+      assert.ok(ws.messages.every(message => !message.text.includes(text) && !message.text.includes(question)));
+      const visible = JSON.stringify([run, completed, stopped, ws.messages]);
+      for (const who of [ada, member, admin, outside]) assert.ok(!visible.includes(who.cookie.split("=")[1]));
+      assert.ok(!visible.includes("Prompt for unrelated-thread-content"));
+      safe(visible);
+    });
+  }
 }

@@ -43,7 +43,11 @@ export function actConditionProblems(acts: readonly CapabilityAct[], input: Json
 }
 
 export function selectCapabilityActs(acts: readonly CapabilityAct[] | undefined, input: Readonly<Record<string, unknown>>): CapabilityAct[] {
-  return (acts ?? []).filter(({ when }) => when === undefined || (Object.hasOwn(input, when) && input[when] !== false));
+  return (acts ?? []).filter(({ when }) => {
+    if (when === undefined) return true;
+    const value = Object.hasOwn(input, when) ? input[when] : undefined;
+    return value !== undefined && value !== false;
+  });
 }
 
 export interface CapabilityDefinition {

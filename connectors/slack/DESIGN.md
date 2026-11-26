@@ -41,4 +41,7 @@ The lead settled response handling, bearer authorization and the meaning of the 
 
 ## Open
 
+- In a Slack Connect shared channel, should the speaker's `workspace` identify the installing team or the speaker's own team, or should the connector ignore outside speakers? It currently uses the envelope's `team_id`. [AP8 question on shared channels](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7183213618).
+- Should the caller supply localized task state text or should the connector supply it from a message catalog? The connector currently sends the bare state word, such as `queued` or `running`. [AP8 question on state text](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7183213618).
+
 A live Slack installation can verify the full request URL and exercise delivery once the HTTP receiver and sender exist.

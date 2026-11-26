@@ -24,7 +24,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Supports | In this step |
 | --- | --- |
 | Threads, editing an answer, showing task states | Yes. The connector builds requests for the original conversation and thread. |
-| Direct messages, files | Both flags are false. This step implements app mentions and text replies. |
+| Direct messages, files | Slack supports both. The connector has yet to implement either feature, so `directMessages` and `files` are false. A later step enables each flag when it implements that feature. |
 
 ## Plan
 

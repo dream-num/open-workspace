@@ -80,6 +80,11 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Open
 
+- AP2 needs a production binding for AP1 grant items. The API can pass its existing apps repository to `registerGrantStore`, or Identity can provide a narrower service. The API tests inject the repository. Without the binding a delegated declared act is refused.
+- AP1 stores items against an OAuth parent. A personal inside agent has an agent account but no OAuth parent. Its existing resource limits still apply. An explicit inside-agent parent or a separate item lookup by agent account would enable the third check there.
+- AP1's item view omits single-use state. After the store consumes such an item, a resumed task cannot distinguish its own use from an independent revocation. A task-bound consumption receipt would allow that distinction. Audience-restricted items also need a verified audience binding.
+- The MCP transport builds the unauthenticated JSON-RPC response before admission. It needs to carry the shared error body in its error data while retaining the HTTP challenge.
+
 - A cluster refuses a machine of a role that shares the stores unless they are PostgreSQL and an object store (N2); the design says it also needs the bus. Refusing a token for `api`, `collab` or `worker` while `WORKSPACE_BUS` is `memory` would add the bus to the cluster's view of its stores (`@open-workspace/core/cluster`, by addition) and to N2's tests, which join an `api` machine without one. Until then machines on the bus in memory share the database correctly and hear each other only through the outbox, and cached settings follow within 5 seconds (N3, to be settled with N5).
 - The CI check job runs the bus's tests on Valkey 8 standalone. A Valkey in cluster mode needs a command a service container cannot be given (`--cluster-enabled yes`) and a step that assigns its slots; the tests run on one whenever `WORKSPACE_TEST_REDIS_CLUSTER_URL` names a node of it, and were run on Redis 7.0.15 in cluster mode by hand (N3).
 - Presence uses each machine's clock for expiry, not the server's (rule 6 of the design's section 5 asks for the database's): presence is a hint, machines are kept in time by NTP, and the server's clock would need a script, which the stand-in does not run.

@@ -47,3 +47,7 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 ## X7 agent access
 
 Capabilities may declare discovery toolsets. Error guidance identifies named capabilities for the HTTP, CLI and MCP adapters. See [the MCP guide](../../docs/guides/mcp.md#connect-a-client).
+
+## AP2.1 One decision for every way in
+
+The shared error schema reserves `detail.resolution`; the policy resolution requires `rule` and `level`. HTTP, MCP and CLI formatters preserve structured guidance.

@@ -130,3 +130,7 @@ A narrowing definition opts in through `scopes: ["organization", "group", "user"
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## AP2.1 One decision for every way in
+
+The registry asks the policy provider for delegated and service calls. A declared act checks the resolved resources before the item store. Tasks store their item ceiling and recheck their original act before execution and delivery. The API composition needs to register the AP1 store.

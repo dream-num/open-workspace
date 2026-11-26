@@ -151,6 +151,8 @@ export interface CapabilityParts { runs: Runs; contexts: Contexts; profiles: Pro
 
 export function copilotCapabilities({ runs, contexts, profiles, models, readAloud }: CapabilityParts): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
+  // Saved command results can include the task's private prompt, question and answer.
+  const authorizeRunResult: NonNullable<Capability<{ id: string }>["authorizeResult"]> = async ({ id }, caller) => { await runs.read(id, caller); };
   // Nothing of a run can be done without the model its organization chose for conversations (AI-03).
   const modelReady = { availability: (context: Parameters<ModelService["available"]>[1]) => models.available(CHAT_USE, context) };
   return [
@@ -239,21 +241,21 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       description: "Answers the question a run of the caller's waits on: whether Copilot may make the call it asked about, one that leaves the workspace or cannot be undone. Declined, the call is not made and Copilot is told not to try it again. Answers with the run.",
       input: { type: "object", required: ["id", "ask", "allow"], additionalProperties: false, properties: { id, ask: { type: "string", description: "The question's id, from the run's ask." }, allow: { type: "boolean" } } },
       output: run,
-    }, ({ id: runId, ask: question, allow }, call) => runs.answer(runId, question, allow, call)),
+    }, ({ id: runId, ask: question, allow }, call) => runs.answer(runId, question, allow, call), { authorizeResult: authorizeRunResult }),
 
     define<{ id: string; text: string; input?: PromptInput }>({
       ...command, id: "copilot.run.steer", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: whileRunning },
       description: "Tells a run of the caller's something while it works, as a person speaks up while Copilot is busy: it is taken in at the run's next step, without stopping it, whether it was typed or said (input voice). Answers with the run.",
       input: { type: "object", required: ["id", "text"], additionalProperties: false, properties: { id, text: { type: "string", minLength: 1, maxLength: 4000 }, input: promptInput } },
       output: run,
-    }, ({ id: runId, text, input }, call) => runs.steer(runId, text, call, input)),
+    }, ({ id: runId, text, input }, call) => runs.steer(runId, text, call, input), { authorizeResult: authorizeRunResult }),
 
     define<{ id: string }>({
       ...command, id: "copilot.run.cancel", idempotent: true,
       description: "Stops a run of the caller's: the model call and the tool call it is in are let go, a question it waits on is declined, and what it already did stays done. Answers with the run once it has stopped; a run that has ended is answered as it is.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: run,
-    }, ({ id: runId }, call) => runs.cancel(runId, call)),
+    }, ({ id: runId }, call) => runs.cancel(runId, call), { authorizeResult: authorizeRunResult }),
 
     define<{ id: string }>({
       ...query, id: "copilot.run.speak", openWorld: true,

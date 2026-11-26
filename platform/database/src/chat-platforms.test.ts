@@ -11,6 +11,8 @@ for (const engine of databaseKinds) {
     const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
     const db = await openWorkspaceDatabase(engine, { directory, url: await postgres?.database() });
     t.after(async () => { await db.close(); await postgres?.stop(); await rm(directory, { recursive: true, force: true }); });
+    for (const id of ["ada", "grace"]) await db.accounts.putUser({ id, name: id }, 10);
+    await db.organization.putOrganization({ id: "second", name: "Second", joinPolicy: "invitation", createdAt: 10, createdBy: "ada" });
     return db.chatPlatforms;
   });
 }

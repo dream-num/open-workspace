@@ -54,9 +54,11 @@ By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):
 - **The lowest PostgreSQL is 15.** The SDK's adapters need 13; 13 and 14 are past the PostgreSQL project's support. CI runs the tests and the end-to-end suite on 15, and the tests on a developer's machine start 18.
 - **The SDK's tables are not copied by the moving command.** Today they hold the records of Office conversions, which are made again. Collaborative documents (W8) would need the SDK's own export; until then a source that holds any stops the move with that reason.
 
-## Chat platform installations (AP8.2)
+## Chat platform installations and links (AP8)
 
 Migration 240 gives each platform and external installation id one address. A delivery's primary key combines the local installation id and the platform delivery id. One conflict-checked insert claims it. The outbox joins that transaction. Removing an installation cascades to its deliveries.
+
+Migration 241 stores one link per organization, platform, speaker team and speaker user. An active link cannot be reassigned. Revocation permits a later confirmation to create a new link. The address table stores a SHA-256 token digest with its organization, speaker and expiry. The existing account recovery links identify a workspace user or email and cannot bind an outside speaker. Preview reads the address. Confirmation takes it conditionally and creates the link inside the same identity transaction. Both tables move with the installation.
 
 ## Open
 

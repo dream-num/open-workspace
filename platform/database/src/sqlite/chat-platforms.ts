@@ -1,3 +1,4 @@
+import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
 import { deliveryRow, deliveryValues, installationRow, installationValues, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -13,7 +14,32 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
   const delivery = database.prepare("SELECT * FROM chat_platform_deliveries WHERE installation_id = ? AND delivery_id = ?");
   const orgs = database.prepare("SELECT DISTINCT i.workspace_id FROM chat_platform_installations i JOIN chat_platform_deliveries d ON d.installation_id = i.id");
   const purge = database.prepare("DELETE FROM chat_platform_deliveries WHERE received_at < ? AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = ?)");
+  const sql = linkStatements(() => "?");
+  const createLink = database.prepare(sql.create);
+  const listLink = database.prepare(sql.list);
+  const ownLink = database.prepare(sql.own);
+  const useLink = database.prepare(sql.use);
+  const revokeLink = database.prepare(sql.revoke);
+  const issueLink = database.prepare(sql.issue);
+  const previewLink = database.prepare(sql.preview);
+  const takeLink = database.prepare(sql.take);
   return repositoryOf<ChatPlatformRepository>(database, {
+    createLink: (org, speaker, account, now) => createLink.run(...speakerKey(org, speaker), account, now).changes === 1,
+    links(org, account) {
+      const rows = account === undefined ? listLink.all(org) : ownLink.all(org, account);
+      return (rows as LinkRow[]).map(linkRow);
+    },
+    useLink(org, speaker, now) {
+      const row = useLink.get(now, now, ...speakerKey(org, speaker)) as LinkRow | undefined;
+      return row && linkRow(row);
+    },
+    revokeLink: (org, speaker, account, now) => revokeLink.run(now, ...speakerKey(org, speaker), account).changes === 1,
+    issueLinkAddress: (hash, addr) => issueLink.run(...speakerKey(addr.organization, addr.speaker), hash, addr.expiresAt).changes === 1,
+    linkAddress(org, hash, now) {
+      const row = previewLink.get(org, hash, now) as AddressRow | undefined;
+      return row && addressRow(row);
+    },
+    takeLinkAddress: (org, speaker, hash, now) => takeLink.run(...speakerKey(org, speaker), hash, now).changes === 1,
     installations: workspace => (list.all(workspace) as InstallationRow[]).map(installationRow),
     installation(workspace, id) {
       const row = one.get(workspace, id) as InstallationRow | undefined;

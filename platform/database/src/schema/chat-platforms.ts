@@ -31,3 +31,32 @@ const tables = (time: string) => `
 export const chatPlatformMigration: Migration = {
   id: 240, name: "identity: chat platform installations and durable deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT"),
 };
+
+const linkTables = (time: string, hashCheck: string) => `
+  CREATE TABLE chat_platform_links (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,
+    speaker_team TEXT NOT NULL,
+    speaker_user TEXT NOT NULL,
+    account_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    linked_at ${time} NOT NULL,
+    last_used_at ${time},
+    revoked_at ${time},
+    PRIMARY KEY (workspace_id, platform, speaker_team, speaker_user)
+  );
+  CREATE INDEX chat_platform_links_account ON chat_platform_links(workspace_id, account_id);
+  CREATE TABLE chat_platform_link_addresses (
+    token_hash TEXT NOT NULL PRIMARY KEY CHECK (${hashCheck}),
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,
+    speaker_team TEXT NOT NULL,
+    speaker_user TEXT NOT NULL,
+    expires_at ${time} NOT NULL
+  );
+`;
+
+export const chatPlatformLinksMigration: Migration = {
+  id: 241, name: "identity: chat speaker links and single-use addresses",
+  sqlite: linkTables("INTEGER", "length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*'"),
+  postgres: linkTables("BIGINT", "token_hash ~ '^[0-9a-f]{64}$'"),
+};

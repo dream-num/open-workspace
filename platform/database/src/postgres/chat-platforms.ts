@@ -1,9 +1,35 @@
+import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
 import { deliveryRow, deliveryValues, installationRow, installationValues, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformRepository {
+  const sql = linkStatements(index => "$" + index);
   return repositoryOf<ChatPlatformRepository>(database, {
+    async createLink(on, org, speaker, account, now) {
+      return (await on.query(sql.create, [...speakerKey(org, speaker), account, now])).rowCount === 1;
+    },
+    async links(on, org, account) {
+      const result = account === undefined ? await on.query<LinkRow>(sql.list, [org]) : await on.query<LinkRow>(sql.own, [org, account]);
+      return result.rows.map(linkRow);
+    },
+    async useLink(on, org, speaker, now) {
+      const [row] = (await on.query<LinkRow>(sql.use, [now, now, ...speakerKey(org, speaker)])).rows;
+      return row && linkRow(row);
+    },
+    async revokeLink(on, org, speaker, account, now) {
+      return (await on.query(sql.revoke, [now, ...speakerKey(org, speaker), account])).rowCount === 1;
+    },
+    async issueLinkAddress(on, hash, addr) {
+      return (await on.query(sql.issue, [...speakerKey(addr.organization, addr.speaker), hash, addr.expiresAt])).rowCount === 1;
+    },
+    async linkAddress(on, org, hash, now) {
+      const [row] = (await on.query<AddressRow>(sql.preview, [org, hash, now])).rows;
+      return row && addressRow(row);
+    },
+    async takeLinkAddress(on, org, speaker, hash, now) {
+      return (await on.query(sql.take, [...speakerKey(org, speaker), hash, now])).rowCount === 1;
+    },
     async installations(on, workspace) {
       return (await on.query<InstallationRow>("SELECT * FROM chat_platform_installations WHERE workspace_id = $1 ORDER BY platform, installation", [workspace])).rows.map(installationRow);
     },

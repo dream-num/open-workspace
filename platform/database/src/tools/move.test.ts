@@ -107,6 +107,10 @@ async function seeded(context: TestContext) {
   await config.record(change);
   await config.putSecret("s", "sealed", 1, now);
   const platforms = sqliteChatPlatforms(database);
+  const speaker = { platform: "slack", workspace: "team", user: "speaker" };
+  await platforms.createLink("default", speaker, "u-ada", now);
+  await platforms.useLink("default", speaker, now + 1);
+  await platforms.issueLinkAddress("a".repeat(64), { organization: "default", speaker, expiresAt: now + 600_000 });
   const pending = { id: "pending", workspace: "default", platform: "slack", installation: "new-team", state: "pending" as const,
     createdBy: "u-ada", createdAt: now, updatedAt: now };
   await platforms.create(pending);
@@ -247,6 +251,7 @@ function expectedTables() {
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
+    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 },
   ];
 }
 
@@ -271,6 +276,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const target = await openPostgres(url, workspaceMigrations);
   context.after(async () => { source.close(); await target.close(); });
   const platforms = postgresChatPlatforms(target);
+  assert.deepEqual(await platforms.links("default"), await sqliteChatPlatforms(source).links("default"));
+  const hash = "a".repeat(64);
+  const address = await sqliteChatPlatforms(source).linkAddress("default", hash, now);
+  assert.ok(address);
+  assert.deepEqual(await platforms.linkAddress("default", hash, now), address);
+  assert.ok(await platforms.takeLinkAddress("default", address.speaker, hash, now));
+  assert.equal(await platforms.takeLinkAddress("default", address.speaker, hash, now), false);
   assert.deepEqual(await platforms.installations("default"), await sqliteChatPlatforms(source).installations("default"));
   const delivery = await sqliteChatPlatforms(source).delivery("active", "event");
   assert.ok(delivery);

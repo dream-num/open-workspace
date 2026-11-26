@@ -1,4 +1,4 @@
-import type { PlatformIgnoreReason, PlatformMention } from "@open-workspace/core/chat-platform";
+import type { PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -19,7 +19,23 @@ export interface StoredChatDelivery {
   state: "handed" | "ignored";
 }
 
+export interface PlatformLinkAddress {
+  organization: string;
+  speaker: PlatformSpeaker;
+  expiresAt: number;
+}
+
 export interface ChatPlatformRepository {
+  /** Creates or relinks a revoked speaker. An active link cannot be replaced. */
+  createLink(organization: string, speaker: PlatformSpeaker, account: string, now: number): Promise<boolean>;
+  links(organization: string, account?: string): Promise<PlatformLink[]>;
+  /** Atomically resolves an active link and records its use. */
+  useLink(organization: string, speaker: PlatformSpeaker, now: number): Promise<PlatformLink | undefined>;
+  revokeLink(organization: string, speaker: PlatformSpeaker, account: string, now: number): Promise<boolean>;
+  issueLinkAddress(tokenHash: string, address: PlatformLinkAddress): Promise<boolean>;
+  linkAddress(organization: string, tokenHash: string, now: number): Promise<PlatformLinkAddress | undefined>;
+  /** Consume and create the link inside the same atomically callback. */
+  takeLinkAddress(organization: string, speaker: PlatformSpeaker, tokenHash: string, now: number): Promise<boolean>;
   installations(workspace: string): Promise<StoredInstallation[]>;
   installation(workspace: string, id: string): Promise<StoredInstallation | undefined>;
   destination(platform: string, installation: string): Promise<StoredInstallation | undefined>;

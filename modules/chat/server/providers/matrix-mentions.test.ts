@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ProviderMessage } from "../provider.ts";
+import { chatFor, startHomeserver } from "../testing-setup.ts";
+import { RECORD } from "./matrix.ts";
+
+test("Matrix returns the committed draft on retry and authenticates picks and app authors on recovery", async (context) => {
+  const homeserver = await startHomeserver();
+  context.after(() => homeserver.stop());
+  const { provider } = chatFor(homeserver.url);
+  context.after(() => provider.close());
+  const room = await provider.createRoom("acme", { id: "budget", kind: "space", name: "Budget" }, [
+    { user: "ada", name: "Ada", role: "manager" },
+  ]);
+  const { next } = await provider.sync("acme", undefined, 0);
+  const draft: ProviderMessage = {
+    id: "picked-message", text: "@Reviewer", everyone: false, files: [], picked: true,
+    mentions: [{ start: 0, length: 9, ref: { kind: "connector", id: "reviewer", resource: { workspace: "acme", type: "chat.conversation", id: "budget" } } }],
+  };
+  const first = await provider.send("acme", room, "ada", draft, draft.id);
+  assert.deepEqual(first.message, draft);
+  const retry = await provider.send("acme", room, "ada", { ...draft, text: "A different request" }, draft.id);
+  assert.deepEqual(retry, first);
+  const state: ProviderMessage = {
+    id: "task-state", text: "Queued", files: [], everyone: false, mentions: [], root: first.eventId,
+    app: { connector: "reviewer", name: "Reviewer", requester: "ada", task: "review", state: "queued" },
+  };
+  const posted = await provider.send("acme", room, "reviewer", state, state.id);
+  assert.equal(posted.sender, "reviewer");
+  assert.deepEqual(posted.message.app, state.app);
+  const edited = await provider.edit("acme", room, "reviewer", posted.eventId,
+    { ...state, app: { ...state.app!, state: "running" } }, "app-edit-review");
+  assert.equal(await provider.settleEdit("acme", room, "reviewer", posted.eventId, "app-edit-review"), edited.eventId);
+
+  // Include a copy carrying the original proof and a person's claim to app authorship in the recovered timeline.
+  const fetch = globalThis.fetch;
+  context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await fetch(...args);
+    if (!response.url.includes("/sync?")) return response;
+    type Event = { event_id: string; content: { [RECORD]: { id: string; app?: ProviderMessage["app"] } } };
+    const sync = await response.json() as { rooms: { join: Record<string, { timeline: { events: Event[] } }> } };
+    const events = sync.rooms.join[room].timeline.events;
+    const source = events.find(event => event.event_id === first.eventId)!;
+    const copied = structuredClone(source);
+    copied.event_id = "$copy";
+    copied.content[RECORD].id = "copied-message";
+    copied.content[RECORD].app = state.app;
+    events.push(copied);
+    return Response.json(sync);
+  });
+  const recovered = (await provider.sync("acme", next, 0)).events;
+  assert.deepEqual(recovered.find(event => event.eventId === first.eventId), first);
+  assert.deepEqual(recovered.find(event => event.eventId === posted.eventId), posted);
+  const edit = recovered.find(event => event.eventId === edited.eventId);
+  assert.ok(edit?.type === "edit");
+  assert.equal(edit.message.app?.state, "running");
+  const copy = recovered.find(event => event.eventId === "$copy");
+  assert.ok(copy?.type === "message");
+  assert.equal(copy.message.picked, undefined);
+  assert.equal(copy.message.app, undefined);
+});

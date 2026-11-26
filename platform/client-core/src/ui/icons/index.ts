@@ -193,6 +193,7 @@ export { WholeWord } from "./WholeWord";
 export { WrapText } from "./WrapText";
 export { X } from "./X";
 export { ZoomIn } from "./ZoomIn";
+export { RefreshCw } from "./RefreshCw";
 export { AtSign } from "./AtSign";
 export { BellOff } from "./BellOff";
 export { Code } from "./Code";

@@ -40,6 +40,7 @@ if (process.platform === "win32" && !data) {
   const definitions = registry.definitions();
   const modules = [
     "admin",
+    "authorization",
     "nextcloud",
   ];
   for (const module of modules) await t.test(module, () => {

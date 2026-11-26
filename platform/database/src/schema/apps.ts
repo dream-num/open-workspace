@@ -163,6 +163,13 @@ const taskTokens = `
   CREATE INDEX oauth_tokens_task ON oauth_tokens(task_id) WHERE task_id IS NOT NULL;
 `;
 
+const taskDispatch = `
+  ALTER TABLE oauth_clients ADD COLUMN task_only INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE oauth_tokens ADD COLUMN task_nonce TEXT;
+  ALTER TABLE oauth_tokens ADD COLUMN task_scopes TEXT;
+  CREATE UNIQUE INDEX oauth_task_dispatch ON oauth_tokens(grant_id, task_id) WHERE task_nonce IS NOT NULL;
+`;
+
 const grantReceipts = `
   ALTER TABLE oauth_grant_items ADD COLUMN use_operation TEXT;
   ALTER TABLE oauth_grant_items ADD COLUMN use_task TEXT;
@@ -176,5 +183,6 @@ export const appsMigrations: Migration[] = [
   { id: 183, name: "sign-in apps of organizations, and the keys ID tokens are signed with", sqlite: signInService("INTEGER"), postgres: signInService("BIGINT") },
   { id: 230, name: "OAuth resource grant items", sqlite: grantItems("INTEGER"), postgres: grantItems("BIGINT") },
   { id: 236, name: "OAuth credentials bound to one mention task", sqlite: taskTokens, postgres: taskTokens },
+  { id: 238, name: "mention connector clients and retryable task dispatch", sqlite: taskDispatch, postgres: taskDispatch },
   { id: 245, name: "operation receipts for single-use grants", sqlite: grantReceipts, postgres: grantReceipts },
 ];

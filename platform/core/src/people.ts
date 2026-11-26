@@ -179,6 +179,7 @@ const base = { version: 1, module: "organization", execution: "inline", openWorl
 export const peopleCapabilities = {
   search: {
     ...base, id: "organization.people.search", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "organization.directory" },
     description: "Finds people, groups and members' agents of the organization by the start of a name, of a word of it, of its reading (pinyin, kana) or its initials, or of an address. A member finds the organization; a guest or a service account finds only the people they share a conversation, document or to-do with. Answers with the matches, the people already in the place (among) first, then recent ones, then the directory, each marked with why, and whether more matched.",
     input: {
       type: "object", additionalProperties: false,
@@ -194,12 +195,14 @@ export const peopleCapabilities = {
   },
   get: {
     ...base, id: "organization.people.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: { act: "read", resource: "organization.directory" },
     description: "The cards of people, groups or members' agents by id, as a mention names them: name, address, picture, reading, a person's groups and time zone, a group's description and size, an agent's person. A group's card also says whether the caller administers it and, where the organization lets the caller see them, its members, groups it holds with their members under them, and its administrators. Ids the caller may not find are left out exactly as ids that do not exist, so a name is drawn from an id only for whom the caller may find.",
     input: { type: "object", required: ["ids"], additionalProperties: false, properties: { ids: { ...ids("The ids to read.", GET_LIMIT), minItems: 1 } } },
     output: { type: "object", required: ["people"], properties: { people: { type: "array", items: directoryCardSchema } } },
   },
   update: {
     ...base, id: "organization.people.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: { act: "edit", resource: "organization.directory", reaches: ["people"] },
     description: "Sets how a member's name is read, in pinyin, kana or a romanization, so that people find them by it and by its initials. Each member sets their own; the organization's administrators set anyone's by userId. An empty reading removes it. Answers with the member's card.",
     input: {
       type: "object", required: ["reading"], additionalProperties: false,

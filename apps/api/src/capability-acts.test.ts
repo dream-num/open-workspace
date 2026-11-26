@@ -41,9 +41,11 @@ if (process.platform === "win32" && !data) {
   const modules = [
     "admin",
     "authorization",
+    "directoryfixture",
     "identity",
     "localization",
     "nextcloud",
+    "organization",
   ];
   for (const module of modules) await t.test(module, () => {
     const entries = definitions.filter(entry => entry.module === module);

@@ -16,6 +16,7 @@ test("module capabilities declare their grantable acts and resources (AGP-024, A
     },
   }]);
   const catalog = registry.definitions();
+  assert.equal(catalog.find(entry => entry.id === "drive.file.read")?.acts?.act, "read");
   for (const module of ["drive", "office", "exchange", "sites", "knowledge"]) {
     await context.test(module, () => {
       const entries = catalog.filter(entry => entry.module === module);

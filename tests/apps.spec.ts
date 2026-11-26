@@ -27,7 +27,7 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   const verifier = randomBytes(32).toString("base64url");
   const query = new URLSearchParams({
     authorization_details: JSON.stringify([
-      { type: "open_workspace_grant", actions: ["drive.file.read"], resource: { kind: "drive.file", id: "sales" } },
+      { type: "open_workspace_grant", actions: ["read"], resource: { kind: "drive.file", id: "sales" } },
       { type: "open_workspace_grant", actions: ["office.sheet.write"], resource: { kind: "drive.file", id: "quote" } },
     ]),
     response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "xyz",
@@ -47,7 +47,7 @@ test("Grace allows an app on the consent screen, it works as her, and stops once
   expect(answer.searchParams.get("state")).toBe("xyz");
   const saved = await (await grace.request.post(api("capabilities/identity.app.grant.list"), { headers: { origin: PAGE }, data: { app: client } })).json();
   expect(saved).toEqual([
-    expect.objectContaining({ acts: ["drive.file.read"], resource: { kind: "drive.file", id: "sales" } }),
+    expect.objectContaining({ acts: ["read"], resource: { kind: "drive.file", id: "sales" } }),
   ]);
   expect(saved[0].expiresAt - saved[0].createdAt).toBe(7 * 86_400_000);
 

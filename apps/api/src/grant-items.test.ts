@@ -15,7 +15,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { installed } from "./server.ts";
 import { accountsServer, bearer } from "./testing.ts";
 
-const read = "drive.file.read", write = "office.sheet.write";
+const read = "read", write = "office.sheet.write";
 const list = "identity.app.grant.list", narrow = "identity.app.grant.narrow";
 const detail = (actions: string[], id?: string): AuthorizationDetail => ({
   type: "open_workspace_grant", actions, resource: { kind: "drive.file", ...(id ? { id } : {}) },

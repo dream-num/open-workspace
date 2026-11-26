@@ -72,6 +72,16 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
         [id, grantId, kind, now, expiresAt, credentialId ?? null]);
     },
     async token(on, id) { const [row] = (await on.query(tokenQuery("$1"), [id])).rows as TokenRow[]; return row && holderOf(row); },
+    async putTaskReference(on, id, grant, task, now, expiresAt) {
+      await on.query("INSERT INTO oauth_tokens (id, grant_id, task_id, created_at, expires_at, kind) VALUES ($1, $2, $3, $4, $5, 'task-reference')",
+        [id, grant, task, now, expiresAt]);
+    },
+    exchangeTaskReference: async (on, reference, token, now, expiresAt) => (await on.query(`UPDATE oauth_tokens SET id = $1, kind = 'task-access', created_at = $2, expires_at = $3
+      WHERE id = $4 AND kind = 'task-reference' AND revoked_at IS NULL AND expires_at > $2`, [token, now, expiresAt, reference])).rowCount === 1,
+    async revokeTaskCredentials(on, workspace, task, now) {
+      await on.query(`UPDATE oauth_tokens SET revoked_at = $1 WHERE task_id = $2 AND revoked_at IS NULL
+        AND grant_id IN (SELECT id FROM oauth_grants WHERE workspace_id = $3)`, [now, task, workspace]);
+    },
     async revokeToken(on, id, now) { await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [now, id]); },
     async touchGrant(on, id, now) { await on.query("UPDATE oauth_grants SET used_at = $1 WHERE id = $2 AND (used_at IS NULL OR used_at < $3)", [now, id, now - 60_000]); },
     // A service account (K6): a user for its name, a client and a grant for its tokens, and its own row.

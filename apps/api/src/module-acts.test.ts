@@ -18,7 +18,10 @@ test("module capabilities declare their grantable acts and resources (AGP-024, A
   const catalog = registry.definitions();
   const actsOf = (id: string) => catalog.find(entry => entry.id === id)?.acts;
   assert.equal(actsOf("drive.file.read")?.[0]?.act, "read");
-  assert.equal(actsOf("office.sheet.write")?.[0]?.act, "edit");
+  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file" }]);
+  assert.deepEqual(actsOf("office.tool.submit"), [{ act: "edit", resource: "drive.file" }]);
+  assert.deepEqual(actsOf("office.page.render"), [{ act: "preview", resource: "office.input", reaches: ["outside"] }]);
+  assert.deepEqual(actsOf("office.sheet.import.preview"), [{ act: "preview", resource: "office.input" }]);
   assert.deepEqual(actsOf("drive.file.update"), [
     { act: "edit", resource: "drive.file" },
     { act: "move", resource: "drive.file", when: "folder" },

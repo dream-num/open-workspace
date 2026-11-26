@@ -27,7 +27,7 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 
 ## Offers to others
 
-Document tools declare their acts on the Drive file. Queued tool submission and result retrieval act on a workspace task, and export metadata is read from the export record (AGP-024, AGP-025).
+Document tools declare their acts on the Drive file. Queued submission declares the widest tool permission, editing a Drive file. Retrieving the result reads a workspace task. Page rendering and spreadsheet import previews act on supplied Office input, and export metadata is read from the export record (AGP-024, AGP-025).
 
 - `office.*` capabilities; among them `office.range.list`, `read`, `append`, `try`, `name` and `remove`, the binding provider for sheets that `modules/sites` uses, run through the catalog's pipeline as the visitor; a context provider for Copilot
 

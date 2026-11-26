@@ -40,7 +40,7 @@ export function baseTools(kit: ToolKit): Capability[] {
   return [
     capability<{ id: string; table?: string; offset?: number; limit?: number }>({
       ...query, id: "office.base.read",
-      acts: { act: "read", resource: "drive.file" },
+      acts: [{ act: "read", resource: "drive.file" }],
       description: `Reads a smart table: its tables, the fields of one table and a page of its records in the order of its first view, each record with its id and its values by field name. Answers ${PAGE} records unless limit says otherwise, with the total and whether more follow; offset reads on.`,
       input: {
         type: "object", required: ["id"],
@@ -63,7 +63,7 @@ export function baseTools(kit: ToolKit): Capability[] {
     }),
     capability<{ id: string; table?: string; records?: RecordInput[]; delete?: string[] }>({
       ...command, id: "office.base.write", idempotent: false,
-      acts: { act: "edit", resource: "drive.file" },
+      acts: [{ act: "edit", resource: "drive.file" }],
       description: "Writes records of a smart table: a record without an id is added, one with an id has the fields given changed, and the ids in delete are removed. Values are by field name: text, a number, true or false, an option's name, a list of option names for a multiple select, a date as 2026-11-22 or 2026-11-22T14:30, or null to empty a field. Every value is checked before anything is written. Answers with the records written as they are now.",
       input: {
         type: "object", required: ["id"],
@@ -86,7 +86,7 @@ export function baseTools(kit: ToolKit): Capability[] {
     }),
     capability<{ id: string; change: BaseChange; table?: string; field?: string; name?: string; type?: string; options?: string[] }>({
       ...command, id: "office.base.reshape", idempotent: false,
-      acts: { act: "edit", resource: "drive.file" },
+      acts: [{ act: "edit", resource: "drive.file" }],
       description: `Changes the shape of a smart table: add_table, rename_table and delete_table change its tables; add_field adds a field of a type (${fieldTypes.join(", ")}) with its options for a select; rename_field and delete_field change a field; add_options adds options to a select field. Answers with every table and the fields of the table changed.`,
       input: {
         type: "object", required: ["id", "change"],

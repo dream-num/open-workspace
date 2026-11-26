@@ -103,7 +103,7 @@ export const office: ServerModule = {
     const capabilities: Capability[] = [
       capability<{ kind: OfficeKind; name: string; folder?: string; rows?: unknown[][]; text?: string }>({
         ...command, id: "office.document.create", idempotent: false,
-        acts: { act: "create", resource: "drive.file", undo: "drive.file.trash" },
+        acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }],
         description: "Makes a new file for one of the editors: a spreadsheet (sheet), a paged document (doc), a pageless smart doc (smartdoc), a presentation (slide), a smart table (base) or a whiteboard (board). A sheet can start with rows of cells. A smart doc can start with Markdown: headings, lists, tables, links, quotes and code. A doc can start with text, a paragraph per line, where a line that starts with # is a heading. The other kinds start empty. Answers with the new file's entry.",
         input: {
           type: "object", required: ["kind", "name"],
@@ -137,7 +137,7 @@ export const office: ServerModule = {
       }),
       capability<{ id: string; sheet?: string; range?: string }>({
         ...query, id: "office.sheet.read",
-        acts: { act: "read", resource: "drive.file" },
+        acts: [{ act: "read", resource: "drive.file" }],
         description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell.",
         input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." } } },
         output: sheetView,
@@ -159,7 +159,7 @@ export const office: ServerModule = {
         (api, workbook) => writeRows(api, workbook, present(name), present(cell) ?? "A1", rows))),
       capability<{ id: string; sheet?: string; change: Change; at?: string | number; count?: number; name?: string }>({
         ...command, id: "office.sheet.reshape", idempotent: false,
-        acts: { act: "edit", resource: "drive.file" },
+        acts: [{ act: "edit", resource: "drive.file" }],
         description: "Changes the shape of a spreadsheet: inserts or deletes rows or columns, or adds, renames or deletes a sheet. Formulas that point at moved cells follow them. Answers with the workbook's sheets afterwards.",
         input: {
           type: "object", required: ["id", "change"],
@@ -176,7 +176,7 @@ export const office: ServerModule = {
         (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
       capability<{ id: string }>({
         ...query, id: "office.doc.read",
-        acts: { act: "read", resource: "drive.file" },
+        acts: [{ act: "read", resource: "drive.file" }],
         description: "Reads the text of a doc or a smart doc, a paragraph per line. Headings start with #. Lists and tables come as plain lines, a line per item or cell.",
         input: { type: "object", required: ["id"], properties: { id } },
         output: { type: "string" },
@@ -189,7 +189,7 @@ export const office: ServerModule = {
       }),
       capability<{ id: string; text: string; mode?: "append" | "replace" }>({
         ...command, id: "office.doc.write", idempotent: false,
-        acts: { act: "edit", resource: "drive.file" },
+        acts: [{ act: "edit", resource: "drive.file" }],
         description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. Answers with the document's text afterwards.",
         input: {
           type: "object", required: ["id", "text"],

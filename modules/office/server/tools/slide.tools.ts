@@ -50,7 +50,7 @@ export function slideTools(kit: ToolKit): Capability[] {
   return [
     capability<{ id: string }>({
       ...query, id: "office.slide.read",
-      acts: { act: "read", resource: "drive.file" },
+      acts: [{ act: "read", resource: "drive.file" }],
       description: "Reads a presentation: its slides in order, each with its layout, its speaker notes and what is on it, from back to front: placeholders with what they hold (title, body), text, shapes and pictures, each with its text and where it is. Answers with the presentation's name, the size of a slide and the slides.",
       input: { type: "object", required: ["id"], properties: { id } },
       output: presentationView,
@@ -60,7 +60,7 @@ export function slideTools(kit: ToolKit): Capability[] {
     }),
     capability<{ id: string; slides: NewSlide[]; at?: number }>({
       ...command, id: "office.slide.add", idempotent: false,
-      acts: { act: "edit", resource: "drive.file" },
+      acts: [{ act: "edit", resource: "drive.file" }],
       description: "Adds slides to a presentation, each made from a layout with its title, its body and its speaker notes. The body's lines become the bullets of the body placeholder. A presentation that holds nothing but the empty slide it was made with has that slide replaced. Answers with the presentation afterwards, as office.slide.read does.",
       input: {
         type: "object", required: ["id", "slides"],
@@ -88,7 +88,7 @@ export function slideTools(kit: ToolKit): Capability[] {
     }),
     capability<{ id: string; change: SlideChange; slide: string | number; element?: string; text?: string; to?: number }>({
       ...command, id: "office.slide.change", idempotent: false,
-      acts: { act: "edit", resource: "drive.file" },
+      acts: [{ act: "edit", resource: "drive.file" }],
       description: "Changes one slide of a presentation: set_title, set_body or set_notes puts text in its title, its body or its speaker notes; set_text puts text in one element office.slide.read names; move puts the slide at the number `to`; duplicate adds a copy after it; delete removes it; delete_element removes one element from it. Answers with the presentation afterwards.",
       input: {
         type: "object", required: ["id", "change", "slide"],

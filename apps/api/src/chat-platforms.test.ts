@@ -31,9 +31,26 @@ function noCredentials(value: unknown) {
   assert.ok([testSecret, fakeToken, rotated].every(secret => !text.includes(secret)), "a credential left the installation");
 }
 
+function checkOutput(t: TestContext) {
+  const capture = (stream: typeof process.stdout | typeof process.stderr) => {
+    const chunks: Buffer[] = [];
+    const writer = t.mock.method(stream, "write", (chunk: string | Uint8Array, encoding?: BufferEncoding) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk));
+      return true;
+    });
+    return { chunks, writer };
+  };
+  const streams = [capture(process.stdout), capture(process.stderr)];
+  t.after(() => {
+    for (const { writer } of streams) writer.mock.restore();
+    for (const { chunks } of streams) noCredentials(Buffer.concat(chunks).toString());
+  });
+}
+
 for (const engine of engines) {
   test(`${engine}: administrators manage chat installations over HTTP and MCP without disclosing credentials`, async t => {
     const ws = await fixture(t, engine);
+    checkOutput(t);
     const admin = await ws.person("admin-test", "owner");
     const member = await ws.person("member-test", "member");
     await ws.organization("second", "Second");
@@ -43,69 +60,60 @@ for (const engine of engines) {
       noCredentials(result);
       return result;
     };
-    const logs: Buffer[] = [];
-    const capture = (chunk: string | Uint8Array) => { logs.push(Buffer.from(chunk)); return true; };
-    const stdout = t.mock.method(process.stdout, "write", capture);
-    const stderr = t.mock.method(process.stderr, "write", capture);
-    try {
-      assert.equal((await call(ops.platforms.id, {}, member)).status, 403);
-      const platforms = await call(ops.platforms.id, {});
-      assert.equal(platforms.status, 200);
-      assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
-        { threads: true, editAnswer: true, states: true, directMessages: false, files: false });
-      const input = { platform: "slack", installation: "test-team", botUserId };
-      for (const installation of [".", "..", "\u0000", "\ud800"]) {
-        assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);
-      }
-      const created = await call(ops.create.id, input);
-      assert.equal(created.status, 200);
-      const { installation, manifest, requestUrl } = created.body;
-      assert.equal(installation.state, "pending");
-      assert.equal(installation.signingSecretSet, false);
-      assert.equal(manifest.settings.event_subscriptions.request_url, requestUrl);
-      assert.equal(requestUrl, publicOrigin + "/workspace-api/chat-platforms/slack/test-team/events");
-      const id = installation.id;
-      assert.equal((await call(ops.create.id, input, second)).status, 409);
-      assert.deepEqual((await call(ops.list.id, {}, second)).body, []);
-      assert.equal((await call(ops.update.id, { id, state: "off" }, second)).status, 404);
-      assert.equal((await call(ops.remove.id, { id }, second)).status, 404);
-      assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, state: "active" })).status, 400);
-      assert.equal((await call(ops.list.id, {})).body[0].signingSecretSet, false);
-      const active = await call(ops.update.id, { id, state: "active", signingSecret: testSecret, botToken: fakeToken });
-      assert.equal(active.body.signingSecretSet, true);
-      assert.equal(active.body.botTokenSet, true);
-      assert.equal((await call(ops.remove.id, { id })).status, 200);
-
-      const agent = await ws.app("Platform administration", admin, "read write administer");
-      const mcp = async (id: string, input: object = {}) => {
-        const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, agent.headers);
-        noCredentials(result);
-        assert.equal(result.status, 200);
-        assert.ok(result.body.result && !result.body.result.isError);
-        return JSON.parse(result.body.result.content[0].text);
-      };
-      assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
-      assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
-      const made = await mcp(ops.create.id, input);
-      const key = made.installation.id;
-      assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken, state: "active" })).state, "active");
-      assert.equal((await mcp(ops.list.id))[0].id, key);
-      assert.equal((await mcp(ops.remove.id, { id: key })).removed, true);
-      const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
-      assert.equal(events.length, 6);
-      const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });
-      assert.ok(audit.some(entry => entry.capability === ops.update.id && entry.outcome === "done"));
-      assert.ok(ws.lines.length > 0);
-      noCredentials([events, audit, ws.lines]);
-    } finally {
-      stdout.mock.restore();
-      stderr.mock.restore();
-      noCredentials(Buffer.concat(logs).toString());
+    assert.equal((await call(ops.platforms.id, {}, member)).status, 403);
+    const platforms = await call(ops.platforms.id, {});
+    assert.equal(platforms.status, 200);
+    assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
+      { threads: true, editAnswer: true, states: true, directMessages: false, files: false });
+    const input = { platform: "slack", installation: "test-team", botUserId };
+    for (const installation of [".", "..", "\u0000", "\ud800"]) {
+      assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);
     }
+    const created = await call(ops.create.id, input);
+    assert.equal(created.status, 200);
+    const { installation, manifest, requestUrl } = created.body;
+    assert.equal(installation.state, "pending");
+    assert.equal(installation.signingSecretSet, false);
+    assert.equal(manifest.settings.event_subscriptions.request_url, requestUrl);
+    assert.equal(requestUrl, publicOrigin + "/workspace-api/chat-platforms/slack/test-team/events");
+    const id = installation.id;
+    assert.equal((await call(ops.create.id, input, second)).status, 409);
+    assert.deepEqual((await call(ops.list.id, {}, second)).body, []);
+    assert.equal((await call(ops.update.id, { id, state: "off" }, second)).status, 404);
+    assert.equal((await call(ops.remove.id, { id }, second)).status, 404);
+    assert.equal((await call(ops.update.id, { id, signingSecret: testSecret, state: "active" })).status, 400);
+    assert.equal((await call(ops.list.id, {})).body[0].signingSecretSet, false);
+    const active = await call(ops.update.id, { id, state: "active", signingSecret: testSecret, botToken: fakeToken });
+    assert.equal(active.body.signingSecretSet, true);
+    assert.equal(active.body.botTokenSet, true);
+    assert.equal((await call(ops.remove.id, { id })).status, 200);
+
+    const agent = await ws.app("Platform administration", admin, "read write administer");
+    const mcp = async (id: string, input: object = {}) => {
+      const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, agent.headers);
+      noCredentials(result);
+      assert.equal(result.status, 200);
+      assert.ok(result.body.result && !result.body.result.isError);
+      return JSON.parse(result.body.result.content[0].text);
+    };
+    assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
+    assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
+    const made = await mcp(ops.create.id, input);
+    const key = made.installation.id;
+    assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken, state: "active" })).state, "active");
+    assert.equal((await mcp(ops.list.id))[0].id, key);
+    assert.equal((await mcp(ops.remove.id, { id: key })).removed, true);
+    const events = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.changed.type, limit: 100 });
+    assert.equal(events.length, 6);
+    const audit = await ws.database.work.audit.list({ workspace: "default", limit: 100 });
+    assert.ok(audit.some(entry => entry.capability === ops.update.id && entry.outcome === "done"));
+    assert.ok(ws.lines.length > 0);
+    noCredentials([events, audit, ws.lines]);
   });
 
   test(`${engine}: AGP-AT-09 authenticates challenges and commits concurrent Slack retries and their hand-over once`, async t => {
     const ws = await fixture(t, engine);
+    checkOutput(t);
     const admin = await ws.person("first-admin", "owner");
     await ws.organization("second", "Second");
     const other = await ws.person("second-admin", "owner", "second");
@@ -135,6 +143,7 @@ for (const engine of engines) {
     const handovers = (workspace: string) => ws.database.work.outbox.list({ workspace, type: chatPlatformEvents.mention.type, limit: 100 });
     const saved = (id: string, delivery = mention.event_id) => ws.database.chatPlatforms.delivery(id, delivery);
     const challenge = { type: "url_verification", challenge: "test-challenge" };
+    assert.equal((await ws.call("POST", first.path, challenge)).status, 401);
     assert.equal((await send(first.path, challenge, "incorrect-test-key")).status, 401);
     const malformed = await ws.server.app.inject({ method: "POST", url: first.path, payload: Buffer.from([0xff]),
       headers: { "content-type": "application/json" } });
@@ -175,7 +184,11 @@ for (const engine of engines) {
     await change(first.id, { state: "off" }, admin);
     assert.equal((await send(first.path, challenge, rotated)).status, 404);
     assert.equal((await send(first.path, mention, rotated)).status, 404);
-    noCredentials([events, await ws.database.work.audit.list({ workspace: "default", limit: 100 }), ws.lines]);
+    for (const workspace of ["default", "second"]) {
+      noCredentials(await ws.database.work.outbox.list({ workspace, limit: 100 }));
+      noCredentials(await ws.database.work.audit.list({ workspace, limit: 100 }));
+    }
+    noCredentials(ws.lines);
   });
 
   test(`${engine}: the worker expires chat deliveries after each organization's retention period`, async t => {

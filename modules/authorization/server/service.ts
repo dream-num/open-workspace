@@ -86,13 +86,23 @@ const article = (role: Role) => `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
 // Keep removals of default grants apart from the grants that confer a role.
 const removedDefaults = (type: string) => `${type}/removed-default-grants`;
 
-/** AP1's first three acts check their resource inside the handler. Bind their verified inputs at admission too. */
+/** These handlers check access during execution. Ask for the same file or organization at admission. */
 export const initialAgentTargets: import("@open-workspace/server-core/capabilities").AgentResources["targets"] = (definition, type, input, context) => {
   if (type === "organization.organization" && definition.id === "organization.organization.get") {
     const resource = { workspace: context.workspace, type, id: context.workspace };
     return { targets: [resource], uses: [{ resource, action: "read" }] };
   }
+  if (type === "drive.folder" && definition.id === "drive.folder.create" && typeof input.folder === "string") {
+    const parent = { workspace: context.workspace, type: "drive.file", id: input.folder };
+    return { targets: [{ ...parent, type }], uses: [{ resource: parent, action: "create_child" }] };
+  }
   if (type !== "drive.file" || typeof input.id !== "string") return undefined;
+  if (definition.id === "drive.file.update") {
+    const file = { workspace: context.workspace, type, id: input.id };
+    const uses = [{ resource: file, action: typeof input.name === "string" ? "edit" : "read" }];
+    if (typeof input.folder === "string") uses.push({ resource: { ...file, id: input.folder }, action: "create_child" });
+    return { targets: [file], uses };
+  }
   if (definition.id !== "drive.file.read" && definition.id !== "office.sheet.write") return undefined;
   const resource = { workspace: context.workspace, type, id: input.id };
   return { targets: [resource], uses: [{ resource, action: definition.id === "drive.file.read" ? "read" : "edit" }] };

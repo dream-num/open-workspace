@@ -47,6 +47,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         resolve: async (_workspace, ids) => new Map(ids.filter(id => id === "apfixture.summary").map(id => [id, { owner: "member", parents: [] }])),
       });
       tasks.defineQueue({ name: "apfixture", concurrency: 1, timeoutMs: 30_000, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 1 });
+      tasks.define({ kind: "apfixture.delivery.start", queue: "apfixture", description: "Queue a send for this admitted delivery.",
+        async run({ id }: { id: string }, { context }) {
+          return (await tasks.enqueue("apfixture.delivery.send", { id, part: "answer" }, context)).id;
+        },
+      });
       tasks.define({ kind: "apfixture.delivery.send", queue: "apfixture", description: "Send the next part of this delivery.",
         async run({ id, part }: { id: string; part: string }, { context, task }) {
           const read = await registry.check("apfixture.record.read", { id }, context);
@@ -62,6 +67,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         },
       });
       return { capabilities: [{
+        definition: {
+          id: "apfixture.delivery.admit", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "inline", idempotent: true,
+          description: "Hand a verified delivery to its worker.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
+          acts: [{ act: "reply", resource: "test.fixture", target: "id" }],
+          input: { type: "object", required: ["id"], properties: { id: { type: "string" } } }, output: { type: "string" },
+        },
+        resources({ id }, context) {
+          if (context.actor.id !== "member" || !records.has(String(id))) throw new WorkspaceError("not_found", "No such fixture record.");
+          return { targets: [{ workspace: context.workspace, type: "test.fixture", id: String(id) }], uses: [] };
+        },
+        async run({ id }, context) {
+          return (await tasks.enqueue("apfixture.delivery.start", { id }, context)).id;
+        },
+      }, {
         definition: {
           id: "apfixture.delivery.reply", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
           description: "Reply to the admitted delivery.", channels: ["http", "mcp", "automation"], requires: { scopes: ["write"] },
@@ -107,15 +126,29 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         run: () => ({ summarized: true }),
       }, {
         definition: {
+          id: "apfixture.record.copy", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "task", idempotent: false,
+          description: "Copy a fixture record to a destination.", channels: ["http", "mcp"], requires: { scopes: ["write"] },
+          acts: [{ act: "read", resource: "test.fixture", target: "source" }, { act: "edit", resource: "test.fixture", target: "destination" }],
+          input: { type: "object", required: ["source"], properties: { source: { type: "string" }, destination: { type: "string" } } }, output: { type: "string" },
+        },
+        resources({ source, destination }, context) {
+          if (context.actor.id !== "member" || !records.has(String(source)) || (destination && !records.has(String(destination)))) {
+            throw new WorkspaceError("not_found", "No such fixture record.");
+          }
+          return [];
+        },
+        run: ({ destination }) => destination ?? "collection",
+      }, {
+        definition: {
           id: "apfixture.record.read", module: "apfixture", version: 1, kind: "query", effect: "none", execution: "inline", idempotent: true,
           description: "Reads a stored fixture record whose module supplies no resolver.", channels: ["http", "mcp", "automation"], requires: { scopes: ["read"] },
-          acts: [{ act: "read", resource: "test.fixture" }],
+          acts: [{ act: "read", resource: "test.fixture", target: "id" }],
           input: { type: "object", properties: { id: { type: "string" } } },
           output: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
         },
         resources(input, context) {
           if (context.actor.id !== "member" || (input.id && !records.has(String(input.id)))) throw new WorkspaceError("not_found", "No such fixture record.");
-          return { targets: input.id ? [{ workspace: context.workspace, type: "test.fixture", id: String(input.id) }] : [], uses: [] };
+          return [];
         },
         run: input => ({ id: input.id ?? "all" }),
       }] };
@@ -193,10 +226,29 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           assert.deepEqual((await call(read, {})).value, { id: "all" });
         } finally { await api.database.apps.revokeGrantItem(wide, Date.now()); }
       });
+      await scenario("a queue rechecks each declared act on its own target", async () => {
+        const source = randomUUID();
+        const destination = randomUUID();
+        records.add(source);
+        records.add(destination);
+        await add(source, "read", "test.fixture");
+        await add(destination, "edit", "test.fixture");
+        const copy = "apfixture.record.copy";
+        assert.equal((await refuses(copy, { source }, "forbidden", "approve_yourself")).act, "edit");
+        assert.equal((await refuses(copy, { source: destination, destination: source }, "forbidden", "approve_yourself")).act, "read");
+        const queued = await call(copy, { source, destination });
+        assert.equal(queued.ok, true, queued.value?.message);
+        await tasks.tick();
+        await tasks.idle();
+        const done = await tasks.get(queued.value.id);
+        assert.equal(done?.state, "done", JSON.stringify(done?.error));
+        assert.equal(done.output, destination);
+      });
       await scenario("a task credential reads only its recorded file with its recorded items and identifies the task in the audit (AGP-071)", async () => {
         const inside = await file("Task file", member);
         const outside = await file("Other readable file", member);
         const item = await add(inside);
+        const edit = await add(inside, "edit");
         await add(outside);
         const read = "drive.file.read";
         assert.equal((await call(read, { id: outside }, member)).ok, true);
@@ -204,7 +256,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const task = randomUUID();
         const token = randomUUID();
         const target = { workspace: "default", type: "drive.file", id: inside };
-        credentials.set(token, { task, grant, reach: { capability: read, channel, targets: [target], uses: [{ resource: target, action: "read" }], items: [item] } });
+        credentials.set(token, { task, grant, reach: { capability: read, channel, targets: [target], uses: [{ resource: target, action: "read" }], acts: [{ act: "read", resource: "drive.file" }], items: [item, edit] } });
         const headers = bearer(token);
         if (channel === "mcp") {
           const hello = await api.mcp("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "Connector", version: "1" } }, headers);
@@ -215,6 +267,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const result = await call(read, { id: inside }, headers);
         assert.equal(result.ok, true, result.value?.message);
         await refuses(read, { id: outside }, "forbidden", "approve_yourself", headers);
+        await refuses("drive.file.update", { id: inside, name: "Changed" }, "forbidden", "approve_yourself", headers);
         await api.database.apps.revokeGrantItem(item, Date.now());
         await add(inside);
         await refuses(read, { id: inside }, "forbidden", "approve_yourself", headers);
@@ -272,6 +325,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           assert.equal(result.ok, true, result.value?.message);
           assert.equal(result.value.id, "default");
         } finally { await api.database.apps.revokeGrantItem(item, Date.now()); }
+      });
+      await scenario("declared targets narrow a rename and moving to the root selects move (AGP-011)", async () => {
+        const folder = await make("Original parent", member);
+        const id = await file("Child", member, folder);
+        const update = "drive.file.update";
+        const hidden = await file("Unshared", owner);
+        assert.equal((await call(update, { id: hidden, name: "New" })).value.code, "not_found");
+        await add(id, "edit");
+        assert.equal((await call(update, { id, name: "Renamed" })).value.name, "Renamed");
+        assert.equal((await refuses(update, { id, folder: null }, "forbidden", "approve_yourself")).act, "move");
+        await add(id, "move");
+        assert.equal((await call(update, { id, folder: null })).ok, true);
       });
       await scenario("a folder item follows current placement (AGP-011)", async () => {
         const folder = await make("Parent", member);
@@ -336,8 +401,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           const share = await refuses(summarize, { id, share: true }, "forbidden", "approve_yourself");
           assert.equal(share.act, "share");
           assert.equal((await api.database.apps.grantItems(grant)).find(entry => entry.id === item)?.usedAt, undefined);
-          for (const share of [false, null, []]) {
-            assert.equal((await call(summarize, { id, share })).value.summarized, true);
+          assert.equal((await call(summarize, { id, share: false })).value.summarized, true);
+          for (const share of [null, []]) {
+            assert.equal((await refuses(summarize, { id, share }, "forbidden", "approve_yourself")).act, "share");
           }
           await add(id, "share");
           assert.equal((await call(summarize, { id, share: true })).value.summarized, true);
@@ -378,6 +444,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           child = state.next;
         }
         assert.deepEqual(await finish(child), { sent: "answer" });
+      });
+      await scenario("an inline delivery binds its receipt when the worker starts its sends", async () => {
+        const id = randomUUID();
+        records.add(id);
+        await add(id, "reply", "test.fixture", true);
+        const first = await call("apfixture.delivery.admit", { id });
+        assert.equal(first.ok, true, first.value?.message);
+        await refuses("apfixture.delivery.admit", { id }, "forbidden", "approve_yourself");
+        await tasks.tick();
+        await tasks.idle();
+        const root = await tasks.get(first.value);
+        assert.equal(root?.state, "done", JSON.stringify(root?.error));
+        await tasks.tick();
+        await tasks.idle();
+        const child = await tasks.get(root.output as string);
+        assert.equal(child?.state, "done", JSON.stringify(child?.error));
+        assert.deepEqual(child.output, { sent: "answer" });
       });
       await scenario("single use survives retry and result delivery only for its own task (AGP-071)", async () => {
         const id = await file("Single use", member);

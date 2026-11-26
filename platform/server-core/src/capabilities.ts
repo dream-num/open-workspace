@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { actConditionProblems, actTargetProblems, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { grantVocabularyProblems, isStoredGrantResourceKind } from "@open-workspace/core/grant";
@@ -8,7 +8,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, boundTargets, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
@@ -462,13 +462,27 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         }
       }
     }
+    if (agentCall(context) && acts.some(act => act.target !== undefined)) {
+      const verified = targets.slice();
+      const bindings = capabilityActTargets(acts, values).map(({ act, resource, id }) => {
+        const resolvedIds = verified.filter(target => target.type === resource).map(target => target.id);
+        if (resolvedIds.length || !id) return { act, resource, ids: resolvedIds };
+        if (!targets.some(target => target.type === resource && target.id === id)) targets.push({ workspace: context.workspace, type: resource, id });
+        return { act, resource, ids: [id] };
+      });
+      context = { ...context, [boundTargets]: bindings };
+    } else if (context[boundTargets]) {
+      context = { ...context, [boundTargets]: undefined };
+    }
     checkServiceTaskTargets(id, given, acts, targets, uses);
     await checkAccess(context, definition, uses);
     if (context.delegation?.task) {
       const task = await options.mentionTask?.(context.workspace, context.delegation.task);
       if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
         || task.connector !== context.delegation.client || (task.state !== "queued" && task.state !== "running" && !(task.state === "waiting_for_input" && task.waitReason === "input"))
-        || !targets.length || acts.some(act => !targets.some(target => target.type === act.resource))
+        || !targets.length || context[boundTargets]?.some(binding => !binding.ids.length) || acts.some(act => !targets.some(target => target.type === act.resource))
+        || acts.some(act => task.reach.acts ? !task.reach.acts.some(allowed => allowed.act === act.act && allowed.resource === act.resource)
+          : !uses.some(use => use.resource.type === act.resource))
         || !targets.every(target => task.reach.targets.some(allowed => sameResource(allowed, target)))
         || !uses.every(use => task.reach.uses.some(allowed => allowed.action === use.action && sameResource(allowed.resource, use.resource)))) {
         throw new WorkspaceError("forbidden", "The call is outside this task's recorded reach.", { detail: { resolution: "approve_yourself" } });

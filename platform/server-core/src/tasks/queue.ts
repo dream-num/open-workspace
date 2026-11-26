@@ -441,9 +441,17 @@ export function createTasks(options: TaskOptions): Tasks {
       const record = await repository.get(id);
       if (!record || record.workspace !== caller.workspace || record.actor.id !== caller.actor.id
         || record.actor.kind !== caller.actor.kind || record.actor.agent?.id !== caller.actor.agent?.id || record.grantId !== caller.delegation?.grant) return undefined;
-      const current = await contextOf(record, record.state !== "failed" && record.state !== "cancelled");
-      if (!current?.scopes.includes(required)) return undefined;
-      return { kind: record.kind, state: record.state, checkpoint: record.checkpoint };
+      try {
+        const current = await contextOf(record, record.state !== "failed" && record.state !== "cancelled");
+        if (!current?.scopes.includes(required)) return undefined;
+        return { kind: record.kind, state: record.state, checkpoint: record.checkpoint };
+      } catch (error) {
+        // This caller already owns the task. Withhold its result without identifying the resource it lost.
+        if (isWorkspaceError(error) && error.code === "not_found") {
+          throw new WorkspaceError("forbidden", "You no longer have access to a resource used by this task.", { detail: { resolution: "ask_resource_owner" } });
+        }
+        throw error;
+      }
     },
     async get(id) {
       const task = await repository.get(id);

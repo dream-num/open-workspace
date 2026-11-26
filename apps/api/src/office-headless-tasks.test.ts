@@ -173,7 +173,9 @@ for (const database of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("drive.access.revoke", { id: sheet, subject }, ada)).status, 200);
     assert.equal((await capability("office.tool.result", rejected, first.headers)).status, 403);
     assert.equal((await capability("drive.access.revoke", { id, subject }, ada)).status, 200);
-    assert.equal((await capability("office.tool.result", task, first.headers)).status, 403);
+    const lost = await capability("office.tool.result", task, first.headers);
+    assert.equal(lost.status, 403);
+    assert.deepEqual([lost.body.code, lost.body.detail?.resolution], ["forbidden", "ask_resource_owner"]);
     assert.equal((await capability("drive.access.grant", { id, subject, role: "viewer" }, ada)).status, 200);
     const grants = (await capability("identity.app.list", {}, grace)).body as { name: string; grant: string }[];
     const grant = grants.find((entry) => entry.name === "Assistant One")!.grant;

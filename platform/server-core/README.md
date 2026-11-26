@@ -31,7 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - [`MENTIONABLE`](src/mentionable.ts) lets Chat list the connectors Automation admits for a person and place, and check one by id against the same rules.
 - [`CHAT_POSTS`](src/chat-posts.ts) lets a task post as its connector in a thread or update its one state message there. The caller declares the port optional and calls `services.find(CHAT_POSTS)` when posting. Chat checks current admission and audits the requester and app on each call. Only a greater sequence updates the state message (CHAT-082, CHAT-102).
 - [`MENTION_TASKS`](src/mention-tasks.ts) accepts a connector mention in a new message from a person. Chat declares the port optional and calls `services.find(MENTION_TASKS)` before offering connectors and when delivering a mention.
-- [`AGENT_RUNS`](src/agent-runs.ts) lets Automation ask Copilot to run the author's Workspace Agent for one mention. The request limits outside tools to named operations on the mentioned connector. The task receives state updates and the answer through its callback (AGP-086).
+- [`AGENT_RUNS`](src/agent-runs.ts) lets Automation ask Copilot to run the author's Workspace Agent with named operations on a mentioned connector (AGP-086). A mention of the workspace bot from an outside chat selects `tools: "own"` to use the agent's own tools under the author's rules. If no model is configured, `start` returns `{ reason: "no_model" }` before running anything. A started run reports its states and answer through the task's callback.
 - The `workspace.subscription.*`, `workspace.delivery.list` and `workspace.event.list` capabilities, and `verify` for a receiver's check of a signature (`subscriptions/webhooks.ts`)
 
 ## Plan

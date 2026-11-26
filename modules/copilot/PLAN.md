@@ -164,7 +164,7 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 
 ## AP6.2b Tools mentioned in Chat
 
-The server registers `AGENT_RUNS` for Automation. `server/connections.ts` narrows the outside tools by connector and operation, and `server/mention-runs.ts` reports questions, state and the final answer. AGP-AT-08 is exercised over HTTP and MCP in `tests/verification/chat/mentioned-tool.integration.ts`.
+The server registers `AGENT_RUNS` for Automation. `server/connections.ts` narrows the outside tools by connector and operation, and `server/mention-runs.ts` reports questions, state and the final answer. The test in `tests/verification/chat/mentioned-tool.integration.ts` exercises real Automation tasks and Copilot runs together over HTTP and MCP, including a write the author allows and one they decline (AGP-AT-08).
 
 ## AP2.1 One decision for every way in
 

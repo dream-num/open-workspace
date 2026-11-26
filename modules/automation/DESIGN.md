@@ -130,6 +130,8 @@ Drive records a program's file reads in the audit as `drive.file.download`. The 
 
 For an MCP connector the picker can show an audience-admitted candidate when the author's agent is unavailable. Resolving the selection for a mention requires an allowed operation and a ready `copilot.run.start` capability. An A2A connector uses its reviewed card and operates independently of model availability.
 
+Chat and Automation share the reader projection and answer schemas in `platform/core/src/mention-task.ts`. A member who can see the thread receives the task state. Readers with access to the source files can see the waiting question and answer. Only the author receives the consent action or the approval id for an outside write. Automation records that id and forwards the author's decision through `AGENT_RUNS.answer`. Copilot checks the live approval. With an embedded worker the reply reaches the run. Separate API and worker processes still need a way to deliver the decision to the process holding the approval.
+
 ## Tables
 
 Built with F4 ([docs/design/automation.md](../../docs/design/automation.md), section 1: "a smart table contributes its record events as starters and its record operations as steps"; FLW-001, FLW-012). The contracts are in [`contracts/tables.ts`](contracts/tables.ts), the server's part in `server/tables.ts`. A table is what a spreadsheet keeps in its place through edits: a table or a named range of a worksheet, its first row the headers and each row below a record that holds something. Automation reads one only through the office module's `office.range.read`, through the catalog's pipeline as whom a flow runs as, as Sites read a bound sheet (S2): it opens no workbook, keeps no cell and never reads Office's tables or the Univer SDK.

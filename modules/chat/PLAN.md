@@ -106,7 +106,7 @@ AP6 step 2a implements the server side of PEO-004, PEO-006, CHAT-064, CHAT-082, 
 Needs: App grants, W9 for user delegation and task identity, W14 for tasks, and one configured agent adapter. The pilot can use an approved existing agent runtime through that adapter.
 
 1. Accept a structured `@workspacebot` mention from an authorized person. Start a read-only task with the selected references and a scoped credential. Use the same task contract for other adapters
-2. The Chat client opens the task from its state in the originating thread. It displays the reads, private result and waiting question returned by Automation for that reader. The requester can answer or cancel. Stream B supplies the task capabilities and private grant delivery.
+2. The Chat client opens the task from its state in the originating thread. It displays the reads, private result and waiting question returned by Automation for that reader. The requester can answer or cancel. Automation serves these capabilities. The first-grant action appears only for the author.
 
 Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run and returns its status to the original thread. Replay, bot output and copied mention text create no additional tasks. A requester without file access cannot send its contents to the agent. Revocation before a retry prevents the agent from reading the file again. A result that the thread's audience cannot read stays in the authorized task view.
 

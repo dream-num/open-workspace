@@ -50,20 +50,24 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres") {
     },
   };
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const api = await accountsServer(t, { WORKSPACE_URL: "https://workspace.example.test", WORKSPACE_TESTING: "1",
-    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, probe], {
-    log: createLogger({ level: "debug", format: "json", write: line => lines.push(line) }),
-    outsideTransport: async request => {
-      assert.equal(request.url, "https://slack.com/api/chat.postMessage");
-      assert.ok(request.headers.authorization === `Bearer ${botToken}`);
-      noSecrets(request.body);
-      posted.push(JSON.parse(request.body));
-      return { status: 200, body: '{"ok":true,"ts":"123.45"}' };
-    },
-  }).catch(async error => { await pg?.stop(); throw error; });
-  if (pg) t.after(() => pg.stop());
+  let api: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    api = await accountsServer(t, { WORKSPACE_URL: "https://workspace.example.test", WORKSPACE_TESTING: "1",
+      ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, probe], {
+      log: createLogger({ level: "debug", format: "json", write: line => lines.push(line) }),
+      outsideTransport: async request => {
+        assert.equal(request.url, "https://slack.com/api/chat.postMessage");
+        assert.ok(request.headers.authorization === `Bearer ${botToken}`);
+        noSecrets(request.body);
+        posted.push(JSON.parse(request.body));
+        return { status: 200, body: '{"ok":true,"ts":"123.45"}' };
+      },
+    });
+  } finally {
+    if (pg) t.after(pg.stop);
+  }
   const admin = await api.person("owner", "owner", "default", 60 * 86_400_000);
-  const http = async (id: string, input: object, who = admin) => {
+  const http = async (id: string, input: object, who: Headers = admin) => {
     const reply = await api.capability(id, input, who);
     noSecrets(reply.body);
     return reply;

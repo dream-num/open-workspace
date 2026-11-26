@@ -10,7 +10,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  */
 
 const channels: Channel[] = ["http", "mcp", "cli", "automation"];
-type Tool = { name: string; annotations: Record<string, boolean> };
+type Tool = { name: string; annotations: Record<string, boolean>; _meta?: { "open-workspace/acts"?: CatalogEntry["acts"] } };
 type Mcp = (method: string, params: object, headers: Headers) => Promise<{ body: { result: { tools: Tool[]; nextCursor?: string; isError?: boolean; content: { text: string }[] } } }>;
 
 /** Every tool a client is offered, page by page, as a client lists them. */
@@ -53,6 +53,9 @@ test("each app's capabilities are listed on HTTP, MCP, the command line and flow
   // Over MCP: an app is offered a tool for each capability served there that can run now, annotated from it.
   const theirs = (await call("GET", "/workspace-api/capabilities", undefined, adas.headers)).body as CatalogEntry[];
   const tools = await toolsOf(mcp, adas.headers);
+  const readActs = catalog.find(entry => entry.id === "drive.file.read")?.acts;
+  assert.deepEqual(readActs, [{ act: "drive.file.read", resource: "drive.file" }]);
+  assert.deepEqual(tools.find(tool => tool.name === "drive_file_read")?._meta?.["open-workspace/acts"], readActs);
   assert.deepEqual(tools.map((tool) => tool.name), theirs.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready").map((entry) => toolName(entry.id)).sort());
   for (const tool of tools) {
     const entry = theirs.find((each) => toolName(each.id) === tool.name)!;

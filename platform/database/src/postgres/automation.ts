@@ -30,6 +30,10 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
       const row = (await on.query<MentionTaskRow>("SELECT * FROM automation_mention_tasks WHERE workspace_id = $1 AND message_id = $2 AND connector_id = $3", [workspace, message, connector])).rows[0];
       return row && mentionTaskRow(row);
     },
+    async otherMentionOwnsRemote(on, workspace, connector, remote, local) {
+      return (await on.query(`SELECT 1 FROM automation_mention_tasks
+        WHERE workspace_id = $1 AND connector_id = $2 AND body::jsonb->>'remoteId' = $3 AND id <> $4 LIMIT 1`, [workspace, connector, remote, local])).rowCount === 1;
+    },
     async updateMentionTask(on, task, expectedSequence) {
       const [id, workspace, message, connector, sequence, body] = mentionTaskValues(task);
       if (sequence !== expectedSequence + 1) return false;

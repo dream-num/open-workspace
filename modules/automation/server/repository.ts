@@ -11,6 +11,7 @@ import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automat
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { MentionTask } from "@open-workspace/core/mention-task";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -404,6 +405,8 @@ export type StoredMentionTask = MentionTask & {
   /** Keep an in-flight A2A conversation bound to the admitted address it started at. */
   endpoint?: string;
   remoteId?: string;
+  /** The remote id was checked for exclusive ownership under the Automation store's lock. */
+  remoteBound?: true;
   /** A local cancellation was committed and the remote task still needs CancelTask. */
   cancelPending?: boolean;
   remoteContext?: string;
@@ -413,13 +416,17 @@ export type StoredMentionTask = MentionTask & {
   /** Copilot's pending approval for an outside write. */
   askId?: string;
   answer?: string;
-  /** Drive content reads attributed to this task when it ended. */
-  readFiles?: string[];
+  /** The inputs that contributed to the answer, sealed before it can be posted. */
+  reads?: { resources: ResourceRef[]; incomplete?: true };
   /** Operations admitted on the mentioned MCP connector when the person asked. */
   operations?: string[];
   reason?: string;
+  /** An admission refusal the requester may see after losing a file they read. */
+  refused?: true;
   /** The author's answer to a question, until it is sent. */
   reply?: string;
+  /** Retries of one continuation send the same A2A message, even if its deadline changes. */
+  replyMessageId?: string;
 };
 
 export interface AutomationRepository {
@@ -427,6 +434,8 @@ export interface AutomationRepository {
   addMentionTask(task: StoredMentionTask): Promise<boolean>;
   mentionTask(workspace: string, id: string): Promise<StoredMentionTask | undefined>;
   mentionTaskFor(workspace: string, message: string, connector: string): Promise<StoredMentionTask | undefined>;
+  /** Check for a different owner in the same transaction that binds a remote task. */
+  otherMentionOwnsRemote(workspace: string, connector: string, remote: string, local: string): Promise<boolean>;
   /** Move from the expected sequence to the next. A stale worker cannot overwrite a newer state. */
   updateMentionTask(task: StoredMentionTask, expectedSequence: number): Promise<boolean>;
   documentFlows(workspace: string): Promise<DocumentFlow[]>;
@@ -554,3 +563,10 @@ export interface AutomationRepository {
 }
 
 export const AUTOMATION_REPOSITORY = token<AutomationRepository>("automation.repository", "where flows and their runs are kept");
+
+export const remoteMentionConflict = "The outside agent returned a task already bound to another mention.";
+
+/** Rows written before exclusive binding must establish ownership before exposing remote work. */
+export async function hasRemoteConflict(store: AutomationRepository, task: StoredMentionTask) {
+  return Boolean(task.remoteId && !task.remoteBound && await store.otherMentionOwnsRemote(task.workspace, task.connector, task.remoteId, task.id));
+}

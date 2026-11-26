@@ -1,7 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
+  const inside = new AsyncLocalStorage<boolean>();
+  let turn: Promise<unknown> = Promise.resolve();
   let state = {
     adopted: new Set<string>(), flows: new Map<string, Flow>(), runs: [] as FlowRun[],
     documents: new Map<string, DocumentFlow>(), revisions: [] as FlowRevisionRecord[], documentRuns: new Map<string, DocumentRun>(), steps: [] as StepRecord[],
@@ -28,6 +31,9 @@ export function memoryAutomation(): AutomationRepository {
     async mentionTaskFor(workspace, message, connector) {
       const task = [...state.mentionTasks.values()].find(entry => entry.workspace === workspace && entry.message === message && entry.connector === connector);
       return task && copy(task);
+    },
+    async otherMentionOwnsRemote(workspace, connector, remote, local) {
+      return [...state.mentionTasks.values()].some(task => task.workspace === workspace && task.connector === connector && task.remoteId === remote && task.id !== local);
     },
     async updateMentionTask(task, expectedSequence) {
       const current = state.mentionTasks.get(task.id);
@@ -226,8 +232,14 @@ export function memoryAutomation(): AutomationRepository {
     },
     async removeConnectorLink(workspace, id) { state.links.delete(`${workspace}:${id}`); },
     async atomically(change) {
-      const before = structuredClone(state);
-      try { return await change(store); } catch (error) { state = before; throw error; }
+      if (inside.getStore()) return change(store);
+      const work = turn.then(() => inside.run(true, async () => {
+        const before = structuredClone(state);
+        try { return await change(store); }
+        catch (error) { state = before; throw error; }
+      }));
+      turn = work.catch(() => undefined);
+      return work;
     },
   };
   return store;

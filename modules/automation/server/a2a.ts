@@ -34,6 +34,10 @@ export const getTask = (id: string, task: string) => ({ jsonrpc: "2.0", id, meth
 /** The requester stopped the workspace task that owns this A2A task. */
 export const cancelTask = (id: string, task: string) => ({ jsonrpc: "2.0", id, method: "CancelTask", params: { id: task } });
 
+/** Find an accepted initial message whose response was lost, without starting work again. */
+export const listContextTasks = (id: string, contextId: string) => ({ jsonrpc: "2.0", id, method: "ListTasks",
+  params: { contextId, pageSize: 2, historyLength: 0, includeArtifacts: false } });
+
 /** What an agent answered, as the step reads it. */
 export type AgentAnswer =
   | { kind: "result"; state: AgentState; task?: string; contextId?: string; text: string; data: unknown[] }
@@ -52,6 +56,20 @@ const STATES: Record<string, AgentState> = {
 export class NotA2a extends Error {}
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export function readContextTask(body: unknown, id: string, contextId: string): AgentAnswer | undefined {
+  if (!isObject(body) || body.jsonrpc !== "2.0" || body.id !== id) throw new NotA2a("The agent did not answer this task lookup.");
+  if (body.error) return readAnswer(body, id);
+  const list = body.result;
+  if (!isObject(list) || !Array.isArray(list.tasks) || (list.nextPageToken !== undefined && list.nextPageToken !== "")
+    || (list.totalSize !== undefined && list.totalSize !== list.tasks.length) || list.tasks.length > 1) {
+    throw new NotA2a("The agent did not identify a single task for this mention.");
+  }
+  if (!list.tasks.length) return;
+  const task: unknown = list.tasks[0];
+  if (!isObject(task) || task.contextId !== contextId) throw new NotA2a("The agent returned a task from another context.");
+  return readAnswer({ ...body, result: { id: task.id, contextId, status: { state: isObject(task.status) ? task.status.state : undefined } } }, id);
+}
+
 const optionalText = (value: unknown, what: string) => {
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new NotA2a(`${what} is not text.`);

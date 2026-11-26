@@ -13,6 +13,8 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const sql = (text: string) => database.prepare(text);
   const mentionTask = sql("SELECT * FROM automation_mention_tasks WHERE workspace_id = ? AND id = ?");
   const mentionTaskFor = sql("SELECT * FROM automation_mention_tasks WHERE workspace_id = ? AND message_id = ? AND connector_id = ?");
+  const otherMentionOwnsRemote = sql(`SELECT 1 FROM automation_mention_tasks
+    WHERE workspace_id = ? AND connector_id = ? AND json_extract(body, '$.remoteId') = ? AND id <> ? LIMIT 1`);
   const addMentionTask = sql("INSERT INTO automation_mention_tasks (id, workspace_id, message_id, connector_id, sequence, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const updateMentionTask = sql(`UPDATE automation_mention_tasks SET sequence = sequence + 1, body = ?
     WHERE id = ? AND workspace_id = ? AND message_id = ? AND connector_id = ? AND sequence = ?`);
@@ -106,6 +108,9 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     mentionTaskFor(workspace, message, connector) {
       const row = mentionTaskFor.get(workspace, message, connector) as MentionTaskRow | undefined;
       return row && mentionTaskRow(row);
+    },
+    otherMentionOwnsRemote(workspace, connector, remote, local) {
+      return Boolean(otherMentionOwnsRemote.get(workspace, connector, remote, local));
     },
     updateMentionTask(task, expectedSequence) {
       const [id, workspace, message, connector, sequence, body] = mentionTaskValues(task);

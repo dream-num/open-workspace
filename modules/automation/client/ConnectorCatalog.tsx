@@ -49,8 +49,8 @@ function Filter({ title, options, value, onChange }: { title: string; options: (
     {value ? t(labels[value]) : title}<ChevronDown size={16}/>
   </Menu.Trigger><Menu.Portal><Menu.Positioner className="cn-menu-layer" align="start"><Menu.Popup className="cn-menu">
     <Menu.RadioGroup value={value} onValueChange={onChange}>
-      <Menu.RadioItem value="">{title}</Menu.RadioItem>
-      {options.map((key) => <Menu.RadioItem key={key} value={key}>{t(labels[key])}</Menu.RadioItem>)}
+      <Menu.RadioItem closeOnClick value="">{title}</Menu.RadioItem>
+      {options.map((key) => <Menu.RadioItem closeOnClick key={key} value={key}>{t(labels[key])}</Menu.RadioItem>)}
     </Menu.RadioGroup>
   </Menu.Popup></Menu.Positioner></Menu.Portal></Menu.Root>;
 }
@@ -83,7 +83,7 @@ export function ConnectorCatalog({ connectors, tools, turn }: {
           </td>
           <td>{t(labels[c.kind])}{c.kind === "mcp" && <small className="fl-conn-sub">{t(`flows.connectors.signInKind.${c.signIn.kind}`)}</small>}</td><td><span className="cn-address" title={c.address}>{c.address}</span></td>
           <td><AudienceLabel audience={c.audience}/></td><td>{t(c.audience.places.includes("chat") ? "flows.connectors.chat" : "flows.connectors.noPlaces")}</td>
-          <td><ConnectorState connector={c}/>{c.waiting > 0 && <small className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</small>}{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
+          <td><ConnectorState connector={c}/>{c.kind === "mcp" && c.waiting > 0 && <small className="fl-conn-sub">{t("flows.connectors.waitingCount", { count: String(c.waiting) })}</small>}{c.review === "changed" && <small className="fl-conn-sub">{t("flows.connectors.heldReason")}</small>}
             {c.health?.ok === false && <small className="fl-conn-sub">{c.health.message}</small>}</td>
           <td><Menu.Root><Menu.Trigger className="cn-menu-trigger">{t("flows.admin.actions")} <ChevronDown size={16}/></Menu.Trigger>
             <Menu.Portal><Menu.Positioner className="cn-menu-layer" align="end"><Menu.Popup className="cn-menu">

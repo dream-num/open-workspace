@@ -148,7 +148,7 @@ The installation address identifies the platform and its installation id. Admini
 
 An off or unknown installation returns the same 404. An active installation checks the signed destination even for ignored events because two installations of a Slack app can share a signing secret. A signed event without a delivery id returns 400.
 
-Identity validates activation before writing credentials. The configuration repository joins the installation transaction on both databases, so a failure to publish the change rolls back the installation and its secret writes together.
+Identity checks the requirements for activation before writing credentials. The configuration repository joins the installation transaction on both databases, so a failure to publish the change rolls back the installation and its secret writes together.
 
 The installation capabilities and events use the lowercase `identity.platform` namespace. [AP8 decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7184875420).
 
@@ -156,8 +156,18 @@ Creation returns a pending installation. The bot user id is optional until activ
 
 For account linking, migration 241 stores the address's SHA-256 digest, organization, platform speaker and expiry. The signed-in confirmation handler can consume the address and create the link in one repository transaction. Each organization sets `identity.platform.linkLifetimeMinutes`, with a ten-minute default. [RFC 6749 §4.1.2](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2).
 
+## Sending through a chat platform (AP8.3)
+
+On token entry the installation update asks the connector to identify the bot. The guarded transport performs the lookup before the write transaction. Slack uses `auth.test`. Only a connector whose lookup returns `unsupported` accepts a hand-entered id. A rate-limited lookup stores the token and queues identification by secret reference. A requested activation waits for identification and applies if the administrator has left the pending installation as it was.
+
+Identity callers pass a credential-free connector request to `queuePlatformRequest(tasks, context, installationId, request)`. An unsupported operation returns immediately. The outside queue worker reads the active installation and opens its current token together, then sends over public HTTPS outside the transaction. The transport bounds both bodies to 64 KiB and follows no redirects. The connector reads the response. A rate limit puts the task back on the queue until the transport's Retry-After delay expires, or for the queue's usual backoff when the response gives no delay.
+
+Each token rotation gets a fresh secret reference and clears the previous one. A revoked response switches off only the installation still using that reference. The same transaction records the change, its system audit entry and a notification task keyed by installation. The worker reads the organization's active owners and administrators and uses Notifications to tell each recipient once in their language.
+
 ## Open
 
+- If a platform reports a rate limit without a usable Retry-After, should it have a platform-specific wait? The sender uses task queue backoff in that case.
+- Should an installation with Notifications unavailable use another channel for revocation notices? The installation is disabled and audited, and its notification task records the missing service.
 - AP8 currently requires an explicit administrator update to activate the installation. Should it activate automatically once both credentials and the bot user id are present?
 - Back-channel logout ends every session of the person a logout token names by `sub`, never one session by `sid`: the workspace does not keep the provider's session id. Keeping it needs a column on `sessions` and a migration; whether to end only that session is the owner's to decide (EN1)
 - A logout token's id is remembered in this process only, so two machines could each take the same token once. Ending sessions twice does nothing more, so this is safe; a shared store would make the check exact (EN1, several machines)

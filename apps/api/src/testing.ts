@@ -27,7 +27,9 @@ export async function accountsServer(context: TestContext, variables: Record<str
     WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
     WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
   });
-  const server = await compose(config, available, undefined, machine);
+  const server = await compose(config, available, undefined, {
+    outsideTransport: async () => { throw new Error("No outside transport was provided for this test."); }, ...machine,
+  });
   const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
     directory: config.data, url: config.databaseUrl,
   });

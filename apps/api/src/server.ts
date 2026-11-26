@@ -38,12 +38,13 @@ import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
 import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repository";
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { identity as standardAccounts, accountModule } from "@open-workspace/identity-server";
+import { identity as standardAccounts, accountModule, registerChatPlatformNotices } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
-import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
+import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
@@ -141,7 +142,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * The release this machine runs, `version` unless given, as the tests of upgrades give one (N7); the log, which
    * main.ts makes as WORKSPACE_LOG describes: none unless given, so that a server the tests put together is quiet (N7).
    */
-  machine: { bus?: Bus; version?: string; log?: Logger } = {}): Promise<WorkspaceServer> {
+  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -393,7 +394,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(RTC_REPOSITORY, database.rtc)
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
-    .bind(OUTSIDE_TRANSPORT, sendPublic)
+    .bind(OUTSIDE_TRANSPORT, machine.outsideTransport ?? sendPublic)
     .bind(CHAT_PLATFORMS, chatPlatforms())
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
@@ -530,6 +531,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
+  if (hasAccounts) registerChatPlatformNotices(tasks, registry, host.find(NOTIFICATIONS));
 
   async function status() {
     const report: ServerStatus = { ok: true, modules: {} };

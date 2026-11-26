@@ -89,6 +89,10 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] The HTTP and MCP tests exercise administrator setup, secret rotation and removal. Signed Slack fixtures exercise AGP-AT-09 through HTTP on both database implementations.
 
+## AP8.3 Sending
+
+- [x] Identify the bot at setup and send connector requests through the guarded transport. Retry rate limits in the worker and tell administrators when revocation disables their installation. The [sending tests](../../apps/api/src/chat-platform-sending.test.ts) cover AGP-089 and the credential setup in AGP-091.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -31,6 +31,8 @@ export function compose(config: Config, available?: ServerModule[]): Promise<{ a
 
 The composition binds the database's chat platform repository and a registry for connector modules. The accounts module owns the public receiver. Capability calls still pass through the organization's normal authorization and audit pipeline.
 
+For AP8.3 the API binds the public HTTPS transport for identity. Composed tests can supply a stand-in. The API connects the revocation notification worker after the module host starts because Notifications itself consumes identity. Every API or worker process registers the same task kinds.
+
 ## Open
 
 - Whether the cluster's release should follow only the machines that hold the stores, as built (N7): a gateway or an optional service keeps the release it joined with in its row, and does not hold the cluster back. Proposal: yes, since they are reached through the control listener only; their own compatibility is that listener's.

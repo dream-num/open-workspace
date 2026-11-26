@@ -245,6 +245,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .consent-grants h1 { margin-top: 8px; font-size: var(--ow-font-size-44); line-height: var(--ow-font-line-52); }
 .consent-grants .sign-in-ways { min-width: 0; padding-top: 0; }
 .consent-grants .consent-organization { margin-block: 24px 0; max-width: 100%; }
+.consent-grants .consent-organization .consent-note { margin: 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .consent-organization select { max-width: 100%; }
 .consent-grants .sign-in-person { max-width: 100%; }
 .consent-notice { display: flex; align-items: flex-start; gap: 12px; padding: 16px; margin-bottom: 8px; border-radius: var(--ow-radius-12); background: var(--ow-color-primary-container); }

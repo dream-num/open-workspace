@@ -15,7 +15,7 @@ export const skinClasses: readonly string[] = [
   "account-group", "account-invitation", "account-note", "account-organization", "account-panel", "account-person",
   "account-row", "account-text", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card", "apps-count",
   "apps-dialog", "apps-link-mark", "apps-links", "apps-list", "avatar", "bare", "branded", "consent",
-  "consent-actions", "consent-code", "consent-duration", "consent-grants", "consent-items", "consent-notice", "consent-note", "consent-organization", "consent-other", "consent-scopes",
+  "consent-actions", "consent-code", "consent-duration", "consent-grants", "consent-items", "consent-note", "consent-notice", "consent-organization", "consent-other", "consent-scopes",
   "current", "destructive", "dialog-actions", "disabled", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-caret",
   "editor-draft", "editor-error", "editor-header", "editor-header-actions", "editor-home", "editor-lost", "editor-message",
   "editor-mobile", "editor-name", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",

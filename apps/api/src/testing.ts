@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import type { TestContext } from "node:test";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
-import { openWorkspaceDatabase } from "@open-workspace/database/open";
+import { openWorkspaceDatabase, type WorkspaceDatabase } from "@open-workspace/database/open";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
 
@@ -24,19 +24,23 @@ export const bearer = (value: string): Headers => ({ authorization: `Bearer ${va
 export async function accountsServer(context: TestContext, variables: Record<string, string> = {}, available?: Parameters<typeof compose>[1], machine?: Parameters<typeof compose>[3]) {
   const temporary = variables.WORKSPACE_DATA === undefined;
   const data = variables.WORKSPACE_DATA ?? mkdtempSync(join(tmpdir(), "workspace-accounts-"));
-  const config = readConfig({
-    WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
-    WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
-  });
-  const server = await compose(config, available, undefined, machine);
-  const database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
-    directory: config.data, url: config.databaseUrl,
-  });
-  context.after(async () => {
-    await server.close();
-    await database.close();
-    if (temporary) removeTestDirectory(data);
-  });
+  let config: ReturnType<typeof readConfig>;
+  let server: Awaited<ReturnType<typeof compose>>;
+  let database: WorkspaceDatabase;
+  try {
+    config = readConfig({
+      WORKSPACE_DATA: data, WORKSPACE_AUTH: "oidc", WORKSPACE_URL: PAGE, WORKSPACE_OIDC_ISSUER: "http://127.0.0.1:9", WORKSPACE_OIDC_CLIENT_ID: "workspace",
+      WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off", ...variables,
+    });
+    server = await compose(config, available, undefined, machine);
+    context.after(() => server.close());
+    database = await openWorkspaceDatabase(config.database === "postgres" ? "postgres" : "sqlite", {
+      directory: config.data, url: config.databaseUrl,
+    });
+    context.after(() => database.close());
+  } finally {
+    if (temporary) context.after(() => removeTestDirectory(data));
+  }
   /** Someone who signed in, with a session kept as its hash, as signing in leaves it. */
   async function person(id: string, role: WorkspaceRole, workspace = "default", sessionDurationMs = 60_000) {
     const now = Date.now();

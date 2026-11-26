@@ -84,7 +84,7 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
     const placed = await placedInDrives(caller, catalog, store);
     for (const file of catalog) {
       // A mount keeps no place of its own in a Drive: its line replaces whatever the folders above would give.
-      if (file.source) placed.set(file.id, { owner: file.owner, parents: placed.get(file.id)?.parents ?? [], boundary: mountBoundary(file, caller) });
+      if (file.source) placed.set(file.id, { owner: file.owner, parents: placed.get(file.id)?.parents ?? [], boundary: { ...mountBoundary(file, caller), ...(mountRefusal ? { refusal: () => mountRefusal(file) } : {}) } });
     }
     return placed;
   }

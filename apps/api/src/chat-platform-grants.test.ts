@@ -157,7 +157,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(JSON.parse(request.body), { conversation: mention.event.channel, thread: mention.event.ts, text: answer.text, links });
     });
 
-    const items = async (who: Headers): Promise<GrantItem[]> => (await invoke("MCP", "identity.app.grant.list", { app: local }, who)).value;
+    const items = async (who: Headers): Promise<GrantItem[]> => ((await invoke("MCP", "identity.app.grant.list", { app: local }, who)).value as GrantItem[])
+      // Apart from the one item the fixture's app was connected with.
+      .filter(item => item.resource.kind !== almostNothing.items[0].resource.kind);
     const adaItems = await items(ada), graceItems = await items(grace);
     assert.equal(graceItems.length, 1);
     assert.equal(adaItems.length, 1);
@@ -180,14 +182,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const old = await api.database.platformGrants.deliveryItem(local, "g-task"), renewed = await api.database.platformGrants.deliveryItem(local, "renewed-task");
     assert.ok(old && renewed && old.id !== renewed.id && old.grant === renewed.grant);
     const activity = await bus.list({ workspace: "default", type: "identity.grant.item.created", limit: 100 });
-    assert.deepEqual(activity.filter(event => event.actorid === "grace").map(event => event.data), [
+    // Besides these two there is the one item the fixture's app was connected with.
+    assert.deepEqual(activity.filter(event => event.actorid === "grace").map(event => event.data).filter(data => [old.id, renewed.id].includes((data as { item: string }).item)), [
       { grant: renewed.grant, item: renewed.id }, { grant: old.grant, item: old.id },
     ]);
+    assert.equal(activity.filter(event => event.actorid === "grace").length, 3);
     for (const channel of ["HTTP", "MCP"] as const) {
       const history = await invoke(channel, "identity.app.grant.list", { app: local }, grace);
-      assert.deepEqual((history.value as GrantItem[]).map(item => item.id).sort(), [old.id, renewed.id].sort());
+      assert.deepEqual((history.value as GrantItem[]).filter(item => item.resource.kind !== almostNothing.items[0].resource.kind).map(item => item.id).sort(), [old.id, renewed.id].sort());
     }
-    assert.equal((await tasks.get(oldRoot))?.state, "queued");
+    // The old task has not ended; whether a tick has started it depends on the database's timing.
+    assert.ok(["queued", "running"].includes((await tasks.get(oldRoot))?.state ?? ""));
     const answer = (channel: "HTTP" | "MCP", deliveryId: string) => invoke(channel, "identity.platform.mention.reply",
       { installationId: local, deliveryId, text: "Renewal answer" }, graceApp.headers);
     for (const channel of ["HTTP", "MCP"] as const) assert.equal((await answer(channel, "g-task")).error?.code, "forbidden");

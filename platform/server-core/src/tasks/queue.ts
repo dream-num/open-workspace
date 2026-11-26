@@ -218,7 +218,7 @@ export function createTasks(options: TaskOptions): Tasks {
     if (rootTask && (!root?.actor.reach || root.workspace !== task.workspace || root.grantId !== task.grantId
       || root.actor.id !== actor.id || root.actor.kind !== actor.kind)) throw taskAuthorityLost(actor.kind);
     const context: GrantContext = { ...current, taskId: task.id, [boundTargets]: bindings,
-      [receiptRoot]: root?.actor.reach && { id: root.id, reach: root.actor.reach, descendant: rootTask !== undefined }, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), [itemCeiling]: reach?.items ?? [], [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
+      [receiptRoot]: root?.actor.reach && { id: root.id, reach: root.actor.reach, descendant: rootTask !== undefined }, scopes: task.scopes.filter(scope => current.scopes.includes(scope)), ...(reach ? { [itemCeiling]: reach.items } : {}), [admittedReach]: reach, ...(reach?.confirmedInput && { [approval]: reach.confirmedInput }) };
     if (reach && recheck) {
       if (!agentCheck) throw taskAuthorityLost(actor.kind);
       await agentCheck(context, reach);

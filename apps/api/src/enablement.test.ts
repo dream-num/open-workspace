@@ -103,7 +103,15 @@ test("administration is not offered to apps over MCP until the organization open
   assert.ok(after.includes("admin_setting_list") && after.includes("organization_member_update") && after.includes("workspace_module_turn"));
   const read = (await mcp("tools/call", { name: "admin_setting_list", arguments: { scope: "organization" } }, adas.headers)).body.result;
   assert.ok(!read.isError, read.content[0].text);
-  assert.ok(JSON.parse(read.content[0].text).some((setting: { key: string }) => setting.key === "workspace.mcpAdministration"));
+  // The list is longer than one answer: read it to its end.
+  let settings = read.content[0].text as string;
+  for (let cursor = read.structuredContent?.cursor; cursor;) {
+    const page = (await mcp("tools/call", { name: "workspace_result_continue", arguments: { cursor } }, adas.headers)).body.result;
+    assert.ok(!page.isError, page.content[0].text);
+    settings += page.content[0].text;
+    cursor = page.structuredContent?.cursor;
+  }
+  assert.ok(JSON.parse(settings).some((setting: { key: string }) => setting.key === "workspace.mcpAdministration"));
 
   // Seeing the tool is not being allowed to use it: a member's app is refused each call.
   assert.ok((await toolNames(mcp, bobs.headers)).includes("admin_setting_list"));

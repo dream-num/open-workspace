@@ -132,7 +132,7 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   const flow = await server.flowOf({
     document: head("send-signed-contract", "Send the signed contract to finance", { agentStarter: { condition: "When the customer has signed and legal has approved.", window: { hours: 24 } } }),
     schedule: { on: { any: [{ with: { type: "files.file.changed", subject: contract } }, { with: { type: "chat.message.created", data: { conversation: deal } } }] } },
-    do: [{ tell: { call: "chat.message.send:1@default", with: { conversation: finance, text: "The signed Acme contract is ready for finance." } } }],
+    do: [{ tell: { call: "chat.message.send:2@default", with: { conversation: finance, text: "The signed Acme contract is ready for finance." } } }],
   });
   const judgments = () => ok<Judgment[]>("automation.judgment.list", { flow: flow.id }, ada);
 

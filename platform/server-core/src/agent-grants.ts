@@ -52,6 +52,9 @@ export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
 export function withinTask(caller: GrantContext): GrantContext {
   const task = taskPrincipal.getStore();
   if (!task) return caller;
+  // The workspace's own part of a task, delivering a notice for example, is done as the workspace: a module chose
+  // that context, it carries nobody's access, and it is not the task's principal acting under another name.
+  if (caller.actor.kind === "system" && !caller.delegation) return caller;
   // Work an app started is the app's work to its end: a step that names no app runs under the task's delegation,
   // and is checked as the app, instead of being refused for naming none or let through as the person.
   if (!caller.delegation && task.delegation && task.workspace === caller.workspace && task.actor.id === caller.actor.id) caller = { ...caller, delegation: task.delegation };
@@ -73,6 +76,9 @@ export function checkServiceTaskTargets(capability: string, input: unknown, acts
   const task = taskPrincipal.getStore();
   if (task?.actor.kind !== "service") return;
   const reach = task[admittedReach];
+  // A task a module queued itself, such as a scheduled report, was not admitted as one capability's call and has
+  // nothing pinned: each call it makes is checked against the service account's own access, as any call is.
+  if (!reach) return;
   // A create has no target ID yet. Office checks the parent both when queuing and when creating the file.
   const repeatsCreate = acts.every(act => act.act === "create") && reach?.operation?.fingerprint === fingerprintOf(capability, input);
   if ((!repeatsCreate && acts.some(act => !targets.some(target => target.type === act.resource)))

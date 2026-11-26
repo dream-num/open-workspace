@@ -9,7 +9,7 @@ import { botUserId, mention, signed, testSecret } from "@open-workspace/connecto
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, type Headers } from "./testing.ts";
 import { createLogger } from "./logs.ts";
 import { compose } from "./server.ts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -123,7 +123,7 @@ for (const engine of engines) {
     assert.equal((await call(ops.update.id, { id, state: "on" })).body.state, "active");
     assert.equal((await call(ops.remove.id, { id })).status, 200);
 
-    const agent = await ws.app("Platform administration", admin, "read write administer");
+    const agent = await ws.app("Platform administration", admin, { scope: "read write administer", ...almostNothing });
     const mcp = async (id: string, input: object = {}) => {
       const result = await ws.mcp("tools/call", { name: toolName(id), arguments: input }, admin);
       noCredentials(result);

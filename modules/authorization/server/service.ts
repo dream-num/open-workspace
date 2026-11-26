@@ -428,10 +428,10 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       subjectProviders.set(provider.kind, provider);
     },
     async check(context, resource, action) {
-      const { decision, data } = await one(context, resource, action === "read" && !transactionReads.getStore());
+      const { decision, data, placement } = await one(context, resource, action === "read" && !transactionReads.getStore());
       if (!decision.role) throw unknown();
       const answer = decision.answers[action];
-      if (!answer.allowed) throw refusal(action, answer.limitedBy!, data);
+      if (!answer.allowed) throw (answer.limitedBy?.kind === "drive" ? placement.boundary?.refusal?.() : undefined) ?? refusal(action, answer.limitedBy!, data);
       return { role: decision.role, owner: decision.owner, capabilities: capabilitiesOf(decision.answers) };
     },
     async reach(context, type, placements) {

@@ -135,7 +135,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([off.state, off.refusal], ["unavailable", "off"]);
     assert.match(off.reason ?? "", /Voice input is turned off for Chat voice input in your organization/);
     const refused = await start("chat.voice", grace);
-    assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [403, "not_enabled", { voice: "off" }]);
+    assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [403, "not_enabled", { voice: "off", resolution: "not_enabled" }]);
     assert.match((await tool("models_voice_get", { use: "chat.voice" }, grace)).text, /"refusal":\s*"off"/);
     assert.equal((await voice("copilot.voice", grace)).state, "ready");
     const copilot = await start("copilot.voice", grace);

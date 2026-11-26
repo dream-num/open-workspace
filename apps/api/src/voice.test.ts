@@ -118,7 +118,7 @@ test("until voice input is turned on with a speech model the microphone says why
   assert.match(before.reason, /Test voice input is turned off for your organization.*An administrator can turn it on in Admin › Apps › AI models › Features/);
   assert.deepEqual([before.engines, before.ending, before.silenceSeconds, before.maxSeconds], [["server", "device"], "send", 0, 120]);
   const refused = await start();
-  assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [403, "not_enabled", { voice: "off" }]);
+  assert.deepEqual([refused.status, refused.body.code, refused.body.detail], [403, "not_enabled", { voice: "off", resolution: "not_enabled" }]);
 
   await connect("openai-compatible", "whisper-1");
   assert.deepEqual([(await capability("models.voice.get", { use: USE })).body.state, (await capability("models.voice.get", { use: USE })).body.engine], ["ready", "server"]);

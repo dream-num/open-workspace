@@ -15,7 +15,7 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { TIME } from "@open-workspace/server-core/time";
 import { createLogger } from "./logs.ts";
 import { installed } from "./modules.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: AGP-060 links a speaker once and AGP-AT-03 resolves each participant in one conversation`, async t => {
@@ -118,7 +118,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const tag = String(shown.headers.etag);
     assert.equal((await confirm(first, tag, grace)).status, 412);
     assert.equal((await confirm(first, tag, { ...ada, origin: "https://elsewhere.example.test" })).status, 401);
-    const program = await ws.app("Link fixture", ada, "read write administer");
+    const program = await ws.app("Link fixture", ada, { scope: "read write administer", ...almostNothing });
     assert.equal((await confirm(first, tag, { ...program.headers, origin: page })).status, 403);
     const hash = createHash("sha256").update(first).digest("hex");
     assert.equal((await store.linkAddress("default", hash, now()))?.expiresAt, now() + 600_000);

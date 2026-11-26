@@ -5,6 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
+import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit } from "./audit.ts";
 import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
@@ -415,9 +416,30 @@ test("keyed image commands and commands without a read check report completion w
   assert.equal(writes, 2);
 });
 
+// A rule the organization set: ask first before what leaves the workspace.
+const organizationAsks: AgentPolicy = {
+  async decide(_context, { effect }) {
+    return { decision: effect === "external" ? "ask" : "allowed", rule: { key: effect, level: "organization" }, because: "The organization asks first." };
+  },
+};
+
+test("a rule nobody set does not ask an app or a service account, which cannot be asked; it asks a person's own agent", async () => {
+  const registry = createRegistry();
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([note({ definition: definition({ id: "notes.note.send", effect: "external", acts }) })]);
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  assert.deepEqual(await registry.execute("notes.note.send", { text: "One" }, app), { id: "n1" });
+  const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
+  await assert.rejects(registry.execute("notes.note.send", { text: "Two" }, own), (error: WorkspaceError) => {
+    assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
+    return true;
+  });
+});
+
 test("agent policy applies to every channel and records the deciding rule (AGP-070)", async () => {
   const audit = memoryAudit();
   const registry = createRegistry({ audit });
+  registry.registerAgentPolicy(organizationAsks);
   const channels = ["http", "mcp", "cli", "automation"] as const;
   const acts = [{ act: "read", resource: "office.input" }];
   registry.register([note({ definition: definition({ channels, acts }) }), note({ definition: definition({ channels, acts, id: "notes.note.send", effect: "external" }) })]);
@@ -470,6 +492,7 @@ test("a queued service can use its original resource but cannot acquire a later 
 
 test("transient input requires policy but no stored consent or item lookup", async () => {
   const registry = createRegistry();
+  registry.registerAgentPolicy(organizationAsks);
   registry.registerGrantStore({
     items: async () => assert.fail("transient input has no item"),
     consume: async () => assert.fail("transient input consumes nothing"),

@@ -54,6 +54,7 @@ export function reading({ models, uses, configuration }: SpeechOptions) {
 
   const definition: CapabilityDefinition = {
     id: SPEECH_STATE, version: 1, module: "models", kind: "query", effect: "none", idempotent: true, execution: "inline", openWorld: false,
+    acts: { act: "read", resource: "models.use" },
     channels: ["http", "mcp", "cli"], requires: { scopes: ["read"] },
     leftOut: { automation: "Not a step of flows: it says what would read aloud on a person's device, which a flow has none of." },
     description: "What reads text aloud for the caller in one use of the kind speech (such as copilot.speech): server, a speech model the organization configured and the workspace calls; device, a voice on the caller's own device, with which the client speaks and no text leaves it; vendor, a voice of the device maker's service, only where the organization turned that service on. Answers the engine that would read now, the engines the organization allows, the most characters read at once, or why nothing can read. It reads nothing aloud itself.",

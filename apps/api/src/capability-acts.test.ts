@@ -44,6 +44,8 @@ if (process.platform === "win32" && !data) {
     "directoryfixture",
     "identity",
     "localization",
+    "models",
+    "modelsfixture",
     "nextcloud",
     "organization",
     "region",

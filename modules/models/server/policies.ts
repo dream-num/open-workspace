@@ -148,6 +148,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
     capability({
       version: 1, module: "models", execution: "inline", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, administrative: true,
       kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "models.policy.get",
+      acts: { act: "read", resource: "models.policy" },
       description: "The caller's organization's policy for AI models, for its administrators: each of its settings (the models allowed, whether people choose their own, the kinds of data kept on its own servers, the monthly budget, each person's quota, the share at which people are warned, what interactive work does at the budget) with its value in effect, where it comes from and the version to change it against with admin.setting.change; what was spent this month and where the budget stands; and every model of the deployment with whether the organization allows it.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: {
@@ -198,6 +199,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       version: 1, module: "models", execution: "inline", channels: ["http", "mcp", "cli"], openWorld: false,
       leftOut: { automation: "Not a step of flows: it is a person's own choice of model, and a flow runs with its owner's organization's models." },
       kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "models.personal.get",
+      acts: { act: "read", resource: "models.preference" },
       description: "The caller's own model for the uses that let people choose (Copilot's conversations, writing help): whether their organization lets them choose, the model they chose, the models they may choose among, and for each such use the model a call would take now. Where their choice no longer applies (not allowed, turned off, kept from the data by the policy), the use's notice says why and that the organization's model answers instead.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: personalSchema,
@@ -207,6 +209,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       version: 1, module: "models", execution: "inline", channels: ["http", "mcp", "cli"], openWorld: false,
       leftOut: { automation: "Not a step of flows: it is a person's own choice of model, and a flow runs with its owner's organization's models." },
       kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "models.personal.set",
+      acts: { act: "edit", resource: "models.preference" },
       description: "Chooses the caller's own model for the uses that let people choose, among the models models.personal.get offers, or takes the organization's again (null). Refused where the organization does not let people choose, or for a model it does not allow. Against the version read, when given. Answers what models.personal.get would.",
       input: {
         type: "object", required: ["model"], additionalProperties: false,

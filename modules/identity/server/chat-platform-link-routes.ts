@@ -5,9 +5,13 @@ import { contextFor } from "@open-workspace/server-core/capabilities";
 import { readCookie } from "@open-workspace/server-core/cookies";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
+import { serveLinkFixture } from "./chat-platform-link-fixture.ts";
 import { linkDigest } from "./chat-platform-links.ts";
 
-export function servePlatformLinkPage({ app, allow }: ServerContext, { repository, events, now }: ChatPlatformServices, origin: string, sessionCookie: string) {
+export function servePlatformLinkPage(context: ServerContext, chat: ChatPlatformServices, origin: string, sessionCookie: string) {
+  const { app, allow } = context;
+  const { repository, events, now } = chat;
+  if (context.config.testing) serveLinkFixture(context, chat);
   const body = { type: "object", required: ["token"], additionalProperties: false, properties: { token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } } };
   for (const confirm of [false, true]) {
     app.post<{ Body: { token: string } }>(confirm ? routes.platformLinkConfirm : routes.platformLinkRequest, {

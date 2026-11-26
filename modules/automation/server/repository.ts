@@ -10,6 +10,7 @@ import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
 import type { EventEnvelope } from "@open-workspace/core/event";
+import type { MentionTask } from "@open-workspace/core/mention-task";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -238,6 +239,7 @@ export interface Connection {
 /** An MCP server the organization's people, flows and agents may reach. */
 export interface Connector {
   kind: ConnectorKind;
+  timeoutMs?: number;
   card?: AgentCard;
   review?: CardReview;
   id: string;
@@ -392,7 +394,39 @@ export interface AgentWatch {
 
 export interface RunFilter { flow?: string; state?: FlowRunState; after?: number; before?: number; actor?: string; limit: number }
 
+/** The mention and the progress needed to resume its conversation with the agent after a worker restarts. */
+export type StoredMentionTask = MentionTask & {
+  sequence: number;
+  createdAt: number;
+  grantExpiresAt: number;
+  grantUrl?: string;
+  grant?: string;
+  /** Keep an in-flight A2A conversation bound to the admitted address it started at. */
+  endpoint?: string;
+  remoteId?: string;
+  /** A local cancellation was committed and the remote task still needs CancelTask. */
+  cancelPending?: boolean;
+  remoteContext?: string;
+  dispatchStartedAt?: number;
+  deadline?: number;
+  question?: string;
+  answer?: string;
+  /** Drive content reads attributed to this task when it ended. */
+  readFiles?: string[];
+  /** Operations admitted on the mentioned MCP connector when the person asked. */
+  operations?: string[];
+  reason?: string;
+  /** The author's answer to a question, until it is sent. */
+  reply?: string;
+};
+
 export interface AutomationRepository {
+  /** At most one task per source message and connector in an organization, including concurrent deliveries. */
+  addMentionTask(task: StoredMentionTask): Promise<boolean>;
+  mentionTask(workspace: string, id: string): Promise<StoredMentionTask | undefined>;
+  mentionTaskFor(workspace: string, message: string, connector: string): Promise<StoredMentionTask | undefined>;
+  /** Move from the expected sequence to the next. A stale worker cannot overwrite a newer state. */
+  updateMentionTask(task: StoredMentionTask, expectedSequence: number): Promise<boolean>;
   documentFlows(workspace: string): Promise<DocumentFlow[]>;
   documentFlow(workspace: string, id: string): Promise<DocumentFlow | undefined>;
   /** The enabled flows kept as files that an event of this type starts. */

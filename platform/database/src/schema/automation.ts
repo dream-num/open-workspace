@@ -1,5 +1,5 @@
 import { w7FlowUpgrade } from "./upgrade-flows.ts";
-import type { Connector, ConnectorLink, Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
+import type { Connector, ConnectorLink, Approval, CallbackWait, Connection, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "@open-workspace/automation-server/repository";
 import type { Migration } from "./migration.ts";
 
 /* Flows and their runs (modules/automation, W7). A flow's starter and steps are kept as JSON text in both databases. */
@@ -258,6 +258,18 @@ const connectors = `
   CREATE INDEX automation_connector_links_state ON automation_connector_links (state_hash);
 `;
 
+const mentionTasks = `
+  CREATE TABLE automation_mention_tasks (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    message_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    sequence BIGINT NOT NULL CHECK (sequence >= 0),
+    body TEXT NOT NULL,
+    UNIQUE (workspace_id, message_id, connector_id)
+  );
+`;
+
 export const automationMigrations: Migration[] = [
   { id: 9, name: "flows and their runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 70, name: "flows kept as files, their revisions, runs and steps", sqlite: documents("INTEGER"), postgres: documents("BIGINT") },
@@ -268,7 +280,17 @@ export const automationMigrations: Migration[] = [
   { id: 78, name: "what flows that start on a table have seen of it", sqlite: watches("INTEGER"), postgres: watches("BIGINT") },
   { id: 186, name: "what flows that start on their agent's judgment watch and what it decided", sqlite: agentWatches, postgres: agentWatches },
   { id: 196, name: "connectors to outside MCP servers and the connections through them", sqlite: connectors, postgres: connectors },
+  { id: 237, name: "a connector task for each mention in Chat", sqlite: mentionTasks, postgres: mentionTasks },
 ];
+
+export interface MentionTaskRow { id: string; workspace_id: string; message_id: string; connector_id: string; sequence: number | string; body: string }
+export function mentionTaskValues(task: StoredMentionTask) {
+  const { id, workspace, message, connector, sequence, ...body } = task;
+  return [id, workspace, message, connector, sequence, JSON.stringify(body)] as const;
+}
+export function mentionTaskRow(row: MentionTaskRow): StoredMentionTask {
+  return { ...JSON.parse(row.body), id: row.id, workspace: row.workspace_id, message: row.message_id, connector: row.connector_id, sequence: Number(row.sequence) };
+}
 
 export interface FlowRow { id: string; workspace_id: string; name: string; owner: string; starter_event: string; starter: string; steps: string; enabled: number | boolean; created_at: number }
 export const flowValues = (flow: Flow) => [flow.id, flow.workspace, flow.name, JSON.stringify(flow.owner), flow.starter.event, JSON.stringify(flow.starter), JSON.stringify(flow.steps), flow.enabled ? 1 : 0, flow.createdAt];

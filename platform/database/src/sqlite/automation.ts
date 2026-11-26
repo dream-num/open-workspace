@@ -1,6 +1,7 @@
 import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
+  mentionTaskValues, mentionTaskRow, type MentionTaskRow,
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
   connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
@@ -10,6 +11,11 @@ import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteAutomation(database: SqliteDatabase): AutomationRepository {
   const sql = (text: string) => database.prepare(text);
+  const mentionTask = sql("SELECT * FROM automation_mention_tasks WHERE workspace_id = ? AND id = ?");
+  const mentionTaskFor = sql("SELECT * FROM automation_mention_tasks WHERE workspace_id = ? AND message_id = ? AND connector_id = ?");
+  const addMentionTask = sql("INSERT INTO automation_mention_tasks (id, workspace_id, message_id, connector_id, sequence, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  const updateMentionTask = sql(`UPDATE automation_mention_tasks SET sequence = sequence + 1, body = ?
+    WHERE id = ? AND workspace_id = ? AND message_id = ? AND connector_id = ? AND sequence = ?`);
   const flows = sql("SELECT * FROM automation_w7_api WHERE workspace_id = ? ORDER BY created_at, id");
   const flow = sql("SELECT * FROM automation_w7_api WHERE workspace_id = ? AND id = ?");
   const starting = sql("SELECT * FROM automation_flows WHERE workspace_id = ? AND starter_event = ? AND enabled = 1 AND file_backed = 0 ORDER BY created_at, id");
@@ -92,6 +98,19 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
   const changeConnectorLink = sql("UPDATE automation_connector_links SET person_id = ?, state_hash = ?, changed_at = ?, version = ?, body = ? WHERE workspace_id = ? AND id = ? AND version = ?");
   const removeConnectorLink = sql("DELETE FROM automation_connector_links WHERE workspace_id = ? AND id = ?");
   return repositoryOf<AutomationRepository>(database, {
+    addMentionTask: (task) => addMentionTask.run(...mentionTaskValues(task)).changes > 0,
+    mentionTask(workspace, id) {
+      const row = mentionTask.get(workspace, id) as MentionTaskRow | undefined;
+      return row && mentionTaskRow(row);
+    },
+    mentionTaskFor(workspace, message, connector) {
+      const row = mentionTaskFor.get(workspace, message, connector) as MentionTaskRow | undefined;
+      return row && mentionTaskRow(row);
+    },
+    updateMentionTask(task, expectedSequence) {
+      const [id, workspace, message, connector, sequence, body] = mentionTaskValues(task);
+      return sequence === expectedSequence + 1 && updateMentionTask.run(body, id, workspace, message, connector, expectedSequence).changes > 0;
+    },
     connectors: (workspace) => (connectors.all(workspace) as ConnectorRow[]).map(connectorRow),
     connector: (workspace, id) => { const row = connector.get(workspace, id) as ConnectorRow | undefined; return row && connectorRow(row); },
     putConnector: (entry, expectedVersion) => {

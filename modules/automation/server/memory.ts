@@ -1,4 +1,4 @@
-import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
 
 /* Flows and runs in memory: the repository's second implementation, for tests. */
 export function memoryAutomation(): AutomationRepository {
@@ -8,12 +8,34 @@ export function memoryAutomation(): AutomationRepository {
     connections: new Map<string, Connection>(), approvals: new Map<string, Approval>(), callbacks: new Map<string, CallbackWait>(), waits: new Map<string, RunWait>(),
     watches: new Map<string, TableWatch>(), agentWatches: new Map<string, AgentWatch>(),
     connectors: new Map<string, Connector>(), links: new Map<string, ConnectorLink>(),
+    mentionTasks: new Map<string, StoredMentionTask>(),
   };
   const copy = <T>(value: T): T => structuredClone(value);
   /** By code point, as both databases order these rows. */
   const binary = (left: string, right: string) => left < right ? -1 : left > right ? 1 : 0;
   const newestFirst = (left: { at: number; id: string }, right: { at: number; id: string }) => right.at - left.at || right.id.localeCompare(left.id);
   const store: AutomationRepository = {
+    async addMentionTask(task) {
+      if (state.mentionTasks.has(task.id) || [...state.mentionTasks.values()].some(entry =>
+        entry.workspace === task.workspace && entry.message === task.message && entry.connector === task.connector)) return false;
+      state.mentionTasks.set(task.id, copy(task));
+      return true;
+    },
+    async mentionTask(workspace, id) {
+      const task = state.mentionTasks.get(id);
+      return task?.workspace === workspace ? copy(task) : undefined;
+    },
+    async mentionTaskFor(workspace, message, connector) {
+      const task = [...state.mentionTasks.values()].find(entry => entry.workspace === workspace && entry.message === message && entry.connector === connector);
+      return task && copy(task);
+    },
+    async updateMentionTask(task, expectedSequence) {
+      const current = state.mentionTasks.get(task.id);
+      if (!current || current.workspace !== task.workspace || current.message !== task.message || current.connector !== task.connector
+        || current.sequence !== expectedSequence || task.sequence !== expectedSequence + 1) return false;
+      state.mentionTasks.set(task.id, copy(task));
+      return true;
+    },
     async trashFlowFile() {},
     async adoptFlow(workspace, id) {
       const flow = await store.flow(workspace, id);

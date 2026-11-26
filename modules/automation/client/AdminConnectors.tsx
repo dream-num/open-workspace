@@ -71,6 +71,7 @@ function ConnectorList() {
   const added = all.filter((connector) => connector.addedBy);
   const waiting = all.flatMap((connector) => connector.operations.filter((operation) => operation.state === "new" || operation.state === "changed").map((operation) => ({ connector, operation })));
   return <section className="fl-admin cn-admin">
+    <nav className="cn-crumb"><a href="#/admin/p/console.apps">{t("flows.connectors.apps")}</a><span aria-hidden="true">›</span>{t("flows.connectors.adminTitle")}</nav>
     <header className="cn-heading"><div><h1>{t("flows.connectors.adminTitle")}</h1>
       <p className="ad-lead">{t("flows.connectors.reviewLead")}</p></div>
       <button type="button" className="ad-button" onClick={() => setEditing("new")}><Plus size={18}/>{t("flows.connectors.addConnector")}</button>

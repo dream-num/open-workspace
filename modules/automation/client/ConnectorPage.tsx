@@ -30,18 +30,17 @@ export function ConnectorPage({ id, audience, fromList }: { id: string; audience
       const updated = await work();
       loaded.setValue((items) => items?.map((item) => item.id === id ? updated : item));
       after?.();
-    }
-    catch (error) {
+    } catch (error) {
       if (error instanceof CapabilityRefusal && error.code === "conflict") {
         setProblem(t(audience ? "flows.connectors.audienceConflict" : "flows.connectors.conflict"));
         await loaded.reload();
       } else setProblem(errorText(error));
     } finally { setBusy(false); }
   };
-  const update = (fields: object) => callCapability<ConnectorView>("automation.admin.connector.update", { id, expectedVersion: c!.version, ...fields });
   const notice = (problem || loaded.error) ? <p className="ad-error" role="alert">{problem || errorText(loaded.error)}</p> : null;
   if (!c) return <section className="cn-details"><a href={catalogHref}>{t("flows.connectors.adminTitle")}</a>{notice}
     <p role="status">{t(loaded.value || loaded.error ? "flows.connectors.missing" : "flows.loading")}</p></section>;
+  const update = (fields: object) => callCapability<ConnectorView>("automation.admin.connector.update", { id, expectedVersion: c.version, ...fields });
   if (audience) return <AudiencePage key={c.version} connector={c} back={back} busy={busy} notice={notice}
     save={(value) => act(() => update({ audience: value }), () => { location.hash = back; })}/>;
   const card = c.card;

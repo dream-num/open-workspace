@@ -1,8 +1,6 @@
 /*
  * Settings › Connections and Admin › Apps › Connections (X8). The settings page follows "Connect an AI assistant"
- * (docs/ui/README.md): a column of cards under a centred title and lead, with the interface pack's tokens. The Admin page
- * uses the console's own tables, as Connections for flows does. Neither was measured against a Google page: the record
- * is in docs/ui/flows.md, "Connections".
+ * (docs/ui/README.md): a column of cards under a centred title and lead, with the interface pack's tokens. The Admin page follows Agent access management (docs/ui/admin.md).
  */
 .cn-page { box-sizing: border-box; max-width: 45rem; margin: 0 auto; padding: 2rem 1rem 3rem; color: var(--ow-color-on-surface, #1f1f1f); }
 .cn-page h1 { margin: 0 0 .5rem; font: 400 1.75rem/2.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); text-align: center; }
@@ -33,7 +31,9 @@
 .ad-main:has(.cn-admin, .cn-details) { background: var(--ow-color-surface); }
 .cn-admin, .cn-details { color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
 .cn-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
-.cn-heading h1 { margin-bottom: 0; }
+.cn-crumb { display: flex; align-items: center; gap: 8px; padding: 0 0 16px; margin: 0 0 20px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.cn-crumb a { color: var(--ow-color-on-surface-variant); text-decoration: none; }
+.cn-admin .cn-heading h1 { margin: 0; font: 400 24px/32px var(--ow-font-family-display); }
 .cn-heading .ad-lead { margin: 0; max-width: none; }
 .cn-heading .ad-button, .cn-details .ad-button, .cn-audience .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; height: auto; border-radius: 20px; text-decoration: none; }
 .cn-heading .ad-button { min-width: 157px; border-color: var(--ow-color-swatch-outline); }
@@ -44,9 +44,11 @@
 .cn-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 24px; }
 .cn-filter { width: 100px; height: 32px; padding: 0 8px; border: 1px solid var(--ow-color-outline); border-radius: 8px; background: var(--ow-color-surface); color: inherit; font: inherit; }
 .cn-filter:has(option:checked:not([value=""])) { width: auto; background: var(--ow-color-surface-container); }
-.cn-catalog-table { width: 100%; border: 1px solid var(--ow-color-swatch-outline); border-collapse: collapse; text-align: start; font-size: 14px; }
+.cn-table-scroll { overflow-x: auto; }
+.cn-catalog-table { width: 100%; border: 1px solid var(--ow-color-divider); border-collapse: collapse; text-align: start; font-size: 14px; }
 .cn-catalog-table th, .cn-catalog-table td { padding: 8px 16px; border-bottom: 1px solid var(--ow-color-swatch-outline); text-align: start; overflow-wrap: anywhere; }
-.cn-catalog-table th { box-sizing: border-box; height: 56px; color: var(--ow-color-on-surface-variant); font-weight: 500; }
+.cn-catalog-table th { white-space: nowrap; box-sizing: border-box; height: 56px; color: var(--ow-color-on-surface-variant); font-weight: 500; }
+.cn-catalog-table td small { max-width: 24ch; }
 .cn-catalog-table td { height: 52px; box-sizing: border-box; }
 .cn-catalog-table tr:hover td { background: var(--ow-color-surface-tonal); }
 .cn-catalog-table a, .cn-mcp-settings a, .cn-details a { color: var(--ow-color-primary); }
@@ -64,15 +66,14 @@
 .cn-menu [role="menuitem"] { display: flex; align-items: center; min-height: 48px; padding: 0 12px; cursor: pointer; }
 .cn-menu [data-highlighted] { background: var(--ow-color-tonal-surface-hover); }
 .cn-menu [role="separator"] { margin: 8px 0; border-top: 1px solid var(--ow-color-outline-variant); }
-.cn-mcp-actions { display: flex; flex-wrap: wrap; gap: 2px; }
-.cn-mcp-actions .ad-button { width: 28px; height: 28px; padding: 0; border: 0; }
+.cn-mcp-actions { display: flex; gap: 2px; }
+.cn-mcp-actions .ad-button { width: 24px; height: 24px; padding: 0; border: 0; }
 .cn-mcp-settings { margin-top: 32px; border-top: 1px solid var(--ow-color-outline-variant); padding-top: 16px; }
 .cn-mcp-settings > a { float: right; }
 @media (max-width: 800px) {
   .ad-body:has(.cn-admin, .cn-details) > .ad-nav { display: none; }
   .ad-main:has(.cn-admin, .cn-details) { padding: 16px; }
   .cn-heading { flex-wrap: wrap; }
-  .cn-table-scroll { overflow-x: auto; }
   .cn-catalog-table { min-width: 780px; }
   .cn-mcp-settings > a { float: none; }
 }
@@ -86,7 +87,7 @@
 .cn-identity p, .cn-audience-identity p { margin: 0 0 4px; color: var(--ow-color-on-surface-variant); }
 .cn-identity .cn-status { background: var(--ow-color-surface-container); border-radius: 4px; padding: 1px 6px; font-size: 12px; }
 .cn-page-actions, .cn-audience footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
-.cn-review-note { padding: 12px 16px; border-radius: 8px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.cn-details .cn-review-note { margin: 12px 0; padding: 12px 16px; border-radius: 8px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
 .cn-fact-card { border: 1px solid var(--ow-color-swatch-outline); border-radius: 12px; margin-top: 16px; }
 .cn-fact-card header { padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .cn-fact-card h2 { margin: 0; font: 400 22px/28px var(--ow-font-family-display); }
@@ -106,7 +107,7 @@
 .cn-audience { color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
 .cn-audience > header { display: flex; align-items: center; gap: 20px; padding: 12px 20px; font: 400 22px/28px var(--ow-font-family-display); }
 .cn-audience > header a { display: grid; place-items: center; width: 40px; height: 40px; color: var(--ow-color-on-surface-variant); }
-.cn-audience form { max-width: 776px; margin: 24px auto; padding: 0 16px; overflow-wrap: anywhere; }
+.cn-audience form { max-width: 808px; margin: 24px auto; padding: 0 16px; overflow-wrap: anywhere; }
 .cn-audience h1 { text-align: center; margin-bottom: 32px; }
 .cn-audience-identity, .cn-audience-options { background: var(--ow-color-surface); border-radius: 12px; }
 .cn-audience-identity { display: flex; align-items: center; gap: 12px; padding: 16px; background: var(--ow-color-surface-hover); }

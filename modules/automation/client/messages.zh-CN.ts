@@ -556,6 +556,7 @@ export default {
   "flows.connectors.nobodyHint": "对本组织中的所有人隐藏此连接器。",
   "flows.connectors.mentionPlaces": "可以提及此连接器的位置",
   "flows.connectors.back": "返回",
+  "flows.connectors.apps": "应用",
   "flows.connectors.adminTitle": "连接",
   "flows.connectors.adminLead": "人员、流程和智能体可以访问的外部 MCP 服务器。人员用自己的账号连接；由你决定每个服务器提供给谁，以及可以使用它的哪些工具。",
   "flows.connectors.forFlows": "流程的连接",

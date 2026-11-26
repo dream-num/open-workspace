@@ -532,6 +532,7 @@ export default {
   "flows.connectors.nobodyHint": "Hide the connector from everyone in this organization.",
   "flows.connectors.mentionPlaces": "Places where this connector may be mentioned",
   "flows.connectors.back": "Back",
+  "flows.connectors.apps": "Apps",
   "flows.connectors.adminTitle": "Connections",
   "flows.connectors.adminLead": "Outside MCP servers people, flows and agents may reach. People connect with their own accounts; you decide who is offered each one and which of its tools may be used.",
   "flows.connectors.forFlows": "Connections for flows",

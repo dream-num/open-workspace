@@ -259,7 +259,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 
   return [
     capability<Record<string, never>>({
-      ...query, ...directory, id: "organization.organization.get", acts: { act: "organization.organization.get", resource: "organization.organization" },
+      ...query, ...directory, id: "organization.organization.get", acts: { act: "read", resource: "organization.organization" },
       description: "The organization the caller works in: its name, who may join it without an invitation, and the caller's role there.",
       input: none, output: organizationSchema,
     }, async (_input, context) => {

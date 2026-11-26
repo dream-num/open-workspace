@@ -93,7 +93,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 ## AP2.1 Agent admission
 
-Register the grant service during Identity startup. Migration 245 binds a consumed single-use item to the operation and task allowed to resume it.
+- [x] Register the grant service during Identity startup. Record the operation, root task and spent acts so an admitted delivery can send its updates after a retry.
 
 ## Every step
 

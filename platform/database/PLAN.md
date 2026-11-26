@@ -71,6 +71,7 @@ Leaves to: N7 (an upgrade one machine at a time, and joining with one release of
 
 ## AP2.1 Single-use grant receipts
 
-Migration 245 stores the operation and task of a consumed item. Both repositories bind an operation to its task once. Withdrawing the item or its parent grant also ends the task's right to reuse the receipt.
+Migration 245 stores the operation and task of a consumed item. Migration 246 records the acts spent. Both repositories bind an operation to its root task once. Withdrawing the item or its parent grant also ends the task's right to reuse the receipt.
 
+- [x] Recheck spent acts under their root task across worker and database connections.
 - [x] Run grant item scenarios in the native test process with shared fixture cleanup on SQLite and PostgreSQL.

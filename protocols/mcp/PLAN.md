@@ -40,6 +40,7 @@ The Office module registers `office.slide.*`, `office.base.*`, `office.board.*` 
 
 A missing or lapsed token returns the HTTP challenge and an `unauthenticated` error body with `sign_in` in the JSON-RPC error data.
 
+- [x] Route explicit calls to public tools omitted from discovery by scope through admission.
 - [x] Cover the connector's handshake, discovery, allowed and refused tool calls, and task attribution on both databases.
 
 ## Every step

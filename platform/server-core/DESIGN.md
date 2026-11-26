@@ -47,6 +47,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 - Start: read manifests, refuse duplicate ids, missing requirements, wrong versions and cycles, then start modules in order of their requirements. Built: the host reports every problem in one message and closes what started when a later module fails.
 - A call: build the context, check that the module is installed, enabled, configured and ready, validate the input, resolve the resources, ask authorization, apply idempotency, run the handler, and write the audit record. The handler publishes its events in its own transaction, which the outbox joins.
 - A person's own Workspace Agent acts under the standing delegation of [decision 0042](../../docs/decisions/0042-agent-permissions.md). The registry checks its policy and the person's current access. An ask-first rule keeps the act waiting for the person's answer. Act and resource grant items apply to outside agents and apps. The owner settled this for AGP-011 on 2026-11-26 ([issue #459](https://github.com/dream-num/open-workspace/issues/459)).
+- A service account runs under its own resource ACLs. A hidden resource keeps Authorization's `not_found` response. An ask-first policy names the deciding rule and level, and missing service scopes direct the caller to an administrator.
 - A capability that declares `execution: "task"` enqueues a task and answers with its `TaskHandle`; the worker runs it as the one who asked, asking again before each attempt whether they still belong to the organization.
 - Reading an individual workspace task through a delegated call selects `read` on `workspace.task`. The queue resolves the task for its original actor and app grant and checks the original work before returning its result. A single-use receipt can satisfy the original act on retry or delivery. Reading the task itself requires a current task grant.
 - The worker (W7, W14): every pass hands published events to their subscribers as delivery tasks and takes what the queues allow, by priority, age and each organization's share, under a lease it renews. A failed attempt is tried again after a growing pause, a refusal that no attempt can change fails at once, a service that asks to wait is waited for, and a queue whose service keeps failing rests ([decision 0021](../../docs/decisions/0021-tasks-events-and-audit.md)).
@@ -56,7 +57,7 @@ In the workspace database, in both of its forms, every row with its workspace.
 
 ## Grant containment
 
-For each selected act on a stored kind, admission checks the person's access and then the app's current grant items. A kind-wide item covers the resources the person may use. An exact item covers a target verified by the capability. With no verified ID, including a collection or search, admission requires a kind-wide item. An item on a different ID can cover the target only through its current placement in a container.
+For each selected act on a stored kind, admission checks the person's access and then the app's current grant items. A kind-wide item covers the resources the person may use. An exact item covers a target verified by the capability or named by its AP1 `acts.target` declaration. Each declared act keeps its target when queued, including an optional target that had no value. With no verified ID, including a collection or search, admission requires a kind-wide item. An item on a different ID can cover the target only through its current placement in a container.
 
 | Stored kind in the composed server | What a grant on a container covers |
 | --- | --- |
@@ -66,7 +67,9 @@ For each selected act on a stored kind, admission checks the person's access and
 
 The transient `office.input` kind participates in policy decisions and needs no stored grant item.
 
-A task bearer resolves through Identity's `identity.task-credentials` port for capability calls. After checking access, the pipeline passes all targets and uses to the credential's reach check and intersects its returned item IDs with any existing ceiling. Audit entries include the task ID for successful reads and refusals. Starting a durable child under this credential requires a way for the worker to recheck the live parent task after the request ends. The port currently resolves bearers only.
+Identity authenticates task tokens through `TASK_BEARER`. Admission reads the live mention through `MENTION_TASK_RECORD` using the workspace and task ID in the authenticated delegation. It checks the author, connector and active state, then checks each target and resource action against the recorded reach. Recorded acts and item IDs limit the current grant. Audit entries include the task ID for successful reads and refusals. `TASK_CREDENTIALS` is AP6's issuance and consent port. A durable child of a connector credential would need its own live credential check.
+
+For single-use items the queue keeps the root task ID in the private actor record of each descendant. A worker can identify itself with the `parent` enqueue option. The queue also recognizes a child enqueued from the executing worker's context. A retry presents the original operation. A descendant may present the same root receipt for the acts spent on its admitted targets. Each attempt checks the policy, access, item ceiling, expiry and revocation. Another delivery needs independent authority.
 
 ## The bus between machines (N3)
 

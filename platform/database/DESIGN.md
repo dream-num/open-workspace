@@ -6,6 +6,8 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 `@open-workspace/database`: `schema/` with each module's steps for both databases and what both read back; `sqlite/` and `postgres/`, each with `database.ts` (open, migrate, transaction), one file per module and `collaboration.ts` with the Univer Server SDK's adapters; `open.ts`, which opens the one a deployment chose; `testing/`, with a PostgreSQL for tests and the rules for transactions both keep; `tools/move.ts`, which copies an installation.
 
+The grant item stores its private consumption receipt. Migration 245 records the operation and binds it once to a task. Migration 246 stores the acts used and lets descendants present the receipt under that root. Revoking the item clears the receipt in the same update.
+
 ## Contracts
 
 ```ts

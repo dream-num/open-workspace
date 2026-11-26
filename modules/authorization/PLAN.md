@@ -81,9 +81,10 @@ Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `app
 
 ## AP2.1 One decision for every way in
 
-The bindings in `server/service.ts` identify the resource checked by each of the first three AP1 capabilities. The registry can then use the existing access decision and the live folder coverage check.
+The bindings in `server/service.ts` identify the resources checked inline by Drive, Office and Organization. The registry can then use the existing access decision and the live folder coverage check.
 
 The [containment table](../../platform/server-core/DESIGN.md#grant-containment) records which kinds inherit grants from containers.
 
+- [x] Check access to named Drive parents and file edits before checking app grants.
 - [x] Use current parents for container grants and the module's own access checks for flat resources.
 - [x] Check explicit Calendar attendees against named or organization audiences. AP3 owns the remaining act-specific recipient checks.

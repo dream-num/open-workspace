@@ -89,6 +89,8 @@ export interface ConnectorView {
   kind: ConnectorKind;
   card?: AgentCard;
   review?: CardReview;
+  /** An agent task's time limit in milliseconds, bounded by its organization's limit. */
+  timeoutMs?: number;
   /** The connector's https address. */
   address: string;
   signIn: ConnectorSignIn;
@@ -228,13 +230,14 @@ const operation = shape({
 const health = shape({ at: time, ok: { type: "boolean" }, message: text, tools: { type: "integer" } }, ["at", "ok"]);
 const connectorKind = { type: "string", enum: ["mcp", "agent"], description: "An MCP server (the default), or an outside agent registered by its A2A address." };
 const agentKind = { properties: { kind: { const: "agent" } }, required: ["kind"] };
+const agentTimeout = { type: "integer", minimum: 1, maximum: 120_000, description: "An agent's time limit in milliseconds from dispatch to its final answer. The organization's limit also applies." };
 const card = shape({
   name: text, description: text, iconUrl: text, provider: text, version: text, fetchedAt: time,
   skills: list(shape({ id, name: text, description: text }, ["id", "name", "description"])),
 }, ["name", "description", "skills", "fetchedAt"]);
 const connectorView = { ...shape({
   id, name: text, description: text, kind: connectorKind, card, review: { enum: ["waiting", "allowed", "changed"] }, address: text, signIn, clientSecretSet: { type: "boolean" },
-  audience: { ...audience, required: ["everyone", "people", "groups", "places"] }, operations: list(operation), data,
+  audience: { ...audience, required: ["everyone", "people", "groups", "places"] }, operations: list(operation), data, timeoutMs: agentTimeout,
   enabled: { type: "boolean" }, addedBy: person, people: { type: "integer" }, waiting: { type: "integer" }, health, version: { type: "integer", minimum: 1 },
   createdAt: time, changedAt: time, changedBy: text,
 }, ["id", "name", "kind", "address", "signIn", "clientSecretSet", "audience", "operations", "data", "enabled", "people", "waiting", "version", "createdAt", "changedAt", "changedBy"]),
@@ -292,7 +295,8 @@ export const connectorOperations = {
   adminList: { id: "automation.admin.connector.list", input: shape({}, []), output: list(connectorView) },
   adminCreate: {
     id: "automation.admin.connector.create",
-    input: { ...shape({ ...connectorFields, ...allowing }, ["address"]), if: agentKind, else: { required: ["name", "signIn"] } },
+    input: { ...shape({ ...connectorFields, ...allowing, timeoutMs: agentTimeout }, ["address"]), if: agentKind,
+      else: { required: ["name", "signIn"], not: { required: ["timeoutMs"] } } },
     output: connectorView,
   },
   adminUpdate: {
@@ -300,6 +304,7 @@ export const connectorOperations = {
     input: shape({
       id, expectedVersion: { type: "integer", minimum: 1 }, ...connectorFields, ...allowing,
       review: { type: "string", const: "allowed", description: "Approve the agent card at the version read. A new address needs a separate review." },
+      timeoutMs: { ...agentTimeout, type: ["integer", "null"], description: "An agent's time limit in milliseconds. Set null to use the organization's limit." },
       description: { type: ["string", "null"], maxLength: 500 },
       clientSecret: { type: ["string", "null"], maxLength: 4000, description: "A new client secret, sealed and never shown; null forgets the one kept." },
     }, ["id", "expectedVersion"]),

@@ -83,6 +83,7 @@ export interface ConnectorsOptions {
 type Allowing = { allow?: string[]; disallow?: string[] };
 type ConnectorInput = {
   kind?: ConnectorKind; name?: string; description?: string | null; address: string; signIn?: ConnectorSignIn; clientSecret?: string | null;
+  timeoutMs?: number | null;
   audience?: Partial<Connector["audience"]>; data?: Partial<Connector["data"]>; enabled?: boolean;
 } & Allowing;
 type ConnectorUpdate = Partial<ConnectorInput> & { id: string; expectedVersion: number; review?: "allowed" };
@@ -579,7 +580,7 @@ export function startConnectors(options: ConnectorsOptions) {
     const at = now();
     const connector: Connector = {
       id: `ct${randomBytes(6).toString("hex")}`, workspace: context.workspace, name, ...(input.description?.trim() ? { description: input.description.trim() } : {}), address, signIn,
-      kind, ...(card ? { card, review: "waiting" } : {}), ...(clientSecretRef ? { clientSecretRef } : {}),
+      kind, ...(card ? { card, review: "waiting" } : {}), ...(input.timeoutMs != null ? { timeoutMs: input.timeoutMs } : {}), ...(clientSecretRef ? { clientSecretRef } : {}),
       audience: own ? { everyone: false, people: [context.actor.id], groups: [], places: [] } : { everyone: input.audience?.everyone ?? false, people: unique(input.audience?.people), groups: unique(input.audience?.groups), places: input.audience?.places ?? [] },
       // Unless an administrator narrows it, a connector may be sent any kind of data; the residency policy still holds.
       operations, data: { kinds: input.data?.kinds ? unique(input.data.kinds) : ["*"], private: input.data?.private ?? false, ...(input.data?.region?.trim() ? { region: input.data.region.trim() } : {}) },
@@ -612,6 +613,11 @@ export function startConnectors(options: ConnectorsOptions) {
     if (input.kind && input.kind !== kind) throw new WorkspaceError("invalid_input", "Add a separate connector for a different protocol.");
     if (kind === "agent") checkAgentInput(input);
     else if (input.review) throw new WorkspaceError("invalid_input", "Only agent connectors have a card to review.");
+    if (input.timeoutMs !== undefined) {
+      if (kind !== "agent") throw new WorkspaceError("invalid_input", "Only an agent connector has a task time limit.");
+      if (input.timeoutMs === null) delete next.timeoutMs;
+      else next.timeoutMs = input.timeoutMs;
+    }
     if (input.name !== undefined) { if (!input.name.trim()) throw new WorkspaceError("invalid_input", "A connector needs a name."); next.name = input.name.trim(); }
     if (input.description !== undefined) { if (input.description?.trim()) next.description = input.description.trim(); else delete next.description; }
     if (input.address !== undefined) next.address = await checkedAddress(input.address, kind);
@@ -1069,6 +1075,7 @@ export function startConnectors(options: ConnectorsOptions) {
 
   return {
     capabilities,
+    checkSending: sending,
     steps: { [connectorCalls.read.id]: step("read"), [connectorCalls.write.id]: step("write") } as Readonly<Record<string, EngineStep>>,
     verifyStep,
     finish,

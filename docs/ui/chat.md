@@ -85,6 +85,16 @@ Read once the second test account had signed in and written, at 1440×747 CSS pi
 
 Not measured yet: the pop-up window (it opens a separate browser window) and the narrow layout.
 
+## Apps in the mention picker and thread (AP6)
+
+The 2026-11-26 Google Chat picker reference is a crop at twice the size. Its two app icons span about 32 image pixels and their centers are about 62 image pixels apart. These are image-pixel readings. The capture does not report computed styles. A round icon sits beside two lines, the app name and its description. The People, Apps, Files and Spaces sections share one panel above the composer. [Google Chat picker capture](https://github.com/dream-num/open-workspace/blob/screens/batch-18/ap6/google-chat-mention-picker-apps.png)
+
+Chat adds Apps after its people and Everyone options when the conversation offers connectors (PEO-004). The panel follows the composer's width. People and apps share the 44px row height, 32px round picture or initial, 14px/20px name and 12px/16px second line recorded above. The app's initial comes from its name and its approved description fits one line with an ellipsis. The section heading identifies the apps.
+
+Google Chat's Home capture shows the App label beside the sender's name. The measured English text box is 23×12px, weight 500 at 12px/12px, `#444746` on `#e1e3e1`, with a 4px radius and 0 4px padding. Chat reserves 23px for the English text, giving the padded label a 31×12px box. Its colors, weight, text size and radius come from the interface pack. [Google Chat App label capture](https://github.com/dream-num/open-workspace/blob/screens/batch-18/ap6/google-chat-home-app-label.jpg)
+
+For thread task states (CHAT-102), **not measured: Google Chat shows no task states**. The app's message shows Queued, Running, Waiting for input, Completed, Failed or Cancelled. The requester sees Cancel task while the task is active and the server allows cancellation. The state comes from the thread message, including after a cancellation request.
+
 ## A call from a direct message, measured on 2026-11-24
 
 Read in the owner's Business Plus test organization at 1875×1116 and 2316×1068 CSS pixels, light theme. With the owner's leave, a call was placed to the other member of the organization from their direct message, left to ring, and placed again and joined by that member. The microphone and the camera were not turned on by this reading. The calls left their cards in that conversation; nothing else was changed.

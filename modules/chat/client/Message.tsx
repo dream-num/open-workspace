@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type ThreadTask } from "@open-workspace/chat-contracts";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
@@ -18,9 +18,14 @@ import { MessageText } from "./Text";
  * by this reader (CHAT-021). A removed message leaves "Message removed" so that its thread stays readable (CHAT-012).
  */
 
-export function Avatar({ person, size = 32 }: { person: ChatPerson; size?: number }) {
-  return person.picture ? <img className="ch-avatar" src={person.picture} alt="" width={size} height={size}/>
-    : <span className="ch-avatar" style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden>{(person.name.trim()[0] ?? "?").toUpperCase()}</span>;
+export function Avatar({ person, size = 32 }: { person: ChatPerson & { kind?: string }; size?: number }) {
+  return person.kind !== "app" && person.picture ? <img className="ch-avatar" src={person.picture} alt="" width={size} height={size}/>
+    : <span className="ch-avatar" style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden>{[...(person.name.trim() || "?")][0].toUpperCase()}</span>;
+}
+
+export function AuthorName({ author }: { author: ChatAuthor }) {
+  const t = useT();
+  return <>{author.name}{author.kind === "app" && <span className="ch-app-label">{t("chat.appLabel")}</span>}</>;
 }
 
 export function External() {
@@ -187,6 +192,7 @@ export interface MessageActions {
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
   remove?(message: ChatMessage): void;
+  cancelTask(message: ChatMessage, task: string): Promise<void>;
   copyLink(message: ChatMessage): void;
 }
 
@@ -222,6 +228,25 @@ export function TranslationToggle({ from, original, onToggle }: { from?: string;
   return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
 }
 
+function TaskState({ task, me, onCancel }: { task: ThreadTask; me: string; onCancel(id: string): Promise<void> }) {
+  const t = useT();
+  const [request, setRequest] = useState<"sending" | "requested">();
+  const [error, setError] = useState("");
+  const active = task.state === "queued" || task.state === "running" || task.state === "waiting_for_input";
+  async function cancel() {
+    setRequest("sending");
+    setError("");
+    try { await onCancel(task.task); setRequest("requested"); }
+    catch (failure) { setError(errorText(failure)); setRequest(undefined); }
+  }
+  return <div className="ch-task" role="group" aria-label={t("chat.task.status")}>
+    <span role="status">{t(`chat.task.${task.state}`)}</span>
+    {active && task.requester === me && task.canCancel && <button type="button" className="ch-follow" disabled={Boolean(request)} onClick={() => void cancel()}>
+      {request === "requested" ? t("chat.task.cancelRequested") : t("chat.task.cancel")}</button>}
+    {error && <span className="ch-error" role="alert">{error}</span>}
+  </div>;
+}
+
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
@@ -230,11 +255,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const [asking, setAsking] = useState<"loading" | { error: string }>();
   const [original, setOriginal] = useState(false);
   // A voice message's words are behind "View transcript"; a translation beside words not shown would stand alone.
+  const app = message.sender.kind === "app";
+  const mine = !app && message.sender.id === me;
   const readable = Boolean(message.text && !message.voice && !message.unavailable && !message.removed && !message.notice);
   const canTranslate = Boolean(actions.translate && readable && !translation);
   const automatic = actions.automatic;
   useEffect(() => {
-    if (!automatic || !readable || message.sender.id === me) {
+    if (!automatic || !readable || mine) {
       // Turned off: what it translated goes, and what the reader asked for by hand stays.
       setTranslation((shown) => shown?.automatic ? undefined : shown);
       return;
@@ -254,11 +281,10 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   const [reacting, setReacting] = useState(false);
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
-  if (message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
-  if (message.notice) {
+  if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
+  if (!app && message.notice) {
     return <div className="ch-notice" role="note" id={`message-${message.id}`}>{noticeText(message.notice, names, t)}</div>;
   }
-  const mine = message.sender.id === me;
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
   return <article className={`ch-message ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
@@ -266,22 +292,24 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
-        <span className="ch-name">{message.sender.name}</span>
+        <span className="ch-name"><AuthorName author={message.sender}/></span>
         {message.sender.kind === "person" && message.sender.external && <External/>}
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
       {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
-        {message.voice ? <VoiceMessage message={message}/>
+        {message.voice && !app ? <VoiceMessage message={message}/>
           : message.unavailable ? <p className="ch-removed">{t("chat.messageUnavailable")}</p>
+          : app ? message.text && <div className="ch-text"><p dir="auto">{translation && !original ? translation.text : message.text}</p></div>
           : translation && !original ? <div lang={locale} dir="auto"><MessageText text={translation.text} mentions={translation.mentions} everyone={message.everyone} people={people} me={me}/></div>
           : message.text && <MessageText text={message.text} mentions={message.mentions} everyone={message.everyone} people={people} me={me}/>}
         {translation && readable && <TranslationToggle from={translation.from} original={original} onToggle={() => setOriginal(!original)}/>}
         {asking && !translation && <div className="ch-translation">
           {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}
         </div>}
+        {app && message.thread && message.task && <TaskState key={message.task.task} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
-        {message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
-        {message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
+        {!app && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}

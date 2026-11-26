@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import { platformManifestSchema, platformSpeakerSchema, platformSupportSchema } from "./chat-platform.ts";
+import { platformLinkSchema, platformManifestSchema, platformSpeakerSchema, platformSupportSchema } from "./chat-platform.ts";
 import type { EventDefinition } from "./event.ts";
 
 export const chatEventsRoute = "/workspace-api/chat-platforms/:platform/:installation/events";
@@ -73,6 +73,33 @@ export const chatPlatformEvents = {
   },
   mention: {
     type: `${prefix}.mention.received`, version: 1, description: "A signed platform mention was stored for hand-over. Its text stays in the delivery store.",
-    data: object({ installation: id, speaker: platformSpeakerSchema, conversation: id, deliveryId: id }),
+    data: object({ installation: id, speaker: platformSpeakerSchema, conversation: id, deliveryId: id, account: id },
+      ["installation", "speaker", "conversation", "deliveryId"]),
   },
+} satisfies Record<string, EventDefinition>;
+
+const links = { type: "array", items: platformLinkSchema };
+const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
+export const platformLinkCapabilities = {
+  list: {
+    ...personal, id: "identity.platform.link.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    description: "Lists the signed-in person's linked chat accounts in the current organization.",
+    input: object({}), output: links,
+  },
+  remove: {
+    ...personal, id: "identity.platform.link.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    description: "Revokes the signed-in person's link to the specified chat speaker in the current organization.",
+    input: object({ speaker: platformSpeakerSchema }), output: object({ removed: flag }),
+  },
+  adminList: {
+    ...query, id: "identity.platform.link.admin.list", description: "Lists the chat speakers linked to accounts in the administrator's organization, with their link and usage times.",
+    output: links,
+  },
+} satisfies Record<string, CapabilityDefinition>;
+
+export const platformLinkEvents = {
+  created: { type: "identity.platform.link.created", version: 1, description: "A signed-in person confirmed a link to a chat speaker in this organization.",
+    data: object({ speaker: platformSpeakerSchema, account: id }) },
+  removed: { type: "identity.platform.link.removed", version: 1, description: "A person revoked the link between their account and a chat speaker.",
+    data: object({ speaker: platformSpeakerSchema, account: id }) },
 } satisfies Record<string, EventDefinition>;

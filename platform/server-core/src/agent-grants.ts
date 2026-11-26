@@ -8,6 +8,7 @@ export type { TaskReach } from "@open-workspace/core/task";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
+import { fingerprintOf } from "./idempotency.ts";
 import { credentialReach, type WithCredentialReach } from "./task-credentials.ts";
 
 /** The projection of the AP1 repository needed by admission. */
@@ -53,11 +54,13 @@ function sameResource(a: ResourceRef, b: ResourceRef) {
 }
 
 /** Service accounts have resource ACLs, without delegation items. Pin the targets and actions admitted at enqueue. */
-export function checkServiceTaskTargets(acts: CapabilityAct[], targets: ResourceRef[], uses: ResourceUse[]) {
+export function checkServiceTaskTargets(capability: string, input: unknown, acts: CapabilityAct[], targets: ResourceRef[], uses: ResourceUse[]) {
   const task = taskPrincipal.getStore();
   if (task?.actor.kind !== "service") return;
   const reach = task[admittedReach];
-  if (acts.some(act => !targets.some(target => target.type === act.resource))
+  // A create has no target ID yet. Office checks the parent both when queuing and when creating the file.
+  const repeatsCreate = acts.every(act => act.act === "create") && reach?.operation?.fingerprint === fingerprintOf(capability, input);
+  if ((!repeatsCreate && acts.some(act => !targets.some(target => target.type === act.resource)))
     || !targets.every(target => reach?.targets.some(original => sameResource(original, target)))
     || !uses.every(use => reach?.uses.some(original => original.action === use.action && sameResource(original.resource, use.resource)))) {
     throw new WorkspaceError("forbidden", "This resource or action was outside the service account's task when it was queued.", { detail: { resolution: "ask_resource_owner" } });

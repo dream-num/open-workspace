@@ -462,7 +462,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         }
       }
     }
-    checkServiceTaskTargets(acts, targets, uses);
+    checkServiceTaskTargets(id, given, acts, targets, uses);
     await checkAccess(context, definition, uses);
     if (context.delegation?.task) {
       const verify = context[credentialReach];
@@ -479,7 +479,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";
     let grantOperation: TaskReach["operation"];
-    if (delegated && acts.length) {
+    if ((delegated || context.actor.kind === "service") && acts.length) {
       const fingerprint = fingerprintOf(id, given);
       const previous = context[admittedReach]?.operation;
       if ((context.taskId || checking) && previous?.fingerprint === fingerprint && (!context.idempotencyKey || context.idempotencyKey === previous.idempotencyKey)) {

@@ -8,6 +8,7 @@ import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
+import type { ServerContext } from "@open-workspace/server-core/module";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
@@ -27,9 +28,11 @@ function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
   }
 }
 
-export function installationCapabilities({ repository, platforms, secrets, events, now, sender }: ChatPlatformServices & { sender: ChatPlatformSender }, origin?: string): Capability[] {
+export function installationCapabilities({ repository, platforms, secrets, events, now, sender }: ChatPlatformServices & { sender: ChatPlatformSender }, config: ServerContext["config"]): Capability[] {
   function view(row: StoredInstallation): ChatInstallation {
-    if (!origin || new URL(origin).protocol !== "https:") throw new WorkspaceError("not_configured", "Set WORKSPACE_URL to the public HTTPS address for platform events.");
+    const origin = config.url && new URL(config.url);
+    const fixture = config.testing && row.platform === "test-chat" && origin && origin.protocol === "http:" && origin.hostname === "127.0.0.1";
+    if (!origin || (origin.protocol !== "https:" && !fixture)) throw new WorkspaceError("not_configured", "Set WORKSPACE_URL to the public HTTPS address for platform events.");
     const requestUrl = new URL(chatEventsPath(row.platform, row.installation), origin).href;
     const entry = platforms.get(row.platform);
     if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");

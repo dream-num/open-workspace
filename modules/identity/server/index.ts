@@ -142,7 +142,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         serveChatPlatformEvents(context, chat, sendPrivate, services.find(CONFIGURATION), services.find(LOCALIZATION));
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
-        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config.url), ...linkCapabilities(chat)];
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config), ...linkCapabilities(chat)];
       } else {
         services.provide(CHAT_PRIVATE_SEND, async () => { throw new WorkspaceError("not_configured", "Chat platform sending is unavailable."); });
       }

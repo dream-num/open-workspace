@@ -385,6 +385,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     run: (input: { capability: string; input: unknown; channel: ExecutionContext["channel"] }, { context, signal }) =>
       registry.execute(input.capability, input.input, { ...context, channel: input.channel }, signal),
   });
+  const platforms = chatPlatforms();
+  let outside = machine.outsideTransport ?? sendPublic;
+  if (config.testing) {
+    const { browserChatPlatform, chatFixtureTransport } = await import("./chat-platform-fixture.ts");
+    platforms.register(browserChatPlatform);
+    outside = chatFixtureTransport(outside);
+  }
   const bindings = new Bindings()
     .bind(TASKS, tasks)
     .bind(EVENTS, events)
@@ -394,8 +401,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(RTC_REPOSITORY, database.rtc)
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
-    .bind(OUTSIDE_TRANSPORT, machine.outsideTransport ?? sendPublic)
-    .bind(CHAT_PLATFORMS, chatPlatforms())
+    .bind(OUTSIDE_TRANSPORT, outside)
+    .bind(CHAT_PLATFORMS, platforms)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
     .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)

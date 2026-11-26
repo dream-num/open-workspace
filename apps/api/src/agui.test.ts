@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { EventSchema } from "@ag-ui/core/schemas";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { readConfig } from "@open-workspace/server-core/config";
 import { copilotScenario } from "./copilot-testing.ts";
 import { compose } from "./server.ts";
@@ -35,7 +36,7 @@ const script = (responses: object[]) =>
 async function localServer(context: TestContext, database: Record<string, string>, modules: string) {
   const data = mkdtempSync(join(tmpdir(), "workspace-agui-"));
   const server = await compose(readConfig({ ...database, WORKSPACE_DATA: data, WORKSPACE_TESTING: "1", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }));
-  context.after(async () => { await server.close(); rmSync(data, { recursive: true, force: true }); });
+  context.after(async () => { await server.close(); removeTestDirectory(data); });
   const inject = (method: "GET" | "POST", url: string, payload?: object) =>
     server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:3010", accept: "application/json, text/event-stream" } });
   const capability = async (id: string, input: object = {}) => {

@@ -139,9 +139,12 @@ test("a secret is written and rotated, and no read, history or error gives it ba
   assert.doesNotMatch(seen, /s3cret/);
   await assert.rejects(service.change("office.apiToken", "organization", org, { value: "s3cret-three", expectedVersion: 1, actor: "ada" }),
     (error: Error) => !/s3cret/.test(error.message));
-  // The key a server keeps for itself is its owner's to read.
-  assert.equal(statSync(join(directory, "secret.key")).mode & 0o077, 0);
-  assert.equal(Buffer.from(readFileSync(join(directory, "secret.key"), "utf8"), "base64").length, 32);
+  const file = join(directory, "secret.key");
+  // Windows controls access through ACLs, which Node's filesystem API does not expose.
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o077, 0);
+  const key = Buffer.from(readFileSync(file, "utf8"), "base64");
+  assert.equal(key.length, 32);
+  assert.ok(secretKey(undefined, file).equals(key));
   assert.throws(() => secretKey("short", join(directory, "unused")), /32 bytes in base64/);
 });
 

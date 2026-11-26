@@ -4,12 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { readConfig } from "@open-workspace/server-core/config";
 import { ModuleError } from "@open-workspace/server-core/host";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { compose, installed } from "./server.ts";
+import { suiteDirectories } from "./testing.ts";
 
 /* The server put together the way a deployment asks for it (server.ts). */
 
@@ -18,15 +19,16 @@ const shipped = installed.filter((module) => !module.manifest.testing);
 // The modules whose place is made and which are not built yet: listed, never started (scripts/new-module.mjs).
 const planned = installed.filter((module) => module.manifest.state === "planned").map((module) => module.manifest.id);
 
-function settings(context: TestContext, env: Record<string, string>) {
-  const data = mkdtempSync(join(tmpdir(), "workspace-server-"));
-  context.after(() => rmSync(data, { recursive: true, force: true }));
+const directory = suiteDirectories("workspace-server-");
+
+function settings(env: Record<string, string>) {
+  const data = directory("data-");
   // Documents are worked on in this thread: a worker still loading when the test ends would take Node down (exchange.ts).
   return readConfig({ WORKSPACE_DATA: data, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", ...env });
 }
 
-test("shutdown releases a browser preconnection and lets an active HTTP response finish", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_WORKER: "off" }));
+test("shutdown releases a browser preconnection and lets an active HTTP response finish", async () => {
+  const server = await compose(settings({ WORKSPACE_MODULES: "none", WORKSPACE_WORKER: "off" }));
   let preconnectionClosed: Promise<unknown>;
   server.app.get("/draining", async () => {
     await preconnectionClosed;
@@ -49,8 +51,8 @@ test("shutdown releases a browser preconnection and lets an active HTTP response
   }
 });
 
-test("a browser preconnection that arrives while a module drains cannot delay shutdown", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_WORKER: "off" }));
+test("a browser preconnection that arrives while a module drains cannot delay shutdown", async () => {
+  const server = await compose(settings({ WORKSPACE_MODULES: "none", WORKSPACE_WORKER: "off" }));
   const incoming = new Socket();
   let port: number;
   server.app.addHook("preClose", async () => {
@@ -70,9 +72,9 @@ test("a browser preconnection that arrives while a module drains cannot delay sh
   }
 });
 
-test("selecting an unavailable S3 bucket refuses startup, including storage selected by deployment file", async (context) => {
+test("selecting an unavailable S3 bucket refuses startup, including storage selected by deployment file", async () => {
   const endpoint = "http://127.0.0.1:1";
-  const config = settings(context, {
+  const config = settings({
     WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_ENDPOINT: endpoint,
     WORKSPACE_S3_ACCESS_KEY_ID: "test-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "test-secret",
   });
@@ -81,18 +83,18 @@ test("selecting an unavailable S3 bucket refuses startup, including storage sele
   await assert.rejects(compose(config, []), unavailable);
   const file = join(config.data, "deployment.json");
   writeFileSync(file, JSON.stringify({ "workspace.storage": "s3", "workspace.s3.bucket": "from-file", "workspace.s3.endpoint": endpoint, "workspace.s3.pathStyle": false }));
-  const selected = settings(context, { WORKSPACE_CONFIG_FILE: file, WORKSPACE_S3_BUCKET: "overridden", WORKSPACE_S3_ACCESS_KEY_ID: "test-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "test-secret" });
+  const selected = settings({ WORKSPACE_CONFIG_FILE: file, WORKSPACE_S3_BUCKET: "overridden", WORKSPACE_S3_ACCESS_KEY_ID: "test-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "test-secret" });
   assert.equal(selected.storage.kind, "s3");
   assert.equal(selected.storage.s3.bucket, "overridden");
   assert.equal(selected.storage.s3.pathStyle, false);
   await assert.rejects(compose(selected, []), unavailable);
-  const local = settings(context, { WORKSPACE_CONFIG_FILE: file, WORKSPACE_STORAGE: "local" });
+  const local = settings({ WORKSPACE_CONFIG_FILE: file, WORKSPACE_STORAGE: "local" });
   const running = await compose(local, []);
   await running.close();
 });
 
 test("the host starts without Office and Drive, and offers what it has (AT-25)", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  const server = await compose(settings({ WORKSPACE_MODULES: "none" }));
   context.after(() => server.close());
   const call = async (method: "GET" | "POST", url: string, payload?: object) => {
     const response = await server.app.inject({ method, url, payload });
@@ -122,20 +124,20 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
 });
 
 test("a deployment that loads Drive alone gets Drive, and Office's tools are not there", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "files" }));
+  const server = await compose(settings({ WORKSPACE_MODULES: "files" }));
   context.after(() => server.close());
   const catalog = (await server.app.inject({ method: "GET", url: "/workspace-api/capabilities" })).json() as { id: string }[];
   assert.ok(catalog.some((entry) => entry.id === "drive.folder.create"));
   assert.ok(!catalog.some((entry) => entry.id.startsWith("office.")));
 });
 
-test("a module whose needs nobody loaded stops the server, and says what is missing", async (context) => {
-  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "office" })), (error: Error) => {
+test("a module whose needs nobody loaded stops the server, and says what is missing", async () => {
+  await assert.rejects(compose(settings({ WORKSPACE_MODULES: "office" })), (error: Error) => {
     assert.ok(error instanceof ModuleError);
     assert.match(error.message, /office: needs the files, for the modules that work on what is inside them \(workspace\.documents\), and no module that is loaded provides it/);
     return true;
   });
-  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
+  await assert.rejects(compose(settings({ WORKSPACE_MODULES: "files,nonsense" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
     const buildable = shipped.filter(({ manifest }) => manifest.state !== "planned").map(({ manifest }) => manifest.id).join(", ");
     assert.equal(error.message, `WORKSPACE_MODULES names nonsense, which this server does not have. It has ${buildable}, or none.`);
@@ -145,13 +147,13 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
 
 test("a planned module is listed and never started, and naming one stops the server", async (context) => {
   assert.ok(planned.includes("contacts"), "contacts' place is made and it is not built");
-  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "files,contacts" })), (error: Error) => {
+  await assert.rejects(compose(settings({ WORKSPACE_MODULES: "files,contacts" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
     assert.equal(error.message, "WORKSPACE_MODULES names contacts, which is planned and not built yet.");
     return true;
   });
   // Every module loaded: the planned ones are still only listed.
-  const server = await compose(settings(context, {}));
+  const server = await compose(settings({}));
   context.after(() => server.close());
   const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; state: string }[];
   assert.deepEqual(modules.filter((module) => module.state === "planned").map((module) => module.id), planned);
@@ -159,15 +161,15 @@ test("a planned module is listed and never started, and naming one stops the ser
   assert.deepEqual(Object.keys((await server.app.inject({ method: "GET", url: "/workspace-api/server" })).json().modules).filter((id) => planned.includes(id)), []);
 });
 
-test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", async (context) => {
-  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "mysql" })), (error: Error) => {
+test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", async () => {
+  await assert.rejects(compose(settings({ WORKSPACE_DATABASE: "mysql" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
     assert.match(error.message, /WORKSPACE_DATABASE=mysql is not a database this server has/);
     return true;
   });
-  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "postgres" })), /WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL/);
+  await assert.rejects(compose(settings({ WORKSPACE_DATABASE: "postgres" })), /WORKSPACE_DATABASE=postgres needs WORKSPACE_DATABASE_URL/);
   // An address nothing answers at stops the server with the driver's reason, and without the address itself.
-  await assert.rejects(compose(settings(context, { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: "postgres://someone:secret@127.0.0.1:9/none" })), (error: Error) => {
+  await assert.rejects(compose(settings({ WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: "postgres://someone:secret@127.0.0.1:9/none" })), (error: Error) => {
     assert.ok(error instanceof SettingError);
     assert.match(error.message, /^The PostgreSQL database WORKSPACE_DATABASE_URL names could not be opened: /);
     assert.doesNotMatch(error.message, /secret/);
@@ -176,7 +178,7 @@ test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", a
 });
 
 test("Admin shows every module's settings to an administrator, changes the organization's, and is not offered to MCP clients (AT-39, AT-45)", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES: "100", WORKSPACE_UNKNOWN_THING: "1" }));
+  const server = await compose(settings({ WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES: "100", WORKSPACE_UNKNOWN_THING: "1" }));
   context.after(() => server.close());
   const call = async (id: string, input: object) => {
     const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
@@ -215,9 +217,9 @@ test("Admin shows every module's settings to an administrator, changes the organ
   assert.ok(!tools.body.includes("admin_setting"));
 });
 
-test("the first administrator is named once, and a second run makes nobody an administrator (AT-49)", async (context) => {
+test("the first administrator is named once, and a second run makes nobody an administrator (AT-49)", async () => {
   const { nameFirstAdministrator } = await import("./first-administrator.ts");
-  const local = settings(context, {});
+  const local = settings({});
   await assert.rejects(nameFirstAdministrator(local, "ada@example.com"), /its one person administers it/);
   const accounts = readConfig({ WORKSPACE_DATA: local.data, WORKSPACE_AUTH: "oidc" });
   await assert.rejects(nameFirstAdministrator(accounts, "not an address"), /is not an address to sign in with/);
@@ -226,7 +228,7 @@ test("the first administrator is named once, and a second run makes nobody an ad
 });
 
 test("whatever runs the server asks whether it lives and is ready, without signing in, and every answer names its request", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_AUTH: "oidc", WORKSPACE_OIDC_ISSUER: "https://id.example.com", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "secret", WORKSPACE_URL: "https://workspace.example.com" }));
+  const server = await compose(settings({ WORKSPACE_MODULES: "none", WORKSPACE_AUTH: "oidc", WORKSPACE_OIDC_ISSUER: "https://id.example.com", WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "secret", WORKSPACE_URL: "https://workspace.example.com" }));
   context.after(() => server.close());
   const live = await server.app.inject({ method: "GET", url: "/workspace-api/health/live" });
   assert.equal(live.statusCode, 200);
@@ -247,7 +249,7 @@ test("whatever runs the server asks whether it lives and is ready, without signi
 
 test("the module list says which events each module declares", async (context) => {
   const listed = shipped.map(({ manifest }) => ({ id: manifest.id, events: (manifest.events ?? []).map((event) => event.type) }));
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  const server = await compose(settings({ WORKSPACE_MODULES: "none" }));
   context.after(() => server.close());
   const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; events: string[] }[];
   assert.deepEqual(modules.map(({ id, events }) => ({ id, events })), listed);
@@ -256,12 +258,12 @@ test("the module list says which events each module declares", async (context) =
 test("a module made for the tests is there only when the server runs for them", async (context) => {
   const fixture: ServerModule = { manifest: { id: "fixture", version: "0.0.0", platform: PLATFORM_API, testing: true }, start: () => ({ status: () => ({ ready: true }) }) };
   const ids = async (env: Record<string, string>) => {
-    const server = await compose(settings(context, { WORKSPACE_MODULES: "none", ...env }), [...installed, fixture]);
+    const server = await compose(settings({ WORKSPACE_MODULES: "none", ...env }), [...installed, fixture]);
     context.after(() => server.close());
     return ((await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string }[]).map(({ id }) => id);
   };
   assert.ok(!(await ids({})).includes("fixture"));
-  await assert.rejects(compose(settings(context, { WORKSPACE_MODULES: "fixture" }), [...installed, fixture]), /WORKSPACE_MODULES names fixture, which this server does not have/);
+  await assert.rejects(compose(settings({ WORKSPACE_MODULES: "fixture" }), [...installed, fixture]), /WORKSPACE_MODULES names fixture, which this server does not have/);
   assert.ok((await ids({ WORKSPACE_TESTING: "1" })).includes("fixture"));
 });
 
@@ -271,7 +273,7 @@ test("a server given the built page hands it out at /, with its API beside it", 
   mkdirSync(join(web, "assets"));
   writeFileSync(join(web, "index.html"), "<!doctype html><title>Workspace</title>");
   writeFileSync(join(web, "assets", "index-abc123.js"), "export {};");
-  const server = await compose(settings(context, { WORKSPACE_MODULES: "none", WORKSPACE_WEB_ROOT: web }));
+  const server = await compose(settings({ WORKSPACE_MODULES: "none", WORKSPACE_WEB_ROOT: web }));
   context.after(() => server.close());
   const page = await server.app.inject({ method: "GET", url: "/" });
   assert.equal(page.statusCode, 200);
@@ -285,14 +287,14 @@ test("a server given the built page hands it out at /, with its API beside it", 
   assert.equal((await server.app.inject({ method: "GET", url: "/assets/missing.js" })).statusCode, 404);
   assert.equal((await server.app.inject({ method: "GET", url: "/workspace-api/health/live" })).json().live, true);
   // Without the setting there is no page.
-  const alone = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  const alone = await compose(settings({ WORKSPACE_MODULES: "none" }));
   context.after(() => alone.close());
   assert.equal((await alone.app.inject({ method: "GET", url: "/" })).statusCode, 404);
 });
 
 test("a file's link leads to the page, and the files Apple and Android read name the deployment's apps", async (context) => {
   const fingerprint = Array.from({ length: 32 }, (_, index) => index.toString(16).padStart(2, "0")).join(":");
-  const server = await compose(settings(context, {
+  const server = await compose(settings({
     WORKSPACE_MODULES: "none", WORKSPACE_APPLE_APPS: "ABCDE12345.com.example.workspace", WORKSPACE_ANDROID_APPS: `com.example.workspace@${fingerprint}`,
   }));
   context.after(() => server.close());
@@ -307,14 +309,14 @@ test("a file's link leads to the page, and the files Apple and Android read name
   assert.equal(android[0].target.package_name, "com.example.workspace");
   assert.deepEqual(android[0].target.sha256_cert_fingerprints, [fingerprint.toUpperCase()]);
   // Without apps named, there is nothing to claim the links.
-  const plain = await compose(settings(context, { WORKSPACE_MODULES: "none" }));
+  const plain = await compose(settings({ WORKSPACE_MODULES: "none" }));
   context.after(() => plain.close());
   assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/apple-app-site-association" })).statusCode, 404);
   assert.equal((await plain.app.inject({ method: "GET", url: "/.well-known/assetlinks.json" })).statusCode, 404);
 });
 
 test("a flow runs another module's capability when an event happens, once, and does not set itself off again (AT-33, AT-34)", async (context) => {
-  const server = await compose(settings(context, { WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,office,organization,automation,admin" }));
+  const server = await compose(settings({ WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,office,organization,automation,admin" }));
   context.after(() => server.close());
   const call = async (id: string, input: object) => {
     const response = await server.app.inject({ method: "POST", url: `/workspace-api/capabilities/${id}`, payload: input });
@@ -368,7 +370,7 @@ test("a change is kept when handing on its event fails, and the event is handed 
       return {};
     },
   };
-  const server = await compose(settings(context, { WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,admin,probe" }), [...installed, probe]);
+  const server = await compose(settings({ WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: "files,admin,probe" }), [...installed, probe]);
   context.after(() => server.close());
   const created = await server.app.inject({ method: "POST", url: "/workspace-api/files", payload: { kind: "folder", name: "Plans", parentId: null } });
   assert.equal(created.statusCode, 201);

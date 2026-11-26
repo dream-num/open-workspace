@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import { openPostgres } from "@open-workspace/database/postgres/database";
 import { openDatabase } from "@open-workspace/database/sqlite/database";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
@@ -50,7 +51,7 @@ function scenario(name: string, run: (context: TestContext, kind: Kind, database
         await run(context, kind, database, data);
       } finally {
         // After the servers' own hooks, which close their pools: the database goes last.
-        context.after(async () => { await postgres?.stop(); rmSync(data, { recursive: true, force: true }); });
+        context.after(async () => { await postgres?.stop(); removeTestDirectory(data); });
       }
     });
   }

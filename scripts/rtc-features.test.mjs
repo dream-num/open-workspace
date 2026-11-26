@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compose } from "../apps/api/src/server.ts";
+import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
 import { startTestPostgres } from "../platform/database/src/testing/postgres.ts";
 import { readConfig } from "../platform/server-core/src/config.ts";
 import { choose, installedFeatures, without } from "./features.mjs";
@@ -87,7 +88,7 @@ for (const engine of ["sqlite", "postgres"]) test(`${engine}: install-time selec
             assert.equal((await change("recording.retentionDays", 14)).json().effective.value, 14);
           }
         } finally { await server.close(); }
-      } finally { await rm(directory, { recursive: true, force: true }); }
+      } finally { removeTestDirectory(directory); }
     });
   } finally { await pg?.stop(); }
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import pg from "pg";
 import type { TaskView } from "@open-workspace/core/task";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
@@ -67,7 +68,7 @@ for (const database of ["sqlite", "postgres"] as const) {
       sqlite?.close();
       await client?.end();
       await postgres?.stop();
-      await rm(data, { recursive: true, force: true });
+      removeTestDirectory(data);
     }
   });
 }

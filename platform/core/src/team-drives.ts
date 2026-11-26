@@ -101,7 +101,7 @@ export const teamDriveOperations = {
     input: byId, output: byId,
   },
   addMember: {
-    id: "drive.drive.member.add", acts: [{ act: "add_member", resource: "drive.drive", reaches: ["people"], undo: "drive.drive.member.remove" }],
+    id: "drive.drive.member.add", acts: [{ act: "add_member", resource: "drive.drive", reaches: ["people"] }],
     input: member, output: teamDriveSchema,
   },
   updateMember: {

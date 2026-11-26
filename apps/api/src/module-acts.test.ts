@@ -17,6 +17,9 @@ test("module capabilities declare their grantable acts and resources (AGP-024, A
   }]);
   const catalog = registry.definitions();
   const actsOf = (id: string) => catalog.find(entry => entry.id === id)?.acts;
+  for (const id of ["drive.source.mount", "drive.drive.member.add", "drive.admin.drive.member.add"]) {
+    assert.equal(actsOf(id)?.[0]?.undo, undefined, `${id} can return an existing mount or membership`);
+  }
   assert.equal(actsOf("drive.file.read")?.[0]?.act, "read");
   assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file" }]);
   assert.deepEqual(actsOf("office.tool.submit"), [{ act: "edit", resource: "drive.file" }]);

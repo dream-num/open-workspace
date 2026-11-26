@@ -323,7 +323,6 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     }, ({ id }, context) => detail(context, id, true)),
     capability<TeamDriveMemberChange>({
       ...command, ...admin, ...teamDriveOperations.addMember, id: "drive.admin.drive.member.add", output: adminDriveSchema,
-      acts: [{ act: "add_member", resource: "drive.drive", reaches: ["people"], undo: "drive.admin.drive.member.remove" }],
       description: "Adds a member or a service account of the organization from Admin, including appointing a manager to a shared drive that has none.",
     }, (input, context) => setMember(input, context, "add", true)),
     capability<TeamDriveMemberChange>({

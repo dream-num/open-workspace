@@ -163,7 +163,7 @@ export function driveSources(): Sources {
         }, async ({ provider: id, folder }, context) => (await known(id).list({ path: folder ?? "" }, context)).map(shown)),
         capability<{ provider: string; path: string; openWith?: string }>({
           ...command, id: "drive.source.mount", idempotent: true, openWorld: true,
-          acts: [{ act: "connect", resource: "drive.source", reaches: ["outside"], undo: "drive.source.unmount" }],
+          acts: [{ act: "connect", resource: "drive.source", reaches: ["outside"] }],
           description: "Mounts one file kept at an outside source in the caller's Drive, without copying it: the new entry names the source, and every opening asks the source as the caller. The file only reads here, is the caller's alone and cannot be shared, moved, copied or changed from the workspace. Mounting the same file again answers with the entry it has. Answers with the entry.",
           input: {
             type: "object", required: ["provider", "path"], additionalProperties: false,

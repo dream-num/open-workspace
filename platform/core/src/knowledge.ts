@@ -90,6 +90,7 @@ const query = {
 export const knowledgeCapabilities = {
   search: {
     ...query, id: "knowledge.search", openWorld: true,
+    acts: { act: "search", resource: "knowledge.source", reaches: ["outside"] },
     description: "Searches the caller’s organization for currently readable passages and returns their source revisions and locations. An allowed embedding model can contribute to ranking.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, module: nonempty, type: nonempty, place: resource,
       entity: { ...nonempty, description: "An entity's id, as knowledge.entity.get gives it: only passages of the resource it is and of the sources that state a fact about it." },
@@ -98,6 +99,7 @@ export const knowledgeCapabilities = {
   },
   get: {
     ...query, id: "knowledge.passage.get", openWorld: false,
+    acts: { act: "read", resource: "knowledge.passage" },
     description: "Reads one passage at its source location after checking the caller’s current access and the source revision.",
     input: object({ id: nonempty }), output: knowledgePassageSchema,
   },
@@ -218,23 +220,27 @@ export const knowledgeAnswerUse = "knowledge.answer";
 export const knowledgeGraphCapabilities = {
   describe: {
     ...query, id: "knowledge.ontology.describe", openWorld: false,
+    acts: { act: "read", resource: "knowledge.ontology" },
     description: "Lists what the organization's knowledge graph may hold: the types of entity and of relation, what each means, the schema.org term it corresponds to, which resources are entities of a type and which events state a relation. The core's and those of the modules turned on for the caller's organization. Start here, then search and follow relations.",
     input: object({}),
     output: object({ types: { type: "array", items: typeSchema }, relations: { type: "array", items: relationTypeSchema } }),
   },
   entity: {
     ...query, id: "knowledge.entity.get", openWorld: false,
+    acts: { act: "read", resource: "knowledge.entity" },
     description: "Reads one entity of the knowledge graph, by its id or by its type with the resource or the principal it is: its type, its name where the caller may read it, and sources the caller may read that state something about it. An entity nothing the caller may read speaks of answers not_found.",
     input: object(entityReference, []), output: knowledgeEntitySchema,
   },
   search: {
     ...query, id: "knowledge.entity.search", openWorld: false,
+    acts: { act: "search", resource: "knowledge.entity" },
     description: "Finds entities of the knowledge graph by the words of the resources they are, such as a file's name or a message's text, among what the caller may currently read, best match first, optionally of one type. People are found with the organization's directory and read here by knowledge.entity.get with type Person and their id.",
     input: object({ query: { ...nonempty, maxLength: 2000 }, type: nonempty, limit: { type: "integer", minimum: 1, maximum: 50 } }, ["query"]),
     output: object({ entities: { type: "array", items: knowledgeEntitySchema } }),
   },
   related: {
     ...query, id: "knowledge.entity.related", openWorld: false,
+    acts: { act: "read", resource: "knowledge.entity" },
     description: "Follows the relations of an entity, optionally only of some types, to a depth of one to three: the relations with the sources each was taken from, and the entities at their other ends. Only relations with a source the caller may read and two ends the caller may see are followed and returned; nothing is reached through one that is not.",
     input: object({ ...entityReference, relations: { ...words, maxItems: 20, description: "Only relations of these types, as knowledge.ontology.describe lists them." },
       depth: { type: "integer", minimum: 1, maximum: 3 }, limit: { type: "integer", minimum: 1, maximum: 200 }, cursor: nonempty }, []),
@@ -243,6 +249,7 @@ export const knowledgeGraphCapabilities = {
   },
   answer: {
     ...query, id: "knowledge.answer", openWorld: true,
+    acts: { act: "read", resource: "knowledge.summary", reaches: ["outside"] },
     description: "Answers a question from the passages the caller may currently read, with the model the organization chose for knowledge answers, and returns the answer with the passages it was built from, each at its source. It says found false, with no answer, when nothing the caller may read answers the question.",
     input: object({ question: { ...nonempty, maxLength: 2000 }, module: nonempty, type: nonempty, place: resource,
       limit: { type: "integer", minimum: 1, maximum: 20, description: "The most passages handed to the model. Default 8." } }, ["question"]),

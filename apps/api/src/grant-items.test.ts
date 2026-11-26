@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { toolName } from "@open-workspace/core/capability";
 import { type AuthorizationDetail, type GrantDuration, type GrantItem } from "@open-workspace/core/grant";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -47,25 +41,9 @@ const fixture: ServerModule = {
   },
 };
 
-// Windows keeps the native database files open until the test process exits. The parent owns cleanup.
-const testData = process.env.WORKSPACE_GRANT_TEST_DATA;
-if (process.platform === "win32" && !testData) {
-  test("resource grant scenarios on SQLite and PostgreSQL", async t => {
-    const directory = await mkdtemp(join(tmpdir(), "grant-scenarios-"));
-    try {
-      const { stdout } = await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--test", "--test-force-exit",
-        "--test-reporter=tap", fileURLToPath(import.meta.url)], { env: { ...process.env, NODE_TEST_CONTEXT: undefined, WORKSPACE_GRANT_TEST_DATA: directory } });
-      t.diagnostic(stdout);
-    } catch (error) {
-      if (error && typeof error === "object" && "stdout" in error) t.diagnostic(String(error.stdout));
-      throw error;
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  });
-} else for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource grant items (AP1)`, async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource grant items (AP1)`, async t => {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(testData ? { WORKSPACE_DATA: join(testData, engine) } : {}),
+  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine,
     ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...installed, fixture]);
   if (pg) t.after(() => pg.stop());
   await api.organization("neighbor", "Second organization");

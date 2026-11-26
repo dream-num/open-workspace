@@ -18,7 +18,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- `contacts.*` capabilities
+- P1 will register `contacts.*` capabilities. The planned module currently registers none.
 
 ## Plan
 

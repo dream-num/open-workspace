@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
+import type { TaskReach } from "@open-workspace/core/task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import { IDENTITY } from "@open-workspace/server-core/identity";
+import { CAPABILITIES, TASK_CREDENTIALS } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./modules.ts";
@@ -17,11 +19,29 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   let effects = 0;
   const records = new Set<string>();
   const attempted = new Set<string>();
+  const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
   const fixture: ServerModule = {
-    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION] },
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION, IDENTITY], provides: [TASK_CREDENTIALS] },
     start(_context, services) {
       const registry = services.get(CAPABILITIES);
       tasks = services.get(TASKS);
+      const identity = services.get(IDENTITY);
+      services.provide(TASK_CREDENTIALS, {
+        async resolve(accessToken) {
+          const credential = credentials.get(accessToken);
+          if (!credential) return;
+          const principal = await identity.delegation!(credential.grant, { id: "member", name: "member" });
+          if (!principal?.via) return;
+          const { task, reach } = credential;
+          return { principal: { ...principal, via: { ...principal.via, task } }, checkReach(targets, uses) {
+            if (!targets.every(target => reach.targets.some(allowed => allowed.workspace === target.workspace && allowed.type === target.type && allowed.id === target.id))
+              || !uses.every(use => reach.uses.some(allowed => allowed.action === use.action && allowed.resource.id === use.resource.id))) {
+              throw new WorkspaceError("forbidden", "This task cannot reach the resource.", { detail: { resolution: "ask_resource_owner" } });
+            }
+            return reach.items;
+          } };
+        },
+      });
       services.get(AUTHORIZATION).register({
         type: "models.use",
         resolve: async (_workspace, ids) => new Map(ids.filter(id => id === "apfixture.summary").map(id => [id, { owner: "member", parents: [] }])),
@@ -142,6 +162,31 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
           assert.deepEqual((await call(read, { id: another })).value, { id: another });
           assert.deepEqual((await call(read, {})).value, { id: "all" });
         } finally { await api.database.apps.revokeGrantItem(wide, Date.now()); }
+      });
+      await scenario("a task credential reads only its recorded file with its recorded items and identifies the task in the audit (AGP-071)", async () => {
+        const inside = await file("Task file", member);
+        const outside = await file("Other readable file", member);
+        const item = await add(inside);
+        await add(outside);
+        const read = "drive.file.read";
+        assert.equal((await call(read, { id: outside }, member)).ok, true);
+        assert.equal((await call(read, { id: outside })).ok, true);
+        const task = randomUUID();
+        const token = randomUUID();
+        const target = { workspace: "default", type: "drive.file", id: inside };
+        credentials.set(token, { task, grant, reach: { capability: read, channel, targets: [target], uses: [{ resource: target, action: "read" }], items: [item] } });
+        const headers = bearer(token);
+        const result = await call(read, { id: inside }, headers);
+        assert.equal(result.ok, true, result.value?.message);
+        await refuses(read, { id: outside }, "forbidden", "approve_yourself", headers);
+        await api.database.apps.revokeGrantItem(item, Date.now());
+        await add(inside);
+        await refuses(read, { id: inside }, "forbidden", "approve_yourself", headers);
+        const audit = await api.capability("admin.audit.list", { capability: read }, owner);
+        assert.equal(audit.status, 200);
+        const entries = (audit.body as { taskId?: string; actor: { id: string }; outcome: string }[]).filter(row => row.taskId === task);
+        assert.deepEqual(entries.map(row => row.outcome).sort(), ["done", "forbidden", "forbidden"]);
+        assert.ok(entries.every(row => row.actor.id === "member"));
       });
       await scenario("sign in after a missing or lapsed token (AGP-AT-06)", async () => {
         await refuses("drive.file.read", { id: "unknown" }, "unauthenticated", "sign_in", bearer("expired"));

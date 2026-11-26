@@ -8,6 +8,7 @@ export type { TaskReach } from "@open-workspace/core/task";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "./authorization.ts";
 import type { ResourceUse } from "./capabilities.ts";
+import { credentialReach, type WithCredentialReach } from "./task-credentials.ts";
 
 /** The projection of the AP1 repository needed by admission. */
 export interface GrantStore {
@@ -31,7 +32,7 @@ export const missingGrant = (act?: string) => new WorkspaceError("forbidden", ac
 export const approval = Symbol("confirmed agent call");
 export const admittedReach = Symbol("admitted task reach");
 export const itemCeiling = Symbol("grant items available when work started");
-export type GrantContext = ExecutionContext & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export type GrantContext = ExecutionContext & WithCredentialReach & { [approval]?: string; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 /** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
 export const taskPrincipal = new AsyncLocalStorage<GrantContext>();
@@ -40,8 +41,10 @@ export function withinTask(caller: GrantContext): GrantContext {
   const task = taskPrincipal.getStore();
   if (!task) return caller;
   if (task.workspace !== caller.workspace || task.actor.id !== caller.actor.id || task.actor.kind !== caller.actor.kind
-    || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant) throw missingGrant();
-  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
+    || (task.actor.agent?.id !== caller.actor.agent?.id && (task.actor.kind !== "person" || task.actor.agent)) || task.delegation?.grant !== caller.delegation?.grant
+    || task.delegation?.task !== caller.delegation?.task) throw missingGrant();
+  return { ...caller, scopes: caller.scopes.filter(scope => task.scopes.includes(scope)), [credentialReach]: task[credentialReach],
+    [itemCeiling]: task[itemCeiling], [admittedReach]: caller[admittedReach] ?? task[admittedReach] };
 }
 
 function sameResource(a: ResourceRef, b: ResourceRef) {
@@ -50,11 +53,12 @@ function sameResource(a: ResourceRef, b: ResourceRef) {
 }
 
 /** Service accounts have resource ACLs, without delegation items. Pin the targets and actions admitted at enqueue. */
-export function checkServiceTaskTargets(targets: ResourceRef[], uses: ResourceUse[]) {
+export function checkServiceTaskTargets(acts: CapabilityAct[], targets: ResourceRef[], uses: ResourceUse[]) {
   const task = taskPrincipal.getStore();
   if (task?.actor.kind !== "service") return;
   const reach = task[admittedReach];
-  if (!targets.every(target => reach?.targets.some(original => sameResource(original, target)))
+  if (acts.some(act => !targets.some(target => target.type === act.resource))
+    || !targets.every(target => reach?.targets.some(original => sameResource(original, target)))
     || !uses.every(use => reach?.uses.some(original => original.action === use.action && sameResource(original.resource, use.resource)))) {
     throw new WorkspaceError("forbidden", "This resource or action was outside the service account's task when it was queued.", { detail: { resolution: "ask_resource_owner" } });
   }

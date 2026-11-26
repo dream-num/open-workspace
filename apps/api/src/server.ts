@@ -50,7 +50,7 @@ import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, createRegistry, TASK_CREDENTIALS, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
 import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
 import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
@@ -711,8 +711,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
     });
   }
   // The capabilities over HTTP and to MCP clients.
-  serveCapabilities(context, registry);
-  serveTools(context, registry, { version, ...guidance, results });
+  const issuer = host.find(TASK_CREDENTIALS);
+  // A restore hold admits deployment administrators only. Task credentials carry ordinary app scopes.
+  const taskCredentials = issuer && { resolve: (token: string) => hold.held() ? Promise.resolve(undefined) : issuer.resolve(token) };
+  serveCapabilities(context, registry, taskCredentials);
+  serveTools(context, registry, { version, ...guidance, results, taskCredentials });
   // The organization's events to the page and to apps as they are committed, each to who may read it (K2).
   const live = serveLive(context, { events, authorization: () => started?.find(AUTHORIZATION), modulesOff });
   // The worker, beside the API unless the deployment runs it apart.

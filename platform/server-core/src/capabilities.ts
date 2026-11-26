@@ -8,9 +8,11 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
+import { credentialReach, outsideTask, type WithCredentialReach } from "./task-credentials.ts";
+export { identifyTaskCredential, TASK_CREDENTIALS, type TaskCredentialResolver } from "./task-credentials.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
@@ -184,14 +186,15 @@ export interface ExecutionRecord {
  * The context of one call from a principal, as an adapter builds it. A principal that works in no organization
  * has none: an adapter answers it as refused (`NO_ORGANIZATION` in module.ts).
  */
-export function contextFor(principal: RequestPrincipal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
+export function contextFor(principal: RequestPrincipal & WithCredentialReach, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext & WithCredentialReach {
   const { user, kind, scopes, workspace, via } = principal;
   if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.", { detail: { resolution: "ask_admin" } });
   const localization = principal[principalLocalization];
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
   return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
-    ...(via ? { delegation: via } : {}), ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
+    ...(via ? { delegation: via } : {}), ...(via?.task && { [credentialReach]: principal[credentialReach] }),
+    ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
 }
 
 /** Says in words what is wrong with an input, the way a person would put it. */
@@ -376,10 +379,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"]) {
     options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
     const definition = entries.get(id)?.definition;
-    if (!options.audit || (outcome === "done" && definition?.kind !== "command" && !definition?.audited)) return;
+    if (!options.audit || (outcome === "done" && !context.delegation?.task && definition?.kind !== "command" && !definition?.audited)) return;
+    const taskId = context.delegation?.task ?? context.taskId;
     await options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
-      requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+      requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(taskId && { taskId }),
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(operation && Object.keys(operation).length && { operation }),
     }).catch(() => undefined);
   }
@@ -408,7 +412,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
   async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[]) {
     if (definition.acts && agentCall(context) && uses.length && !options.authorize) {
-      throw new WorkspaceError("forbidden", "Resource access could not be checked.", { detail: { resolution: "ask_resource_owner" } });
+      throw new WorkspaceError("forbidden", "This capability requires an access decision for the named resource.", { detail: { resolution: "ask_resource_owner" } });
     }
     try {
       await options.authorize?.(context, definition, uses);
@@ -458,8 +462,20 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         }
       }
     }
-    checkServiceTaskTargets(targets, uses);
+    checkServiceTaskTargets(acts, targets, uses);
     await checkAccess(context, definition, uses);
+    if (context.delegation?.task) {
+      const verify = context[credentialReach];
+      if (!verify || !targets.length || acts.some(act => !targets.some(target => target.type === act.resource))) throw outsideTask();
+      try {
+        const ceiling = verify(targets, uses);
+        const previous = context[itemCeiling];
+        context = { ...context, [itemCeiling]: previous ? ceiling.filter(id => previous.includes(id)) : ceiling };
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "forbidden") throw outsideTask();
+        throw error;
+      }
+    }
     if (acts.length && context.actor.kind === "agent" && !context.delegation) throw missingGrant(acts[0].act);
     const delegated = context.delegation && context.actor.kind !== "service";
     let grantOperation: TaskReach["operation"];
@@ -494,7 +510,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // A preview changes nothing, so there is nothing for a key to keep from being done twice.
     const keyed = capability.retainResult !== false && options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
     // The separator is outside the public key alphabet. Older receipts have no grant provenance.
-    const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey])).digest("hex") : "";
+    const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey, ...(context.delegation?.task ? [context.delegation.task] : [])])).digest("hex") : "";
     const needsResultCheck = context.channel === "mcp" || Boolean(context.delegation);
     let resumed: { output: unknown } | undefined;
     if (keyed) {
@@ -521,7 +537,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let output: unknown;
     try {
       if (!resumed && !context.preview) await grantCheck(true);
-      output = resumed ? resumed.output : await capability.run(given as Record<string, unknown>, context, signal);
+      const invoke = () => capability.run(given as Record<string, unknown>, context, signal);
+      output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(context, invoke) : invoke());
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
       if (error instanceof WorkspaceError) {

@@ -22,6 +22,13 @@ import type { ResourceRef } from "./resource.ts";
 export type MentionKind = "person" | "group" | "agent" | "connector";
 export const mentionKinds: readonly MentionKind[] = ["person", "group", "agent", "connector"];
 
+/** The authorized mention-task view, the answer to its waiting question, and cancellation through the task queue. */
+export const mentionTaskCapabilities = {
+  get: "automation.mentiontask.get",
+  answer: "automation.mentiontask.answer",
+  cancel: "workspace.task.cancel",
+} as const;
+
 /** Where in a resource a mention was made: a message, a comment, a line, a to-do, by the module's own kind and id. */
 export interface MentionAnchor {
   kind: string;

@@ -4,8 +4,7 @@ import type {
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
-import type { MentionTask } from "@open-workspace/core/mention-task";
-import type { ResourceRef } from "@open-workspace/core/resource";
+import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
 import type { AutomaticTranslation, TranslatedMessage, TranslatedMessages, TranslationStatus } from "@open-workspace/core/translation";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 
@@ -16,18 +15,6 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 
 export interface Page { messages: ChatMessage[]; older: boolean; newer: boolean; root?: ChatMessage; firstPosition: number }
 export interface Located { conversation: "ok" | "unavailable"; thread: "ok" | "removed" | "missing" | "none" | "unknown"; message: "ok" | "removed" | "missing" | "none" | "unknown"; reason?: string }
-/** Automation projects these fields for the current reader. Reads are the resources actually consulted. */
-export interface MentionTaskView extends Pick<MentionTask, "id" | "conversation" | "thread" | "state"> {
-  author?: string;
-  canCancel?: boolean;
-  read?: ResourceRef[];
-  answer?: string;
-  question?: string;
-  /** A run approval returned by Copilot. Its id binds the decision to the displayed tool call. */
-  ask?: { id: string; question: string };
-  waitReason?: MentionTask["waitReason"];
-  grantUrl?: string;
-}
 
 export interface Member extends ChatPerson { role: ConversationRole; addedAt: number; history: HistoryGrant }
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
@@ -81,8 +68,7 @@ export const chatApi = {
   react: (conversation: string, message: string, emoji: string, on: boolean) =>
     on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
   task: (id: string) => callCapability<MentionTaskView>(mentionTaskCapabilities.get, { id }),
-  answerTask: (id: string, reply: { answer: string } | { ask: string; allow: boolean }) =>
-    callCapability(mentionTaskCapabilities.answer, { id, ...reply }),
+  answerTask: (reply: MentionTaskAnswer) => callCapability(mentionTaskCapabilities.answer, reply),
   cancelTask: (id: string) => callCapability(mentionTaskCapabilities.cancel, { id }),
   async modelAvailability() {
     const response = await fetch(routes.capabilities, { cache: "no-store" });

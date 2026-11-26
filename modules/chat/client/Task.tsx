@@ -4,8 +4,9 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
+import type { MentionTaskAnswer, MentionTaskView } from "@open-workspace/core/mention-task";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { chatApi, type MentionTaskView } from "./api";
+import { chatApi } from "./api";
 
 export function taskPlace(route: string) {
   const match = /^\/chat\/([^/?]+)\/task\/([^/?]+)$/.exec(route.split("?")[0]);
@@ -53,12 +54,12 @@ function useMentionTask(id: string, conversation: string) {
     window.addEventListener("focus", refresh);
     return () => { ++version.current; window.removeEventListener("focus", refresh); };
   }, [refresh]);
-  useLiveEvents(["chat.message.*", "workspace.task.*", "authorization.*"], (event) => {
+  useLiveEvents(["chat.message.*", "automation.mentiontask.changed", "workspace.task.*", "authorization.*"], (event) => {
     const data = event.data as { conversation?: string; thread?: string; id?: string };
     if (event.module === "authorization") { setTask(undefined); void refresh(); }
     else if (data.id === id || data.conversation === conversation && (!task || data.thread === task.thread)) void refresh();
   }, () => { setTask(undefined); void refresh(); });
-  return { task, error, refresh };
+  return { task: task?.id === id && task.conversation === conversation ? task : undefined, error, refresh };
 }
 
 /** Grant instructions are requested as the author. The thread's public state carries no consent address. */
@@ -104,19 +105,19 @@ function AnswerForm({ id, ask, onAnswered }: { id: string; ask?: string; onAnswe
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function submit(reply: { answer: string } | { ask: string; allow: boolean }) {
+  async function submit(reply: MentionTaskAnswer) {
     if (busy) return;
     setBusy(true);
     setError("");
-    try { await chatApi.answerTask(id, reply); setAnswer(""); }
+    try { await chatApi.answerTask(reply); setAnswer(""); }
     catch (failure) { setError(errorText(failure)); }
     finally { await onAnswered(); setBusy(false); }
   }
   return <>
     {ask ? <div className="ch-task">
-      <button type="button" className="ch-follow" disabled={busy} onClick={() => void submit({ ask, allow: true })}>{t("chat.task.allow")}</button>
-      <button type="button" className="ch-follow" disabled={busy} onClick={() => void submit({ ask, allow: false })}>{t("chat.task.decline")}</button>
-    </div> : <form onSubmit={(event) => { event.preventDefault(); if (answer.trim()) void submit({ answer: answer.trim() }); }}>
+      <button type="button" className="ch-follow" disabled={busy} onClick={() => void submit({ id, ask, allow: true })}>{t("chat.task.allow")}</button>
+      <button type="button" className="ch-follow" disabled={busy} onClick={() => void submit({ id, ask, allow: false })}>{t("chat.task.decline")}</button>
+    </div> : <form onSubmit={(event) => { event.preventDefault(); if (answer.trim()) void submit({ id, answer: answer.trim() }); }}>
       <textarea aria-label={t("chat.task.yourAnswer")} rows={2} value={answer} onChange={(event) => setAnswer(event.target.value)}/>
       <button className="ch-follow" type="submit" disabled={busy || !answer.trim()}>{t("chat.task.sendAnswer")}</button>
     </form>}
@@ -129,6 +130,7 @@ export function TaskView({ conversation, id, me }: { conversation: string; id: s
   const { task, error, refresh } = useMentionTask(id, conversation);
   const requester = me === task?.author;
   const question = task?.ask?.question ?? task?.question;
+  const canAnswer = requester && task?.waitReason === "input";
   return <section className="ch-panel ch-task-view" aria-label={t("chat.task.details")}>
     <header className="ch-conversation-head">
       <a className="ch-icon-button" href={`#${chatRoute({ conversation, thread: task?.thread })}`} aria-label={t("chat.task.back")} title={t("chat.task.back")}><ArrowLeft size={20}/></a>
@@ -139,12 +141,14 @@ export function TaskView({ conversation, id, me }: { conversation: string; id: s
       {!task && !error && <p role="status">{t("chat.loading")}</p>}
       {task && <>
         <TaskStatus state={task.state} canCancel={requester && task.canCancel === true} onCancel={async () => { await chatApi.cancelTask(id); refresh(); }}/>
+        {task.reason && <p dir="auto">{task.reason}</p>}
         {requester && <GrantPrompt task={task}/>}
         {task.read && task.read.length > 0 && <section><h2>{t("chat.task.read")}</h2>
           <ul>{task.read.map((resource, index) => <li key={index}><span>{resource.id}</span> <small>{resource.type}</small></li>)}</ul></section>}
         {task.answer && <section><h2>{t("chat.task.answer")}</h2><p dir="auto">{task.answer}</p></section>}
-        {task.state === "waiting_for_input" && question && <section><h2>{t("chat.task.question")}</h2><p dir="auto">{question}</p>
-          {requester && task.waitReason === "input" && <AnswerForm key={task.ask?.id ?? question} id={id} ask={task.ask?.id} onAnswered={refresh}/>}</section>}
+        {task.state === "waiting_for_input" && (question || canAnswer) && <section><h2>{t("chat.task.question")}</h2>
+          {question && <p dir="auto">{question}</p>}
+          {canAnswer && <AnswerForm key={task.ask?.id ?? question} id={id} ask={task.ask?.id} onAnswered={refresh}/>}</section>}
       </>}
     </div>
   </section>;

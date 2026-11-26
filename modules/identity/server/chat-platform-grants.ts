@@ -19,12 +19,15 @@ export const platformGrantServices = [APPS_REPOSITORY, PLATFORM_GRANT_REPOSITORY
 export const platformReplyCapability = "identity.platform.mention.reply";
 const id = { type: "string", minLength: 1 };
 
-async function replyDestination(store: ChatPlatformRepository, grants: PlatformGrantRepository, as: ExecutionContext, local: string, delivery: string) {
-  if (!as.delegation || as.delegation.client !== local) return;
+export async function replyDestination(store: ChatPlatformRepository, grants: PlatformGrantRepository, as: ExecutionContext, local: string, delivery: string) {
+  if (as.actor.kind !== "person" || as.delegation?.client !== local) return;
   const row = await store.installation(as.workspace, local);
   if (row?.state !== "active") return;
-  const mention = (await store.delivery(local, delivery))?.mention;
-  if (!mention || await grants.deliveryGrant(local, delivery) !== as.delegation.grant) return;
+  const receipt = await store.delivery(local, delivery);
+  const mention = receipt?.mention;
+  if (receipt?.state !== "handed" || receipt.outcome !== "mention" || !mention || mention.deliveryId !== delivery ||
+    mention.installation !== row.installation || mention.speaker.platform !== row.platform) return;
+  if (await grants.deliveryGrant(local, delivery) !== as.delegation.grant) return;
   const link = await grants.linkedGrant(as.workspace, mention.speaker, local);
   if (link?.grant === as.delegation.grant && link.account === as.actor.id) return { row, mention };
 }

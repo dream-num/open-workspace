@@ -6,12 +6,10 @@ import { toolName } from "@open-workspace/core/capability";
 import type { DelegatedPlatformMention } from "@open-workspace/core/chat-platform-grants";
 import { chatPlatformCapabilities, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { platformAgentRunTask } from "@open-workspace/core/chat-platform-runs";
-import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { finished, type TaskView } from "@open-workspace/core/task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_RUNS, type AgentRunRequest, type AgentRuns } from "@open-workspace/server-core/agent-runs";
-import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -36,14 +34,13 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
   const logs: string[] = [];
   const calls: { request: AgentRunRequest; context: ExecutionContext }[] = [];
   const messages: { method: string; channel: string; text: string; thread_ts?: string; ts?: string; user?: string }[] = [];
-  let events!: Events, tasks!: Tasks, authorization!: Authorization, registry!: CapabilityRegistry;
+  const invitations = new Map<string, string>();
+  let events!: Events, tasks!: Tasks;
   const fixtureModule: ServerModule = {
-    manifest: { id: "agentfixture", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, EVENTS, AUTHORIZATION, CAPABILITIES], provides: [AGENT_RUNS] },
+    manifest: { id: "agentfixture", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, EVENTS], provides: [AGENT_RUNS] },
     start(_context, services) {
       events = services.get(EVENTS);
       tasks = services.get(TASKS);
-      authorization = services.get(AUTHORIZATION);
-      registry = services.get(CAPABILITIES);
       services.provide(AGENT_RUNS, { start: async (request, as, report, signal) => {
         calls.push({ request, context: as });
         return start(request, as, report, signal);
@@ -52,7 +49,8 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
     },
   };
   let throttled = false;
-  const ws = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin, WORKSPACE_MODULES: "agentfixture,slack,authorization,organization,localization,files,drive",
+  const ws = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
+    WORKSPACE_MODULES: "agentfixture,slack,authorization,organization,localization,files,drive,models,copilot",
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, fixtureModule], {
     log: createLogger({ level: "debug", format: "json", write: line => logs.push(line) }),
     async outsideTransport(request) {
@@ -60,11 +58,17 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
       const method = new URL(request.url).pathname;
       if (method === "/api/auth.test") return { status: 200, body: JSON.stringify({ ok: true, user_id: botUserId, bot_id: "fixture-bot" }) };
       safe(request.body);
+      const body = JSON.parse(request.body);
+      const address = method === "/api/chat.postEphemeral" && /#\/platform-link\/([\w-]{43})$/.exec(body.text);
+      if (address) {
+        invitations.set(body.user, address[1]);
+        return { status: 200, body: JSON.stringify({ ok: true, message_ts: "100.1" }) };
+      }
       if (limitFirstPost && !throttled) {
         throttled = true;
         return { status: 429, body: "", retryAfterMs: 10 };
       }
-      messages.push({ method, ...JSON.parse(request.body) });
+      messages.push({ method, ...body });
       return { status: 200, body: JSON.stringify({ ok: true, ts: `123.${messages.length}` }) };
     },
   }).catch(async error => { await pg?.stop(); throw error; });
@@ -76,25 +80,20 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
   const configured = await ws.capability(chatPlatformCapabilities.update.id, { id: installation.id, botToken, signingSecret: testSecret }, admin);
   assert.equal(configured.status, 200);
   safe([created.body, configured.body]);
-  const client: string = installation.grantRequest?.client ?? "fixture-chat-client";
-  const members = new Set<string>();
-  if (!installation.grantRequest) {
-    // Stream A supplies the installation client, its resource resolver and the delegation in the signed hand-over.
-    await ws.database.apps.putClient({ id: client, name: "Fixture bot", redirectUris: [], createdAt: Date.now() });
-    authorization.register({ type: "identity.app", resolve: async (org, ids, context) => new Map(
-      org === workspace && ids.includes(client) && members.has(context.actor.id) ? [[client, { owner: context.actor.id, parents: [] }]] : []) });
-  }
-  const app = await ws.database.apps.client(client);
-  assert.ok(app);
-  const botName = app.name;
+  const client: string = installation.id;
+  const botName: string = installation.appName;
   async function member(account: string, once = false) {
     const headers = await ws.person(account, "member");
-    members.add(account);
-    const now = Date.now();
-    await ws.database.apps.putGrant({ id: account + "-grant", workspace, userId: account, clientId: client, scopes: ["read", "write"], createdAt: now });
-    await ws.database.apps.putGrantItem({ id: account + "-reply", grant: account + "-grant", acts: ["reply"],
-      resource: { kind: "identity.app", id: client }, confirm: false, source: "consent", grantedBy: account, createdAt: now }, once);
-    await ws.database.chatPlatforms.createLink(workspace, { platform: "slack", workspace: mention.team_id, user: account + "-speaker" }, account, now);
+    const policy = await ws.capability("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, headers);
+    assert.equal(policy.status, 200);
+    await post(account, "invite-" + account);
+    const token = invitations.get(account + "-speaker");
+    assert.ok(token, "the unlinked speaker received a private invitation");
+    const preview = await ws.call("POST", routes.platformLinkRequest, { token }, headers);
+    assert.equal(preview.status, 200);
+    const confirmed = await ws.call("POST", routes.platformLinkConfirm, { token, selected: [{ index: 0, duration: once ? "once" : "P7D" }] },
+      { ...headers, "if-match": String(preview.headers.etag) });
+    assert.equal(confirmed.status, 204);
     return headers;
   }
   async function post(account: string, id: string, type = "app_mention") {
@@ -110,9 +109,10 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
     const original = rows.find(event => (event.data as DelegatedPlatformMention).deliveryId === id);
     assert.ok(original);
     const data = original.data as DelegatedPlatformMention;
-    if (data.delegation) return;
-    await events.publish({ workspace, actor: SYSTEM_ACTOR, channel: "http", scopes: [], requestId: original.requestid },
-      original.type, { ...data, delegation: { client, name: botName, grant: account + "-grant" } }, { subject: original.subject });
+    assert.equal(original.subject, client);
+    assert.equal(data.account, account);
+    assert.equal(data.delegation.client, client);
+    assert.equal(await ws.database.platformGrants.deliveryGrant(client, id), data.delegation.grant);
   }
   async function dispatch() {
     await events.dispatch();
@@ -137,7 +137,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
     const records = await ws.database.work.tasks.list({ workspace, limit: 150 });
     safe([logs, records, await ws.database.work.audit.list({ workspace, limit: 150 }), await events.list({ workspace, limit: 150 }), messages]);
   }
-  return { ...ws, member, post, handOver, dispatch, done, calls, messages, client, botName, installation, events, tasks, registry,
+  return { ...ws, member, post, handOver, dispatch, done, calls, messages, client, botName, installation, events, tasks,
     throttled: () => throttled };
 }
 
@@ -167,10 +167,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(call.request, { task: task.id, prompt: "Prompt for " + delivery, tools: "own" });
       assert.equal(call.context.workspace, workspace);
       assert.equal(call.context.actor.kind, "person");
-      assert.deepEqual(call.context.delegation, { grant: account + "-grant", client: ws.client, name: ws.botName });
+      const grant = await ws.database.apps.grantOf(workspace, account, ws.client);
+      assert.ok(grant);
+      assert.deepEqual(call.context.delegation, { grant: grant.id, client: ws.client, name: ws.botName });
       const stored = await ws.database.work.tasks.get(task.id);
       assert.deepEqual(stored?.input, { installationId: ws.installation.id, deliveryId: delivery });
-      assert.deepEqual(stored?.actor.reach?.items, [account + "-reply"]);
+      const items = await ws.database.apps.grantItems(grant.id);
+      assert.equal(items.length, 1);
+      assert.deepEqual(stored?.actor.reach?.items, [items[0].id]);
       const http = await ws.capability("workspace.task.list", {}, who);
       const mcp = await ws.mcp("tools/call", { name: toolName("workspace.task.list"), arguments: {} }, who);
       for (const history of [http.body, JSON.parse(mcp.body.result.content[0].text)] as TaskView[][]) {
@@ -214,19 +218,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
   test(`${engine}: a delivery needs its delegation and the reply grant must still stand when the worker starts`, async t => {
     const ws = await fixture(t, engine, async () => assert.fail("A revoked delegation started a run."));
-    await ws.member("ada");
-    if (!ws.installation.grantRequest) {
-      await ws.post("ada", "without-delegation");
-      await ws.dispatch();
-      await ws.tasks.idle();
-      assert.equal((await ws.tasks.list({ workspace, limit: 100 })).some(task => task.kind === platformAgentRunTask), false);
-    }
+    await ws.post("unlinked", "without-delegation");
+    await ws.dispatch();
+    await ws.tasks.idle();
+    assert.equal((await ws.tasks.list({ workspace, limit: 100 })).some(task => task.kind === platformAgentRunTask), false);
+    const ada = await ws.member("ada");
     await ws.handOver("ada", "revoked");
     await ws.events.dispatch();
     // Event delivery takes its turn before the run is eligible. Revoke after the principal and its reach were saved.
     await ws.tasks.tick();
     await ws.tasks.idle();
-    await ws.database.apps.revokeGrantItem("ada-reply", Date.now());
+    const items = await ws.capability("identity.app.grant.list", { app: ws.client }, ada);
+    assert.equal(items.body.length, 1);
+    assert.equal((await ws.capability("identity.app.grant.revoke", { id: items.body[0].id }, ada)).body.revoked, true);
     const [task] = await ws.done(1);
     assert.equal(task.error?.code, "forbidden");
     assert.deepEqual(ws.calls, []);
@@ -248,30 +252,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(ws.calls.length, 1);
   });
 
-  test(`${engine}: AGP-AT-03 each agent may use only its speaker's grant on the same shared file`, async t => {
-    let file: string;
-    const decisions = new Map<string, string>();
-    const ws = await fixture(t, engine, async (_request, as, report) => {
-      const check = await ws.registry.check("drive.file.read", { id: file }, as);
-      const detail = check.refusal?.detail;
-      const resolution = typeof detail === "object" ? detail?.resolution : undefined;
-      decisions.set(as.actor.id, typeof resolution === "string" ? resolution : check.refusal?.code ?? "allowed");
-      await report({ state: "completed", answer: "Finished." });
-    });
+  test(`${engine}: AGP-AT-03 revoking one speaker's reply leaves the other speaker's run and reply available`, async t => {
+    const ws = await fixture(t, engine, async (_request, _as, report) => report({ state: "completed", answer: "Finished." }));
     const ada = await ws.member("ada");
     await ws.member("grace");
-    const created = await ws.call("POST", routes.files, { name: "Shared report", kind: "upload", parentId: null }, ada);
-    assert.ok(created.status >= 200 && created.status < 300);
-    file = created.body.id;
-    assert.equal((await ws.capability("drive.access.grant", { id: file, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
-    await ws.database.apps.putGrantItem({ id: "ada-read", grant: "ada-grant", acts: ["read"], resource: { kind: "drive.file", id: file },
-      confirm: false, source: "consent", grantedBy: "ada", createdAt: Date.now() }, false);
-    await ws.handOver("ada", "ada-read");
-    await ws.handOver("grace", "grace-read");
+    const items = await ws.capability("identity.app.grant.list", { app: ws.client }, ada);
+    assert.equal(items.body.length, 1);
+    assert.equal((await ws.capability("identity.app.grant.revoke", { id: items.body[0].id }, ada)).body.revoked, true);
+    await ws.post("ada", "revoked");
+    await ws.handOver("grace", "live");
     await ws.dispatch();
-    await ws.done(2);
-    assert.equal(decisions.get("ada"), "allowed");
-    assert.equal(decisions.get("grace"), "approve_yourself");
+    const [task] = await ws.done(1);
+    assert.equal(task.state, "done");
+    assert.deepEqual(ws.calls.map(call => call.context.actor.id), ["grace"]);
+    assert.equal((await ws.database.chatPlatforms.delivery(ws.client, "revoked"))?.outcome, "not_linked");
+    assert.deepEqual(ws.messages.map(message => message.text), ["Your Workspace Agent finished the task.", "Finished."]);
   });
 
   test(`${engine}: AGP-090 failure and cancellation use fixed state text and retry never starts another run`, async t => {

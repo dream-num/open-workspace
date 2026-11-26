@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSent } from "@open-workspace/core/chat-platform";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { finished } from "@open-workspace/core/task";
-import type { AgentRuns, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import type { AgentRuns, AgentRunStartReason, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import type { ChatPlatformRepository } from "./chat-platform-repository.ts";
 import { queuePlatformRequest } from "./chat-platform-sender.ts";
@@ -86,7 +86,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     await deliver();
   } else {
     await run.saveCheckpoint(progress);
-    let refusal;
+    let refusal: void | { reason: AgentRunStartReason } = undefined;
     let reports = Promise.resolve();
     const inOrder = (notice: AgentRunUpdate) => (reports = reports.then(() => report(notice)));
     try {

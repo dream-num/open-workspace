@@ -1,12 +1,12 @@
 import type { PlatformScheduleRepository } from "@open-workspace/identity-server/chat-platform-schedules-repository";
-import { scheduleOf, scheduleStatements, type ScheduleRow } from "../chat-platform-schedules.ts";
+import { scheduleOf, scheduleParameters, scheduleStatements, type ScheduleRow } from "../chat-platform-schedules.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresPlatformSchedules(database: PostgresDatabase): PlatformScheduleRepository {
   const sql = scheduleStatements(index => "$" + index);
   return repositoryOf<PlatformScheduleRepository>(database, {
     async add(on, org, row, next) {
-      return (await on.query(sql.add, [row.id, row.conversation, JSON.stringify(row.schedule), next, org, row.installationId, row.serviceAccount])).rowCount === 1;
+      return (await on.query(sql.add, scheduleParameters(org, row, next))).rowCount === 1;
     },
     async list(on, org, installation) {
       return (await on.query<ScheduleRow>(sql.list, [org, installation])).rows.map(scheduleOf);

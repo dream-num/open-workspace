@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createTimeService, fixedClock } from "@open-workspace/automation-server/flows";
 import { slackConnector } from "@open-workspace/connector-slack";
+import { routes } from "@open-workspace/core/api";
+import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities as installations } from "@open-workspace/core/chat-platform-installations";
 import { platformSendTask } from "@open-workspace/core/chat-platform-runs";
@@ -21,8 +23,8 @@ const first = "2026-10-30T13:00:00Z", second = "2026-11-06T14:00:00Z", third = "
 const botToken = "test-only-schedule-bearer", signingSecret = "test-only-schedule-signing";
 const room = "team-room";
 
-async function fixture(t: TestContext, engine: "sqlite" | "postgres") {
-  const clock = fixedClock("2026-10-30T00:00:00Z");
+async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "2026-10-30T00:00:00Z") {
+  const clock = fixedClock(now);
   // The platform task queue and session expiry use Date.now; keep them on the injected scheduler clock.
   t.mock.method(Date, "now", () => Date.parse(clock.now()));
   const secrets = [botToken, signingSecret];
@@ -84,9 +86,20 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres") {
   assert.equal(made.status, 200);
   const installationId: string = made.body.installation.id;
   assert.equal((await http(installations.update.id, { id: installationId, botToken, signingSecret })).body.state, "active");
-  const input = (serviceAccount: string) => ({ installationId, serviceAccount, kind: "weekly_report", conversation: room, schedule: { start, recurrence: "FREQ=WEEKLY" } });
-  const add = async (serviceAccount: string) => {
-    const result = await http(ops.add.id, input(serviceAccount));
+  const make = async (capability: string, args: object) => {
+    const result = await http(capability, args);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body.id as string;
+  };
+  const source = await make("drive.folder.create", { name: "Reporting folder" });
+  const file = (name: string, folder = source) => make("office.document.create", { kind: "sheet", name, folder });
+  const grant = async (subject: string, resource = source) => {
+    const result = await http("drive.access.grant", { id: resource, subject: { kind: "user", id: subject }, role: "viewer" });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+  };
+  const input = (serviceAccount: string, sourceId = source) => ({ installationId, serviceAccount, sourceId, kind: "weekly_report", conversation: room, schedule: { start, recurrence: "FREQ=WEEKLY" } });
+  const add = async (serviceAccount: string, sourceId = source) => {
+    const result = await http(ops.add.id, input(serviceAccount, sourceId));
     assert.equal(result.status, 200, JSON.stringify(result.body));
     return { id: result.body.id as string, installationId };
   };
@@ -99,7 +112,23 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres") {
     noSecrets(await api.database.work.outbox.list({ workspace: "default", limit: 100 }));
     return rows;
   };
-  return { api, admin, input, add, service, http, setting, posted, installationId, clock, tick, drive, records, noSecrets, tasks };
+  const report = async (id: string, sourceId = source) => {
+    clock.set("2026-10-30T00:00:00Z");
+    await add(id, sourceId);
+    await drive(first);
+    const rows = await records();
+    const run = rows.find(row => row.kind === platformScheduleRunTask);
+    assert.deepEqual(run?.actor, { kind: "service", id, name: "Weekly reporter" });
+    assert.equal(run?.state, "done", JSON.stringify(run?.error));
+    const send = rows.find(row => row.kind === platformSendTask);
+    assert.equal(send?.actor.id, id);
+    assert.equal(send.state, "done");
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].channel, room);
+    assert.ok(!("files" in posted[0]) && !("attachments" in posted[0]));
+    return posted[0].text.split("\n");
+  };
+  return { api, admin, input, add, service, http, setting, posted, make, source, file, grant, report, installationId, clock, tick, drive, records, noSecrets, tasks };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -127,6 +156,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.http(ops.add.id, { ...input, serviceAccount: "owner" })).status, 404);
     assert.equal((await ws.http(ops.add.id, { ...input, schedule: { ...input.schedule, timeZone: "Bad/Zone" } })).status, 400);
     assert.equal((await ws.http(ops.add.id, { ...input, schedule: { ...input.schedule, start: "2026-02-30T12:00" } })).status, 400);
+    assert.equal((await ws.http(ops.add.id, { ...input, sourceId: undefined })).status, 400);
+    assert.equal((await ws.http(ops.add.id, { ...input, sourceId: "" })).status, 400);
     const firstKey = await ws.add(id);
     const result = await mcp(ops.list.id, key);
     const listed = JSON.parse(result.result.content[0].text);
@@ -187,26 +218,79 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await waiting(spring.body.id), [Date.parse("2027-03-21T06:30:00Z")]);
   });
 
-  test(`${engine}: AGP-061 posts only the Drive count granted to the scheduled service account`, async t => {
+  test(`${engine}: AGP-061 reports only readable changes in the named folder with ordinary workspace links`, async t => {
+    const ws = await fixture(t, engine, "2026-10-17T12:00:00Z");
+    const id = await ws.service(["read"]);
+    await ws.grant(id);
+    const nested = await ws.make("drive.folder.create", { name: "Nested", folder: ws.source });
+    const changed = await ws.file("Draft", nested);
+    await ws.file("Unchanged");
+    ws.clock.set("2026-10-18T04:00:00Z");
+    const added = await ws.file("Added");
+    const saved = await ws.api.call("PUT", routes.fileContent(added), { content: { id: added }, preview: "Private report contents" }, ws.admin);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const outside = await ws.make("drive.folder.create", { name: "Other readable folder" });
+    await ws.grant(id, outside);
+    await ws.file("Outside", outside);
+    const hidden = await ws.file("Restricted");
+    const protectedFile = await ws.http("authorization.protection.set", { resource: { type: "drive.file", id: hidden } });
+    assert.equal(protectedFile.status, 200, JSON.stringify(protectedFile.body));
+    ws.clock.set("2026-10-25T03:59:59Z");
+    assert.equal((await ws.http("drive.file.update", { id: changed, name: "Revised" })).status, 200);
+    ws.clock.set("2026-10-25T04:00:00Z");
+    await ws.file("Next week");
+    const reader = await ws.api.person("reader", "member");
+    assert.equal((await ws.api.call("GET", routes.file(added), undefined, reader)).status, 404);
+    await ws.grant("reader");
+    assert.equal((await ws.api.call("GET", routes.file(added), undefined, reader)).status, 200);
+    assert.deepEqual(await ws.report(id), [
+      "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 1. Files changed: 1.",
+      "Revised https://workspace.example.test/d/" + changed, "Added https://workspace.example.test/d/" + added,
+    ]);
+  });
+
+  test(`${engine}: an empty local week posts one localized line`, async t => {
+    const ws = await fixture(t, engine, "2026-10-17T12:00:00Z");
+    const id = await ws.service(["read"]);
+    await ws.grant(id);
+    assert.equal((await ws.setting("localization.uiLocale", "zh-CN")).status, 200);
+    assert.equal((await ws.setting("localization.formatLocale", "zh-CN")).status, 200);
+    // Monday 00:00 in New York belongs to the following Chinese-format week.
+    ws.clock.set("2026-10-26T04:00:00Z");
+    await ws.file("Following week");
+    assert.deepEqual(await ws.report(id), ["每周报告（2026年10月19日至2026年10月25日）：本周没有新增或修改的文件。"]);
+  });
+
+  test(`${engine}: a shared drive reports the newest ten names and the remaining count`, async t => {
+    const ws = await fixture(t, engine, "2026-10-17T12:00:00Z");
+    const id = await ws.service(["read"]);
+    const shared = await ws.make(teamDriveOperations.create.id, { name: "Reporting drive" });
+    assert.equal((await ws.http(teamDriveOperations.addMember.id, { id: shared, userId: id, role: "viewer" })).status, 200);
+    const folder = await ws.make("drive.folder.create", { name: "Drive subfolder", folder: shared });
+    const expected: string[] = [];
+    for (let index = 0; index < 12; index++) {
+      ws.clock.set(`2026-10-21T${String(index).padStart(2, "0")}:00:00Z`);
+      const name = "File " + index;
+      expected.unshift(name + " https://workspace.example.test/d/" + await ws.file(name, folder));
+    }
+    assert.deepEqual(await ws.report(id, shared), [
+      "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 12. Files changed: 0.",
+      ...expected.slice(0, 10), "and 2 more",
+    ]);
+  });
+
+  test(`${engine}: reading an individually shared child cannot authorize its scheduled source`, async t => {
     const ws = await fixture(t, engine);
     const id = await ws.service(["read"]);
-    const folder = await ws.http("drive.folder.create", { name: "Shared with the reporter" });
-    assert.equal(folder.status, 200);
-    assert.equal((await ws.http("drive.folder.create", { name: "Owner only" })).status, 200);
-    assert.equal((await ws.http("drive.access.grant", { id: folder.body.id, subject: { kind: "user", id }, role: "viewer" })).status, 200);
+    await ws.grant(id, await ws.file("Individually shared"));
     await ws.add(id);
     await ws.drive(first);
-    const records = await ws.records();
-    const run = records.find(row => row.kind === platformScheduleRunTask);
-    assert.equal(run?.actor.kind, "service");
-    assert.equal(run.actor.id, id);
-    assert.equal(run.state, "done", JSON.stringify(run.error));
-    assert.equal(ws.posted.length, 1);
-    assert.equal(ws.posted[0].channel, room);
-    assert.equal(ws.posted[0].text, "Weekly report. The reporting account can see 1 Drive file.");
-    const send = records.find(row => row.kind === platformSendTask);
-    assert.equal(send?.actor.id, id);
-    assert.equal(send.state, "done");
+    const run = (await ws.records()).find(row => row.kind === platformScheduleRunTask);
+    assert.equal(run?.state, "failed");
+    assert.deepEqual(ws.posted.map(post => post.text), ["The reporting account does not have access to the weekly report."]);
+    assert.equal(run.error?.message, "The reporting account cannot read the scheduled folder or shared drive.", JSON.stringify(run.error));
+    const audit = await ws.api.database.work.audit.list({ workspace: "default", resource: ws.source, capability: platformScheduleRunTask, limit: 5 });
+    assert.deepEqual(audit.map(row => [row.taskId, row.actor.id, row.delegation?.client, row.outcome]), [[run.id, id, id, "forbidden"]]);
   });
 
   test(`${engine}: a refused service read is audited and posts only a localized notice, once per local week`, async t => {

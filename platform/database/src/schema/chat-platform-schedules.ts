@@ -6,6 +6,7 @@ const tables = `
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     installation_id TEXT NOT NULL REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
     conversation TEXT NOT NULL,
+    source_id TEXT NOT NULL,
     service_account TEXT NOT NULL REFERENCES service_accounts(id) ON DELETE CASCADE,
     schedule TEXT NOT NULL,
     next_at TEXT NOT NULL

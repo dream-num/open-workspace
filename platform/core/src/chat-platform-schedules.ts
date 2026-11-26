@@ -9,6 +9,7 @@ export interface PlatformSchedule {
   kind: "weekly_report";
   schedule: ZonedSchedule & { recurrence: "FREQ=WEEKLY" };
   serviceAccount: string;
+  sourceId: string;
 }
 const id = { type: "string", minLength: 1 };
 const object = (properties: Record<string, JsonSchema>) =>
@@ -16,7 +17,7 @@ const object = (properties: Record<string, JsonSchema>) =>
 const weekly = object({ start: localDateTimeSchema, timeZone: timeZoneSchema, dst: dstPolicySchema, recurrence: { const: "FREQ=WEEKLY" } });
 const fields = {
   installationId: id, conversation: id, kind: { const: "weekly_report" }, serviceAccount: id,
-  schedule: weekly,
+  sourceId: { ...id, pattern: "\\S", description: "The Drive folder or shared drive whose weekly changes the service account may report." }, schedule: weekly,
 };
 export const platformScheduleSchema = object({ id, ...fields });
 

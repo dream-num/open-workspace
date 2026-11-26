@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { PlatformSchedule } from "@open-workspace/core/chat-platform-schedules";
 import type { PlatformScheduleRepository } from "./chat-platform-schedules-repository.ts";
 
 export function platformScheduleRepositoryContract(engine: string, open: (t: TestContext) => Promise<{
@@ -8,9 +7,11 @@ export function platformScheduleRepositoryContract(engine: string, open: (t: Tes
 }>) {
   test(`${engine}: schedules bind the installation and service account to one organization and claim each week once`, async t => {
     const { store, removeInstallation } = await open(t);
-    const row: PlatformSchedule = { id: "weekly", installationId: "bot", serviceAccount: "reporter", conversation: "team-room", kind: "weekly_report",
-      schedule: { start: "2026-11-01T09:00", timeZone: "America/New_York", recurrence: "FREQ=WEEKLY", dst: { skipped: "skip", repeated: "earlier" } } };
+    const row = { id: "weekly", installationId: "bot", serviceAccount: "reporter", conversation: "team-room", sourceId: "folder", kind: "weekly_report",
+      schedule: { start: "2026-11-01T09:00", timeZone: "America/New_York", recurrence: "FREQ=WEEKLY", dst: { skipped: "skip", repeated: "earlier" } } } as const;
     const at = "2026-11-01T14:00:00Z", next = "2026-11-08T14:00:00Z";
+    const emptySource = { ...row, sourceId: " " };
+    await assert.rejects(async () => store.add("default", emptySource, at), /needs a source/);
     assert.equal(await store.add("other", row, at), false);
     assert.equal(await store.add("default", { ...row, serviceAccount: "other-reporter" }, at), false);
     assert.equal(await store.add("default", row, at), true);

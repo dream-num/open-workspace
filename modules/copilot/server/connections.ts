@@ -1,5 +1,7 @@
 import type { CatalogEntry, JsonSchema } from "@open-workspace/core/capability";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { AgentRunRequest } from "@open-workspace/server-core/agent-runs";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 
 /*
@@ -21,6 +23,17 @@ interface UsableOperation {
   operation: string; title?: string; description?: string; input: JsonSchema; reads: boolean;
 }
 
+/** The connector must still be offered in Chat, including after the author answers a question. */
+export async function requireMentionConnector(registry: CapabilityRegistry, connector: string, context: ExecutionContext): Promise<void> {
+  if (context.actor.kind !== "person" || context.role === "guest") throw new WorkspaceError("forbidden", "Only a member may mention a tool.");
+  const offered = await registry.execute("automation.connector.list", {}, { ...context, channel: "mcp" }) as {
+    connectors: { id: string; kind: string; enabled: boolean; places: string[] }[];
+  };
+  if (!offered.connectors.some((item) => item.id === connector && item.enabled && item.kind === "mcp" && item.places.includes("chat"))) {
+    throw new WorkspaceError("forbidden", "This tool is no longer offered to you in Chat.");
+  }
+}
+
 /** An outside operation as Copilot offers it: the tool's name and description, and the call it stands for. */
 export interface OutsideTool {
   name: string;
@@ -39,7 +52,7 @@ export const toolNameOf = (connector: string, operation: string) => `${part(conn
  * The operations the person may call now, as tools. Nothing when the automation module is not there, the catalog
  * does not offer the calls, or the list cannot be read: Copilot works on without them.
  */
-export async function outsideTools(registry: CapabilityRegistry, catalog: CatalogEntry[], context: ExecutionContext, keep: (entry: CatalogEntry) => boolean): Promise<OutsideTool[]> {
+export async function outsideTools(registry: CapabilityRegistry, catalog: CatalogEntry[], context: ExecutionContext, keep: (entry: CatalogEntry) => boolean, mention?: AgentRunRequest): Promise<OutsideTool[]> {
   const ready = (id: string) => catalog.find((entry) => entry.id === id && entry.channels.includes("mcp") && entry.availability.state === "ready");
   const listing = ready(OPERATIONS);
   if (!listing) return [];
@@ -52,6 +65,7 @@ export async function outsideTools(registry: CapabilityRegistry, catalog: Catalo
   const tools: OutsideTool[] = [];
   const named = new Set<string>();
   for (const operation of usable) {
+    if (mention && (operation.connector !== mention.connector || !mention.operations.includes(operation.operation))) continue;
     const entry = ready(operation.reads ? "automation.connection.read" : "automation.connection.write");
     if (!entry || !keep(entry)) continue;
     // A person's own connection comes first; an organization's is named when the same operation is offered twice.

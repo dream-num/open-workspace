@@ -44,7 +44,8 @@ export async function startTestPostgres(given = process.env.WORKSPACE_TEST_DATAB
     chmodSync(directory, 0o755);
     const port = await freePort();
     const server = new EmbeddedPostgres({
-      databaseDir: join(directory, "data"), port, user: "workspace", password: "workspace", persistent: false,
+      // The fixture removes the whole directory after stop, including files Windows still has open.
+      databaseDir: join(directory, "data"), port, user: "workspace", password: "workspace", persistent: true,
       createPostgresUser: process.getuid?.() === 0, onLog: () => {}, onError: () => {},
     });
     await server.initialise();

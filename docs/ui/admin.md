@@ -258,7 +258,34 @@ Reached from a "Manage shared drives" card on Drive and Docs ("Manage membership
 | Change audience | A full-page form keeps the back arrow, identity, explained radio choices and trailing Cancel and Save. Access names everyone, selected people and groups, or nobody. Chat is a separate mention place. The workspace stores audience and places together. |
 | Add | Google's page has no A2A address entry. The existing Connections dialog offers Agent and MCP server. Agent asks for the address and goes straight to review. |
 
-The browser scenarios run at 1440×900 and 390×844. On a phone the catalog scrolls horizontally inside the page, the details cards stack, and the audience form uses the available width. The supplied Google captures are desktop references.
+**List and Actions menu**
+
+| Element | Values used | Source |
+| --- | --- | --- |
+| Heading, lead, heading action | 400 24px/32px, 14px lead, 157×40 button, 20px radius | Measured (Agent access management row above) |
+| Search and filters | 586×56, radius 28px, `#e9eef6`; chips 100×32, radius 8px, 1px `#747775` | Measured (row above) |
+| Table | 56px headers, 500 14px/20px `#444746`; 52px body rows, 16px horizontal padding | Headers measured (row above); body rows reuse Manage shared drives |
+| Menu | 4px radius, 48px items; minimum width 160px to fit Change audience | Radius and rows measured under Admin roles; width read from the capture at 1440 wide, not from computed styles |
+
+**Details and review**
+
+| Element | Values used | Source |
+| --- | --- | --- |
+| Identity | 828px column, 40px initial, 12px gap, 28px/36px name; status chip 12px with 1px × 6px padding, 4px radius | Read from the capture at 1440 wide, not from computed styles |
+| Fact cards | 12px radius, 1px border, 16px between cards, 16px × 24px header padding, 22px/28px titles; facts spaced 16px × 24px | Read from the capture at 1440 wide, not from computed styles. The same radius appears on the measured Home onboarding card |
+| Actions | 40px high, 20px radius | Measured (Agent access management row above and Add new user) |
+| Review banner | 12px outer gap, 12px × 16px padding, 8px radius, workspace error-container colors | Workspace review state. Spacing follows the capture at 1440 wide, not computed styles; Google has no corresponding held-card banner |
+
+**Change audience**
+
+| Element | Values used | Source |
+| --- | --- | --- |
+| Form and identity | 808px column including 16px side padding, 24px top margin, 28px/36px title and 32px gap; 40px initial, 12px gap, 16px padding, 12px card radius | Read from the capture at 1440 wide, not from computed styles |
+| Header and controls | 22px/28px header, 40px back control, 40px Save with 20px radius | Measured under Add new user |
+| Options | 24px card padding, 20px radio, 12px gap, 14px/20px hint | Read from the capture at 1440 wide, not from computed styles |
+| Radio rows | Minimum 48px target, 14px/22px label | Measured under Editing a row |
+
+The browser scenarios run at 1440×900 and 390×844. On a phone the console keeps its fixed navigation column beside the page, leaving little room for content. The catalog scrolls horizontally inside that space, the details cards stack, and the audience form uses the available width. The supplied Google captures are desktop references.
 
 ### Data, Chrome browser and Gemini reports
 

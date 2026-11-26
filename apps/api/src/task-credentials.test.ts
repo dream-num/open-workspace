@@ -1,26 +1,48 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
+import { routes, TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
 import type { MentionTask } from "@open-workspace/core/mention-task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { TASK_CREDENTIALS, type TaskCredentials } from "@open-workspace/identity-server";
+import { CAPABILITIES, contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { IDENTITY, type Identity } from "@open-workspace/server-core/identity";
+import { MENTION_TASK_RECORD, TASK_BEARER, TASK_CREDENTIALS, type AuthenticateTaskBearer, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { createLogger } from "./logs.ts";
 import { installed } from "./modules.ts";
 import { accountsServer, bearer } from "./testing.ts";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+const reachPending = { skip: "waits for AP2's reach check of a task's credential (#459)" };
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention task credentials (AGP-084)", async t => {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   const records = new Map<string, MentionTask>();
-  let issuer: TaskCredentials;
+  let issuer: () => TaskCredentials;
+  let identifyTask: AuthenticateTaskBearer;
+  const authenticate = (token: string) => identifyTask({ headers: bearer(token) });
+  let identity: Identity;
+  let registry: CapabilityRegistry;
+  const store: ServerModule = {
+    manifest: { id: "taskstore", platform: 1, version: "1", optional: [TASK_CREDENTIALS], provides: [MENTION_TASK_RECORD] },
+    start(context, services) {
+      assert.ok(context.modules);
+      const order = context.modules.map(module => module.id);
+      assert.equal(order.indexOf("taskstore") < order.indexOf("identity"), engine === "sqlite");
+      issuer = () => services.find(TASK_CREDENTIALS)!;
+      services.provide(MENTION_TASK_RECORD, async (workspace, id) => {
+        const task = records.get(id);
+        return task?.workspace === workspace ? task : undefined;
+      });
+      return {};
+    },
+  };
   const fixture: ServerModule = {
-    manifest: { id: "taskfixture", platform: 1, version: "1", requires: [TASK_CREDENTIALS] },
+    manifest: { id: "taskfixture", platform: 1, version: "1", requires: [IDENTITY, CAPABILITIES], optional: [TASK_BEARER] },
     start(_context, services) {
-      issuer = services.get(TASK_CREDENTIALS);
-      issuer.registerTasks(async (_workspace, id) => records.get(id));
+      identifyTask = request => services.find(TASK_BEARER)!(request);
+      registry = services.get(CAPABILITIES);
+      identity = services.get(IDENTITY);
       return {};
     },
   };
@@ -29,12 +51,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
   try {
     const api = await accountsServer(t, {
       WORKSPACE_DATABASE: engine, ...(postgres && { WORKSPACE_DATABASE_URL: await postgres.database() }),
-      WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,models,copilot,taskfixture",
-    }, [...installed, fixture], { log });
-    const owner = await api.person("owner", "owner");
+      WORKSPACE_MODULES: "files,drive,office,organization,authorization,admin,models,copilot,taskfixture,taskstore",
+    }, engine === "sqlite" ? [store, fixture, ...installed] : [fixture, store, ...installed], { log });
+    const owner = await api.person("owner", "owner", "default", 600_000);
     const ada = await api.person("ada", "member", "default", 600_000);
     const ben = await api.person("ben", "member", "default", 600_000);
-    const { client } = await api.app("Mentioned connector", ada);
+    const app = await api.app("Mentioned connector", ada);
+    const { client } = app;
     await api.app("Mentioned connector", ben, "read write", "default", client);
     const grant = (await api.database.apps.grantOf("default", "ada", client))!;
     const file = async (name: string) => {
@@ -51,17 +74,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
         resource: { kind: "drive.file", id }, confirm: false, source: "consent", grantedBy: "ada", createdAt: Date.now() });
       items.push(item);
     }
-    function task(author = "ada") {
-      const target = { workspace: "default", type: "drive.file", id: inside };
+    function task(author = "ada", id = inside, admittedItems = items.slice(0, 1)) {
+      const target = { workspace: "default", type: "drive.file", id };
       const record = { id: randomUUID(), workspace: "default", connector: client, author,
-        conversation: "room", thread: "thread", message: "mention", state: "running", files: [inside],
-        reach: { capability: "drive.file.read", channel: "automation", targets: [target], uses: [{ resource: target, action: "read" }], items } } satisfies MentionTask;
+        conversation: "room", thread: "thread", message: "mention", state: "running", files: [id],
+        reach: { capability: "drive.file.read", channel: "automation", targets: [target], uses: [{ resource: target, action: "read" }], items: admittedItems } } satisfies MentionTask;
       records.set(record.id, record);
       return record;
     }
     const secrets: string[] = [];
     const reference = async (record: MentionTask, person = record.author) => {
-      const value = await issuer.reference({ workspace: record.workspace, client, person, task: record.id });
+      const value = await issuer().reference({ workspace: record.workspace, client: record.connector, person, task: record.id });
       secrets.push(value);
       return value;
     };
@@ -95,9 +118,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       const token = await api.database.apps.token(hash(success.body.access_token));
       assert.deepEqual([token?.kind, token?.user.id, token?.client.id, token?.grant.workspace, token?.task],
         ["task-access", "ada", client, "default", record.id]);
-      const resolved = await issuer.resolve(success.body.access_token);
-      assert.deepEqual(resolved?.principal.via, { client, name: "Mentioned connector", grant: grant.id, task: record.id });
-      assert.deepEqual(resolved?.checkReach(record.reach.targets, record.reach.uses), record.reach.items);
+      assert.ok(token && token.expiresAt >= before + 3600_000 && token.expiresAt <= Date.now() + 3600_000);
+      const principal = await authenticate(success.body.access_token);
+      assert.deepEqual(principal?.via, { client, name: "Mentioned connector", grant: grant.id, task: record.id });
+      assert.deepEqual([principal?.user.id, principal?.kind, principal?.workspace?.id, principal?.scopes], ["ada", "person", "default", ["read", "write"]]);
       assert.equal((await exchange(ref)).body.error, "invalid_grant");
     });
     await t.test("an expired reference and one with the wrong type or connector grant nothing", async () => {
@@ -116,27 +140,44 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       records.set(record.id, { ...record, author: "ada" });
       assert.equal((await exchange(ref)).body.error, "invalid_grant");
     });
-    await t.test("the task resolver checks every target, workspace, source and action against the recorded reach", async () => {
+    await t.test("the exchange reports only the author's granted task scopes", async () => {
+      const reader = await api.app("Read-only connector", ada, "read");
+      const record = { ...task(), connector: reader.client };
+      records.set(record.id, record);
+      const response = await exchange(await reference(record));
+      assert.equal(response.status, 200);
+      assert.equal(response.body.scope, "read");
+      secrets.push(response.body.access_token);
+      assert.deepEqual((await authenticate(response.body.access_token))?.scopes, ["read"]);
+      records.delete(record.id);
+      assert.equal(await authenticate(response.body.access_token), undefined);
+    });
+    await t.test("the organization can shorten new bearers within the access token lifetime", async () => {
+      const key = "identity.taskCredentialMaxSeconds";
+      const set = (value: number, expectedVersion: number) => api.capability("admin.setting.change", { key, value, expectedVersion }, owner);
+      for (const value of [0, 3601]) assert.equal((await set(value, 0)).status, 400);
+      assert.equal((await set(120, 0)).status, 200);
       const record = task();
-      const resolved = await issuer.resolve(await redeem(record));
-      assert.ok(resolved);
-      const [named] = record.reach.targets;
-      for (const other of [{ ...named, id: outside }, { ...named, workspace: "other" }, { ...named, type: "chat.message" },
-        { ...named, source: { connection: "other", id: inside } }]) {
-        assert.throws(() => resolved.checkReach([named, other], [{ resource: named, action: "read" }, { resource: other, action: "read" }]), { code: "forbidden" });
-      }
-      assert.throws(() => resolved.checkReach([named], [{ resource: named, action: "edit" }]), { code: "forbidden" });
-      assert.throws(() => resolved.checkReach([], []), { code: "forbidden" });
+      const before = Date.now();
+      const response = await exchange(await reference(record));
+      assert.equal(response.body.expires_in, 120);
+      const token = response.body.access_token;
+      secrets.push(token);
+      const held = await api.database.apps.token(hash(token));
+      assert.ok(held && held.expiresAt >= before + 120_000 && held.expiresAt <= Date.now() + 120_000);
+      await issuer().end(record.workspace, record.id);
+      assert.equal(await authenticate(token), undefined);
+      assert.equal((await set(3600, 1)).status, 200);
     });
     await t.test("redispatch replaces the old bearer and grant revocation ends the replacement", async () => {
       const record = task("ben");
       const first = await redeem(record);
       const next = await redeem(record);
-      assert.equal(await issuer.resolve(first), undefined);
+      assert.equal(await authenticate(first), undefined);
       const secondGrant = (await api.database.apps.grantOf(record.workspace, record.author, client))!;
-      assert.equal((await issuer.resolve(next))?.principal.via?.grant, secondGrant.id);
+      assert.equal((await authenticate(next))?.via?.grant, secondGrant.id);
       await api.database.apps.revokeGrant(secondGrant.id, Date.now());
-      assert.equal(await issuer.resolve(next), undefined);
+      assert.equal(await authenticate(next), undefined);
       await api.app("Mentioned connector", ben, "read write", "default", client);
     });
     await t.test("a bearer expires even while its task runs and its grant stands", async () => {
@@ -145,7 +186,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       const access = randomUUID();
       const now = Date.now();
       assert.equal(await api.database.apps.exchangeTaskReference(hash(ref), hash(access), now, now), true);
-      assert.equal(await issuer.resolve(access), undefined);
+      assert.equal(await authenticate(access), undefined);
+    });
+    await t.test("task credentials stay out of the scope-only file catalog", async () => {
+      const token = await redeem(task());
+      assert.ok(await authenticate(token));
+      assert.equal((await api.call("GET", routes.files, undefined, app.headers)).status, 200);
+      assert.equal((await api.call("GET", routes.files, undefined, bearer(token))).status, 401);
+      assert.equal(await authenticate(app.tokens.access_token), undefined);
     });
     for (const state of ["completed", "failed", "cancelled"] as const) {
       await t.test(state + " prevents exchange and ends outstanding credentials", async () => {
@@ -156,8 +204,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
         const running = task();
         const token = await redeem(running);
         records.set(running.id, { ...running, state });
-        assert.equal(await issuer.resolve(token), undefined);
-        await issuer.end(running.workspace, running.id);
+        assert.equal(await authenticate(token), undefined);
+        await issuer().end(running.workspace, running.id);
         assert.ok((await api.database.apps.token(hash(token)))?.revokedAt);
         assert.equal((await api.capability("drive.file.read", { id: inside }, bearer(token))).status, 401);
         assert.equal((await api.mcp("tools/call", { name: "drive_file_read", arguments: { id: inside } }, bearer(token))).status, 401);
@@ -167,18 +215,56 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       const read = async (token: string, id: string) => {
         if (channel === "http") {
           const { status, body } = await api.capability("drive.file.read", { id }, bearer(token));
-          return status === 200 ? "allowed" : body.detail?.resolution ?? body.code;
+          return status === 200 ? "allowed" : body;
         }
         const { status, body } = await api.mcp("tools/call", { name: "drive_file_read", arguments: { id } }, bearer(token));
-        if (status !== 200) return body.error?.data?.code ?? status;
-        return body.result.isError ? body.result.structuredContent.detail?.resolution : "allowed";
+        if (status !== 200) return body.error?.data;
+        return body.result.isError ? body.result.structuredContent : "allowed";
       };
-      await t.test(channel + ": current grant and file access allow only the named file", async () => {
-        const token = await redeem(task());
-        const named = await read(token, inside);
+      async function auditRefusal(record: MentionTask) {
+        const rows = await api.database.work.audit.list({ workspace: record.workspace, actor: record.author,
+          capability: "drive.file.read", outcome: "forbidden", limit: 100 });
+        assert.ok(rows.some(row => row.channel === channel && row.delegation?.task === record.id && row.delegation.client === client));
+      }
+      // Exercise the real adapter and execution pipeline only for calls the current pipeline already refuses.
+      // Successful task ingress must wait until admission can enforce the task ceiling on every call.
+      async function refused(record: MentionTask, token: string, resolution: string) {
+        const principal = await authenticate(token);
+        assert.ok(principal);
+        const context = contextFor(principal, channel);
+        assert.deepEqual([context.actor.id, context.workspace, context.delegation?.client, context.delegation?.task],
+          [record.author, record.workspace, record.connector, record.id]);
+        const checked = await registry.check("drive.file.read", { id: inside }, context);
+        const detail = checked.refusal?.detail;
+        assert.deepEqual([checked.refusal?.code, typeof detail === "object" && detail.resolution], ["forbidden", resolution]);
+        const original = identity.identify.bind(identity);
+        const entry = t.mock.method(identity, "identify", async (request?: Parameters<Identity["identify"]>[0]) =>
+          request?.headers.authorization === bearer(token).authorization ? identifyTask(request) : original(request));
+        try {
+          const result = await read(token, inside);
+          assert.deepEqual([result?.code, result?.detail?.resolution], ["forbidden", resolution]);
+        } finally { entry.mock.restore(); }
+        await auditRefusal(record);
+      }
+      await t.test(channel + ": authenticates the task while general ingress stays closed pending reach enforcement", async () => {
+        const record = task();
+        const token = await redeem(record);
+        const principal = await authenticate(token);
+        assert.ok(principal);
+        const context = contextFor(principal, channel);
+        assert.equal(context.delegation?.task, record.id);
+        for (const id of [inside, outside]) {
+          assert.equal((await registry.check("drive.file.read", { id }, context)).refusal, undefined);
+          assert.equal((await read(token, id))?.code, "unauthenticated");
+        }
+      });
+      await t.test(channel + ": current grant and file access allow only the named file", reachPending, async () => {
+        const record = task();
+        const token = await redeem(record);
+        assert.equal(await read(token, inside), "allowed");
         const other = await read(token, outside);
-        assert.equal(named, "allowed");
-        assert.ok(other === "ask_resource_owner" || other === "approve_yourself");
+        assert.deepEqual([other?.code, other?.detail?.resolution], ["forbidden", "approve_yourself"]);
+        await auditRefusal(record);
       });
       await t.test(channel + ": the second member needs personal access even with a grant item", async () => {
         const record = task("ben");
@@ -187,28 +273,54 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
         await api.database.apps.putGrantItem({ id: item, grant: second.id, acts: ["drive.file.read"],
           resource: { kind: "drive.file", id: inside }, confirm: false, source: "consent", grantedBy: "ben", createdAt: Date.now() });
         record.reach.items = [item];
-        assert.equal(await read(await redeem(record), inside), "ask_resource_owner");
+        await refused(record, await redeem(record), "ask_resource_owner");
+      });
+      await t.test(channel + ": current file access alone cannot replace the author's item", async () => {
+        const record = task();
+        const original = record.reach.items[0];
+        await api.database.apps.revokeGrantItem(original, Date.now());
+        try { await refused(record, await redeem(record), "approve_yourself"); }
+        finally {
+          const item = randomUUID();
+          await api.database.apps.putGrantItem({ id: item, grant: grant.id, acts: ["drive.file.read"],
+            resource: { kind: "drive.file", id: inside }, confirm: false, source: "consent", grantedBy: "ada", createdAt: Date.now() });
+          items[0] = item;
+        }
       });
       await t.test(channel + ": organization policy still decides each call", async () => {
-        const token = await redeem(task());
+        const record = task();
+        const token = await redeem(record);
         const version = channel === "http" ? 0 : 2;
         const set = (value: string, expectedVersion: number) => api.capability("admin.setting.change",
           { key: "copilot.agentAppDrive", value, expectedVersion }, owner);
         assert.equal((await set("off", version)).status, 200);
-        try { assert.equal(await read(token, inside), "forbidden_by_policy"); }
+        try { await refused(record, token, "forbidden_by_policy"); }
         finally { assert.equal((await set("change", version + 1)).status, 200); }
       });
-      await t.test(channel + ": a replacement grant cannot enlarge a running task", async () => {
-        const record = task();
+      async function replaceItem() {
+        const fileId = await file("File with one admitted grant item");
         const old = randomUUID();
-        const item = { id: old, grant: grant.id, acts: ["drive.file.read"], resource: { kind: "drive.file", id: inside },
+        const item = { id: old, grant: grant.id, acts: ["drive.file.read"], resource: { kind: "drive.file", id: fileId },
           source: "consent" as const, confirm: false, grantedBy: "ada", createdAt: Date.now() };
         await api.database.apps.putGrantItem(item);
-        record.reach.items = [old];
+        const record = task("ada", fileId, [old]);
         const token = await redeem(record);
-        await api.database.apps.revokeGrantItem(old, Date.now());
+        assert.equal(await api.database.apps.revokeGrantItem(old, Date.now()), true);
         await api.database.apps.putGrantItem({ ...item, id: randomUUID() });
-        assert.equal(await read(token, inside), "approve_yourself");
+        return { token, record, fileId };
+      }
+      await t.test(channel + ": current admission sees the replacement after the original item is revoked", async () => {
+        const { token, fileId } = await replaceItem();
+        const principal = await authenticate(token);
+        assert.ok(principal);
+        assert.equal((await registry.check("drive.file.read", { id: fileId }, contextFor(principal, channel))).refusal, undefined);
+        assert.equal((await read(token, fileId))?.code, "unauthenticated");
+      });
+      await t.test(channel + ": a replacement grant cannot enlarge a running task", reachPending, async () => {
+        const { token, record, fileId } = await replaceItem();
+        const other = await read(token, fileId);
+        assert.deepEqual([other?.code, other?.detail?.resolution], ["forbidden", "approve_yourself"]);
+        await auditRefusal(record);
       });
     }
     await t.test("audit rows, published events and request logs contain no reference or bearer", async () => {

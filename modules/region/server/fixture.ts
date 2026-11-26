@@ -19,8 +19,9 @@ import { REGION_TRANSPORT, type RegionMove, type RegionTransport } from "./trans
  * copy or a comparison so that the tests see a move wait, go on from where it stood, and be taken back (GAT-31).
  */
 
-const definition = (id: string, more: Pick<CapabilityDefinition, "acts" | "kind" | "effect" | "idempotent" | "description" | "input" | "output">): CapabilityDefinition => ({
+const definition = (id: string, more: Pick<CapabilityDefinition, "kind" | "effect" | "idempotent" | "description" | "input" | "output">): CapabilityDefinition => ({
   id, version: 1, module: id.split(".")[0], execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false,
+  acts: [{ act: more.kind === "query" ? "read" : "edit", resource: "test.fixture" }],
   requires: { scopes: [more.kind === "query" ? "read" : "write"] }, ...more,
 });
 
@@ -40,7 +41,6 @@ export const regionFixture: ServerModule = {
     return {
       capabilities: [{
         definition: definition("regionfixture.data.handle", {
-          acts: { act: "edit", resource: "region.assignment" },
           kind: "command", effect: "write", idempotent: false,
           description: "Stands for a service that stores, processes or sends an organization's data: asks the residency check first and does its work only when the check allows it. Answers how many times the work was done for the organization. A fixture of the tests.",
           input: {
@@ -62,7 +62,6 @@ export const regionFixture: ServerModule = {
         },
       }, {
         definition: definition("regionfixture.data.count", {
-          acts: { act: "read", resource: "region.assignment" },
           kind: "query", effect: "none", idempotent: true,
           description: "Answers how many times the fixture's stand-in services did their work for the organization: what a refused call must leave unchanged. A fixture of the tests.",
           input: { type: "object", additionalProperties: false, properties: {} },
@@ -159,7 +158,6 @@ export const regionTargetFixture: ServerModule = {
     return {
       capabilities: [{
         definition: definition("regiontarget.transport.set", {
-          acts: { act: "edit", resource: "region.migration" },
           kind: "command", effect: "write", idempotent: true,
           description: "Tells the stand-in second region how to misbehave next: fail a number of copies as out of reach, find a difference at the comparison, not answer when inspected, or take a while for each part. A fixture of the tests.",
           input: {
@@ -183,7 +181,6 @@ export const regionTargetFixture: ServerModule = {
         // A move back is asked of the region that holds the data, and a deployment under test has no second one to
         // ask. The stand-in answers as that region would once it had carried the move out: the organization is here again.
         definition: definition("regiontarget.organization.return", {
-          acts: { act: "restore", resource: "region.assignment" },
           kind: "command", effect: "write", idempotent: true,
           description: "Brings the caller's organization back to the region this deployment runs in, as the second region would report once it had moved it back, so that a test which moved the organization away can leave it where it found it. A fixture of the tests.",
           input: { type: "object", additionalProperties: false, properties: {} },
@@ -199,7 +196,6 @@ export const regionTargetFixture: ServerModule = {
         },
       }, {
         definition: definition("regiontarget.transport.get", {
-          acts: { act: "read", resource: "region.migration" },
           kind: "query", effect: "none", idempotent: true,
           description: "Answers what the stand-in second region holds of the caller's organization after its moves, and every call the transport received in order, so that a test sees what was copied once and what was removed. A fixture of the tests.",
           input: { type: "object", additionalProperties: false, properties: {} },

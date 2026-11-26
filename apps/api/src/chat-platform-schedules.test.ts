@@ -95,7 +95,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres") {
     noSecrets(await api.database.work.outbox.list({ workspace: "default", limit: 100 }));
     return rows;
   };
-  return { api, admin, input, add, service, http, setting, posted, installationId, clock, tick, drive, records, noSecrets };
+  return { api, admin, input, add, service, http, setting, posted, installationId, clock, tick, drive, records, noSecrets, tasks };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -200,6 +200,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const rows = await ws.records();
     const report = rows.find(row => row.kind === platformScheduleRunTask);
     assert.equal(report?.error?.code, "forbidden");
+    assert.equal(report.attempts, 1);
+    assert.equal((await ws.http("admin.task.retry", { id: report.id })).status, 200);
+    await ws.drive(first);
+    const retried = await ws.tasks.get(report.id);
+    assert.equal(retried?.state, "failed");
+    assert.deepEqual(retried.error, report.error);
+    assert.equal(ws.posted.length, 1);
     const audit = await ws.api.database.work.audit.list({ workspace: "default", capability: "drive.file.list", limit: 5 });
     assert.deepEqual(audit.map(entry => [entry.actor.kind, entry.actor.id, entry.delegation?.client, entry.taskId, entry.outcome]),
       [["service", id, id, report.id, "forbidden"]]);

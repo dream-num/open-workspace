@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { platformScheduleCapabilities as ops, platformScheduleEvents, platformScheduleRunTask, type PlatformSchedule, type PlatformScheduleRunTask } from "@open-workspace/core/chat-platform-schedules";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import { automationDstPolicy, type Instant } from "@open-workspace/core/localization";
 import { administers } from "@open-workspace/core/organization";
 import { formatMessage, loadMessageRuntime } from "@open-workspace/intl/messages";
@@ -29,6 +29,13 @@ export const registeredPlatformScheduleEvents = Object.values(platformScheduleEv
 const due = "identity.platform.schedule.due";
 type Weekly = PlatformSchedule["schedule"];
 type Add = Omit<PlatformSchedule, "id" | "schedule"> & { schedule: Pick<Weekly, "start" | "recurrence"> & Partial<Pick<Weekly, "timeZone" | "dst">> };
+
+// The checkpoint and the sender task commit together, including the outcome of a refused read.
+function alreadyPosted(checkpoint: unknown) {
+  if (!checkpoint || checkpoint === true) return checkpoint === true;
+  const refusal = checkpoint as ErrorBody;
+  throw new WorkspaceError(refusal.code, refusal.message, refusal);
+}
 
 // Start at the matching weekday in the current week even if the local series began years ago.
 function nextWeekly(time: ITimeService, schedule: Weekly, from: Instant, includeStart: boolean) {
@@ -99,7 +106,7 @@ export function registerPlatformSchedules(_context: ServerContext, services: Ser
     async run({ installationId, id }: PlatformScheduleRunTask, run) {
       const { context } = run;
       const row = await repository.get(context.workspace, installationId, id);
-      if (!row || run.checkpoint || context.actor.kind !== "service" || context.actor.id !== row.serviceAccount) return;
+      if (!row || context.actor.kind !== "service" || context.actor.id !== row.serviceAccount || alreadyPosted(run.checkpoint)) return;
       const installation = await installations.installation(context.workspace, installationId);
       if (installation?.state !== "active") return;
       const current = await standing(context.workspace, row.serviceAccount);
@@ -123,9 +130,9 @@ export function registerPlatformSchedules(_context: ServerContext, services: Ser
       const request = connector.answer({ conversation: row.conversation, text });
       if (request.kind === "unsupported") throw new WorkspaceError("unsupported", "The chat platform cannot post a report to this conversation.");
       await repository.atomically(async store => {
-        if (await run.readCheckpoint() || !await store.get(context.workspace, installationId, id)) return;
+        if (alreadyPosted(await run.readCheckpoint()) || !await store.get(context.workspace, installationId, id)) return;
         await queuePlatformRequest(tasks, as, installationId, request);
-        await run.saveCheckpoint(true);
+        await run.saveCheckpoint(refusal?.toBody() ?? true);
       });
       if (refusal) throw refusal;
     },

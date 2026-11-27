@@ -148,8 +148,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * The bus between machines (N3): one of the process's own unless given, as the tests give machines one they share.
    * The release this machine runs, `version` unless given, as the tests of upgrades give one (N7); the log, which
    * main.ts makes as WORKSPACE_LOG describes: none unless given, so that a server the tests put together is quiet (N7).
+   * `accounts` lets a test that stands in for a port of Identity's take it from Identity's own modules.
    */
-  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport } = {}): Promise<WorkspaceServer> {
+  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[] } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -217,7 +218,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The private page of a chat platform task reads the task store itself, so it is put together here (AGP-090).
   // A test that answers the task with an agent of its own passes a module of the same id, which stands in for it.
   const taskPages = platformTaskPages(database);
-  const accounts = [...accountModules(setup?.sessions), ...(available.some(module => module.manifest.id === taskPages.manifest.id) ? [] : [taskPages])];
+  const accounts = (machine.accounts ?? (modules => modules))([...accountModules(setup?.sessions), ...(available.some(module => module.manifest.id === taskPages.manifest.id) ? [] : [taskPages])]);
   const hasAccounts = config.auth !== "local" || Boolean(setup);
   const all = [...available, ...accounts];
   const wrong = manifestProblems(all);

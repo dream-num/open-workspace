@@ -27,8 +27,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
   // Localization starts first: the organization module reads people's time zones from it (PE1).
-  // Copilot starts before Chat: a mention in Chat is handed to the agent's runs (AP6).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "copilot", "chat", "recording", "sites", "agui", "a2a"]);
+  // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
+  // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -79,6 +80,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
     "automation_connector_add", "automation_connector_change", "automation_connector_connect", "automation_connector_delete",
     "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
+    // The task of a mention in Chat, read and answered by its author in the conversation's view (AP6).
+    "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",

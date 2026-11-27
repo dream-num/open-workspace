@@ -15,7 +15,7 @@ export const offersApps = (context: ExecutionContext, conversation: StoredConver
 const key = (ref: Pick<MentionRef, "kind" | "id">) => ref.kind + ":" + ref.id;
 
 /** Resolve groups and agents through the caller's directory, and connectors through current admission. */
-export async function referenceNames(context: ExecutionContext, mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable) {
+export async function referenceNames(context: ExecutionContext, mentions: Mention[], registry?: CapabilityRegistry, connectors?: Mentionable, draft = false) {
   const names = new Map<string, string>();
   const ids = new Set<string>();
   const apps = new Set<string>();
@@ -31,8 +31,13 @@ export async function referenceNames(context: ExecutionContext, mentions: Mentio
     }
   }
   if (connectors) {
+    let modelReady: boolean | undefined;
     for (const id of apps) {
       const entry = await connectors.get(context.workspace, context.actor.id, "chat", id);
+      if (draft && entry?.kind === "mcp") {
+        modelReady ??= (await registry?.catalog(context))?.find(item => item.id === "copilot.run.start")?.availability.state === "ready";
+        if (!modelReady) continue;
+      }
       if (entry) names.set(key({ kind: "connector", id }), entry.name);
     }
   }
@@ -60,7 +65,7 @@ export async function draftMentions(context: ExecutionContext, conversation: Sto
     }
     picked.push({ ...mention, ref: { ...ref, anchor: { kind: "message", id } } });
   }
-  const names = await referenceNames(context, picked, registry, connectors);
+  const names = await referenceNames(context, picked, registry, connectors, true);
   for (const { ref } of picked) {
     if (ref.kind !== "person" && !names.has(key(ref))) {
       const reason = ref.kind === "connector" ? "This connector is not admitted for you in Chat." : "Choose an entry from your directory.";

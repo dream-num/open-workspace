@@ -159,6 +159,16 @@ Requirements AGP-003, AGP-040 to AGP-044. The contract is `platform/core/src/age
 
 - [x] Register the grant service during Identity startup. Record the operation, root task and spent acts so an admitted delivery can send its updates after a retry.
 
+## AP6 mention task credentials
+
+- [x] Share the thread and file grant acts with Automation, preserve first consent across sign-in, and record its grant items once (AGP-083).
+- [x] Bind the bearer to its recipient; a remote cancellation is checked by the pipeline against the task's recorded reach under its original grant (AGP-084, AGP-087).
+- [x] Bind an admitted agent connector to a task-only client on first use and offer the author's first consent through the shared port (AGP-083).
+- [x] Preserve the redeemed bearer across dispatch retries and cap each issued token at the requested subset of the personal grant (AGP-084, CAT-61).
+- [x] Issue and revoke through the shared on-use port, redeem once, authenticate the author through the connector, and honor the organization's lifetime (AGP-002, AGP-084).
+- [x] Exercise policy, resource access and live grants with an authenticated task principal on SQLite and PostgreSQL.
+- [x] Take a task's bearer on capability routes and MCP, where the pipeline holds it to the recorded reach and original grant-item ids (#470): the named file is read, another is refused, a replacement item does not widen the task, and a second member's task reads nothing of a file they cannot see (AGP-AT-07; `apps/api/src/task-credentials.test.ts`, both databases).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

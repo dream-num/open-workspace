@@ -119,6 +119,16 @@ The organization settings `identity.grantDefault`, `identity.grantMaximum` and `
 
 There are no personal access tokens: scripts sign in with a device code, as the command line does ([mcp.md](mcp.md#from-a-terminal)).
 
+### Mention task credentials
+
+When an agent first needs access, the mention author opens the consent link in the task view. The workspace names the app by its connector id and asks to read the thread, to reply in it to the organization's people, and to read the files named in the mention: each an item the author can untick or take back alone. A member can sign in from this page with up to 20 named files and return to the original task after approval. Retrying approval creates each item once. In a trusted-only organization an administrator can trust the agent by its connector id before anyone mentions it. Turning off or removing the connector, or holding its card for review, also stops credential use. Approving a new address does not transfer credentials issued to the previous address.
+
+For a mention task, the connector redeems its one-use reference at `POST /workspace-api/oauth/token`. Send a URL-encoded form with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the reference in `subject_token`, `subject_token_type=https://github.com/dream-num/open-workspace#task-reference`, and the connector's client in `client_id`, as the message's `credential.clientId` names it. Without it the exchange answers `invalid_request`; with another client's, `invalid_grant`. The reference lasts ten minutes. A second redemption, an expired reference or an ended task returns `invalid_grant`.
+
+The response contains a bearer, its lifetime in `expires_in` seconds, and the issued scopes. An optional `scope` can narrow the author's granted `read` and `write` scopes. Asking for a scope the author did not grant returns `invalid_scope` and leaves the reference unspent. A connector that already redeemed the reference keeps using its first bearer when delivery of the same task is retried. The organization's administrator can set `identity.taskCredentialMaxSeconds` from 1 to 3600 for new bearers. A deployment can set its default with `WORKSPACE_IDENTITY_TASK_CREDENTIAL_MAX_SECONDS`. The default of 3600 seconds comes from the access token life in [decision 0056](../decisions/0056-service-accounts-and-consent.md).
+
+Identity checks the mention author, connector, organization, active task and standing grant whenever it authenticates the bearer. Completion, failure, cancellation and grant revocation end access before the stated expiry. The capability routes and MCP take the bearer; the pipeline limits each call to the thread and files named in the task, and records it before giving its result. The page's other routes refuse it.
+
 Work an app asks for that runs later, in a task, keeps the grant it came through. Before each attempt the worker asks again whether the grant stands, the person still belongs and the organization still allows the app, and runs with what the grant allows now; taken back, the task ends as refused and does nothing more (AG-04, AT-13). The audit log names the app a call came through.
 
 ## The workspace as a sign-in service for other tools

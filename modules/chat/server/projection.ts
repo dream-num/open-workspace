@@ -72,7 +72,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const mentions = mentioned.filter((user) => memberIds.has(user));
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
-      ...(app ? { app: { name: app.name, requester: app.requester, task: app.task, state: app.state } } : {}),
+      ...(app ? { app: { name: app.name, requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
@@ -144,7 +144,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
     const edited: StoredMessage = {
       ...target, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
-      ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
+      ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
     };
     await store.putMessage(edited);

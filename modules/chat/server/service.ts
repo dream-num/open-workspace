@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type AnswerKept, type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type SpaceSettings, type ThreadState,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -285,7 +285,7 @@ export function createChat(deps: ChatDeps) {
         sender: authorOf(people, message), sentAt: message.sentAt,
         ...(removed || !record ? { text: "", mentions: [] } : displayMentions(record.text, visibleMentions(message, record), people, names)),
         ...(!removed && message.app?.task && message.app.state ? { task: {
-          task: message.app.task, state: message.app.state, requester: message.app.requester,
+          task: message.app.task, state: message.app.state, requester: message.app.requester, ...(message.app.kept && { kept: message.app.kept }),
           canCancel: personWriting(context) && context.actor.id === message.app.requester && ["queued", "running", "waiting_for_input"].includes(message.app.state),
         } } : {}),
         everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => cards.get(id) ?? { id, state: "restricted" }),
@@ -1291,6 +1291,27 @@ export function createChat(deps: ChatDeps) {
       await provider.revoke(workspace, user);
     },
 
+    /**
+     * Why an app's post may not reach this conversation: a member outside the audience its reply item names, or a
+     * member who cannot open a file it was made from (CHAT-103). Nothing when every active member may read it.
+     */
+    async appOutside(workspace: string, conversation: StoredConversation, reach: { audience?: "organization" | string[]; files?: string[] }): Promise<{ kept: AnswerKept; message: string } | undefined> {
+      const members = (await repository.members(workspace, conversation.id)).filter((member) => member.state === "active");
+      const roles = await rolesOf(workspace, members.map((member) => member.user));
+      if (reach.audience !== undefined) {
+        const within = (user: string) => reach.audience === "organization" ? roles.has(user) && roles.get(user) !== "guest" : reach.audience!.includes(user);
+        if (members.some((member) => !within(member.user))) {
+          return { kept: "audience", message: reach.audience === "organization" ? "A guest is in this conversation, and the app may reply only to the organization's people."
+            : "Someone in this conversation is not among the people the app may reply to." };
+        }
+      }
+      for (const file of [...new Set(reach.files ?? [])]) {
+        for (const member of members) {
+          const theirs: ExecutionContext = { workspace, role: roles.get(member.user), actor: { id: member.user, name: member.user, kind: "person" }, scopes: ["read"], channel: "automation", requestId: randomUUID() };
+          if (!roles.has(member.user) || !documents || !await documents.allowed(callerOf(theirs), file, "read")) return { kept: "files", message: "Someone in this conversation cannot open a file the answer was made from." };
+        }
+      }
+    },
     async admitApp(input: ChatPostTarget) {
       if (!deps.connectors || !memberships?.roles) return;
       const { workspace, requester } = input;

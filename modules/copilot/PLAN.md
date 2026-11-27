@@ -171,6 +171,12 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
 
+## AP6.2b Tools mentioned in Chat
+
+Copilot provides `AGENT_RUNS` for an author's Chat mention and for AP8's own-tools request. The provider checks model availability before a new run, binds a retry to the existing run, and reports the live question or terminal result. It keeps the sources of a connector answer with the run so that a retry makes the same disclosure decision under the reader's current access. A Chat mention also checks the author's access to the source before disclosing its run or acting on an approval.
+
+`apps/api/src/mentioned-tool.test.ts` exercises real Automation tasks and Copilot runs over HTTP and MCP on SQLite and PostgreSQL (AGP-AT-08). `server/mention-runs.test.ts` checks which connection supplied tool data, a prompt-only answer and an incomplete report. The API suite checks that a second member sees the waiting state while the question and personal result stay private. Automation owns parking the task on a question, reattaching after the answer and deciding which readers may see the result. AP3's confirmations (AGP-031) own approval delivery across processes.
+
 ## AP2.1 One decision for every way in
 
 The policy provider supplies the deciding rule and level for the registry. Runs and proposals use that decision. A confirmed inside-agent call carries the fingerprint of the input the person approved.

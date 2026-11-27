@@ -1,4 +1,4 @@
-import type { ChatTaskState } from "@open-workspace/core/mention-task";
+import type { AnswerKept, ChatTaskState } from "@open-workspace/core/mention-task";
 import { token } from "./module.ts";
 
 export type { ChatTaskState } from "@open-workspace/core/mention-task";
@@ -14,11 +14,22 @@ export interface ChatPostTarget {
   requester: string;
 }
 
+/**
+ * Who a post may reach, as the item that lets the app reply says, and the files it was made from (CHAT-103): Chat posts
+ * only where every member of the conversation is within `audience` and may open each of `files`, and otherwise refuses
+ * with `forbidden`, `detail.reason` `outside_audience` and `detail.kept` the reason (`audience` or `files`), saying why.
+ */
+export interface ChatPostReach {
+  audience?: "organization" | string[];
+  files?: string[];
+}
+export const outsideAudience = "outside_audience";
+
 export interface ChatPosts {
   /** Post as the app and return the message id. A retry can carry the same message id. */
-  post(input: ChatPostTarget & { text: string; id?: string; task?: string }): Promise<string>;
+  post(input: ChatPostTarget & ChatPostReach & { text: string; id?: string; task?: string }): Promise<string>;
   /** Return the task's state message id. Only a higher sequence changes it. Send a nonnegative safe integer and reuse it on retry. */
-  setState(input: ChatPostTarget & { task: string; state: ChatTaskState; sequence: number }): Promise<string>;
+  setState(input: ChatPostTarget & { task: string; state: ChatTaskState; sequence: number; kept?: AnswerKept }): Promise<string>;
 }
 
 /** Declare optional and find when posting. If Chat is absent, the task fails with that reason. */

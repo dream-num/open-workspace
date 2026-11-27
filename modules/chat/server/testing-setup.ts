@@ -151,5 +151,5 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   registry.register(chatCapabilities(chat, { search, settings, provider, repository, calls: options.calls }));
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, repository, provider, published, of, drive, settingsValues, roles, memberships, consumer, registry };
+  return { chat, call, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };
 }

@@ -124,6 +124,9 @@ if (process.platform === "win32" && !data) {
   const conditions = (id: string) => actsOf(id)
     .filter(entry => entry.when !== undefined).map(({ act, when }) => [act, when]);
   assert.deepEqual(conditions("chat.message.send"), [["reply", "thread"]]);
+  assert.deepEqual(conditions("chat.message.list"), [["read", "thread"]]);
+  assert.deepEqual(actsOf("chat.message.list").filter(entry => entry.unless !== undefined).map(({ act, resource, unless }) => [act, resource, unless]),
+    [["read", "chat.conversation", "thread"]]);
   assert.deepEqual(conditions("chat.voice.send"), [["reply", "thread"]]);
   assert.deepEqual(conditions("chat.conversation.create"), [["add_member", "people"]]);
   assert.deepEqual(conditions("calendar.event.create"), [["change_guests", "attendees"], ["send_invitation", "attendees"]]);
@@ -161,7 +164,10 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(grain("calendar.event.update", { event: "e1", attendees: [] }), ["edit calendar.event event", "change_guests calendar.event event", "send_invitation calendar.invitation"]);
   // Chat: reading a conversation, replying in a thread, making a room and adding members.
   assert.deepEqual(grain("chat.message.list"), ["read chat.conversation conversation"]);
-  assert.deepEqual(grain("chat.message.send", { thread: "t1" }), ["post chat.conversation conversation", "reply chat.thread thread"]);
+  // A thread is a resource of its own: reading or replying in one asks for that thread alone (AGP-085).
+  assert.deepEqual(grain("chat.message.list", { thread: "t1" }), ["read chat.thread thread"]);
+  assert.deepEqual(grain("chat.message.send"), ["post chat.conversation conversation"]);
+  assert.deepEqual(grain("chat.message.send", { thread: "t1" }), ["reply chat.thread thread"]);
   assert.deepEqual(grain("chat.conversation.create", { kind: "space" }), ["create chat.conversation"]);
   assert.deepEqual(grain("chat.member.add"), ["add_member chat.conversation conversation"]);
   // Posting a file's link and giving the chat access to the file are two capabilities with two acts (AGP-024).

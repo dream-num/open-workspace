@@ -67,7 +67,8 @@ assert.ok(directory && (database === "sqlite" || database === "postgres"));
 test("Agent card discovery and admission through HTTP and MCP", async (t) => {
   const stub = await cardService(t);
   const server = await accountsServer(t, {
-    WORKSPACE_DATA: directory, WORKSPACE_MODULES: "organization,authorization,files,drive,admin,automation", WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: database,
+    WORKSPACE_DATA: directory, WORKSPACE_MODULES: "organization,authorization,files,drive,admin,automation,models,copilot", WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: database,
+    WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed", WORKSPACE_COPILOT_AGENT_DESTRUCTIVE_ACTIONS: "allowed",
     ...(database === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
   }, installed.map((module) => module.manifest.id === "automation" ? stub.automation : module));
   await server.database.accounts.addAdministrator("hedy@example.com", Date.now());
@@ -83,6 +84,8 @@ test("Agent card discovery and admission through HTTP and MCP", async (t) => {
   const enable = await server.capability("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, admin);
   assert.equal(enable.status, 200);
   const consoleApp = await server.app("Admin console", admin, "read write administer");
+  // The delegated console fetches outside cards and removes test connectors under the administrator's agent rules.
+  assert.equal((await server.capability("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, admin)).status, 200);
   const adaApp = await server.app("Reader", ada);
   const bobApp = await server.app("Reader", bob);
   const otherApp = await server.app("Reader", other, "read write", "second");

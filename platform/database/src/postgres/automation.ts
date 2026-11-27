@@ -1,6 +1,7 @@
 import { w7DocumentInserts } from "../schema/upgrade-flows.ts";
 import type { AutomationRepository } from "@open-workspace/automation-server/repository";
 import {
+  mentionTaskValues, mentionTaskRow, type MentionTaskRow,
   approvalColumns, approvalRow, approvalValues, callbackColumns, callbackRow, callbackValues, connectionColumns, connectionRow, connectionValues,
   documentFlowRow, documentFlowValues, documentRunRow, documentRunValues, flowRow, flowValues, revisionRow, revisionValues, runRow, runValues, stepRow, stepValues, waitColumns, waitRow, waitValues, watchColumns, watchRow, watchValues, agentWatchColumns, agentWatchRow, agentWatchValues,
   connectorColumns, connectorRow, connectorValues, connectorLinkColumns, connectorLinkRow, connectorLinkValues, type ConnectorRow, type ConnectorLinkRow,
@@ -16,6 +17,30 @@ const updates = (columns: string, keys: string[]) => columns.split(", ").filter(
 
 export function postgresAutomation(database: PostgresDatabase): AutomationRepository {
   return repositoryOf<AutomationRepository>(database, {
+    async addMentionTask(on, task) {
+      const result = await on.query(`INSERT INTO automation_mention_tasks (id, workspace_id, message_id, connector_id, sequence, body)
+        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, [...mentionTaskValues(task)]);
+      return result.rowCount === 1;
+    },
+    async mentionTask(on, workspace, id) {
+      const row = (await on.query<MentionTaskRow>("SELECT * FROM automation_mention_tasks WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && mentionTaskRow(row);
+    },
+    async mentionTaskFor(on, workspace, message, connector) {
+      const row = (await on.query<MentionTaskRow>("SELECT * FROM automation_mention_tasks WHERE workspace_id = $1 AND message_id = $2 AND connector_id = $3", [workspace, message, connector])).rows[0];
+      return row && mentionTaskRow(row);
+    },
+    async otherMentionOwnsRemote(on, workspace, connector, remote, local) {
+      return (await on.query(`SELECT 1 FROM automation_mention_tasks
+        WHERE workspace_id = $1 AND connector_id = $2 AND body::jsonb->>'remoteId' = $3 AND id <> $4 LIMIT 1`, [workspace, connector, remote, local])).rowCount === 1;
+    },
+    async updateMentionTask(on, task, expectedSequence) {
+      const [id, workspace, message, connector, sequence, body] = mentionTaskValues(task);
+      if (sequence !== expectedSequence + 1) return false;
+      const result = await on.query(`UPDATE automation_mention_tasks SET sequence = sequence + 1, body = $1
+        WHERE id = $2 AND workspace_id = $3 AND message_id = $4 AND connector_id = $5 AND sequence = $6`, [body, id, workspace, message, connector, expectedSequence]);
+      return result.rowCount === 1;
+    },
     connectors: async (on, workspace) =>
       (await on.query<ConnectorRow>("SELECT * FROM automation_connectors WHERE workspace_id = $1 ORDER BY name COLLATE \"C\", id COLLATE \"C\"", [workspace])).rows.map(connectorRow),
     connector: async (on, workspace, id) => {

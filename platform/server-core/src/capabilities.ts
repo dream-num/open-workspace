@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityAct, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionKey, actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityAct, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import { activityTaskOf } from "@open-workspace/core/agent-activity";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
@@ -289,7 +289,7 @@ export function askedInPerson(context: ExecutionContext, fingerprint: string): E
   return Object.assign({ ...context }, { [approval]: fingerprint, [inPerson]: true as const });
 }
 export type { AgentResources, GrantStore } from "./agent-grants.ts";
-export { missingGrant } from "./agent-grants.ts";
+export { itemCovers, missingGrant } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
 
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {
@@ -357,7 +357,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
         // A capability that chooses its acts by the resource's state (`acts`) is held to the ones it chose when admitted.
         const chosen = Boolean(entry.capability.acts && reach.acts);
-        const current = chosen ? [] : entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
+        const current = chosen ? [] : entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (actConditionKey(act) === undefined || reach.conditions?.[actConditionKey(act)!] !== false)) ?? [];
         const acts = [...current, ...(reach.acts ?? []).filter(old => !current.some(act => old.act === act.act && old.resource === act.resource))];
         if (acts.length && reach.operation && context.taskId) await grants?.bindTask(context.delegation.grant, reach.operation.key, context[receiptRoot]?.id ?? context.taskId);
         await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
@@ -725,7 +725,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       context = { ...context, idempotencyKey: `confirmation:${found.id}` };
     }
     if (agentCall(context)) {
-      const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
+      const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => actConditionKey(act) !== undefined ? [[actConditionKey(act)!, selected.includes(act)]] : []));
       // What was confirmed the act would do, which it is held to when it runs, here or as a queued task's step.
       const confirmedAct = confirmation && foreseen ? digestOfConfirmed(foreseen) : confirmedInput && context.taskId ? carried?.confirmedAct : undefined;
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { errorOf, getTask, hasEnded, NotA2a, readAnswer, sendMessage } from "./a2a.ts";
+import { cancelTask, errorOf, getTask, hasEnded, NotA2a, readAnswer, sendMessage } from "./a2a.ts";
 
 /*
  * The workspace as a client of an outside agent over A2A 1.0 (F4): what it sends, and how strictly it reads what an
@@ -16,6 +16,10 @@ test("A2A 1.0: a message is a SendMessage with a text part, a data part and the 
     },
   });
   assert.deepEqual(getTask("x", "t1"), { jsonrpc: "2.0", id: "x", method: "GetTask", params: { id: "t1" } });
+  assert.deepEqual(cancelTask("x", "t1"), { jsonrpc: "2.0", id: "x", method: "CancelTask", params: { id: "t1" } });
+  const follow = sendMessage({ id: "x", messageId: "m2", text: "Yes", taskId: "t1", contextId: "c1" });
+  assert.equal(follow.params.message.taskId, "t1");
+  assert.equal(follow.params.message.contextId, "c1");
 });
 
 test("A2A 1.0: a task's artifacts and status message are read as text and values; a message as a finished answer", () => {
@@ -44,6 +48,7 @@ test("A2A 1.0: an answer that is not A2A 1.0 is refused, and an error names the 
   refused({ id: "1", result: {} });
   refused({ jsonrpc: "2.0", id: "other", result: { task: { id: "t", status: { state: "TASK_STATE_COMPLETED" } } } });
   refused({ jsonrpc: "2.0", id: "1", result: { task: { id: "t", status: { state: "completed" } } } }, "1");
+  refused({ jsonrpc: "2.0", id: "1", result: { task: { id: "t", status: { state: "constructor" } } } });
   refused({ jsonrpc: "2.0", id: "1", result: { message: { role: "ROLE_USER", parts: [] } } });
   refused({ jsonrpc: "2.0", id: "1", result: { task: { id: "t", status: { state: "TASK_STATE_COMPLETED" }, artifacts: [{ parts: [{ kind: "text", text: "0.3" }] }] } } });
   assert.deepEqual(errorOf(-32009).code, "not_configured");

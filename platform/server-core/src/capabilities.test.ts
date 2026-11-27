@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, Picture, type Capability } from "./capabilities.ts";
+import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -802,4 +802,17 @@ test("an agent's call is recorded as the act its capability narrowed it to, not 
   assert.deepEqual(plain.operation?.acts, [{ act: "edit", resource: "test.fixture" }]);
   assert.equal(plain.operation?.reaches, undefined);
   assert.deepEqual([held.operation?.acts, held.operation?.reaches], [[{ act: "write_worktree", resource: "test.fixture" }], ["people"]]);
+test("one test of an item for every way it is asked: act, end, organization, audience and placement", async () => {
+  const item = { id: "item", grant: "grant", acts: ["read"], resource: { kind: "chat.thread", id: "root" }, confirm: false, source: "consent" as const, grantedBy: "ada", createdAt: 0 };
+  const target = { workspace: "org", type: "chat.thread", id: "root" };
+  const check = { now: 10, workspace: "org", audience: () => true };
+  assert.equal(await itemCovers(item, "read", "chat.thread", target, check), true);
+  assert.equal(await itemCovers(item, "reply", "chat.thread", target, check), false);
+  assert.equal(await itemCovers({ ...item, expiresAt: 10 }, "read", "chat.thread", target, check), false);
+  assert.equal(await itemCovers({ ...item, confirm: true }, "read", "chat.thread", target, check), false);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, workspace: "other" }, check), false);
+  assert.equal(await itemCovers({ ...item, audience: "organization" }, "read", "chat.thread", target, { ...check, audience: () => false }), false);
+  assert.equal(await itemCovers({ ...item, resource: { kind: "chat.thread" } }, "read", "chat.thread", { ...target, id: "other" }, check), true);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, check), false);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, { ...check, covers: async () => true }), true);
 });

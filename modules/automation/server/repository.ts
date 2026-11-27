@@ -519,8 +519,8 @@ export interface AutomationRepository {
   /** The wait of one step of a run. */
   waitOf(run: string, step: string): Promise<RunWait | undefined>;
   wait(workspace: string, id: string): Promise<RunWait | undefined>;
-  /** An organization's waits, newest first: by kind, state and the event type they wait for. */
-  waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; limit: number }): Promise<RunWait[]>;
+  /** An organization's waits, newest first: by kind, state, the event type they wait for and the run they belong to. */
+  waits(workspace: string, filter: { kind?: RunWait["kind"]; state?: RunWait["state"]; eventType?: string; run?: string; limit: number }): Promise<RunWait[]>;
   /** Ends a wait that is still pending: answers whether this call ended it. Two answers at once end it once. */
   settleWait(id: string, state: "received" | "expired" | "cancelled", at: number, body?: unknown, by?: { id: string; name: string; agent?: { id: string; name: string } }): Promise<boolean>;
 

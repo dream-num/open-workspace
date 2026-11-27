@@ -277,6 +277,11 @@ export function startRunner(options: RunnerOptions) {
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
       if (type) await events.publish(runContext(run, run.id), type, eventOf(ended), { subject: run.id });
       if (state === "waiting" && wait) await events.publish(runContext(run, run.id), flowEvents.waiting.type, { ...eventOf(ended), for: wait.for, connection: wait.connection }, { subject: run.id });
+      // A run that ended waits for no request any more: what its steps waited for is settled with it, since nothing
+      // else ends a request's wait but the request's decision, which a run that ended no longer needs.
+      if (state === "done" || state === "failed" || state === "cancelled") {
+        for (const wait of await store.waits(run.workspace, { kind: "request", state: "pending", run: run.id, limit: 500 })) await store.settleWait(wait.id, "cancelled", now());
+      }
       if (state === "waiting" && awaiting) {
         await events.publish(runContext(run, run.id), durableEvents.awaiting.type, {
           ...eventOf(ended), for: awaiting.for, ...(awaiting.until !== undefined ? { until: awaiting.until } : {}), ...(awaiting.event ? { event: awaiting.event } : {}), ...(awaiting.decision ? { decision: awaiting.decision } : {}),

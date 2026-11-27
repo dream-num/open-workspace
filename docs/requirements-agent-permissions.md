@@ -246,6 +246,12 @@ Accepted the same day, which makes this document version 1.1:
 16. The places come in this order: the workspace's own Chat, then Slack; each outside chat platform is a connector and a package of its own. Which of Feishu, DingTalk and WeCom follows Slack is named by where the users are, and is still open; this answers what item 9 left open only as far as Slack.
 17. A person's own Workspace Agent is not granted item by item: it passes the policy and its person's access, and decision 0042's rules are its delegation (AGP-011). Asked while AP2 was built, because items for it would have refused every agent in use until its person granted it.
 
+Answered on 2026-11-27, on the arrangements made while AP1, AP2, AP6 and AP8 were brought together (section 13):
+
+18. A request for scopes alone gets one item for all its scopes cover, shown on the consent page as an item the person may untick.
+19. Once confirmations exist, decision 0042's default "ask first" applies again to an outside app acting for a person, and the confirmation goes to that person. A service account is not asked by a rule nobody set: its grants are administrators' explicit choices, and scheduled work has nobody present. Only where a level did set "ask first" is it asked, and the confirmation goes to those who manage that service account.
+20. Work an app started stays the app's; work a module queues itself is checked at each call against grants and access as they stand then; the steps of a flow a person's own agent started are the flow's.
+
 ## 12. Outside agents and tools, and the places they are met
 
 Section 8 says how several people share one bot in an outside chat. This section sets the whole it is part of: which outside things a person can call on, over which protocol, under which identity, and in which places. It has three layers, protocols, identity and grants, and places, and each can gain a member without the other two changing.
@@ -306,16 +312,21 @@ Each with the proposal the documents follow until answered:
 - **What the workspace keeps of an outside conversation.** Proposed: only the mention, its task and its answer; the rest of the conversation stays in the platform.
 - **Which platform follows Slack.** The owner names it by where the users are (section 11, item 16).
 
-## 13. Arrangements made while the packages were brought together
+## 13. How the packages were brought together
 
-Made by the lead while AP1, AP2, AP6 and AP8 were brought together (2026-11-27), so that what apps did before these packages still works, and revisited by AP3 once confirmations existed. They are not the owner's answers: each is open for the owner to confirm or change.
+Three arrangements were made by the lead while AP1, AP2, AP6 and AP8 were brought together (2026-11-27), so that what apps did before these packages still works. The owner answered each on 2026-11-27 (section 11, items 18 to 20), so they are settled as written here.
 
-1. **A request for scopes alone gets one item for all its scopes cover.** An app that asks for `read` and `write` and names no `authorization_details` is approved with the ordinary Allow, and is given one item for everything those scopes allow, for the organization's default duration; it is listed with the app's other items, ends, and is revoked like any other (AGP-023). The consent page does not yet show it as an item to untick, which it should. Without it every MCP client that does not yet speak RFC 9396 would be refused each call. An app that names its acts and resources gets exactly those, and no item for the rest.
-2. **Who is asked first, now that confirmations exist (AP3).** The arrangement made here until then, that a rule nobody set asks neither an app nor a service account, is replaced:
-   - **An outside app acting for a person is asked about by decision 0042's defaults again.** An act that leaves the workspace or cannot be undone is refused with `approve_yourself` and the id of a request for its confirmation, which goes to that person (AGP-031, AGP-034). Approved, the same call runs once. A level that sets the rule to "allowed" lets such acts through as before.
-   - **A service account has no person, so a rule nobody set does not ask it.** What it may do was given to it on each resource by whoever may share the resource (AGP-012). Open: the owner is being asked whether decision 0042's defaults should ask a service account as well.
-   - **A rule that a level did set to "ask first" asks those who manage the service account**: the member who answers for it (decision 0056), then the organization's administrators (AGP-033). The refusal says `ask_admin` and carries the request's id.
-   - **What a person asked for themselves is not asked back.** A mention a chat platform signed for a speaker who linked their account (AGP-060) is that person's own asking: queuing their agent's run for it needs no confirmation. What the run then does outside the workspace is asked about as any act is.
-   - **A person's own agent asks through Copilot's proposals**, as before AP3; moving those onto the request service is AP3's last step. An app still cannot give its person's answer: a request is decided signed in to the workspace, never through an app (AGP-035).
-   - Open: an outside bot's reply for a linked speaker (`identity.platform.mention.reply`) leaves the workspace, so by the default it is asked first each time, unless a level sets the rule to "allowed". Whether a reply in the thread where its person asked should count as that person's own asking is for the owner.
+1. **A request for scopes alone gets one item for all its scopes cover.** An app that asks for `read` and `write` and names no `authorization_details` is given one item for everything those scopes allow, for the organization's default duration; it is listed with the app's other items, ends, and is revoked like any other (AGP-023). The consent page shows it as an item the person may untick. Without it every MCP client that does not yet speak RFC 9396 would be refused each call. An app that names its acts and resources gets exactly those, and no item for the rest.
+2. **Who is asked first.** Until confirmations existed, a rule nobody set asked neither an app nor a service account. With confirmations (AGP-031, AP3):
+   - **Decision 0042's default "ask first" applies again to an outside app acting for a person.** An act that leaves the workspace or cannot be undone is refused with `approve_yourself` and the id of a request for its confirmation, which goes to that person (AGP-034). Approved, the same call runs once. A level that sets the rule to "allowed" lets such acts through.
+   - **A service account is not asked by a rule nobody set.** Its grants are its administrators' explicit choices, and scheduled work has nobody present to ask (AGP-012).
+   - **Where a level did set "ask first", a service account is asked, and the confirmation goes to those who manage it**: the member who answers for it (decision 0056), then the organization's administrators (AGP-033). The refusal says `ask_admin` and carries the request's id.
 3. **Work an app started stays the app's.** A step of a queued task that names no app runs under the task's delegation and is checked as that app. Work a module queues itself, a scheduled report or a notice's delivery, has no admitted reach to stay within: each call it makes is checked against the grants and access as they stand then (AGP-071). The steps of a flow that a person's own agent started are the flow's: the agent's rule decided when the run started, and the steps are not asked about one by one.
+
+### 13.1 Open
+
+Made by AP3 while it built item 2, each with what the code does until answered:
+
+- **What a person asked for themselves is not asked back.** A mention a chat platform signed for a speaker who linked their account (AGP-060) is that person's own asking: queuing their agent's run for it needs no confirmation, while a rule that forbids still forbids. What the run then does outside the workspace is asked about as any act is.
+- **An outside bot's reply for a linked speaker** (`identity.platform.mention.reply`) leaves the workspace, so by the default it is asked first each time, unless a level sets the rule to "allowed". Whether a reply in the thread where its person asked counts as that person's own asking is not settled.
+- **A person's own agent asks through Copilot's proposals**, as before AP3; moving those onto the request service is AP3's last step. An app cannot give its person's answer either way: a request is decided signed in to the workspace, never through an app (AGP-035).

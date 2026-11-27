@@ -14,4 +14,5 @@ export default {
   "identity.platformAgent.cancelled": "你的工作区智能助理任务已取消。",
   "identity.platformAgent.replyEnded": "这次回复的授权已结束。请再次提及机器人，为新任务授权。",
   "identity.platformAgent.no_model": "你的工作区智能助理暂时不可用。",
+  "identity.platformTarget.test": "这是来自 Open Workspace 的测试消息。从工作区发送到 {target} 的消息会出现在这里。",
 };

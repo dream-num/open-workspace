@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ChatPlatformConnector, PlatformAnswer, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
+import type { PlatformConversations } from "@open-workspace/core/chat-platform-targets";
 import { platformSendTask } from "@open-workspace/core/chat-platform-runs";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -73,7 +74,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     return result.bearer;
   }
 
-  async function transmit<T extends PlatformSent | PlatformIdentified>(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>,
+  async function transmit<T extends PlatformSent | PlatformIdentified | PlatformConversations | { name: string }>(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>,
     credentials: PlatformCredentials, interpret: (response: PlatformResponse) => T): Promise<T | PlatformFailure> {
     let response;
     let result: T | PlatformFailure;
@@ -199,7 +200,19 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     },
   });
 
-  return { identify, revoke, connector, sendNow,
+  /**
+   * A read of the platform as the installation's app, for its targets: a conversation's name, a page of conversations
+   * (BRG-002). It is sent at once with the current credentials and nothing of it is queued or kept.
+   */
+  async function ask<T extends PlatformConversations | { name: string }>(row: StoredInstallation, request: PlatformRequest, interpret: (response: PlatformResponse) => T | PlatformFailure) {
+    if (request.kind === "unsupported") return request;
+    const platform = connector(row);
+    if (row.state !== "active" || !sendable(platform, row)) throw new WorkspaceError("precondition_failed", "The chat installation is not active.");
+    const credentials = await readCredentials(secrets, platform, row);
+    return transmit(platform, request, credentials, interpret);
+  }
+
+  return { identify, revoke, connector, sendNow, ask,
     retryIdentification(as: ExecutionContext, input: QueuedIdentification, error: RetryLater | WorkspaceError) {
       return tasks.enqueue(identifyTask, input, system(as), { runAfter: now() + (error instanceof RetryLater ? error.afterMs : backoff(1)) });
     },

@@ -14,4 +14,5 @@ export default {
   "identity.platformAgent.cancelled": "Your Workspace Agent task was cancelled.",
   "identity.platformAgent.replyEnded": "Your permission for this reply ended. Mention the bot again to give permission for a new task.",
   "identity.platformAgent.no_model": "Your Workspace Agent is unavailable.",
+  "identity.platformTarget.test": "This is a test message from Open Workspace. Messages sent from the workspace to {target} arrive here.",
 };

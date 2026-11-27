@@ -187,11 +187,10 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         const chat = { repository, platforms, secrets, events, apps, configuration: services.find(CONFIGURATION), identity: signIn.identity,
           accounts: services.get(ACCOUNTS_REPOSITORY), grants: services.find(PLATFORM_GRANT_REPOSITORY), now: time ? () => Date.parse(time.now()) : Date.now };
         const sender = chatPlatformSender(chat, transport, tasks, audit);
-        const sendPrivate: SendPrivate = async (row, request, requestId = randomUUID()) => {
-          await sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
-        };
+        const sendPrivate: SendPrivate = (row, request, requestId = randomUUID()) =>
+          sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
-        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), transport);
+        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), transport, sender.member);
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config), ...linkCapabilities(chat)];

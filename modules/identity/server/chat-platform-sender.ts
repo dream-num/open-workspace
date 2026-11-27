@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { ChatPlatformConnector, PlatformAnswer, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformAnswer, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformRequest, PlatformResponse, PlatformSent } from "@open-workspace/core/chat-platform";
 import { platformSendTask } from "@open-workspace/core/chat-platform-runs";
 import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -59,6 +59,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     issued.delete(key);
     const exchange = platform.authorize(credentials);
     if ("failed" in exchange) return exchange;
+    // The secret goes only to the origin the connector names for its exchange.
+    if (platform.exchangeOrigin !== undefined && URL.parse(exchange.url)?.origin !== platform.exchangeOrigin) return { failed: "unknown" };
     let result;
     try {
       result = platform.authorized(await transport({ ...exchange, timeoutMs: ATTEMPT_TIMEOUT }));
@@ -73,13 +75,18 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     return result.bearer;
   }
 
-  async function transmit<T extends PlatformSent | PlatformIdentified>(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>,
-    credentials: PlatformCredentials, interpret: (response: PlatformResponse) => T): Promise<T | PlatformFailure> {
+  async function transmit<T extends object>(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>,
+    credentials: PlatformCredentials, interpret: (response: PlatformResponse) => T | PlatformFailure): Promise<T | PlatformFailure> {
     let response;
     let result: T | PlatformFailure;
+    // The bearer goes only to the origins the connector names, whatever a request was built from.
+    if (platform.origins && !platform.origins.includes(URL.parse(request.url)?.origin ?? "")) {
+      throw new WorkspaceError("invalid_input", "The chat platform's request goes to an address the connector does not send to.");
+    }
     const bearer = await bearerFor(platform, credentials);
     if (typeof bearer !== "string") {
       if (bearer.failed === "rate_limited") throw new WorkspaceError("rate_limited", "The chat platform asked to retry later.");
+      if (bearer.failed === "unavailable") throw new WorkspaceError("unavailable", "The chat platform could not answer the request.");
       return bearer;
     }
     try {
@@ -94,9 +101,12 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     if ("failed" in result && (result.failed === "unknown" || result.failed === "revoked")) issued.delete(issueKey(platform, credentials));
     const held = [bearer, ...platform.credentials.filter(field => field.secret).map(field => credentials[field.id]).filter(value => value !== undefined)];
     const secret = (value: string) => held.some(one => value.includes(one));
-    if (("botUserId" in result && secret(result.botUserId)) || ("message" in result && secret(result.message))) {
+    const named = result as { botUserId?: unknown; message?: unknown };
+    if ((typeof named.botUserId === "string" && secret(named.botUserId)) || (typeof named.message === "string" && secret(named.message))) {
       throw new WorkspaceError("invalid_input", "The chat platform returned an invalid identifier.");
     }
+    // The platform cannot answer now: the task tries again with the queue's backoff.
+    if ("failed" in result && result.failed === "unavailable") throw new WorkspaceError("unavailable", "The chat platform could not answer the request.");
     if ("failed" in result && result.failed === "rate_limited") {
       const message = "The chat platform asked to retry later.";
       const wait = response.retryAfterMs;
@@ -150,7 +160,14 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     });
     const platform = connector(row);
     if (!platform.sendsWith.every(id => credentials[id] !== undefined)) throw new WorkspaceError("not_configured", "The installation lacks what it sends with.");
-    const result = await transmit(platform, request, credentials, response => platform.sent(response, request));
+    let result: PlatformSent;
+    if (request.followUp !== undefined && platform.followUp) {
+      // Two steps: the first answer tells where the second request goes (Teams' new personal chat, then its message).
+      const next = await transmit(platform, request, credentials, response => platform.followUp!(response, request));
+      if ("failed" in next) result = next;
+      else if (next.kind === "unsupported") result = { failed: "unknown" };
+      else result = await transmit(platform, next, credentials, response => platform.sent(response, next));
+    } else result = await transmit(platform, request, credentials, response => platform.sent(response, request));
     if ("failed" in result && result.failed === "revoked") {
       await repository.atomically(async store => {
         const current = await store.installation(context.workspace, id);
@@ -209,7 +226,24 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     },
   });
 
-  return { identify, revoke, connector, sendNow,
+  /**
+   * Whether the speaker is a member of the conversation, asked with the bot's bearer for a platform that does not
+   * prove the speaker with the message. Outside any transaction; a refusal of the platform is thrown.
+   */
+  async function member(row: StoredInstallation, mention: PlatformMention): Promise<boolean | PlatformFailure> {
+    const platform = connector(row);
+    const request = platform.membership?.(mention);
+    if (!request || request.kind !== "request" || !platform.member) return { failed: "unknown" };
+    const credentials = await readCredentials(secrets, platform, row);
+    if (!platform.sendsWith.every(id => credentials[id] !== undefined)) return { failed: "unknown" };
+    const result = await transmit(platform, request, credentials, response => {
+      const answer = platform.member!(response);
+      return typeof answer === "boolean" ? { member: answer } : answer;
+    });
+    return "member" in result ? result.member : result;
+  }
+
+  return { identify, revoke, connector, sendNow, member,
     retryIdentification(as: ExecutionContext, input: QueuedIdentification, error: RetryLater | WorkspaceError) {
       return tasks.enqueue(identifyTask, input, system(as), { runAfter: now() + (error instanceof RetryLater ? error.afterMs : backoff(1)) });
     },

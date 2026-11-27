@@ -5,6 +5,9 @@ import { ATTEMPT_TIMEOUT } from "@open-workspace/server-core/subscriptions";
 /** Microsoft.IdentityModel's `ConfigurationManager.DefaultRefreshInterval`: a configuration asked for again sooner
  * than five minutes after the last reading is not read again. It bounds how often a refused delivery reads the keys. */
 export const keysRefreshAfterMs = 5 * 60_000;
+/** After a reading that failed, the platform is not asked again for a minute, so that an outage of its own does not
+ * turn every delivery into two more requests to it (the review of BR4). */
+export const keysRetryAfterMs = 60_000;
 // A platform's chain of documents is short (Bot Framework's is two). A connector that keeps naming addresses is stopped.
 const maxReads = 4;
 
@@ -17,6 +20,12 @@ interface Kept { keys: string; readAt: number; until: number }
 export function publishedKeys(transport: GuardedOutsideTransport, now: () => number) {
   const kept = new Map<string, Kept>();
   const reading = new Map<string, Promise<string | undefined>>();
+  const failed = new Map<string, number>();
+
+  function refused(connector: ChatPlatformConnector) {
+    failed.set(connector.platform, now());
+    return undefined;
+  }
 
   async function read(connector: ChatPlatformConnector): Promise<string | undefined> {
     const answers: PlatformResponse[] = [];
@@ -24,17 +33,18 @@ export function publishedKeys(transport: GuardedOutsideTransport, now: () => num
       const step = connector.signingKeys!(answers);
       if ("keys" in step) {
         const at = now();
+        failed.delete(connector.platform);
         kept.set(connector.platform, { keys: step.keys, readAt: at, until: at + step.keepFor * 1000 });
         return step.keys;
       }
-      if ("failed" in step) return undefined;
+      if ("failed" in step) return refused(connector);
       const address = URL.parse(step.read);
-      if (address?.protocol !== "https:" || reads === maxReads) return undefined;
+      if (address?.protocol !== "https:" || reads === maxReads) return refused(connector);
       try {
         answers.push(await transport({ method: "GET", url: address.href, headers: { accept: "application/json" }, body: "", timeoutMs: ATTEMPT_TIMEOUT }));
       } catch {
-        // The platform did not answer. What was kept stays until its time, and the next delivery asks again.
-        return undefined;
+        // The platform did not answer. What was kept stays until its time, and a delivery a minute later asks again.
+        return refused(connector);
       }
     }
     return undefined;
@@ -44,6 +54,8 @@ export function publishedKeys(transport: GuardedOutsideTransport, now: () => num
   function once(connector: ChatPlatformConnector) {
     const running = reading.get(connector.platform);
     if (running) return running;
+    const lastFailure = failed.get(connector.platform);
+    if (lastFailure !== undefined && now() - lastFailure < keysRetryAfterMs) return Promise.resolve(undefined);
     const started = read(connector).finally(() => reading.delete(connector.platform));
     reading.set(connector.platform, started);
     return started;

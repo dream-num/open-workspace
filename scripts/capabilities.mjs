@@ -9,6 +9,8 @@
 //     reaches beyond the workspace (`openWorld`), each said, never taken for granted: MCP's annotations come from them;
 //   - for each of HTTP, MCP, the command line and flows that it leaves out, the reason, in `leftOut`.
 // An event needs a schema of its data that names its fields, each with a type or a description.
+// The skills the server gives agents are checked in the same run (scripts/skills.mjs): they name capabilities and
+// settings, which are known only once the server is read.
 //
 // The capabilities are read the way the server has them. The server is put together in this process by the
 // composition `pnpm serve` runs (apps/api/src/server.ts), with every module this copy installs and accounts on, on
@@ -25,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
+import { checkSkills, serviceVariables } from "./skills.mjs";
 
 /** The ways in a capability is served on, or names why not. */
 export const CHANNELS = ["http", "mcp", "cli", "automation"];
@@ -128,18 +131,25 @@ const isModule = (value) => isObject(value) && isObject(value.manifest) && typeo
 export async function loadCatalog(extra = [], removeDirectory = removeTestDirectory) {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const from = (path) => import(pathToFileURL(join(root, path)).href);
-  const [{ readConfig }, { compose, installed }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }] = await Promise.all([
+  const [{ readConfig }, { compose, installed, version }, { CAPABILITIES }, { EVENTS }, { PLATFORM_API }, { SERVER_SKILLS }, { CONFIGURATION }, { envName }, { toolVariables }] = await Promise.all([
     from("platform/server-core/src/config.ts"), from("apps/api/src/server.ts"), from("platform/server-core/src/capabilities.ts"),
-    from("platform/server-core/src/events/bus.ts"), from("platform/server-core/src/module.ts"),
+    from("platform/server-core/src/events/bus.ts"), from("platform/server-core/src/module.ts"), from("platform/server-core/src/server-skills.ts"),
+    from("platform/server-core/src/config/service.ts"), from("platform/core/src/configuration.ts"), from("platform/server-core/src/config/platform.ts"),
   ]);
   let registry;
   let events;
+  let skills;
+  let settings;
   // Started like any module, it is handed the registry and the events the server built.
   const reader = {
-    manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS] },
-    start(_context, services) {
+    manifest: { id: "capabilitycheck", version: "0.0.0", platform: PLATFORM_API, requires: [CAPABILITIES, EVENTS, SERVER_SKILLS, CONFIGURATION] },
+    start(context, services) {
       registry = services.get(CAPABILITIES);
       events = services.get(EVENTS);
+      skills = services.get(SERVER_SKILLS);
+      // Each setting with the part that declares it: a module by its manifest, and the platform's own as `workspace`.
+      const declaredBy = new Map((context.modules ?? []).flatMap((manifest) => (manifest.configuration ?? []).map((definition) => [definition.key, manifest.id])));
+      settings = services.get(CONFIGURATION).definitions().map((definition) => ({ key: definition.key, part: declaredBy.get(definition.key) ?? "workspace", variable: envName(definition) }));
       return {};
     },
   };
@@ -163,7 +173,11 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
       WORKSPACE_TESTING: extra.some(module => module.manifest.testing === true) ? "1" : "0",
     }), [...installed.filter(module => !module.manifest.testing), ...modules, reader]);
     try {
-      return { capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions() };
+      // The skills are read once every module has started, since each adds its own as it starts.
+      return {
+        capabilities: registry.definitions(), fixtureCapabilities, events: events.definitions(),
+        skills: skills.all(), settings, variables: [...toolVariables, ...serviceVariables(root)], version,
+      };
     } finally {
       await server.close();
     }
@@ -198,6 +212,14 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
+  const { problems: broken, report } = checkSkills(catalog);
+  if (broken.length) {
+    console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);
+    return 1;
+  }
+  console.log(`Every skill names capabilities and settings there are: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
+  // Reported and not refused, until every part that has something to configure ships its skill.
+  if (report.length) console.log(`${report.length} part${report.length === 1 ? " declares" : "s declare"} settings or administration and ship${report.length === 1 ? "s" : ""} no skill for it (a report, not a failure yet):\n  ${report.join("\n  ")}`);
   return exitCode;
 }
 

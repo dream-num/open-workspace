@@ -215,6 +215,13 @@ export interface ConsentRequestView {
     choices: readonly GrantDuration[];
     duration: GrantDuration;
   }[];
+  /**
+   * Set for a request for scopes alone, which names no item: approved, it is given one item for everything its scopes
+   * allow (`scopeWideDetail` in grant.ts), for one of these durations. The page shows it as a box of its own, ticked,
+   * with how wide it is; unticked, the app is connected with no item. Absent for a request that names its items and
+   * for a sign-in.
+   */
+  everything?: { choices: readonly GrantDuration[]; duration: GrantDuration };
   app: { id: string; name: string; uri?: string };
   /** The organization the grant would be for. */
   workspace: { id: string; name: string };

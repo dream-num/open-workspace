@@ -17,7 +17,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - The certificates of `chat@system.gserviceaccount.com`, and the check of the token on an event against them, with everything Google's verification samples check
 - Reading an interaction event: the project as the installation, the speaker by their Google user id in their Google Workspace domain, a mention of the app in a space or group chat, a direct message, and the id a message is taken once by
 - The service account's assertion for its bearer, a private message, an answer, a state and their updates in the Chat API, the membership of the speaker, and the reading of Google's answers
-- The four credentials an installation keeps, and what an administrator sets up in the Google Cloud console
+- The five credentials an installation keeps, and what an administrator sets up in the Google Cloud console
 
 ## Offers to others
 
@@ -26,11 +26,13 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Supports | In this step |
 | --- | --- |
 | Bot identification | `identify` is true and needs no lookup: the app is `users/app`, Google's alias for the calling app (`bot`). Entering the credentials still exchanges them once, which proves the key. |
-| Replies visible to one speaker | `privateReplies` is true. It is a message in the space and thread where they asked, with `privateMessageViewer` naming them: only they and the app see it. |
-| Threads, editing an answer, showing task states | Yes. An answer or a state replies in the thread of the message that asked, and a later state updates that message. |
+| Replies visible to one speaker | `privateReplies` is true. It is a message in the space (and, in a named space, the thread) where they asked, with `privateMessageViewer` naming them: only they and the app see it. Where Google refuses it, the thread is told in Google Chat's words to write to the app directly, without the link. |
+| Threads, editing an answer, showing task states | Yes. In a named space an answer or a state replies in the thread of the message that asked; in a direct message or a group chat, where the Chat API takes no thread, it is a message of its own. A later state updates that message. |
 | Direct messages | `directMessages` is true. In a direct message with the app every message is for it, without a mention. |
 | Links in an answer | `links` is true. Each HTTPS link is a button of its own under the text, labelled as written. |
 | Files | Google Chat takes files from an app through a media upload. The connector does not build it, so `files` is false. |
+
+Only the company's own people are served: a person must be of the installation's Google Workspace domain, and a space that admits people from outside the company (`externalUserAllowed`) is refused whole, as Slack's connector refuses Slack Connect. Every message says it is written in Chat's own syntax (`markupSyntax`), so a new app's Markdown default cannot make a disguised link.
 
 The token on an event does not cover its body, so it does not prove who wrote the message (`speakerSigned` is false). By the owner's answer of 2026-11-28, a mention in Google Chat may be read and answered, but every change the person's agent would make for it waits for that person's own yes in the workspace, and a speaker Google Chat does not place in the space makes nothing.
 
@@ -38,7 +40,7 @@ A space's incoming webhook, which posts to one space without an app, is a send-o
 
 ## Setting it up
 
-An administrator creates the installation with an app name alone. The workspace answers with the [configuration](manifest.ts): the Chat API's configuration to enter, not built as a Google Workspace add-on, with **Project Number** as the authentication audience, the service account to create, and where each credential is read. Once the project number is entered, the configuration names the request address as the HTTP endpoint. The installation keeps four values, each under its own id:
+An administrator creates the installation with an app name alone. The workspace answers with the [configuration](manifest.ts): the Chat API's configuration to enter, not built as a Google Workspace add-on, with **Project Number** as the authentication audience, the service account to create, and where each credential is read. Once the project number is entered, the configuration names the request address as the HTTP endpoint. The installation keeps five values, each under its own id:
 
 | Credential | Where it is read | Secret | Used for |
 | --- | --- | --- | --- |
@@ -46,10 +48,11 @@ An administrator creates the installation with an app name alone. The workspace 
 | `serviceAccountEmail` | The service account's address | no | The assertion exchanged for a bearer |
 | `privateKey` | The service account's JSON key file, pasted whole (or its PEM) | yes | Signing that assertion, and nothing else |
 | `customerId` | Google Admin console, Account › Account settings | no | Refusing a space of another Google Workspace customer |
+| `domainId` | The `domainId` Google Chat gives the company's people; where an administrator reads it is [open](DESIGN.md#open) | no | Refusing a person of another domain, in a space or a direct message |
 
-The project number is entered once, as the credential `projectNumber`: it is also the installation's id (`installationFrom`), so the request address appears as soon as it is entered. The installation is active once all four are there and Google has issued a bearer for the service account.
+The project number is entered once, as the credential `projectNumber`: it is also the installation's id (`installationFrom`), so the request address appears as soon as it is entered. The installation is active once all five are there and Google has issued a bearer for the service account.
 
-An administrator's agent sets it up by the runbook [`admin-google-chat`](skills/admin-google-chat/SKILL.md), which the connector adds to the server's skills as it starts (X9): the project number, the service account's address and the customer ID may pass through the conversation, the key only through Admin.
+An administrator's agent sets it up by the runbook [`admin-google-chat`](skills/admin-google-chat/SKILL.md), which the connector adds to the server's skills as it starts (X9): the project number, the service account's address, the customer ID and the domain ID may pass through the conversation, the key only through Admin.
 
 ## Plan
 

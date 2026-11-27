@@ -59,9 +59,12 @@ Needs: AP2.
 6. File › Agent changes: the switch, disabled with the reason, the document's worktrees, Open in the editor (done; not compared with a Google product, which has no such setting)
 7. The SDK's Worktree service, its stores on both databases, its endpoint beside the collaboration endpoint with the workspace's checks, the editors' Worktree client loaded with `import()`, merge and its evaluation (done)
 8. `write_worktree` and `merge_worktree` asked of apps, through the pipeline's `acts` hook (done)
-9. The merge preview's snapshot shown to a reviewer; a session that names its delegation, given to a browser agent ([DESIGN.md](DESIGN.md#open))
+9. The review of a submitted worktree: the SDK's merge preview in a read-only editor beside what merging changes, Merge and Ask for changes from there; `office.worktree.preview` with `content` for programs (done)
+10. The page a browser agent works in with its app's token, which `office.worktree.open` answers as `page` (done)
+11. File › Agent changes disabled with the reason where the organization does not offer worktrees, and offered on a phone (done)
+12. A Copilot run through the review: its edit in its agent's worktree, submitted by it, merged by the person (done)
 
-Proves: AGP-AT-04 in `apps/api/src/agent-review.test.ts` for each of sheet, doc, smartdoc, slide, base and board, through HTTP and MCP on SQLite and PostgreSQL; `tests/agent-review.spec.ts` (written, not run).
+Proves: AGP-AT-04 in `apps/api/src/agent-review.test.ts` for each of sheet, doc, smartdoc, slide, base and board, through HTTP and MCP on SQLite and PostgreSQL, and with Copilot in `apps/api/src/agent-review-copilot.test.ts`; `tests/agent-review.spec.ts` at 1440×900 and 390×844.
 
 ## MW2: Mobile Office plugins
 

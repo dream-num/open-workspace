@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
   cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   type MailAbility, type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
@@ -19,6 +20,7 @@ import { gmailReasons } from "./providers/gmail.ts";
 import { imapReasons } from "./providers/imap.ts";
 import { microsoftReasons } from "./providers/microsoft.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
+import { holdToConfirmed } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import type { MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
@@ -85,6 +87,23 @@ const REMOTE_TOTAL = 20 * 1024 * 1024;
 /** How many sends of an Admin search ask the mail server again for deliveries still under way. */
 const REFRESHED = 20;
 /** A file name for a message: its subject without what file systems refuse, and .eml. */
+/**
+ * What a send sends, as its confirmation shows and binds it (AGP-031): every recipient, the files with a version each,
+ * and, bound without being shown, the sender, the headers each recipient is in, the subject and a digest of the text.
+ * Made from the message itself, so that the confirmation and the send compare one and the same thing.
+ */
+export function confirmedSend(from: string, message: Omit<OutgoingMessage, "send" | "messageId" | "from">): ConfirmedAct {
+  const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+  const attachments = (message.attachments ?? []).map((file) => "bytes" in file
+    ? { id: digest(file.bytes).slice(0, 32), name: file.name, version: `sha256:${digest(file.bytes)}` }
+    : { id: file.blobId, name: file.name, version: `${file.size}` });
+  const to = message.to, cc = message.cc ?? [], bcc = message.bcc ?? [];
+  return {
+    shown: { recipients: [...new Set([...to, ...cc, ...bcc])], ...(attachments.length ? { attachments } : {}) },
+    bound: { from, to, cc, bcc, subject: message.subject, text: digest(message.text), inReplyTo: message.inReplyTo ?? null },
+  };
+}
+
 export const emlName = (subject: string) => `${subject.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim().slice(0, 100) || "message"}.eml`;
 /** Whether a file is a whole message the workspace reads: an .eml, by its type or its name (MAIL-040). */
 const isEml = (file: MailAttachment) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);
@@ -317,6 +336,9 @@ export function createMail(deps: {
    * its Message-ID before anything is submitted again. The same id for another message is refused.
    */
   async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: { mailbox: Mailbox; access: MailboxAccess }, input: SendInput, message: Omit<OutgoingMessage, "send" | "messageId" | "from">) {
+    // A send its person confirmed sends what they approved or nothing (AGP-031, issue #479): the message compared is the
+    // one handed to the mail server below, so a draft or a message read again after the approval cannot add anyone.
+    holdToConfirmed(context, confirmedSend(target.mailbox.address, message));
     const id = input.send?.trim() || randomUUID();
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id)) throw new WorkspaceError("invalid_input", "A send's id is 1 to 128 letters, digits, dots, colons, hyphens or underscores.");
     if (!message.to.length && !message.cc?.length && !message.bcc?.length) throw new WorkspaceError("invalid_input", "Name at least one recipient.");

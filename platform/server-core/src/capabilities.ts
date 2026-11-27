@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityAct, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { grantVocabularyProblems, isStoredGrantResourceKind } from "@open-workspace/core/grant";
@@ -52,6 +52,12 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * own, as Drive's do through the routes' code, leaves it out.
    */
   resources?(input: Input, context: ExecutionContext): ResourceUse[] | ResolvedResources | Promise<ResourceUse[] | ResolvedResources>;
+  /**
+   * The declared acts this call asks for, when which of them apply depends on the resource as it is and not only on
+   * the input: an Office tool asks `write_worktree` instead of `edit` of a document whose agent changes go to a
+   * worktree (AP5, AGP-025). Answers a subset of `definition.acts`. Absent: the acts `when` selects from the input.
+   */
+  acts?(input: Input, context: ExecutionContext): CapabilityAct[] | Promise<CapabilityAct[]>;
   /** A caller-level access rule the module can decide before checking delegated consent. */
   authorizeCaller?(context: ExecutionContext): void | Promise<void>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
@@ -289,7 +295,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await checkAccess(context, entry.definition, reach.uses);
       if (context.delegation && context.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
-        const current = entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
+        // A capability that chooses its acts by the resource's state (`acts`) is held to the ones it chose when admitted.
+        const chosen = Boolean(entry.capability.acts && reach.acts);
+        const current = chosen ? [] : entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
         const acts = [...current, ...(reach.acts ?? []).filter(old => !current.some(act => old.act === act.act && old.resource === act.resource))];
         if (acts.length && reach.operation && context.taskId) await grants?.bindTask(context.delegation.grant, reach.operation.key, context[receiptRoot]?.id ?? context.taskId);
         await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
@@ -452,7 +460,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (!context.preview && (context.taskId || !options.defer)) throw new WorkspaceError("unsupported", "A callback is given when the task is asked for, and this server runs no tasks.");
     }
     const values = given as Record<string, unknown>;
-    const selected = selectCapabilityActs(definition.acts, values);
+    const declared = selectCapabilityActs(definition.acts, values);
+    // A capability may narrow the declared acts by the resource's state; it never adds one the catalog does not show.
+    const selected = capability.acts ? (await capability.acts(values, context)).filter(act => declared.includes(act)) : declared;
     const acts = selected.filter(act => isStoredGrantResourceKind(act.resource));
     const resolved = await capability.resources?.(values, context) ?? [];
     const uses = [...(Array.isArray(resolved) ? resolved : resolved.uses)];

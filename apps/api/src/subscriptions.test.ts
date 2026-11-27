@@ -12,6 +12,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./server.ts";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { DeliveryView, EventPage, SubscriptionView, SubscriptionWithSecret } from "@open-workspace/core/subscription";
+import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { TaskView } from "@open-workspace/core/task";
 import { verify } from "@open-workspace/server-core/subscriptions/webhooks";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -332,4 +333,31 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning r
   const resumed = await announce();
   await drain();
   assert.deepEqual(hook.received.map(row => row.event.id), [before.id, resumed.id]);
+});
+
+test("a test confirmed for an address goes nowhere else: an address changed since asks again (AGP-031, issue #479)", async (context) => {
+  const { person, app, ok, capability, confirmedOk } = await workspace(context);
+  const hook = await receiver(context);
+  const ada = await person("ada", "member");
+  const sync = await app("Ada's sync", ada);
+  const subscription = await confirmedOk<SubscriptionWithSecret>("workspace.subscription.create", { address: hook.url("/first"), types: ["files.file.saved"] }, sync.headers, ada);
+  const asked = async (input: object) => {
+    const answer = await capability("workspace.subscription.test", input, sync.headers);
+    assert.equal(answer.status, 403, JSON.stringify(answer.body));
+    const request = (answer.body as { detail?: { request?: { id: string; state: string } } }).detail?.request;
+    assert.equal(request?.state, "waiting", JSON.stringify(answer.body));
+    return ok<WorkspaceRequest>("workspace.request.get", { id: request!.id }, ada);
+  };
+  // Ada is shown where the test goes, which the input only points at, and says yes to that.
+  const first = await asked({ id: subscription.id });
+  assert.deepEqual(first.shown?.recipients, [hook.url("/first")]);
+  await ok("workspace.request.decide", { id: first.id, decision: "approve" }, ada);
+  // The address changes before the app makes the call again: what Ada approved is not what it would do now.
+  const update = await confirmedOk<SubscriptionView>("workspace.subscription.update", { id: subscription.id, address: hook.url("/second") }, sync.headers, ada);
+  assert.equal(update.address, hook.url("/second"));
+  const again = await asked({ id: subscription.id });
+  assert.notEqual(again.id, first.id);
+  assert.deepEqual(again.shown?.recipients, [hook.url("/second")]);
+  await settled(300);
+  assert.deepEqual(hook.received.filter((entry) => entry.event.type === "workspace.subscription.tested"), [], "no test was sent anywhere");
 });

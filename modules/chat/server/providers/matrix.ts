@@ -205,6 +205,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const record = {
       id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files,
       ...(proof ? { pickProof: proof } : {}), ...(message.app ? { app: message.app } : {}), ...(message.meeting ? { meeting: message.meeting } : {}),
+      ...(message.audience ? { audience: message.audience } : {}),
     };
     const thread = message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {};
     const mentions = { "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) } };
@@ -248,6 +249,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions.filter((mention) => isMentionRef(mention?.ref)) : [],
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
       ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
+      // An audience only narrows who is given the message, so a written one is read as it is.
+      ...(Array.isArray(record.audience) ? { audience: record.audience.filter((user): user is string => typeof user === "string") } : {}),
     };
   }
 

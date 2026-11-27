@@ -3,7 +3,8 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import { modelKinds, type ModelKind } from "@open-workspace/server-core/models";
@@ -160,6 +161,20 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       ...(health && { health: health.message ? { ...health, message: publicFailure(health.message, connection.name) } : health }),
     };
   }
+  /**
+   * Where a connection's test sends its key, as a confirmation shows and binds it (AGP-031): the provider's address, and,
+   * bound, the connection at its version with the key it holds. The input names only the connection.
+   */
+  function reachOf(connection: ModelConnection): ConfirmedAct {
+    const address = connection.address ?? presetOf(connection.preset)?.address ?? "";
+    return { shown: { audience: address }, bound: { connection: connection.id, version: connection.version, key: connection.keyRef ?? null } };
+  }
+  /** A connection's test, with whom it reaches resolved for its confirmation. */
+  const tested = (made: Capability): Capability => ({ ...made, confirmation: async (input, context) => {
+    // Only those who may test it are told where it points.
+    deploymentOnly(context);
+    return reachOf(await found(String(input.id)));
+  } });
   async function found(id: string, store = repository) {
     const connection = await store.connection(id);
     if (!connection) throw new WorkspaceError("not_found", `There is no connection ${id}.`);
@@ -342,7 +357,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return { removed: id };
     }),
 
-    capability<{ id: string }>({
+    tested(capability<{ id: string }>({
       ...change, effect: "external", openWorld: true, id: "models.connection.test",
       acts: [{ act: "test_connection", resource: "models.connection", reaches: ["outside"] }],
       description: "Tests a connection: asks the provider for its list of models with the connection's key, keeps the models with what the module's catalog says they can do (an administrator's corrections stay), and records whether it worked. Answers ok, or why not (ADM-05). For the deployment's administrators.",
@@ -353,6 +368,8 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       const connection = await found(id);
       const preset = presetOf(connection.preset);
       const address = connection.address ?? preset?.address;
+      // Confirmed for an address and a key, the test sends that key there or nowhere (AGP-031, issue #479).
+      holdToConfirmed(context, reachOf(connection));
       let outcome: { ok: boolean; message?: string; models?: number };
       let listed: FoundModel[] = [];
       const lengths = new Map((await repository.models(id)).map((model) => [model.model, model.contextLength]));
@@ -389,7 +406,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
         return next;
       });
       return { ...outcome, connection: await shownConnection(tested) };
-    }),
+    })),
 
     capability<{ connection?: string }>({
       ...look, id: "models.model.list", acts: [{ act: "read", resource: "models.model" }],

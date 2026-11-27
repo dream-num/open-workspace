@@ -58,6 +58,7 @@ copilotScenario("each app's capabilities are listed on HTTP, MCP, the command li
     "drive.file.update": [
       { act: "edit", resource: "drive.file", target: "id" },
       { act: "move", resource: "drive.file", target: "id", when: "folder" },
+      { act: "share", resource: "drive.file", target: "id", reaches: ["people"], when: "folder" },
     ],
     "drive.folder.create": [
       { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },

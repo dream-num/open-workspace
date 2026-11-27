@@ -20,13 +20,27 @@ const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", 
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", OUTSIDE = "chen@customer.example";
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_TEST_CHANGES: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
 }
 
 interface Refusal { code: string; message: string; detail?: { resolution?: string; request?: { id: string; state: string } } }
+
+/** Asks the stand-in to change an email's recipients in place once it was read `after` more times; answers the reads so far. */
+async function changeAfter(url: string, email: string, after: number, to: string[]): Promise<number> {
+  const answer = await fetch(`${url}/test/changes`, {
+    method: "POST", headers: { authorization: `Basic ${Buffer.from(`admin:${SECRET}`).toString("base64")}`, "content-type": "application/json" },
+    body: JSON.stringify({ email, after, to }),
+  });
+  assert.equal(answer.status, 200);
+  return ((await answer.json()) as { reads: Record<string, number> }).reads[email] ?? 0;
+}
+async function readsOf(url: string, email: string): Promise<number> {
+  const answer = await fetch(`${url}/test/changes`, { headers: { authorization: `Basic ${Buffer.from(`admin:${SECRET}`).toString("base64")}` } });
+  return ((await answer.json()) as { reads: Record<string, number> }).reads[email] ?? 0;
+}
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: an app's send of a draft is confirmed as the draft's recipients, and asks again when they change`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
@@ -90,6 +104,33 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.deepEqual((sent.value.recipients as { address: string }[]).map((entry) => entry.address).sort(), [BOB, OUTSIDE].sort());
         const used = await ok<WorkspaceRequest>("workspace.request.get", { id: again }, ada);
         assert.ok(used.usedAt, "its act ran");
+      });
+
+      await t.test(`${channel}: a draft changed while its approved send is on its way is not sent (issue #479)`, async () => {
+        const draft = (await call("mail.draft.save", { mailbox: ALICE, to: [BOB], subject: `Race ${channel}`, text: "The price is 900." })).value.draft.id as string;
+        const input = { mailbox: ALICE, draft, send: `race-${channel}` };
+        // Asking reads the draft once as the send would: that many reads are one look at it.
+        const saved = await readsOf(url, draft);
+        const request = await asked(input);
+        const look = await readsOf(url, draft) - saved;
+        assert.ok(look > 0);
+        await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
+        // The pipeline looks at the draft twice, when it finds the approval and just before the send; the customer is
+        // put on the draft after that, before the send looks at it itself.
+        const before = await changeAfter(url, draft, 2 * look, [BOB, OUTSIDE]);
+        const refused = await call("mail.draft.send", input);
+        assert.equal(await readsOf(url, draft), before + 3 * look, "the change landed after the pipeline's own checks");
+        assert.equal(refused.ok, false, `sent to someone not approved: ${JSON.stringify(refused.value)}`);
+        const refusal = refused.value as Refusal;
+        assert.deepEqual([refusal.code, refusal.detail?.resolution, refusal.detail?.request?.state], ["forbidden", "approve_yourself", "waiting"], JSON.stringify(refusal));
+        assert.notEqual(refusal.detail!.request!.id, request);
+        assert.deepEqual((await ok<WorkspaceRequest>("workspace.request.get", { id: refusal.detail!.request!.id }, ada)).shown?.recipients, [BOB, OUTSIDE]);
+        // Nothing went: the draft is still there, and approved as it is now it is sent once, to both.
+        assert.equal((await call("mail.draft.get", { mailbox: ALICE, draft })).ok, true, "the draft was not sent");
+        await ok("workspace.request.decide", { id: refusal.detail!.request!.id, decision: "approve" }, ada);
+        const sent = await call("mail.draft.send", input);
+        assert.equal(sent.ok, true, JSON.stringify(sent.value));
+        assert.deepEqual((sent.value.recipients as { address: string }[]).map((entry) => entry.address).sort(), [BOB, OUTSIDE].sort());
       });
     }
   });

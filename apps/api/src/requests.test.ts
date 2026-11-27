@@ -102,6 +102,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
     const member = await api.person("member", "member", "default", 600_000);
     const grace = await api.person("grace", "member", "default", 600_000);
     const ivan = await api.person("ivan", "member", "default", 600_000);
+    const adam = await api.person("adam", "admin", "default", 600_000);
 
     const ok = async <T>(id: string, input: object, who: Headers): Promise<T> => {
       const response = await api.capability(id, input, who);
@@ -255,6 +256,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         await ok("drive.drive.member.add", { id: drive, userId: "grace", role: "manager" }, owner);
         await ok("drive.drive.member.add", { id: drive, userId: "member", role: "viewer" }, owner);
         await ok("drive.drive.member.add", { id: drive, userId: "ivan", role: "contributor" }, owner);
+        await ok("drive.drive.member.add", { id: drive, userId: "adam", role: "viewer" }, owner);
         const file = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Prices", folder: drive }, owner)).id;
         const other = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Costs", folder: drive }, owner)).id;
         const third = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Margins", folder: drive }, owner)).id;
@@ -304,6 +306,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const own = await ok<WorkspaceRequest>("drive.access.request", { id: third, role: "editor", message: "For the yearly costs" }, member);
         assert.deepEqual([own.kind, own.state, own.action, own.message, own.resource], ["access", "waiting", "edit", "For the yearly costs", { type: "drive.file", id: third }]);
         assert.equal((await api.capability("drive.access.request", { id: file, role: "editor" }, member)).status, 409);
+        // An administrator asks too, and does not decide their own request once it reaches the administrators.
+        const adams = await ok<WorkspaceRequest>("drive.access.request", { id: third, role: "editor" }, adam);
         assert.equal((await api.capability("drive.access.request", { id: "no-such-file" }, member)).status, 404);
 
         // A request nobody decides within its life passes to the administrators, and after them lapses and says so.
@@ -320,6 +324,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const passedOn = await ok<{ notifications: { link?: string }[] }>("notifications.notification.list", { app: "requests", limit: 100 }, owner);
         assert.equal(passedOn.notifications.filter((entry) => entry.link === `/#/requests/${own.id}`).length, 2);
         assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, grace)).some((request) => request.id === own.id), false, "the managers' turn is over");
+        assert.deepEqual((await ok<WorkspaceRequest>("workspace.request.get", { id: adams.id }, adam)).deciders, [{ kind: "administrators" }]);
+        assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, adam)).some((request) => request.id === adams.id), false);
+        const selfDecided = await api.capability("workspace.request.decide", { id: adams.id, decision: "approve" }, adam);
+        assert.deepEqual([selfDecided.status, (selfDecided.body as Refusal).detail?.resolution], [403, "ask_resource_owner"]);
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: adams.id, decision: "approve" }, owner)).state, "approved", "another administrator decides it");
         assert.ok((await requests.sweep(Date.now() + 14 * DAY_MS + 2000)).lapsed >= 1);
         assert.equal((await ok<WorkspaceRequest>("workspace.request.get", { id: own.id }, member)).state, "lapsed");
         // The member asked it in the page: it is not the agent's to read, though the agent's task waited for it.

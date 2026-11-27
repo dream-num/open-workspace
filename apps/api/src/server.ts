@@ -355,10 +355,23 @@ export async function compose(config: Config, available: ServerModule[] = instal
     repository: database.work.requests, events, tasks, log: (error) => log.error("A request's people could not be told.", errorFields(error)),
     lifeMs: async (workspace) => (await configuration.value<number>(REQUEST_LIFE_SETTING, { organization: workspace }) ?? REQUEST_LIFE_DAYS) * DAY_MS,
     async administrators(workspace) {
-      const members = await registry.execute("organization.member.list", {}, { workspace, role: "admin", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: randomUUID() }) as Member[];
-      return members.filter((member) => member.state === "active" && administers(member.role)).map((member) => member.userId);
+      return (await activeMembers(workspace)).filter((member) => administers(member.role)).map((member) => member.userId);
+    },
+    // A deployment of one person: they hold the administrators' level and the member's, and decide what they asked (AGP-010).
+    // Without the organization module there are no members: the workspace's one person is all there is.
+    async alone(workspace) {
+      try {
+        return (await activeMembers(workspace)).length <= 1;
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_found") return true;
+        throw error;
+      }
     },
   });
+  async function activeMembers(workspace: string) {
+    const members = await registry.execute("organization.member.list", {}, { workspace, role: "admin", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: randomUUID() }) as Member[];
+    return members.filter((member) => member.state === "active");
+  }
   const registry = createRegistry({
     requests,
     mentionTask: async (workspace, id) => started?.find(MENTION_TASK_RECORD)?.(workspace, id),

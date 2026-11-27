@@ -209,6 +209,38 @@ test("an app or a task's credential decides nothing, and sees and takes back onl
   assert.deepEqual((await requests.list(person("ada"), { role: "asker" })).map((request) => request.id).sort(), [asked.id, mine.id].sort());
 });
 
+test("nobody decides their own request for access or exception, except where they are the organization's one person", async () => {
+  for (const alone of [false, true]) {
+    let clock = 1_000_000;
+    const requests = createRequests({ repository: memoryRequests(), now: () => clock, administrators: async () => ["root", "rae"], alone: async () => alone });
+    requests.registerAccess({ type: "drive.file", route: async () => ({ route: [[{ kind: "person", id: "owen" }]] }), approve: async () => {} });
+    const root = person("root", "admin");
+    // An administrator's own request for access reaches the administrators once its owner did not answer.
+    const access = (await requests.askAccess(root, { type: "drive.file", id: "q" }, "edit"))!;
+    clock += 7 * DAY_MS;
+    await requests.sweep();
+    // An exception the rule names its asker for.
+    const definition = { id: "mail.message.send", description: "Sends a mail." };
+    const act = { capability: definition.id, input: { to: ["chen@example.com"] }, targets: [] };
+    const forbids = { decision: "forbidden" as const, rule: { key: "data.leaves", level: "organization" }, because: "Quote data stays inside.", exception: { administrator: "root" } };
+    const exception = (await requests.confirmation(person("root", "admin", { delegation: app }), definition, act, forbids, { make: true }))!;
+    for (const [request, resolution] of [[access, "ask_resource_owner"], [exception, "ask_admin"]] as const) {
+      const seen = await requests.get(root, request.id);
+      assert.equal(seen.mayDecide, alone);
+      assert.equal((await requests.list(root, { role: "decider" })).some((entry) => entry.id === request.id), alone);
+      if (alone) {
+        assert.equal((await requests.decide(root, request.id, "approve")).state, "approved", "the one person decides what they asked");
+        continue;
+      }
+      const refused = await refusal(requests.decide(root, request.id, "approve"));
+      assert.deepEqual([refused.code, (refused.detail as { resolution: string }).resolution], ["forbidden", resolution]);
+      assert.equal((await requests.get(root, request.id)).state, "waiting");
+    }
+    // Another administrator decides the access; the exception is the named administrator's alone.
+    if (!alone) assert.equal((await requests.decide(person("rae", "admin"), access.id, "approve")).state, "approved");
+  }
+});
+
 test("whoever asked takes a request back, and nobody else does", async () => {
   const { requests, published } = setup();
   const asked = (await requests.askAccess(person("ada"), { type: "drive.file", id: "sales/q2" }, "read"))!;

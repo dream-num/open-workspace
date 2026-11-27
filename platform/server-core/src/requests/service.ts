@@ -116,6 +116,11 @@ export interface RequestsOptions {
   lifeMs?(workspace: string): Promise<number>;
   /** The organization's administrators, by user id, to tell them. */
   administrators?(workspace: string): Promise<string[]>;
+  /**
+   * Whether the organization has one person, who holds the administrators' level and the member's at once (AGP-010):
+   * there nobody else could decide what they asked. Absent: never.
+   */
+  alone?(workspace: string): Promise<boolean>;
   now?(): number;
   log?(error: unknown): void;
 }
@@ -167,7 +172,18 @@ export function createRequests(options: RequestsOptions): Requests {
   /** Deciding is its person's own act, signed in: never an app's, an agent's or a flow's (AGP-033, AGP-035). */
   const inPerson = (context: ExecutionContext) => context.actor.kind === "person" && !context.delegation && !context.actor.agent;
 
-  function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext): WorkspaceRequest {
+  /**
+   * Whether the request is the context's own asking for something only someone else may give: access it lacks, or an
+   * exception to a rule. Nobody decides that themselves, though they administer or manage the resource, except in an
+   * organization of one person. A confirmation is its person's by its nature: their app asked, they answer.
+   */
+  const ownAsking = (request: RequestRecord, context: ExecutionContext) =>
+    (request.kind === "access" || request.kind === "exception") && request.asker.id === context.actor.id;
+  const aloneIn = async (workspace: string) => await options.alone?.(workspace).catch(() => false) ?? false;
+  const mayDecideNow = (request: RequestRecord, keys: string[], context: ExecutionContext, alone: boolean) => request.state === "waiting"
+    && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)) && (alone || !ownAsking(request, context));
+
+  function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext, alone = false): WorkspaceRequest {
     const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, resource, ...shown } = request;
     // What they could not open, whoever asked is not told the name of by asking: its deciders read it, and so do
     // they once it is theirs to open.
@@ -177,7 +193,7 @@ export function createRequests(options: RequestsOptions): Requests {
       ...(resource ? { resource: unnamed ? { type: resource.type, id: resource.id } : resource } : {}),
       deciders: decidersNow(request).map(deciderOf).filter((decider): decider is RequestDecider => decider !== undefined),
       stages: route.length, link: requestPage(request.id),
-      mayDecide: request.state === "waiting" && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)),
+      mayDecide: mayDecideNow(request, keys, context, alone),
     };
   }
   /**
@@ -361,7 +377,7 @@ export function createRequests(options: RequestsOptions): Requests {
 
     async get(context, id) {
       const { request, keys } = await visible(context, id);
-      return viewOf(request, keys, context);
+      return viewOf(request, keys, context, ownAsking(request, context) && await aloneIn(context.workspace));
     },
     async list(context, input) {
       const keys = await keysOf(context);
@@ -369,7 +385,11 @@ export function createRequests(options: RequestsOptions): Requests {
       const found = input.role === "decider"
         ? await repository.list({ workspace: context.workspace, deciders: keys, states: ["waiting"], limit })
         : await repository.list({ workspace: context.workspace, asker: context.actor.id, ...(input.states ? { states: input.states } : {}), limit });
-      return found.filter((request) => sees(request, keys, context)).map((request) => viewOf(request, keys, context));
+      const seen = found.filter((request) => sees(request, keys, context));
+      const alone = seen.some((request) => ownAsking(request, context)) && await aloneIn(context.workspace);
+      // What waits for someone else's decision is not listed as the caller's to decide, though they are of its stage.
+      return (input.role === "decider" ? seen.filter((request) => mayDecideNow(request, keys, context, alone)) : seen)
+        .map((request) => viewOf(request, keys, context, alone));
     },
 
     async decide(context, id, decision, reason) {
@@ -382,6 +402,13 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       if (!decidersNow(request).some((key) => keys.includes(key))) throw unknown();
       if (request.state !== "waiting") throw new WorkspaceError("conflict", `This request is ${request.state} already.`, { retryable: false });
+      // Nobody decides their own request: another of its deciders does, unless there is nobody else (AGP-010).
+      const alone = ownAsking(request, context) && await aloneIn(request.workspace);
+      if (ownAsking(request, context) && !alone) {
+        throw new WorkspaceError("forbidden", "Nobody decides their own request: another of its deciders does.", {
+          detail: { resolution: request.kind === "exception" ? "ask_admin" : "ask_resource_owner", request: { ...refOf(request) } }, retryable: false,
+        });
+      }
       if (wanted === "approved" && request.kind === "access" && request.resource) {
         const provider = accesses.get(request.resource.type);
         if (!provider) throw new WorkspaceError("not_enabled", "The app that keeps this resource is not installed any more.");
@@ -400,7 +427,7 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       await wake(ended);
       await tell(wanted, ended);
-      return viewOf(ended, keys, context);
+      return viewOf(ended, keys, context, alone);
     },
 
     async cancel(context, id) {

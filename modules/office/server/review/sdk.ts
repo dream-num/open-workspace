@@ -10,7 +10,7 @@ import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { Collaboration, SessionPipeline } from "../collaboration.ts";
 import type { WorktreeEngine, WorktreeUnit } from "./engine.ts";
 import type { ReviewRepository } from "./records.ts";
-import { authorOf } from "./service.ts";
+import { authorOf, mergeHidden, seesMerge } from "./service.ts";
 
 /*
  * The worktrees on the Univer SDK's Worktree service (`@univerjs-pro/collaboration-worktree-service`): a draft of a
@@ -136,7 +136,7 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
 
 /** The checks of the Worktree service for whoever reaches it without the workspace's word: the SDK's endpoint. */
 export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { repository, documents, pipeline }: {
-  repository: Pick<ReviewRepository, "worktree"> | undefined; documents: Documents | undefined; pipeline?: SessionPipeline;
+  repository: Pick<ReviewRepository, "worktree" | "review"> | undefined; documents: Documents | undefined; pipeline?: SessionPipeline;
 }) {
   const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
   type Asked = { customData: CustomData; request: { worktreeID: string } };
@@ -185,6 +185,22 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
     worktrees.use(action, workspaceOnly);
   }
   return {
+    /**
+     * Refuses the merge-preview route (`GET …/worktrees/:worktreeID/units/:unitID/merge-preview`), whose answer is the
+     * document the merge would make, to all but those who may review or merge the worktree and the agent that wrote
+     * it (the owner, 2026-11-28). The SDK's endpoint offers no middleware for it, so the transport asks this before
+     * the route runs; the Worktree service's own checks then hold the rest, an agent's grant included.
+     */
+    async previews(customData: CustomData | undefined, worktreeID: string) {
+      const context = customData?.context as ExecutionContext | undefined;
+      const kept = context && await repository?.worktree(context.workspace, worktreeID);
+      if (!context || !kept || !documents || !await documents.allowed({ workspace: context.workspace, user: context.actor.id, context }, kept.file, "read")) {
+        throw denied("You do not have access to this worktree's document.");
+      }
+      if (!await seesMerge(documents, context, kept, await repository?.review(context.workspace, kept.file))) {
+        throw denied(agentCall(context) ? "An agent reads and writes only the worktree it is the author of." : mergeHidden);
+      }
+    },
     /** Whether a session may join a worktree's room of a document: it is the worktree's document, and the session's caller may read it. */
     async joins(customData: CustomData | undefined, worktreeID: string, unitID: string) {
       try {

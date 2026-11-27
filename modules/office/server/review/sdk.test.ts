@@ -18,7 +18,9 @@ const app = (client: string): ExecutionContext => ({ ...ada, delegation: { clien
 const writer = app("writer");
 const other = app("other");
 
-function setup() {
+type Allowed = (caller: { user: string; context?: ExecutionContext }, file: string, action: string) => boolean;
+
+function setup(allowed: Allowed = () => true, reviewers: string[] = []) {
   type Handler = (ctx: unknown, next: () => Promise<void>) => Promise<void>;
   const handlers = new Map<string, Handler>();
   const service = { use: (name: string, handler: Handler) => { handlers.set(name, handler); } } as unknown as IUniverCollabWorktreeService;
@@ -29,8 +31,11 @@ function setup() {
   const revoked = new Set<string>();
   const admitted: string[] = [];
   const guard = guardWorktrees(service, {
-    repository: { worktree: async (_workspace, id) => worktrees[id] },
-    documents: { allowed: async () => true } as unknown as Documents,
+    repository: {
+      worktree: async (_workspace, id) => worktrees[id],
+      review: async (workspace, file) => ({ workspace, file, enabled: true, reviewers, version: 1, updatedAt: 0, updatedBy: "ada" }),
+    },
+    documents: { allowed: async (caller: { user: string; context?: ExecutionContext }, file: string, action: string) => allowed(caller, file, action) } as unknown as Documents,
     pipeline: {
       async admit(context, capability, input) {
         const act = capability === "office.worktree.get" ? "read" : "write_worktree";
@@ -77,4 +82,23 @@ test("an agent reads and writes only the worktree it is the author of; a person 
   assert.equal(await call("readUnitData", ada, "mine"), true);
   assert.equal(await call("submitChangeset", ada, "theirs"), true, "a person with edit access joins an agent's worktree");
   assert.equal(await guard.joins({ context: ada }, "theirs", "quote"), true);
+});
+
+test("the merge preview is refused to a reader who may not review or merge, and to another agent (the owner, 2026-11-28)", async () => {
+  const person = (id: string): ExecutionContext => ({ ...ada, actor: { id, name: id, kind: "person" } });
+  // Ada owns the document and the two apps act for her; Bob may edit it, Carol and Dan only read it, and Dan is a
+  // reviewer its setting names.
+  const rights: Record<string, string[]> = { ada: ["read", "edit", "manage_access"], bob: ["read", "edit"], carol: ["read"], dan: ["read"] };
+  const { guard } = setup((caller, _file, action) => rights[caller.user]?.includes(action) ?? false, ["dan"]);
+  const sees = async (context: ExecutionContext, worktree: string) => guard.previews({ context }, worktree).then(() => true, (error: Error) => {
+    assert.match(error.message, /owner|author|access/);
+    return false;
+  });
+  assert.equal(await sees(person("ada"), "mine"), true, "the owner");
+  assert.equal(await sees(person("dan"), "mine"), true, "a named reviewer");
+  assert.equal(await sees(person("bob"), "mine"), false, "an editor who is not a reviewer");
+  assert.equal(await sees(person("carol"), "mine"), false, "a reader");
+  assert.equal(await sees(person("eve"), "mine"), false, "someone without access");
+  assert.equal(await sees(writer, "mine"), true, "the agent that wrote it");
+  assert.equal(await sees(other, "mine"), false, "another agent");
 });

@@ -62,7 +62,7 @@ const settingSchema = {
   },
 };
 const worktreeSchema = {
-  type: "object", required: ["id", "file", "state", "baseRevision", "written", "canSubmit", "canMerge", "canDiscard"],
+  type: "object", required: ["id", "file", "state", "baseRevision", "written", "canSubmit", "canMerge", "canPreview", "canDiscard"],
   properties: {
     id: { type: "string" }, file: { type: "string" }, state: { type: "string", enum: [...worktreeStates] },
     task: { type: "string", description: "The task its author worked in when it was made." },
@@ -71,6 +71,7 @@ const worktreeSchema = {
     reviewed: step({ decision: { type: "string", enum: ["approved", "changes_requested"] }, note: { type: "string" } }),
     merged: step({ revision: { type: "number" } }), discarded: step(),
     canSubmit: { type: "boolean" }, canMerge: { type: "boolean" }, canDiscard: { type: "boolean" },
+    canPreview: { type: "boolean", description: "Whether you may see what merging it would make: office.worktree.preview with content." },
     page: { type: "string", description: "Answered by office.worktree.open: the address, after the workspace's own, of the page where a browser agent works in this worktree. Append ?token= and the access token the agent calls the workspace with, and open it in a browser where the person the agent works for is signed in: the page's live session needs that person's sign-in, while its ticket and every request of its editor carry the token, so its changes are held as the app's. The page takes the token out of its address at once and forgets it once its session is open, but the address as it was opened stays in that browser's own history." },
   },
 };
@@ -136,7 +137,7 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
 
     defined<{ id: string; worktree: string; content?: boolean }>({
       ...query, id: ids.preview, acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Says what merging a submitted worktree would come to now, without merging it: fits, with `behind` true when the main document changed since the worktree was made and its changes would be transformed over those; conflict, with the reason, when they no longer fit; or merged. Answers the main document's revision too, to give to office.worktree.merge as expectedRevision. With content true and when it fits, `content` is the document the merge would make, in the shape its editor saves, so that the reviewer reads the result before merging it.",
+      description: "Says what merging a submitted worktree would come to now, without merging it: fits, with `behind` true when the main document changed since the worktree was made and its changes would be transformed over those; conflict, with the reason, when they no longer fit; or merged. Answers the main document's revision too, to give to office.worktree.merge as expectedRevision. With content true and when it fits, `content` is the document the merge would make, in the shape its editor saves, so that the reviewer reads the result before merging it. Content is answered only to the document's owner, whoever manages it and the reviewers its setting names, and to the agent that wrote the worktree; `canPreview` on the worktree says whether you are among them, and anyone else who may read the document is refused it.",
       input: { type: "object", required: ["id", "worktree"], properties: {
         id: fileId, worktree: worktreeId,
         content: { type: "boolean", description: "Also answer the document as the merge would make it. It can be large: a whole workbook or presentation." },

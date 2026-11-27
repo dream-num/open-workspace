@@ -229,6 +229,21 @@ export const exchange: ServerModule = {
       if (!await worktreeGuard.joins(ctx.session.customData, ctx.worktreeID, ctx.unitID)) throw new CollabError("PERMISSION_DENIED", "You do not have access to this worktree's document.");
       await next();
     });
+    // The document a worktree's merge would make is shown to those who may review or merge it, not to every reader.
+    transport.use(async (context, next) => {
+      const path = new URL(context.incomingMessage.url ?? "/", "http://localhost").pathname;
+      const worktree = /^\/universer-api\/worktrees\/([^/]+)\/units\/[^/]+\/merge-preview$/.exec(path)?.[1];
+      if (worktree !== undefined) {
+        try {
+          await worktreeGuard.previews(context.customData, worktree);
+        } catch (error) {
+          if (!(error instanceof CollabError)) throw error;
+          context.response.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ code: "forbidden", message: error.message }));
+          return;
+        }
+      }
+      await next();
+    });
     transport.register(worktreeEndpoint);
     // Exchange stores its source files and results through File: register File first.
     transport.register(new UniverFileEndpoint(fileService));

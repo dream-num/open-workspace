@@ -44,11 +44,12 @@ The [contract](src/chat-platform.ts) separates signature verification, reading a
 
 ## AP9 What Feishu adds to the connector interface
 
-Three additions, each optional or with a default, so a connector that needs none of them is unchanged ([AP9](https://github.com/dream-num/open-workspace/issues/469)):
+Three additions, each optional or with a default, and then the credentials every connector declares ([AP9](https://github.com/dream-num/open-workspace/issues/469)):
 
 - [x] `open(delivery, secret)` for a platform that encrypts its deliveries. The caller verifies first, then reads the plain delivery it returns.
 - [x] `authorize(credential)` and `authorized(response)` for a platform whose stored credential is exchanged for a short-lived bearer. That one request carries the credential, so it has a type of its own, `PlatformCredentialRequest`, which the caller never queues.
 - [x] `sent(response, request?)` also receives the request it answers, for a platform whose answer to an edit names no message.
+- [x] `credentials` and `sendsWith`: a connector declares what an installation keeps, as an ordered list of `{ id, secret }`, and which of them requests are sent with. `verify`, `open` and `authorize` take the values by those ids, the installation's update takes a map, and its view lists each declared credential with whether it is set. Slack declares its two, and the two fixed fields are gone.
 
 ## AP8.2 Chat platform installations
 

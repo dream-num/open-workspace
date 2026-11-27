@@ -36,6 +36,8 @@ export interface PlatformMention {
   deliveryId: string;
   /** Unix milliseconds when the original message was sent. */
   sentAt: number;
+  /** Written to the bot directly, in a conversation of the speaker and the bot alone, where the platform says so. */
+  directMessage?: boolean;
 }
 
 /** Ignored delivery codes are for logs and counters, never shown to a person. */
@@ -78,9 +80,10 @@ export interface PlatformState {
   text: string;
 }
 
-/** The caller adds credentials and sends the request. */
+/** The caller adds credentials and sends the request. `pending` is never sent: where a platform sends a message in two
+ * steps, it is what the connector's `next` builds the second request from, kept with the first. */
 export type PlatformRequest =
-  | { kind: "request"; method: string; url: string; authorization: "bearer"; headers: Record<string, string>; body: string }
+  | { kind: "request"; method: string; url: string; authorization: "bearer"; headers: Record<string, string>; body: string; pending?: string }
   | { kind: "unsupported"; feature: keyof PlatformSupport };
 
 export interface PlatformResponse {
@@ -133,6 +136,9 @@ export interface ChatPlatformConnector {
    * enters it once, as that credential, and a mention's `installation` is its value. Absent where the administrator
    * names the installation when creating it. The credential is not a secret, since it is part of an address. */
   readonly installationFrom?: string;
+  /** The scheme of the Authorization header requests are sent with, `Bearer` where absent: Discord takes a bot token
+   * as `Bot`. */
+  readonly authorizationScheme?: string;
   /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
    * Credentials that lack what the check needs verify nothing. */
   verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;
@@ -158,6 +164,10 @@ export interface ChatPlatformConnector {
   /** The message id can be passed to a later edit. Platform error text stays inside the connector. The caller
    * also passes the request it sent, for a platform whose answer to an edit does not repeat the message's id. */
   sent(response: PlatformResponse, request?: Extract<PlatformRequest, { kind: "request" }>): PlatformSent;
+  /** Present where a platform sends some messages in two steps, such as Discord's private message, which first opens
+   * the conversation with the person: the answer to a request that carries `pending`, read into the request that
+   * follows it, or a failure. The caller sends that one in its place and reads its answer with `sent`. */
+  next?(response: PlatformResponse, request: Extract<PlatformRequest, { kind: "request" }>): Extract<PlatformRequest, { kind: "request" }> | PlatformFailure;
   manifest(options: PlatformManifestOptions): Record<string, unknown>;
 }
 
@@ -178,7 +188,7 @@ export const platformLinkSchema = object({
 }, ["organization", "speaker", "account", "linkedAt"]);
 export const platformIdentifiedSchema: JsonSchema = { oneOf: [object({ botUserId: id }), object({ failed: { enum: platformSendFailures } })] };
 export const platformMentionSchema = object({
-  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" },
+  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" }, directMessage: flag,
 }, ["installation", "speaker", "text", "conversation", "deliveryId", "sentAt"]);
 export const platformEventSchema: JsonSchema = {
   oneOf: [
@@ -196,7 +206,8 @@ export const platformAnswerSchema = object({ ...target, text, links: platformAns
 export const platformStateSchema = object({ state: { enum: taskStates }, text });
 export const platformRequestSchema: JsonSchema = {
   oneOf: [
-    object({ kind: { const: "request" }, method: id, url: id, authorization: { const: "bearer" }, headers, body: text }),
+    object({ kind: { const: "request" }, method: id, url: id, authorization: { const: "bearer" }, headers, body: text, pending: text },
+      ["kind", "method", "url", "authorization", "headers", "body"]),
     object({ kind: { const: "unsupported" }, feature: { enum: Object.keys(features) } }),
   ],
 };

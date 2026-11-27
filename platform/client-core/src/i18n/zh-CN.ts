@@ -452,6 +452,7 @@ export default {
   "workspace.unavailable.files": "请在文件列表中操作",
   "workspace.unavailable.local": "此工作区的文件保存在本设备上，无需联网即可打开。",
   "workspace.unavailable.offline": "运行 pnpm serve 启动工作区服务后可用",
+  "workspace.unavailable.organization": "你的组织未提供此功能，管理员可在管理后台开启",
   "workspace.unavailable.pageless": "在无页面格式下可用",
   "workspace.unavailable.pages": "在分页格式下可用",
   "workspace.unavailable.planned": "计划在后续步骤实现",

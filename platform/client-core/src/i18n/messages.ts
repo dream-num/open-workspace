@@ -450,6 +450,7 @@ export default {
   "workspace.unavailable.files": "Available from the file list",
   "workspace.unavailable.local": "Files in this workspace are stored on this device and open without a connection.",
   "workspace.unavailable.offline": "Start the workspace server (pnpm serve) to use this",
+  "workspace.unavailable.organization": "Your organization does not offer this. An administrator turns it on in Admin",
   "workspace.unavailable.pageless": "Available in pageless format",
   "workspace.unavailable.pages": "Available when the document has pages",
   "workspace.unavailable.planned": "Planned for a later step",

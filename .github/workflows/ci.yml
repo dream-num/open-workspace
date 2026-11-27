@@ -124,18 +124,18 @@ jobs:
           if-no-files-found: error
 
   # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
-  # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on the
-  # project's own Linux machines (label ow-linux), which have more cores than GitHub's, as two shards; the repository
-  # variable OW_CI_HOSTED=true sends them back to GitHub's machines as four, for when those machines are away.
+  # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on GitHub's
+  # machines as four shards. The repository variable OW_CI_LOCAL=true sends them to the project's own Linux machines
+  # (label ow-linux) as two shards instead, for when those machines are faster than four of GitHub's.
   unit:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.OW_CI_HOSTED == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted", "ow-linux"]') }}
+    runs-on: ${{ vars.OW_CI_LOCAL == 'true' && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(vars.OW_CI_HOSTED == 'true' && '[1, 2, 3, 4]' || '[1, 2]') }}
+        shard: ${{ fromJSON(vars.OW_CI_LOCAL == 'true' && '[1, 2]' || '[1, 2, 3, 4]') }}
     services:
       postgres:
         image: postgres:15
@@ -164,6 +164,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
+      - name: The machine the tests share
+        run: echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; node runs $(node -p 'require("os").availableParallelism() - 1') test files at once"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
         run: node --experimental-strip-types --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:

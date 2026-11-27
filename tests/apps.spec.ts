@@ -103,7 +103,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   const [hedy, grace] = accounts;
 
   // The app registers itself and sends Grace's browser to the workspace with a PKCE challenge.
-  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: "Sales assistant", redirect_uris: [CALLBACK] } });
+  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: `Sales assistant ${stamp}`, redirect_uris: [CALLBACK] } });
   expect(registered.status()).toBe(201);
   const { client_id: client, client_name: name } = await registered.json() as { client_id: string; client_name: string };
   const verifier = randomBytes(32).toString("base64url");

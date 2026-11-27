@@ -78,7 +78,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal(refused.body.code, "not_enabled");
       assert.match(refused.body.message, /Worktree is off/);
     }
-    assert.equal((await call("POST", "/workspace-api/worktrees", {}, assistant.headers)).status, 503);
+    assert.equal((await call("POST", "/workspace-api/worktrees", {}, assistant.headers)).status, 403, "a program is refused the page's routes");
     assert.equal((await call("POST", "/workspace-api/worktrees", {})).status, 401, "and asks who is calling first");
     // Version history and saving do not depend on it.
     assert.equal((await capability("office.doc.write", { id: file.id, text: "Plan" }, ada)).status, 200);

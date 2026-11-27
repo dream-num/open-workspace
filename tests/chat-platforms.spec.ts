@@ -126,7 +126,7 @@ for (const viewport of chatViewports) {
   });
 }
 
-test("AGP-091: Slack, Feishu and Lark are offered with what they support and the credentials each declares, and Feishu's setup asks for the App ID only with them", async ({ browser }) => {
+test("AGP-091: Slack, Feishu, Lark and Google Chat are offered with what they support and the credentials each declares, and Feishu's and Google Chat's setup ask for the app's id only with them", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const [page] = pages;
   try {
@@ -138,12 +138,13 @@ test("AGP-091: Slack, Feishu and Lark are offered with what they support and the
     const main = page.getByRole("main");
     // Each card names what the platform's connector declares, in its order and with the labels of the installation's form.
     for (const [name, credentials] of [["Slack", [["Signing secret", true], ["Bot token", true]]],
-      ...["Feishu", "Lark"].map(name => [name, [["App ID", false], ["App Secret", true], ["Verification Token", true], ["Encrypt Key", true]]] as const)] as const) {
+      ...["Feishu", "Lark"].map(name => [name, [["App ID", false], ["App Secret", true], ["Verification Token", true], ["Encrypt Key", true]]] as const),
+      ["Google Chat", [["Project number", false], ["Service account email", false], ["Service account key (JSON)", true], ["Google Workspace customer ID", false]]]] as const) {
       const declared = main.getByLabel(`Credentials ${name} issues`, { exact: true });
       await expect(declared.locator("dt")).toHaveText(credentials.map(([label]) => label));
       await expect(declared.locator("dd")).toHaveText(credentials.map(([, secret]) => secret ? "Secret, never shown again" : "Shown once entered"));
     }
-    for (const name of ["Feishu", "Lark"]) {
+    for (const name of ["Feishu", "Lark", "Google Chat"]) {
       const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
       for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
         ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
@@ -159,5 +160,12 @@ test("AGP-091: Slack, Feishu and Lark are offered with what they support and the
     await expect(main.getByLabel("App ID", { exact: true })).toHaveCount(0);
     await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
     await expect(main.getByRole("button", { name: "Generate configuration" })).toBeVisible();
+    // Google Chat's app is configured in a Google Cloud project, whose number is the installation's id in the same way.
+    await visit(page, "#/admin");
+    await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+    await main.getByRole("link", { name: "Set up Google Chat", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Set up Google Chat" })).toBeVisible();
+    await expect(main.getByText("You enter the Project number with the credentials, after the configuration is generated.")).toBeVisible();
+    await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
   } finally { await closeAccounts(pages); }
 });

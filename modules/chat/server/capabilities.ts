@@ -119,12 +119,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const posting = (made: Capability<Input>): Capability<Input> => ({
     ...made,
     async confirmation(input, context) {
-      const members = (await chat.members(context, String(input.conversation))) as { id: string }[];
+      const members = ((await chat.members(context, String(input.conversation))) as { id: string }[]).map((member) => member.id).sort();
       const files = Array.isArray(input.files) ? (input.files as string[]) : [];
       return {
-        shown: { audience: members.map((member) => member.id).sort().join(", "), ...(files.length ? { attachments: files.map((id) => ({ id })) } : {}) },
+        shown: { audience: members.join(", "), ...(files.length ? { attachments: files.map((id) => ({ id })) } : {}) },
+        // The members are bound one by one too: a post carries them, and is told to them alone (service.ts).
         bound: {
-          conversation: input.conversation, thread: input.thread ?? null, message: input.message ?? null, everyone: input.everyone ?? false, mentions: input.mentions ?? [], meeting: input.meeting ?? null,
+          members, conversation: input.conversation, thread: input.thread ?? null, message: input.message ?? null, everyone: input.everyone ?? false, mentions: input.mentions ?? [], meeting: input.meeting ?? null,
           text: createHash("sha256").update(String(input.text ?? "")).digest("hex"),
           ...(typeof input.audio === "string" ? { audio: createHash("sha256").update(input.audio).digest("hex") } : {}),
         },

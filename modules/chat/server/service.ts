@@ -12,7 +12,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatPostTarget } from "@open-workspace/server-core/chat-posts";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, personWriting, referenceNames } from "./mentions.ts";
@@ -66,6 +66,15 @@ const TRANSCRIPT_LIMIT = 16_000;
 const HINTS = 50;
 
 export type Chat = ReturnType<typeof createChat>;
+
+/**
+ * The members a post its person confirmed was approved for (`posting` in capabilities.ts binds them), carried with the
+ * message so that whoever projects it gives it to those and to nobody added meanwhile (AGP-031, issue #479).
+ */
+function confirmedAudience(context: ExecutionContext): { audience?: string[] } {
+  const members = confirmedActOf(context)?.bound?.members;
+  return Array.isArray(members) ? { audience: members.filter((user): user is string => typeof user === "string") } : {};
+}
 
 export function createChat(deps: ChatDeps) {
   const { repository, provider, settings, memberships, documents, authorization, events, models } = deps;
@@ -362,18 +371,16 @@ export function createChat(deps: ChatDeps) {
     }
     if (!added.length) return [];
     const at = now();
-    const firsts = new Map<string, number>();
-    await repository.atomically(workspace, async (store) => {
-      for (const { user, grant } of added) firsts.set(user, await firstPositionFor(store, conversation, grant));
-    });
     const next: StoredMember[] = [...existing.filter((member) => !added.some((entry) => entry.user === member.user)), ...added.map(({ user, grant }): StoredMember => ({
-      workspace, conversation: conversation.id, user, role, state: "active", firstPosition: firsts.get(user)!, history: grant, addedBy: context.actor.id, addedAt: at,
+      workspace, conversation: conversation.id, user, role, state: "active", firstPosition: 0, history: grant, addedBy: context.actor.id, addedAt: at,
       notify: "default", muted: false, starred: false, changedAt: at,
     }))];
     await carryMembers(conversation, next);
     await repository.atomically(workspace, async (store) => {
       for (const { user, grant } of added) {
-        const member = next.find((entry) => entry.user === user)!;
+        // The first message they may read is found in the transaction that makes them a member: a message is then
+        // either before both or after both, which a confirmed message's audience relies on (projection.ts).
+        const member = { ...next.find((entry) => entry.user === user)!, firstPosition: await firstPositionFor(store, conversation, grant) };
         await store.putMember(member);
         await publish(context, "chat.member.added", { conversation: conversation.id, user, role, history: grant.mode, count: grant.count ?? null }, conversation.id);
         await publish(context, "chat.membership.changed", { conversation: conversation.id, member: true }, user);
@@ -904,7 +911,7 @@ export function createChat(deps: ChatDeps) {
         root = await oneMessage(context, conversation, member, input.thread);
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
-      const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}) };
+      const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
       await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });
@@ -937,7 +944,7 @@ export function createChat(deps: ChatDeps) {
         media, mediaType: recording.mediaType, size: recording.bytes.byteLength, seconds: recording.seconds, waveform: recording.waveform,
         ...(recording.language ? { language: recording.language } : {}), transcript: heard ? "pending" : "none",
       };
-      const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(root ? { root: root.eventId } : {}) };
+      const message: ProviderMessage = { id, text: "", mentions: [], everyone: false, files: [], voice, ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
       await projectOwn(context, conversation, sent);
       if (heard && sent.message.voice?.media === media) {

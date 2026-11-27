@@ -14,6 +14,7 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { siteAssets } from "./assets.ts";
 import { siteAccess, siteRef } from "./access.ts";
@@ -63,10 +64,12 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS],
     configuration: settings, events: [...siteEvents, ...bindingEvents, ...homeEvents],
   },
   async start(context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("sites", new URL("../skills/", import.meta.url));
     const repository = services.get(SITES_REPOSITORY);
     const documents = services.get(DOCUMENTS);
     const authorization = services.get(AUTHORIZATION);

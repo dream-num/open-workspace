@@ -46,6 +46,7 @@ function fakeServer() {
   let revoked = false;
   let tasks = 0;
   let away = false;
+  let trusted: number | undefined;
   const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -82,6 +83,10 @@ function fakeServer() {
       default:
         if (bearer !== `Bearer ${access}` || revoked) return answer(401, { message: "Sign in to use the workspace." });
         if (url.pathname === "/workspace-api/capabilities/organization.organization.get") return answer(200, { id: "default", name: "Acme" });
+        if (url.pathname === "/workspace-api/capabilities/identity.connection.get") {
+          return answer(200, { app: "cli-1", name: "Open Workspace CLI", grant: "g-1", person: { id: "grace", name: "Grace", email: "grace@example.com" },
+            workspace: { id: "default", name: "Acme" }, scopes: ["read", "write"], ...(trusted ? { trustedUntil: trusted } : {}) });
+        }
         if (url.pathname === "/workspace-api/capabilities/drive.file.list") return answer(200, [{ id: "f1", kind: "sheet", name: "Budget" }]);
         if (url.pathname === "/workspace-api/capabilities/drive.folder.create") {
           assert.equal(new Headers(init.headers).get("idempotency-key"), "k-1");
@@ -100,7 +105,10 @@ function fakeServer() {
         if (url.pathname === "/workspace-api/capabilities/office.sheet.reshape") {
           return answer(400, { code: "invalid_input", message: 'There is no sheet named "Costs". The sheets are: Sheet1.', detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1"] } }, hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `office.sheet.read` first.", retryable: false });
         }
-        if (url.pathname === "/workspace-api/capabilities/workspace.skills.list") return answer(200, [{ name: "core", description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md" }]);
+        if (url.pathname === "/workspace-api/capabilities/workspace.skills.list") return answer(200, [
+          { name: "core", description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md" },
+          { name: "admin-agent-permissions", description: "Requests, confirmations and worktrees.", version: "4.5.6", uri: "skill://open-workspace/admin-agent-permissions/SKILL.md" },
+        ]);
         if (url.pathname === "/workspace-api/capabilities/workspace.skills.get") {
           const { name } = JSON.parse(String(init.body)) as { name: string };
           if (name !== "core") return answer(404, { code: "not_found", message: `There is no skill ${name}.`, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.", retryable: false });
@@ -121,6 +129,8 @@ function fakeServer() {
     revoke: () => { revoked = true; },
     /** The server stops answering, or answers again. */
     unreachable: (gone: boolean) => { away = gone; },
+    /** The person trusts the terminal until then, or no longer. */
+    trust: (until: number | undefined) => { trusted = until; },
   };
 }
 
@@ -137,6 +147,28 @@ function terminal(context: TestContext, fetch: typeof globalThis.fetch) {
   };
   return { used, out, err, slept, file: join(configDirectory, "open-workspace", "cli.json") };
 }
+
+test("status says where the terminal is signed in, as whom, and until when its person trusts it (K1)", async (context) => {
+  const server = fakeServer();
+  const { used, out } = terminal(context, server.fetch);
+  const run = (...argv: string[]) => main(argv, used, { WORKSPACE_SERVER: SERVER });
+  assert.equal(await run("status"), 0);
+  assert.match(out.at(-1)!, /^Not signed in to http:\/\/workspace\.test/);
+  // Trusted when its person confirmed the sign-in: login says so, and so do status and whoami.
+  server.trust(Date.UTC(2026, 10, 27, 18));
+  assert.equal(await run("login", "--authorization-details", grantDetails), 0);
+  assert.equal(out.at(-1), "This terminal is trusted until 2026-11-27T18:00:00.000Z: what would ask you first runs without asking, and what is forbidden stays forbidden. Stop trusting it in My agents.");
+  assert.equal(await run("whoami"), 0);
+  assert.deepEqual(out.slice(-3), ["Signed in to http://workspace.test as grace@example.com, in Acme, through Open Workspace CLI.", "Allowed to: read, write.", out.at(-1)!]);
+  assert.match(out.at(-1)!, /^This terminal is trusted until 2026-11-27T18:00:00\.000Z/);
+  assert.equal(await run("status", "--json"), 0);
+  assert.deepEqual(JSON.parse(out.at(-1)!), { server: SERVER, signedIn: true, app: "cli-1", name: "Open Workspace CLI", grant: "g-1",
+    person: { id: "grace", name: "Grace", email: "grace@example.com" }, workspace: { id: "default", name: "Acme" }, scopes: ["read", "write"], trustedUntil: Date.UTC(2026, 10, 27, 18) });
+  // Stopped in My agents: status says it asks first again.
+  server.trust(undefined);
+  assert.equal(await run("status"), 0);
+  assert.match(out.at(-1)!, /^Not trusted: acts that cannot be undone or that leave the workspace ask you first\./);
+});
 
 test("login signs in with a device code, keeps the tokens for its owner alone, and the commands call the API with them (W9)", async (context) => {
   const server = fakeServer();
@@ -397,7 +429,8 @@ test("skills come from the server, written for its version, with capabilities na
   const { run, out, err } = await signedIn(context);
   out.length = 0;
   assert.equal(await run("skills", "list"), 0);
-  assert.deepEqual(out.splice(0), ["core         How to work here."]);
+  // The names take one column as wide as the longest, so that every description starts in the same place.
+  assert.deepEqual(out.splice(0), ["core                    How to work here.", "admin-agent-permissions Requests, confirmations and worktrees."]);
   assert.equal(await run("skills", "get", "core"), 0);
   const text = out.splice(0).join("\n");
   assert.match(text, /This is Open Workspace 4\.5\.6\./);

@@ -49,17 +49,23 @@ export function namedAddresses(capability: string, input: Input): string[] | und
 /**
  * Whether every recipient of the call is within the audience. `roles` answers the organization roles of members by
  * id. Mail's recipients are addresses: given recipients are compared address by address; "inside the organization"
- * cannot be established for an address until something answers whose address it is, and is refused meanwhile.
+ * holds when `addressRoles`, the organization's answer of whose addresses they are, names every one as an active
+ * member's who is not a guest. Without that answer, or with one outsider among them, the item does not cover the call.
  */
 export async function withinAudience(capability: string, input: Input, audience: Audience,
-  roles: ((ids: string[]) => Promise<Map<string, WorkspaceRole> | undefined>) | undefined): Promise<boolean> {
+  roles: ((ids: string[]) => Promise<Map<string, WorkspaceRole> | undefined>) | undefined,
+  addressRoles?: (addresses: string[]) => Promise<Map<string, WorkspaceRole> | undefined>): Promise<boolean> {
   const members = namedMembers(capability, input);
   if (members) {
     const found = await roles?.(members);
     return Boolean(found) && members.every(id => found!.has(id) && (audience === "organization" ? found!.get(id) !== "guest" : audience.includes(id)));
   }
   const addresses = namedAddresses(capability, input);
-  if (!addresses || audience === "organization") return false;
+  if (!addresses) return false;
+  if (audience === "organization") {
+    const found = await addressRoles?.(addresses);
+    return Boolean(found) && addresses.every(address => found!.has(address) && found!.get(address) !== "guest");
+  }
   const allowed = new Set(audience.map(entry => entry.trim().toLowerCase()));
   return addresses.every(address => allowed.has(address));
 }

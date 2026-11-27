@@ -16,6 +16,12 @@ export interface Memberships {
   /** The active organization roles of these people, read together for a membership roster. */
   roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**
+   * The mail addresses among these that belong to an active member of the organization, each with that member's
+   * role, in lower case. An address counts only where an account holds it verified (`ACCOUNT_ADDRESSES`), so that an
+   * address nobody proved is never taken for a member's. For a grant limited to the organization (AGP-020, AGP-025).
+   */
+  membersByAddress?(workspace: string, addresses: string[]): Promise<Map<string, WorkspaceRole>>;
+  /**
    * Called each time someone signs in, once their account is stored. Accepts what the organizations' rules accept
    * for them: invitations to their verified address, a verified domain of theirs, an organization open to everyone
    * the deployment admits. A deployment's administrator who signs in while the first organization has no owner
@@ -59,6 +65,17 @@ export interface Person { id: string; name: string; email?: string; picture?: st
 
 /** The organization module provides it. */
 export const MEMBERSHIPS = token<Memberships>("workspace.memberships", "which organizations a person belongs to");
+
+/**
+ * Whose verified address an address is: the accounts module keeps people and their addresses, the organization module
+ * who belongs where, and the answer to "is this address a member's" needs both. The accounts module answers this and
+ * the organization module asks it, so that neither reads the other's tables.
+ */
+export interface AccountAddresses {
+  /** The accounts that hold each of these addresses verified, by the address in lower case. An address no account holds verified is left out. */
+  accountsOf(addresses: string[]): Promise<Map<string, string[]>>;
+}
+export const ACCOUNT_ADDRESSES = token<AccountAddresses>("workspace.account-addresses", "which accounts hold a mail address verified", "on-use");
 
 /** Picks the organization a request works in: the one its session chose while still a member, else the first. */
 export function chosen(workspaces: WorkspaceSummary[], preferred: string | undefined): WorkspaceSummary | undefined {

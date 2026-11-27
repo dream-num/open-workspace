@@ -32,6 +32,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { MENTION_TASK_RECORD, TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -232,13 +233,15 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: automationFeatures,
   },
   async start(context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("automation", new URL("../skills/", import.meta.url));
     const repository = services.get(AUTOMATION_REPOSITORY);
     const registry = services.get(CAPABILITIES);
     const mentionable = mentionableConnectors(repository, services.find(MEMBERSHIPS), context.isOn);

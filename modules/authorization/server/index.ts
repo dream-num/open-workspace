@@ -143,7 +143,8 @@ export const authorization: ServerModule = {
       covers: service.grantCovers!, targets: initialAgentTargets,
       // Whom a call reaches against the audience an item is limited to: Calendar's guests, Mail's recipients (audience.ts).
       audience: (capability, input, workspace, audience) => withinAudience(capability, input, audience,
-        memberships?.roles && (ids => memberships.roles!(workspace, ids))),
+        memberships?.roles && (ids => memberships.roles!(workspace, ids)),
+        memberships?.membersByAddress && (addresses => memberships.membersByAddress!(workspace, addresses))),
     });
     const capabilities: Capability[] = [{
       definition: grantList,

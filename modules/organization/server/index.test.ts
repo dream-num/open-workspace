@@ -44,6 +44,27 @@ test("the deployment's administrator owns the first organization, which lets in 
   assert.deepEqual(await memberships.of("u-grace"), [{ id: "default", name: "My organization", role: "member" }]);
 });
 
+test("an address is a member's where an account holds it verified and that account is an active member here", async () => {
+  const repository = memoryOrganization(people, 1);
+  // The accounts module's answer: who holds each address verified. Mallory's is held by nobody who proved it.
+  const held = new Map([["ada@example.com", ["u-ada"]], ["grace@example.com", ["u-grace"]], ["eve@example.com", ["u-eve"]]]);
+  const asked: string[][] = [];
+  const memberships = membershipsOf(repository, undefined, () => ({ async accountsOf(addresses) { asked.push(addresses); return new Map([...held].filter(([address]) => addresses.includes(address))); } }));
+  const registry = createRegistry({ checkOutputs: true });
+  registry.register(organizationCapabilities(repository));
+  for (const user of people) await memberships.admit({ user, emailVerified: true, administrator: user.id === "u-ada" }, 10);
+  const owner: ExecutionContext = { workspace: "default", role: "owner", actor: { id: "u-ada", name: "u-ada", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "r" };
+  await registry.execute("organization.member.update", { userId: "u-grace", state: "suspended" }, owner);
+  await registry.execute("organization.member.update", { userId: "u-eve", role: "guest" }, owner);
+  const found = await memberships.membersByAddress!("default", ["ADA@example.com", "grace@example.com", "eve@example.com", "mallory@elsewhere.test"]);
+  // Ada is a member; Grace is suspended and so not one now; Eve is a guest, said so; Mallory's address is nobody's.
+  assert.deepEqual(Object.fromEntries(found), { "ada@example.com": "owner", "eve@example.com": "guest" });
+  assert.deepEqual(asked, [["ada@example.com", "grace@example.com", "eve@example.com", "mallory@elsewhere.test"]]);
+  assert.deepEqual(Object.fromEntries(await memberships.membersByAddress!("elsewhere", ["ada@example.com"])), {});
+  // Without the accounts module nothing is anyone's.
+  assert.equal((await membershipsOf(repository).membersByAddress!("default", ["ada@example.com"])).size, 0);
+});
+
 test("a roster reads requested active organization roles in one query", async (context) => {
   const { memberships, registry, repository, as } = setup();
   for (const user of people) await admitted(memberships, user.id);

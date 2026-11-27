@@ -1,4 +1,4 @@
-import type { AuthorizationDetail, GrantDuration } from "./grant.ts";
+import type { AuthorizationDetail, GrantDuration, TrustDuration } from "./grant.ts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 
@@ -222,6 +222,11 @@ export interface ConsentRequestView {
    * for a sign-in.
    */
   everything?: { choices: readonly GrantDuration[]; duration: GrantDuration };
+  /**
+   * Set only for a device sign-in, a program in a terminal (RFC 8628): the person may trust this terminal for one of
+   * these durations, `duration` offered first. The box starts empty. Absent for an app that signs in in a browser.
+   */
+  trust?: { choices: readonly TrustDuration[]; duration: TrustDuration };
   app: { id: string; name: string; uri?: string };
   /** The organization the grant would be for. */
   workspace: { id: string; name: string };

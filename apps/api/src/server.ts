@@ -306,13 +306,14 @@ export async function compose(config: Config, available: ServerModule[] = instal
       gauges.ended.inc({ queue: task.queue, kind: task.kind, state: task.state });
       if (task.startedAt !== undefined && task.endedAt !== undefined) gauges.taskSeconds.observe({ queue: task.queue }, Math.max(0, task.endedAt - task.startedAt) / 1000);
     },
-    async contextOf(task): Promise<ExecutionContext | undefined> {
+    async contextOf(task, reach): Promise<ExecutionContext | undefined> {
       const context: ExecutionContext = {
         workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: randomUUID(),
         correlationId: task.correlationId, causationId: task.requestId,
       };
       if (task.grantId) {
-        const principal: Principal | null = await identity?.delegation?.(task.grantId, { id: task.actor.id, name: task.actor.name }) ?? null;
+        // A trusted terminal's work is trusted at each step only while that trust holds, read again here (K1).
+        const principal: Principal | null = await identity?.delegation?.(task.grantId, { id: task.actor.id, name: task.actor.name }, reach?.trust) ?? null;
         if (!principal?.via || principal.workspace?.id !== task.workspace) throw new WorkspaceError("forbidden", "The access of the app that asked for it was taken back.");
         return { ...context, role: principal.workspace.role, scopes: task.scopes.filter((scope) => principal.scopes.includes(scope)), delegation: principal.via };
       }

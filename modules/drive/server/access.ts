@@ -6,7 +6,7 @@ import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, type FileView, type Wor
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ContentUse } from "@open-workspace/core/protection";
 import type { TeamDriveRole } from "@open-workspace/core/team-drives";
-import type { AccessBoundary, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
+import type { AccessBoundary, AudienceGain, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -109,6 +109,11 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         creators: [file, ...parents].filter((entry) => entry.id !== drive.id)
           .map((entry) => ({ resource: entry.id, user: entry.owner, createdAt: entry.createdAt })),
         creatorsManage: drive.settings.creatorsManage,
+        // The drive's members, read only to say who a move gives the file to (issue #481).
+        async members() {
+          return (await store.teamDriveMembers(caller.workspace, drive.id)).filter((member) => member.role)
+            .map((member) => ({ subject: { kind: "user" as const, id: member.userId }, role: driveFileRole[member.role] }));
+        },
         async permitsGrant(subject) {
           if (root) return false;
           if (subject.kind !== "user") return drive.settings.allowNonMembers;
@@ -258,11 +263,35 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       const file = byId.get(id);
       return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId, await shieldedAmong(caller, situated)) : undefined;
     },
-    /** Rechecks the same permission rules while the file transaction holds the write lock. */
-    async checkMove(store: FilesRepository, caller: Caller, id: string, parentId: string | null, actions: Action[]) {
+    /**
+     * Who a move under `parentId` (null: the top of the caller's files) would give the file to, or a higher role on it,
+     * as the authorization service counts them (issue #481): read from `store`, so that inside the file transaction it
+     * is what the move will do. Throws as `drive.access.get` does where the caller may not list who has access to the
+     * file, where it is or where it would be, or to the folder it would go into: the answer says whom that folder gives.
+     */
+    async gains(caller: Caller, id: string, parentId: string | null, store = repository): Promise<AudienceGain[]> {
+      if (!authorization?.gains || !caller.context) return [];
+      if (parentId) await check(caller, parentId, "list_access", store);
+      const catalog = await store.catalog(caller.workspace);
+      const file = catalog.find((entry) => entry.id === id);
+      if (!file) throw unknown();
+      const before = (await placements(caller, catalog, store)).get(id)!;
+      // Where it would be: under the folder, and owned as the move owns a file it takes out of a shared drive (moves.ts).
+      const moved: OwnedFile = { ...file, parentId };
+      const planned = catalog.map((entry) => entry.id === id ? moved : entry);
+      if (driveIdOf(catalog, id) && !(parentId && driveIdOf(planned, id))) moved.owner = parentId ? catalog.find((entry) => entry.id === parentId)?.owner ?? caller.user : caller.user;
+      const after = (await placements(caller, planned, store)).get(id)!;
+      return authorization.gains(caller.context, fileRef(caller.workspace, id), before, after);
+    },
+    /**
+     * Rechecks the same permission rules while the file transaction holds the write lock, and then runs `also` there, as
+     * a confirmed move holds whom it gives the file to.
+     */
+    async checkMove(store: FilesRepository, caller: Caller, id: string, parentId: string | null, actions: Action[], also?: () => Promise<void>) {
       const checkBoth = async (current: Caller) => {
         for (const action of actions) await check(current, id, action, store);
         if (parentId) await check(current, parentId, "create_child", store);
+        await also?.();
       };
       const context = caller.context;
       if (!context) return checkBoth(caller);

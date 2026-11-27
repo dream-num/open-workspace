@@ -559,7 +559,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let askAgain: (() => Promise<WorkspaceError>) | undefined;
     if (asks && options.requests) {
       const requests = options.requests;
-      const act = { capability: id, input: values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
+      // The address told when a task ends receives its outcome: it is part of what is confirmed.
+      const act = { capability: id, input: callback ? { ...values, callback } : values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
       const resolution = asks.decision === "forbidden" || context.actor.kind === "service" ? "ask_admin" : "approve_yourself";
       const caller = context;
       const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)

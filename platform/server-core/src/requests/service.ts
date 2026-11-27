@@ -311,7 +311,9 @@ export function createRequests(options: RequestsOptions): Requests {
     async confirmation(context, definition, act, ruling, { make, renew }) {
       const kind: RequestKind = ruling.decision === "forbidden" ? "exception" : "confirmation";
       const fingerprint = fingerprintOfAct(act);
-      const key = `${kind}:${context.actor.id}:${context.delegation?.grant ?? ""}:${fingerprint}`;
+      // A caller's idempotency key names one operation: the same act under another key is another operation, asked
+      // about on its own, and a repeat under the same key, or under none, is a retry of the one that was confirmed.
+      const key = `${kind}:${context.actor.id}:${context.delegation?.grant ?? ""}:${fingerprint}:${context.idempotencyKey ?? ""}`;
       const latest = await repository.latest(context.workspace, key);
       if (latest?.state === "waiting") return latest;
       if (latest && !renew) {

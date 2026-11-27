@@ -492,6 +492,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               try {
                 const refusal = await checkAction(live, { capability: act.capability, effect: act.effect } as AgentTool, act.input);
                 if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
+                const unsettled = unsettledTime(live, act.effect, act.input);
+                if (unsettled) throw new WorkspaceError("forbidden", unsettled);
                 const now = withinPlan(acting(live), request.id, index);
                 if (!administratorsOwnAgent(now)) throw new WorkspaceError("forbidden", `${live.base.actor.name} no longer administers this organization, so the plan stops here.`);
                 const ruled = await registry.agentDecision(now, { id: act.capability, effect: act.effect });
@@ -612,6 +614,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     }
   }
 
+  /**
+   * Why a call may not run yet because a time the person said is not settled (GLB-051): a call that changes something
+   * with a day or a time in it waits until they say which they meant. Asked of every call, a plan's acts too.
+   */
+  function unsettledTime(live: Live, effect: AgentTool["effect"], input: unknown): string | undefined {
+    return effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
+  }
+
   async function checkAction(live: Live, tool: AgentTool, input: unknown): Promise<GateAnswer | undefined> {
     if (live.stopping) return { allow: false, outcome: "refused", reason: "The run was stopped." };
     const { base } = live;
@@ -667,7 +677,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (refusal) return decide(id, refusal);
         // A time the person has not settled is never settled by a call: nothing that changes anything with a day or a
         // time in it runs first (GLB-051).
-        const unsettled = tool.effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
+        const unsettled = unsettledTime(live, tool.effect, input);
         if (unsettled) return decide(id, { allow: false, outcome: "refused", reason: unsettled });
         // The registry records what a rule forbids under the request it was asked with: the note names the same.
         const deciding = acting(live);

@@ -289,6 +289,18 @@ export function askedInPerson(context: ExecutionContext, fingerprint: string): E
   return Object.assign({ ...context }, { [approval]: fingerprint, [inPerson]: true as const });
 }
 
+/** Where the pipeline marks each call it admits, server-side only. */
+const callKey = Symbol("call");
+
+/**
+ * A value the pipeline makes for each call it admits, the same for everything that call asks of its capability (the
+ * acts, the confirmation, the run) and new for a call a capability makes in turn: what a module may key what it
+ * resolved for one call on, in a `WeakMap`. No client sets it, unlike a request id. Absent outside the pipeline.
+ */
+export function callOf(context: ExecutionContext): object | undefined {
+  return (context as { [callKey]?: object })[callKey];
+}
+
 /** Where a confirmed call carries what it was approved to do, server-side only. */
 const confirmedActKey = Symbol("confirmedAct");
 
@@ -614,7 +626,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
-    caller = withinTask(caller);
+    // Each call is its own, also one a capability makes in turn with its caller's context.
+    caller = Object.assign({ ...withinTask(caller) }, { [callKey]: {} });
     // What a queued task was admitted with, before this call's own reach takes its place below.
     const carried = (caller as GrantContext)[admittedReach];
     // A step of a task that repeats the call the task was queued for is that call's act, also when it is refused

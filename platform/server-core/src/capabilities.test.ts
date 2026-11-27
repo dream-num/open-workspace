@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { askedInPerson, confirmedActOf, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, holdToConfirmed, itemCovers, Picture, type Capability } from "./capabilities.ts";
+import { askedInPerson, callOf, confirmedActOf, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, holdToConfirmed, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -37,10 +37,11 @@ test("a call runs with the context it was given, and answers with the output", a
   let seen: ExecutionContext | undefined;
   registry.register([note({ run: (input, context) => { seen = context; return { id: `for ${input.text}` }; } })]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "hello" }, person()), { id: "for hello" });
-  // The pipeline adds which operation the call is (AGP-044), and nothing else.
+  // The pipeline adds which operation the call is (AGP-044) and its own mark of the call (`callOf`), and nothing else.
   const { operationId, ...given } = seen!;
   assert.equal(typeof operationId, "string");
-  assert.deepEqual(given, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
+  assert.ok(callOf(seen!));
+  assert.deepEqual(JSON.parse(JSON.stringify(given)), { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
 });
 
 test("a mention task carries its queue reach and a reason only while waiting (AGP-071, CHAT-102)", async () => {
@@ -865,4 +866,37 @@ test("one test of an item for every way it is asked: act, end, organization, aud
   assert.equal(await itemCovers({ ...item, resource: { kind: "chat.thread" } }, "read", "chat.thread", { ...target, id: "other" }, check), true);
   assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, check), false);
   assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, { ...check, covers: async () => true }), true);
+});
+
+test("each admitted call is marked with a value of its own, which its acts, confirmation and run share and no client sets", async () => {
+  const { registry, requests, app, signedIn, refused } = confirming();
+  const seen: { where: string; call?: object }[] = [];
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([
+    note({
+      definition: definition({ id: "notes.call.mark", effect: "external", acts, input: { type: "object", properties: { text: { type: "string" } } } }),
+      acts: (_input, context) => { seen.push({ where: "acts", call: callOf(context) }); return acts; },
+      confirmation: (_input, context) => { seen.push({ where: "confirmation", call: callOf(context) }); return { shown: {} }; },
+      run: async (_input, context) => {
+        seen.push({ where: "run", call: callOf(context) });
+        await registry.execute("notes.call.inner", {}, { ...context, idempotencyKey: undefined });
+        return { id: "n1" };
+      },
+    }),
+    note({ definition: definition({ id: "notes.call.inner", acts, input: { type: "object" } }), run: (_input, context) => { seen.push({ where: "inner", call: callOf(context) }); return { id: "n2" }; } }),
+  ]);
+  assert.equal(callOf(app()), undefined);
+  const request = (await refused(registry.execute("notes.call.mark", {}, app()))).detail.request!.id;
+  await requests.decide(signedIn(), request, "approve");
+  seen.length = 0;
+  // The same request id as the call before: still a call of its own.
+  await registry.execute("notes.call.mark", {}, app());
+  const outer = seen.filter((entry) => entry.where !== "inner");
+  assert.deepEqual([...new Set(outer.map((entry) => entry.where))].sort(), ["acts", "confirmation", "run"]);
+  assert.ok(outer[0].call && outer.every((entry) => entry.call === outer[0].call), "one value for the whole call");
+  const inner = seen.filter((entry) => entry.where === "inner");
+  assert.ok(inner.length && inner.every((entry) => entry.call && entry.call !== outer[0].call), "a call made in turn has its own");
+  seen.length = 0;
+  await registry.execute("notes.call.inner", {}, app());
+  assert.notEqual(seen[0].call, outer[0].call, "another call with the same request id has another");
 });

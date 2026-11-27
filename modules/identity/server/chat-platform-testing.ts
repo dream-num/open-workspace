@@ -17,6 +17,11 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
     assert.deepEqual((await repo.installation("default", "first"))?.credentials, credentials);
     assert.deepEqual((await repo.destination("test-chat", "test-team"))?.credentials, credentials);
     assert.deepEqual((await repo.installations("default")).map(row => row.credentials), [credentials]);
+    // An installation kept under a placeholder takes its platform's id once it is known, and is found by it.
+    await repo.update({ ...installation, installation: "test-public-id", credentials, updatedAt: 12 });
+    assert.equal(await repo.destination("test-chat", "test-team"), undefined);
+    assert.equal((await repo.destination("test-chat", "test-public-id"))?.id, "first");
+    await repo.update({ ...installation, credentials, updatedAt: 13 });
     const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "ignored", outcome: "from_a_bot" };
     assert.deepEqual((await Promise.all([repo.claim(row), repo.claim(row)])).sort(), [false, true]);
     assert.ok(await repo.create({ ...installation, id: "second", installation: "another-team" }));

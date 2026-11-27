@@ -7,11 +7,22 @@ import { token } from "@open-workspace/server-core/module";
 /** A credential as an installation keeps it: a secret by its reference in the secret store, any other value as it is. */
 export type StoredCredential = { ref: string } | { value: string };
 
-export interface StoredInstallation extends Omit<ChatInstallation, "credentials" | "manifest" | "requestUrl"> {
+export interface StoredInstallation extends Omit<ChatInstallation, "installation" | "credentials" | "manifest" | "requestUrl"> {
   workspace: string;
+  /** The platform's id of the installation, or its placeholder until that is known (`installationPlaceholder`). */
+  installation: string;
   /** By the ids the platform's connector declares. */
   credentials: Record<string, StoredCredential>;
 }
+
+/**
+ * Where a platform takes the installation's id from a credential, the installation is kept under this id of the
+ * server's own until that credential is entered. It is the row's own and is never shown, answered or delivered to.
+ */
+export const installationPlaceholder = (id: string) => "pending:" + id;
+/** The platform's id of the installation, or nothing while it is not known yet. */
+export const knownInstallation = (row: Pick<StoredInstallation, "id" | "installation">) =>
+  row.installation === installationPlaceholder(row.id) ? undefined : row.installation;
 
 /** An installation that is not off receives once every credential its connector declares and the bot's id are there. */
 export function enabledState(row: StoredInstallation, connector: Pick<ChatPlatformConnector, "credentials">) {
@@ -48,6 +59,7 @@ export interface ChatPlatformRepository {
   installation(workspace: string, id: string): Promise<StoredInstallation | undefined>;
   destination(platform: string, installation: string): Promise<StoredInstallation | undefined>;
   create(row: StoredInstallation): Promise<boolean>;
+  /** Also changes the platform's id of the installation, which the caller has checked no other installation has. */
   update(row: StoredInstallation): Promise<void>;
   remove(workspace: string, id: string): Promise<void>;
   claim(row: StoredChatDelivery): Promise<boolean>;

@@ -5,6 +5,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { readCredentials } from "./chat-platform-credentials.ts";
+import { knownInstallation } from "./chat-platform-repository.ts";
 import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
 import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
@@ -30,7 +31,8 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
       if (!registered) return reply.code(404).send();
       const result = await repository.atomically(async store => {
         const row = await store.destination(platform, installation);
-        if (!row || row.state === "off") return { status: 404 };
+        // An installation whose id is not known yet has no address, whatever its placeholder is.
+        if (!row || row.state === "off" || knownInstallation(row) === undefined) return { status: 404 };
         // A replacement character introduced by decoding would change the bytes the connector verifies.
         if (!request.body || !isUtf8(request.body)) return { status: 401 };
         const received = { headers: request.headers, rawBody: request.body.toString("utf8") };

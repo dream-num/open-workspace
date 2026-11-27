@@ -11,7 +11,7 @@ import { backoff, RetryLater, type Tasks } from "@open-workspace/server-core/tas
 import { forgetCredential, readCredentials, sendable, sendingMark } from "./chat-platform-credentials.ts";
 import { requireLiveReply } from "./chat-platform-deliveries.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
-import { enabledState, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
+import { enabledState, knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 const identifyTask = "identity.platform.identify";
 export const revokedNotice = "identity.platform.revoked";
@@ -118,7 +118,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
   }
 
   const changed = (row: StoredInstallation, as: ExecutionContext) => events.publish(as, chatPlatformEvents.changed.type,
-    { id: row.id, platform: row.platform, installation: row.installation, change: "updated" }, { subject: row.id });
+    { id: row.id, platform: row.platform, installation: knownInstallation(row), change: "updated" }, { subject: row.id });
 
   /** The platform refused what requests are sent with. Its secrets are forgotten, and what a delivery is checked with stays. */
   async function revoke(store: ChatPlatformRepository, row: StoredInstallation, from: ExecutionContext) {
@@ -135,7 +135,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     await audit.add({ id: randomUUID(), workspace: row.workspace, at: row.updatedAt, actor: as.actor, channel: as.channel,
       capability: revokedNotice, requestId: as.requestId, correlationId: as.correlationId, outcome: "done",
       operation: { resource: { workspace: row.workspace, type: "identity.platform.installation", id: row.id }, ending: "revoked" } });
-    await tasks.enqueue(revokedNotice, { platform: row.platform, installation: row.installation }, as);
+    await tasks.enqueue(revokedNotice, { platform: row.platform, installation: knownInstallation(row) ?? row.appName }, as);
   }
 
   async function sendNow(id: string, request: Extract<PlatformRequest, { kind: "request" }>, context: ExecutionContext, deliveryId?: string) {

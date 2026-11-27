@@ -510,6 +510,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.doesNotMatch(await content(), /Lamp/);
       // The reviewer reads the document as merging would leave it before merging: the SDK's preview, over the main
       // document that moved since, with the agent's lamp beside the person's chair (AGP-052).
+      // An agent reads the result of its own worktree, never another agent's (AGP-051), over HTTP and MCP.
+      const own = await tool("office.worktree.preview", { id: file, worktree: mine.id, content: true }, assistant.headers);
+      assert.equal(own.refused, false, JSON.stringify(own.output).slice(0, 300));
+      assert.match(JSON.stringify(own.output.content), /Lamp 40/);
+      const other = await server.capability("office.worktree.preview", { id: file, worktree: mine.id, content: true }, pricing.headers);
+      assert.deepEqual([other.status, other.body.code], [403, "forbidden"], JSON.stringify(other.body).slice(0, 300));
+      assert.doesNotMatch(JSON.stringify(other.body), /Lamp/);
+      assert.equal((await server.capability("office.worktree.preview", { id: file, worktree: mine.id }, pricing.headers)).status, 200, "whether it fits is not its content");
       const looked = await ok("office.worktree.preview", { id: file, worktree: mine.id, content: true }, ada) as WorktreePreview;
       assert.deepEqual([looked.status, looked.behind], ["fits", true]);
       for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(JSON.stringify(looked.content), new RegExp(text), `${text} in the preview`);
@@ -525,6 +533,9 @@ for (const kind of ["sqlite", "postgres"] as const) {
       const theirs = (await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[]).find((entry) => entry.written.by.kind === "service")!;
       await ok("office.worktree.submit", { id: file, worktree: theirs.id }, pricing.headers);
       // Nothing moved since it was made: the result is the frozen draft, over MCP too.
+      const elsewhere = await tool("office.worktree.preview", { id: file, worktree: theirs.id, content: true }, assistant.headers);
+      assert.equal(elsewhere.refused, true, "one agent does not read another's draft over MCP either");
+      assert.doesNotMatch(JSON.stringify(elsewhere.output), /Rug/);
       const unmoved = await tool("office.worktree.preview", { id: file, worktree: theirs.id, content: true }, ada);
       assert.deepEqual([unmoved.refused, unmoved.output.status, unmoved.output.behind], [false, "fits", false]);
       assert.match(JSON.stringify(unmoved.output.content), /Rug 80/);

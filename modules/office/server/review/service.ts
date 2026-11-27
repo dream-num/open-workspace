@@ -278,6 +278,11 @@ export function documentReviews(options: ReviewOptions) {
      */
     async preview(context: ExecutionContext, id: string, content = false): Promise<WorktreePreview> {
       const kept = await found(context, id);
+      // A worktree's content is read by people with access and by its own author alone, as on the SDK's routes
+      // (sdk.ts, `guardWorktrees`): one agent never reads another's draft, here neither (AGP-051).
+      if (content && agentCall(context) && kept.author !== authorOf(context)) {
+        throw new WorkspaceError("forbidden", "An agent reads only the worktree it is the author of. Ask without content to see whether this one fits.", { detail: { resolution: "ask_resource_owner" } });
+      }
       const caller = callerOf(context);
       const { revision } = await collaboration?.open(caller, kept.file) ?? { revision: kept.baseRevision };
       if (kept.state === "merged") return { id: kept.id, file: kept.file, status: "merged", revision };

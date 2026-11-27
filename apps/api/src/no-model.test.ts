@@ -178,8 +178,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an outsid
       // My agents lists it beside her own agent, whose work on its own waits for a model it does not have.
       const { agents } = await own<AgentList>("identity.agent.list");
       assert.ok(agents.some((entry) => entry.kind === "app" && entry.id === agent.client && entry.state === "active"));
-      const inside = agents.find((entry) => entry.kind === "inside");
-      assert.notEqual(inside?.work?.state, "working");
+      // Her own agent is made at her first use of it, and nothing here used it: it is not there, and nothing of it runs.
+      assert.equal(agents.find((entry) => entry.kind === "inside"), undefined);
     });
   });
 
@@ -190,5 +190,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an outsid
     // Nothing was refused for want of a model either: no call was even asked of the models module.
     assert.deepEqual(await own("admin.audit.list", { capability: "models.call" }), []);
     assert.deepEqual(await api.database.models.usage("default", { limit: 10 }), []);
+    // Nothing is left waiting: every task this path queued ends (the office's reconciling of the sheet a moment
+    // later), and none of them is a model's or the inside agent's.
+    const until = Date.now() + 60_000;
+    let pending: { kind: string; state: string }[] = [];
+    do {
+      const tasks = await api.database.work.tasks.list({ workspace: "default", limit: 500 });
+      assert.ok(tasks.length < 500);
+      assert.deepEqual(tasks.filter((task) => /^(models|copilot)\./.test(task.kind)).map((task) => task.kind), []);
+      pending = tasks.filter((task) => ["queued", "waiting", "retrying"].includes(task.state)).map(({ kind, state }) => ({ kind, state }));
+      if (!pending.length) break;
+      await wait(100);
+    } while (Date.now() < until);
+    assert.deepEqual(pending, []);
   });
 });

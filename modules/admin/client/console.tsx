@@ -48,7 +48,7 @@ const placeholders: Omit<Entry, "href" | "messages">[] = [
 export const overview = { id: "console.apps", section: "apps" as const, name: "Overview", order: 0 };
 
 const sectionNames: Record<AdminSection, string> = {
-  directory: "Directory", devices: "Devices", apps: "Apps", security: "Security", reporting: "Reporting", billing: "Billing", account: "Account",
+  directory: "Directory", devices: "Devices", apps: "Apps", connections: "Connections", security: "Security", reporting: "Reporting", billing: "Billing", account: "Account",
 };
 export const sectionName = (section: AdminSection) => translateText(`admin.section.${section}`, sectionNames[section]);
 export const entryName = (entry: Pick<Entry, "id" | "name" | "messages">) => translateText(`${entry.messages}.admin.${entry.id}.name`, entry.name);

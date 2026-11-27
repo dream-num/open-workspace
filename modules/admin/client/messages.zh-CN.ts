@@ -288,6 +288,7 @@ export default {
   "admin.section.account": "账号",
   "admin.section.apps": "应用",
   "admin.section.billing": "结算",
+  "admin.section.connections": "连接",
   "admin.section.devices": "设备",
   "admin.section.directory": "目录",
   "admin.section.reporting": "报告",

@@ -46,8 +46,8 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const pendingMoves = sql("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id");
   const moved = sql("DELETE FROM models_feature_moves WHERE workspace_id = ?");
   const spent = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ?");
-  // Who made a call is kept as the actor's JSON: a person's share is read from it.
   const spentByMeter = sql("SELECT meter, COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ? GROUP BY meter");
+  // Who made a call is kept as the actor's JSON: a person's share is read from it.
   const spentBy = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ? AND json_extract(actor, '$.id') = ?");
   return repositoryOf<ModelsRepository>(database, {
     connections: () => (connections.all() as ConnectionRow[]).map(connectionRow),

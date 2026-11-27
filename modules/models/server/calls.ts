@@ -8,7 +8,7 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
   AgentMeter, TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
-  TranscriptStream, ModelMeter,
+  TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { serves } from "./catalog.ts";
@@ -19,7 +19,7 @@ import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
 import { failureOf, ProviderFailure, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import { translateBatches, translateWith } from "./providers/translation.ts";
-import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
+import type { ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
  * One call (docs/design/models.md, section 4). A use is served only while its feature is on for the caller's

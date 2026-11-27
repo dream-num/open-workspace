@@ -6,12 +6,12 @@ import { administers } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
-import { modelKinds, modelMeters, type ModelKind, type ModelMeter } from "@open-workspace/server-core/models";
+import { modelKinds, type ModelKind } from "@open-workspace/server-core/models";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
 import { presetOf, presets } from "./presets.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type FoundModel, type Provider } from "./providers/index.ts";
-import { modelCapabilities, type ConnectionLimits, type ModelConnection, type ModelEntry, type ModelRef, type ModelsRepository, type UseSetting } from "./repository.ts";
+import { modelCapabilities, modelMeters, type ModelMeter, type ConnectionLimits, type ModelConnection, type ModelEntry, type ModelRef, type ModelsRepository, type UseSetting } from "./repository.ts";
 
 /*
  * Admin › Apps › AI models as capabilities (docs/design/models.md, section 6), served over HTTP to the page and the

@@ -8,11 +8,10 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { dataKinds } from "@open-workspace/server-core/data-policy";
 import type { Events } from "@open-workspace/server-core/events";
-import { modelMeters } from "@open-workspace/server-core/models";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import { budgetOf, monthStart, organizationPolicyKeys, policyKeys, refKey, refOfKey, type ModelPolicy } from "./policy.ts";
-import type { ModelRef, ModelsRepository } from "./repository.ts";
+import { modelMeters, type ModelRef, type ModelsRepository } from "./repository.ts";
 
 /*
  * Policies and budgets as capabilities (A2; docs/design/models.md, sections 3 and 6). An organization's

@@ -1,8 +1,8 @@
 import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
-import type { ModelKind, ModelMeter } from "@open-workspace/server-core/models";
+import type { ModelKind } from "@open-workspace/server-core/models";
 import type {
-  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelRef, UsageOutcome, UsageRecord, UseSetting,
+  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, UsageOutcome, UsageRecord, UseSetting,
 } from "@open-workspace/models-server/repository";
 import type { Migration } from "./migration.ts";
 

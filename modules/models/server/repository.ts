@@ -1,5 +1,5 @@
 import type { Actor } from "@open-workspace/core/context";
-import type { ModelKind, ModelMeter } from "@open-workspace/server-core/models";
+import { agentMeters, type ModelKind } from "@open-workspace/server-core/models";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -16,6 +16,15 @@ import { token } from "@open-workspace/server-core/module";
  */
 export const modelCapabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "streaming-transcription", "speech", "translation"] as const;
 export type ModelCapability = (typeof modelCapabilities)[number];
+
+/*
+ * Whose cost a call is (AGP-073): a person's conversations with their Workspace Agent, the agent working on its own
+ * (an inside agent's lines, `agentMeters`), the organization's agent (a service account in such a line), or a workspace
+ * service a person, a program or a flow called. Outside agents bring their own models and appear only by the
+ * workspace services they call, under their app. Every line counts against the organization's budget.
+ */
+export const modelMeters = [...agentMeters, "organizationAgent", "service"] as const;
+export type ModelMeter = (typeof modelMeters)[number];
 
 /** A model of a connection, as a use points at it. */
 export interface ModelRef { connection: string; model: string }

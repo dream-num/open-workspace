@@ -67,15 +67,11 @@ export type ModelRun = (typeof modelRuns)[number];
 
 /*
  * Whose model costs a call is (AGP-073). An inside agent's feature says which of its lines its calls are metered in:
- * a person's `conversation`s with their agent, or the agent working `onItsOwn`. A call of such a feature made as a
- * service account is the organization's agent (`organizationAgent`); any other call is a workspace `service` a
- * person, a program or a flow asked for. Outside agents bring their own models and appear here only by the workspace
- * services they call, under their own app. Every line counts against the organization's budget.
+ * a person's `conversation`s with their agent, or the agent working `onItsOwn`. The models module meters every call
+ * by it, by the inside agent the call's actor names, or as a workspace service (modules/models).
  */
 export const agentMeters = ["conversation", "onItsOwn"] as const;
 export type AgentMeter = (typeof agentMeters)[number];
-export const modelMeters = [...agentMeters, "organizationAgent", "service"] as const;
-export type ModelMeter = (typeof modelMeters)[number];
 
 /** One AI feature of a module, declared in its manifest beside its uses. */
 export interface ModelFeatureDeclaration {

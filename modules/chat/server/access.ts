@@ -1,8 +1,9 @@
 import { CONVERSATION, CONVERSATION_SUBJECT, INBOX } from "@open-workspace/chat-contracts";
 import { rank, roles, type Role } from "@open-workspace/core/access";
+import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
 import type { ChatRepository } from "./repository.ts";
-import { admitsGuests } from "./rules.ts";
+import { admitsGuests, permissionsOf } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 
 /*
@@ -17,7 +18,7 @@ import type { ChatSettings } from "./settings.ts";
  */
 
 export function registerChatAccess(authorization: Authorization | undefined, repository: ChatRepository, settings: ChatSettings,
-  rolesOf: (workspace: string, users: string[]) => Promise<Map<string, string>>) {
+  rolesOf: (workspace: string, users: string[]) => Promise<Map<string, WorkspaceRole>>) {
   if (!authorization) return;
   const hidden = (id: string): Placement => ({ owner: "", parents: [], boundary: { id, hidden: true } });
 
@@ -35,6 +36,28 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
         placements.set(id, reads
           ? { owner: conversation.createdBy, parents: [], boundary: { id, role: member!.role === "manager" ? "manager" : "editor" } }
           : hidden(id));
+      }
+      return placements;
+    },
+  });
+
+  authorization.register({
+    type: "chat.thread",
+    async resolve(workspace, ids, context) {
+      const placements = new Map<string, Placement>();
+      if (context.workspace !== workspace) return placements;
+      const user = context.actor.id;
+      const role = (await rolesOf(workspace, [user])).get(user);
+      if (!role) return placements;
+      const guests = await settings.guests(workspace);
+      for (const id of ids) {
+        const root = await repository.message(workspace, id);
+        if (!root || root.thread || root.notice || root.removedAt) continue;
+        const entry = await repository.conversationMembership(workspace, root.conversation, user);
+        if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || root.position < entry.member.firstPosition) continue;
+        if (role === "guest" && !admitsGuests(entry.conversation)) continue;
+        const { post } = permissionsOf(entry.conversation, entry.member, role, guests);
+        placements.set(id, { owner: "", parents: [root.conversation], boundary: { id: root.conversation, role: post.allowed ? "commenter" : "viewer" } });
       }
       return placements;
     },

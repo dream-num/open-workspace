@@ -9,6 +9,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ChatCalls } from "./calls.ts";
 import type { ChatProvider } from "./provider.ts";
@@ -108,6 +109,18 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   });
   const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
+  });
+  /**
+   * The files an app's call names, so that an item on each covers it instead of one on every file (AGP-021). Chat
+   * still decides for itself what the caller may see of them; a person's own call is decided as before.
+   */
+  const namingFiles = (capability: Capability<Input>): Capability<Input> => ({
+    ...capability,
+    resources(input, context) {
+      if (!agentCall(context) || !Array.isArray(input.files)) return [];
+      const files = input.files.filter((id): id is string => typeof id === "string");
+      return { targets: files.map(id => ({ workspace: context.workspace, type: "drive.file", id })), uses: [] };
+    },
   });
   /** A capability that needs calls: Chat's own availability first, then whether the organization has calls on. */
   const withCalls = (capability: Capability<Input>): Capability<Input> => ({
@@ -242,7 +255,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
-      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
+      // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
+      acts: [
+        { act: "read", resource: "chat.conversation", target: "conversation", unless: "thread" },
+        { act: "read", resource: "chat.thread", target: "thread", when: "thread" },
+      ],
       input: object({
         conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
@@ -275,7 +292,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.message.send", version: 2, idempotent: true,
       acts: [
-        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove" },
+        // A reply in a thread asks for the thread, not for posting in the whole conversation.
+        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove", unless: "thread" },
         { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
       ],
       description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
@@ -398,13 +416,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId, before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["conversation"]),
       output: { type: "array", items: { type: "object", required: ["file", "message"], properties: { file: fileCard, message: { type: "string" }, thread: { type: "string" }, sender: person, sentAt: { type: "integer" }, position: { type: "integer" } } } },
     }, (input, context) => chat.files(context, input as { conversation: string; before?: number; limit?: number })),
-    query({
+    namingFiles(query({
       id: "chat.file.check",
       acts: [{ act: "read", resource: "drive.file" }],
       description: "Before sending Drive files to a conversation: says which of its members cannot open each, whether the caller may share each, and whether guests are in it, so access can be granted with chat.file.grant.",
       input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 } }, ["conversation", "files"]),
       output: { type: "object", required: ["conversation", "external", "files"], properties: { conversation: { type: "string" }, external: { type: "boolean" }, files: { type: "array", items: { type: "object", properties: { file: fileCard, cannotOpen: { type: "array", items: person }, canShare: { type: "boolean" } } } } } },
-    }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] })),
+    }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] }))),
     command({
       id: "chat.file.grant", idempotent: true,
       acts: [{ act: "share", resource: "drive.file", reaches: ["people"] }],

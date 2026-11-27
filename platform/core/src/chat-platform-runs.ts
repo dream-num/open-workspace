@@ -44,7 +44,9 @@ const output = {
   properties: { id, state: { enum: [...taskStates, "waiting_for_input", "cancelling"] }, mention: text, platform: id,
     installation: id, conversation: id, question: text, ask: id },
 };
-const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false, input, output } as const;
+// A flow runs as its owner, so it could read the question and decide the agent's write for them: the person does it.
+const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cli"], execution: "inline", openWorld: false, input, output,
+  leftOut: { automation: "The person the task runs for reads and decides it on the private task page, not a flow acting as them." } } as const;
 const command = { ...personal, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
 
 export const platformTaskCapabilities = {

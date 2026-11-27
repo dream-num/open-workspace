@@ -264,6 +264,8 @@ export default {
   "office.settings.imported": "从 CSV 文件导入：编码 {encoding}，字段以 {delimiter} 分隔，小数点为 {decimal}，日期顺序为 {dates}。",
   "office.settings.save": "保存设置",
   "office.settings.conflict": "有人同时更改了这些设置。请关闭对话框后重新打开，查看他们的设置。",
+  "office.agent.banner": "正在以 {app} 的身份工作：在此所做的更改属于该应用，其对需审核文档的更改会等待人员审核。",
+  "office.agent.bannerUnnamed": "正在以应用的身份工作：在此所做的更改属于该应用，其对需审核文档的更改会等待人员审核。",
   "office.review.title": "智能体更改",
   "office.review.loading": "正在加载设置…",
   "office.review.enabled": "智能体的更改需要审核",

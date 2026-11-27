@@ -14,7 +14,8 @@ import { routes } from "@open-workspace/core/api";
 import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import type { OfficeMountOptions } from "./session";
-import { onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
+import { agentApp, onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
+import { translateText } from "@open-workspace/client-core/i18n";
 import { packLanguage, univerLocale } from "./commands";
 
 /*
@@ -156,7 +157,7 @@ export function register(univer: Univer, plugins: Entry[]) {
 }
 
 /** The person the client works as, and its texts in the editor's language. */
-export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }) {
+export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }, container?: HTMLElement) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
   // A protected file: the local cache is off before anything loads, and whatever an earlier session left is cleared.
@@ -178,6 +179,7 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
   if (file && token) {
     appTokens.delete(file.id);
     await asTheApp(univer, token);
+    if (container) univer.onDispose(workingAs(container, file.id, options.locale));
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
@@ -193,6 +195,24 @@ const types: Record<OfficeKind, UniverInstanceType> = {
   sheet: UniverInstanceType.UNIVER_SHEET, doc: UniverInstanceType.UNIVER_DOC, smartdoc: UniverInstanceType.UNIVER_DOC,
   slide: UniverInstanceType.UNIVER_SLIDE, base: UniverInstanceType.UNIVER_BASE, board: UniverInstanceType.UNIVER_BOARD, pdf: UniverInstanceType.UNIVER_PDF,
 };
+
+/**
+ * The line over a browser agent's page that says whom it works as (AGP-053), so that a person who opened someone's
+ * link with a token sees that what they change here is the app's. Answers how to take it away.
+ */
+function workingAs(container: HTMLElement, file: string, locale: Locale) {
+  const name = agentApp(file);
+  const banner = document.createElement("div");
+  banner.className = "office-agent-banner";
+  banner.setAttribute("role", "status");
+  banner.appendChild(document.createElement("span")).textContent = name
+    ? translateText("office.agent.banner", "Working as {app}: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.", locale, { app: name })
+    : translateText("office.agent.bannerUnnamed", "Working as an app: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.", locale);
+  // The line stands over the editor's top edge, whatever the product draws there.
+  if (getComputedStyle(container).position === "static") container.style.position = "relative";
+  container.append(banner);
+  return () => banner.remove();
+}
 
 /**
  * The collaboration client's requests with an app's token. The client asks through Univer's HTTP service, whose

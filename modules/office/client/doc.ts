@@ -56,7 +56,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   });
 
   try {
-    if (together) await together.prepare(univer, kind, options, file);
+    if (together) await together.prepare(univer, kind, options, file, container);
     const loaded = together && await together.loadUnit(univer, kind, file.id, !options.view) ? univerAPI.getDocument(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this document.");
     const document = loaded || univerAPI.createDocument({

@@ -31,6 +31,11 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
    * and without a workspace server.
    */
   review?: Pick<DocumentReviewSetting, "enabled" | "limit">;
+  /**
+   * Set on a browser agent's page (AGP-053, agent-page.ts): the editor works as this app, its name or "" where the
+   * workspace did not say, and the actions that are the person's own are disabled.
+   */
+  agent?: { app: string };
 }
 
 /**

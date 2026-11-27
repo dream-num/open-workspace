@@ -7,6 +7,7 @@ import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, OfficeMountOptions, ProductModule } from "./session";
 import { comparisonOf } from "./compare";
+import { agentApp } from "./agent-page";
 
 // The menus and toolbars of every editor keep their English beside their entries; their translations come here.
 registerMessages("office.menu", { "zh-CN": () => import("./menus.zh-CN") });
@@ -77,8 +78,12 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       // In development the Facade is reachable from the console, so a result can be read back from the model.
       if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
       const grown = new Set<() => void>();
-      // An editor that only shows a document, as a merge preview, has no menus to follow the setting.
-      if (options.collaboration && !(options as OfficeMountOptions).view) void readReview(session, file.id, grown);
+      // A browser agent's page works as its app, which the editor learnt while it opened.
+      const app = (options as OfficeMountOptions).view ? undefined : agentApp(file.id);
+      if (app !== undefined) session.agent = { app };
+      // An editor that only shows a document, as a merge preview, has no menus to follow the setting, nor has an
+      // agent's page, where the entry is the person's.
+      else if (options.collaboration && !(options as OfficeMountOptions).view) void readReview(session, file.id, grown);
       return Object.assign(session, {
         watch: (events: EditorEvents) => watch(session, file.id, events, grown),
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the

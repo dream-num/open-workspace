@@ -107,7 +107,7 @@ export const mount: MountEditor<BoardSession> = async (container, file, data, op
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createBoard>[0]>;
-    if (together) await together.prepare(univer, "board", options, file);
+    if (together) await together.prepare(univer, "board", options, file, container);
     const loaded = together && await together.loadUnit(univer, "board", file.id, !options.view) ? api.getBoard(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this whiteboard.");
     const board = loaded || api.createBoard({ ...(data as Data | undefined ?? getBoardsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });

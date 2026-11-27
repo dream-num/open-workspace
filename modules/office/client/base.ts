@@ -71,7 +71,7 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
 
     const api = newAPI();
     type Snapshot = NonNullable<Parameters<typeof api.createBase>[0]>;
-    if (together) await together.prepare(univer, "base", options, file);
+    if (together) await together.prepare(univer, "base", options, file, container);
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const base = loaded || api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });

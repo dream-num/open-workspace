@@ -65,7 +65,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
 
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
-    if (together) await together.prepare(univer, "pdf", options, file);
+    if (together) await together.prepare(univer, "pdf", options, file, container);
     const loaded = together && await together.loadUnit(univer, "pdf", file.id, !options.view) ? api.getPdf(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this PDF.");
     const pdf = loaded || api.createPdf({ ...(data as Data | undefined ?? getPdfsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });

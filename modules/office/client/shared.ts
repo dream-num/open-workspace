@@ -92,7 +92,8 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       "separator",
       { id: "file.share", label: "Share", children: [
         unavailable("file.share.people", "Share with others", "server"),
-        { id: "file.share.link", label: "Copy link", run: ({ app }) => app.copyLink() },
+        // On a browser agent's page the person's own actions are left to the person (AGP-053).
+        { id: "file.share.link", label: "Copy link", run: ({ app }) => app.copyLink(), blocked: ({ session }) => session.agent ? "agent" : false },
       ] },
       unavailable("file.email", "Email", "server"),
       { id: "file.download", label: "Download", children: [
@@ -111,11 +112,11 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       "separator",
       { id: "file.details", label: "Details", run: ({ app }) => app.details() },
       // The document's own locale (G6), after Google Sheets' File › Settings; Language above stays the interface's.
-      { id: "file.settings", label: "Settings", blocked: ({ server }) => server ? false : "offline",
+      { id: "file.settings", label: "Settings", blocked: ({ server, session }) => session.agent ? "agent" : server ? false : "offline",
         run: async ({ app }) => app.openDialog((await import("./DocumentSettingsDialog")).DocumentSettingsDialog) },
       // "Agent changes need review" and the document's worktrees (AP5), beside the document's other settings.
       // On a phone it is among the editor's More actions, so that a reviewer merges from there too.
-      { id: "file.review", label: "Agent changes", phone: true, blocked: ({ server, session }) => server ? reviewBlocked(session.review) : "offline",
+      { id: "file.review", label: "Agent changes", phone: true, blocked: ({ server, session }) => session.agent ? "agent" : server ? reviewBlocked(session.review) : "offline",
         run: async ({ app }) => app.openDialog((await import("./AgentReviewDialog")).AgentReviewDialog) },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
         id: `file.language.${locale}`, label: localeNames[locale], literal: true,

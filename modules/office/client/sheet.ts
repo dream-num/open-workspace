@@ -44,7 +44,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   });
 
   try {
-    if (together) await together.prepare(univer, "sheet", options, file);
+    if (together) await together.prepare(univer, "sheet", options, file, container);
     const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
     const workbook = loaded || univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });

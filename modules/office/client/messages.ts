@@ -38,6 +38,8 @@ export default {
   "office.settings.imported": "Imported from a CSV file read as {encoding}, fields split at {delimiter}, decimals after {decimal}, dates in the order {dates}.",
   "office.settings.save": "Save settings",
   "office.settings.conflict": "Someone changed these settings meanwhile. Close the dialog and open it again to see theirs.",
+  "office.agent.banner": "Working as {app}: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.",
+  "office.agent.bannerUnnamed": "Working as an app: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.",
   "office.review.title": "Agent changes",
   "office.review.loading": "Loading the setting…",
   "office.review.enabled": "Agent changes need review",

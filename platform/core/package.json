@@ -6,6 +6,7 @@
   "description": "What page and server both need: routes, wire types, the contracts of capabilities, events, settings and localization, the file catalog's rules",
   "exports": {
     "./access": "./src/access.ts",
+    "./agent-activity": "./src/agent-activity.ts",
     "./grant": "./src/grant.ts",
     "./accounts": "./src/accounts.ts",
     "./api": "./src/api.ts",

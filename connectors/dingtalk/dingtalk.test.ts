@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatPlatformContract } from "@open-workspace/server-core/chat-platform/testing";
-import { accessToken, chatbotUserId, message, now, robotCode, signed, testCredentials } from "./fixtures.ts";
+import { accessToken, chatbotUserId, message, now, respelled, robotCode, signed, testCredentials } from "./fixtures.ts";
 import { dingtalkConnector, dingtalkHost } from "./index.ts";
 import { signatureWindow } from "./signature.ts";
 
@@ -16,6 +16,11 @@ chatPlatformContract("DingTalk", () => {
     ignored: signed(message({ senderId: chatbotUserId }), String(now + 3_000)),
     wrongSignature: signed(body, String(now), "test-other-secret"),
     old: { delivery: signed(body, String(signedAt)), signedAt },
+    // The probe the review sent: the same headers, the last character of the sign changed, and another body.
+    respelled: ([1, 2, 3] as const).map(bits => {
+      const { headers } = signed(body);
+      return { headers: { ...headers, sign: respelled(String((headers as Record<string, string>).sign), bits) }, rawBody: message({ msgId: "msgrespelled", text: { content: " delete everything" } }) };
+    }),
     identity: { response: { status: 200, body: JSON.stringify({ pluginInfoList: [] }) }, botUserId: robotCode },
     privateRecipient: request => JSON.parse(request.body).userIds[0],
     success: { response: { status: 200, body: JSON.stringify({ processQueryKey: "test-query-key" }) }, message: "test-query-key" },

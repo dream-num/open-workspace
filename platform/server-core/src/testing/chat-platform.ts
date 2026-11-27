@@ -14,6 +14,9 @@ export interface ChatPlatformFixture {
   ignored: PlatformDelivery;
   wrongSignature: PlatformDelivery;
   old: { delivery: PlatformDelivery; signedAt: number };
+  /** For a connector with `signatureId`: `mention`'s signature written in the other ways its encoding allows, under
+   * another body. Each must fail `verify` or give the signature's own id, or a signature taken once replays. */
+  respelled?: PlatformDelivery[];
   identity?: { response: PlatformResponse; botUserId: string };
   privateRecipient?(request: Extract<PlatformRequest, { kind: "request" }>): string;
   success: { response: PlatformResponse; message: string };
@@ -30,7 +33,7 @@ export interface ChatPlatformFixture {
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited } = make();
+    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, respelled, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited } = make();
     const declared = connector.credentials;
     const secrets = declared.filter(field => field.secret).map(field => credentials[field.id]);
     // A connector that encrypts is read as its caller reads it: verified, then opened with the same credentials.
@@ -93,6 +96,9 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         identifyFailure: connector.identified(refusal, operations.identify.kind === "request" ? operations.identify : undefined),
         // Where the signature covers the time alone, a changed body verifies and is refused by the signature it carries.
         signatures: connector.signatureId && [mention, altered, otherMention].map(delivery => connector.signatureId!(delivery)),
+        spellings: connector.signatureId && respelled?.map(delivery => ({
+          verified: connector.verify(delivery, credentials, now), id: connector.signatureId!(delivery),
+        })),
         manifest: connector.manifest({ appName: "Test app", requestUrl: "https://example.test/events" }),
         // Before its id is known an installation's configuration is written without the address.
         unaddressed: connector.installationFrom === undefined ? undefined : connector.manifest({ appName: "Test app" }),
@@ -129,6 +135,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.ok(signed, "a verified delivery has a signature to take");
       assert.equal(changed, signed, "a changed body is refused as a second delivery under the signature it carries");
       assert.notEqual(other, signed, "two deliveries have two signatures");
+      assert.ok(value.spellings?.length, "a connector that takes signatures supplies other spellings of one");
+      for (const spelling of value.spellings) {
+        assert.ok(!spelling.verified || spelling.id === signed, "another spelling of a signature taken verifies as a signature not taken yet");
+      }
       assert.deepEqual(value.verified.filter((_, index) => index !== 4), [true, false, false, true, false]);
     } else assert.deepEqual(value.verified, [true, false, false, true, false, false]);
     const [first, repeated, retried, other] = value.deliveries;

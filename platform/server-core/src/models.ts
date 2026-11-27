@@ -65,6 +65,14 @@ export const MODEL_USE_ID = /^[a-z][a-z0-9]*\.[a-z][A-Za-z0-9]*$/;
 export const modelRuns = ["asked", "itself"] as const;
 export type ModelRun = (typeof modelRuns)[number];
 
+/*
+ * Whose model costs a call is (AGP-073). An inside agent's feature says which of its lines its calls are metered in:
+ * a person's `conversation`s with their agent, or the agent working `onItsOwn`. The models module meters every call
+ * by it, by the inside agent the call's actor names, or as a workspace service (modules/models).
+ */
+export const agentMeters = ["conversation", "onItsOwn"] as const;
+export type AgentMeter = (typeof agentMeters)[number];
+
 /** One AI feature of a module, declared in its manifest beside its uses. */
 export interface ModelFeatureDeclaration {
   /** `<module>.<name>`, such as `translation.chat`: the module's id comes first. */
@@ -83,6 +91,8 @@ export interface ModelFeatureDeclaration {
    * proposed ticked. Nothing is on because of it: the administrator confirms.
    */
   proposed?: boolean;
+  /** The inside agent's line its calls are metered in, for a feature of an inside agent; any other feature leaves it out. */
+  meter?: AgentMeter;
 }
 
 /*

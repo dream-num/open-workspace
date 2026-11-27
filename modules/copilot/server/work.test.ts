@@ -75,6 +75,8 @@ async function world(options: Options = {}) {
   definitions.push(...options.definitions ?? []);
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
+  // What the agent did as its work on its own, as its actor says: a model a tool calls is metered so (AGP-073).
+  const ownWork: string[] = [];
   const holds = new Map<string, Promise<void>>();
   const policy = createPolicy(configuration, (capability) => tools[capability]);
   const registry = createRegistry();
@@ -85,6 +87,7 @@ async function world(options: Options = {}) {
       const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
+      if (context.actor.agent?.onItsOwn) ownWork.push(id);
       await holds.get(id);
       return { id: id + ":" + executed.length };
     },
@@ -156,7 +159,7 @@ async function world(options: Options = {}) {
   const waiting = async () => Promise.all((await tasks.list({ workspace: "acme", queue: QUEUE, states: ["queued", "waiting"], limit: 100 })).map(async (task) => (await taskStore.get(task.id))!));
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
-    repository, configuration, work, runs, agent, executed, holds, calls, told, published, subscribers, tasks, handTask, waiting, choose,
+    repository, configuration, work, runs, agent, executed, ownWork, holds, calls, told, published, subscribers, tasks, handTask, waiting, choose,
     set script(next: typeof script) { script = next; },
     set down(value: boolean) { down = value; },
     at(value: number | string) { clock = typeof value === "number" ? value : Date.parse(value); },
@@ -310,6 +313,7 @@ test("what the agent may not do directly waits as a proposal its person accepts 
   const accepted = await world_.work.accept(ada, proposal.id, { space: "team", text: "The deck is ready, see Drive." });
   assert.deepEqual([accepted.proposal.state, accepted.proposal.answeredBy], ["accepted", "ada"]);
   assert.deepEqual(world_.executed.at(-1), { id: "chat.message.send", input: { space: "team", text: "The deck is ready, see Drive." }, actor: "ada", agent: world_.agent.id });
+  assert.equal(world_.ownWork.at(-1), "chat.message.send", "the accepted act is named as the agent's work on its own");
   await assert.rejects(world_.work.accept(ada, proposal.id), /accepted already/);
   assert.ok(world_.published.some((event) => event.type === "copilot.proposal.answered" && event.data.state === "accepted" && event.data.by === "ada"));
 

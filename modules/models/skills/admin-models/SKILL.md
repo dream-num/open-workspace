@@ -25,7 +25,7 @@ Two kinds of administrator are involved. Connections, models, their prices and t
 - `capability:models.connection.list`: the connections, each with its preset, address, region, whether it is private (runs on the company's own machines), its limits, its health at its last test and how many models it offers. A key is only said to be set or not.
 - `capability:models.model.list`: the models the connections offer, with what each can do, its price, whether it is on.
 - `capability:models.feature.list`: every AI feature of the installed modules for the organization: what it does, what it sends to its models, whether it runs when asked or by itself, whether it is on and whether the deployment offers it, each use with its model, its fallbacks and the model proposed, whether it would answer now and why not, and its calls of the last 30 days.
-- `capability:models.policy.get`: the organization's policy with each setting's value, source and version, what was spent this month and where the budget stands, and every model with whether the organization allows it.
+- `capability:models.policy.get`: the organization's policy with each setting's value, source and version, what was spent this month, in all and by line (`budget.meters`: conversations with Workspace Agents, the agents on their own, the organization's agent, workspace services), and where the budget stands, and every model with whether the organization allows it.
 
 ## Steps
 
@@ -43,7 +43,7 @@ Two kinds of administrator are involved. Connections, models, their prices and t
    - `setting:models.policy.personalChoice`: whether each person chooses their own model for Copilot and writing help.
    - `setting:models.policy.privateData`: the kinds of data (`messages`, `documents`, `recordings`, `typed`, `files`) that go only to connections marked private. A call that sends them never goes to an outside provider; it waits or fails with the reason.
    - `setting:models.budget.monthlyLimit` and `setting:models.budget.personMonthlyLimit`, in US dollars of estimated cost a calendar month (UTC); `setting:models.budget.warnPercent` (90), from which people are told; `setting:models.budget.interactive`, whether work someone waits for is refused or warned once the budget is reached. Batch work is refused at the budget either way.
-8. **Usage**: `capability:models.usage.list` answers the organization's calls, newest first: who, for which module and use, through which model and connection, tokens, speech seconds, estimated cost, elapsed time and outcome. It holds no prompt, answer, audio or transcript.
+8. **Usage**: `capability:models.usage.list` answers the organization's calls, newest first: who, for which module and use, whose cost it is (`meter`, a filter too) and the outside app it came through, through which model and connection, tokens, speech seconds, estimated cost, elapsed time and outcome. It holds no prompt, answer, audio or transcript.
 
 ## Outside the workspace
 

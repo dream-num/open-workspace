@@ -46,7 +46,11 @@ export const models: ServerModule = {
     const secrets = services.get(SECRETS);
     const tasks = services.get(TASKS);
     // Every use the loaded modules declare, read once: the manifests do not change while the server runs.
-    const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => [declaration.id, { declaration, module: manifest.id }] as const)));
+    // Each knows the inside agent's line its feature is metered in, if its feature names one (AGP-073).
+    const uses = new Map<string, DeclaredUse>(modules.flatMap((manifest) => (manifest.models ?? []).map((declaration) => {
+      const meter = manifest.aiFeatures?.find((feature) => feature.uses.includes(declaration.id))?.meter;
+      return [declaration.id, { declaration, module: manifest.id, ...(meter ? { meter } : {}) }] as const;
+    })));
     const configuration = services.get(CONFIGURATION);
     const region = services.find(REGION_POLICY);
     const audit = services.get(AUDIT_LOG);

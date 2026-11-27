@@ -472,6 +472,8 @@ test("a mention whose speaker the platform does not prove asks before each chang
   // A capability that reaches an outside service even to read, as a connection's operations do (X8).
   const read = entry("drive.file.list", "none"), outside = entry("fixture.outside.lookup", "none", true);
   const write = entry("drive.file.share", "write"), forbidden = entry("drive.file.forbidden", "write");
+  // Administration her rules would allow, which a mention's task is never offered (section 13.1).
+  const administration = { ...entry("admin.setting.set", "write"), administrative: true };
   const given: Record<string, Record<string, unknown>> = { [read.id!]: { folder: "f" }, [outside.id!]: { operation: "lookup" }, [write.id!]: { id: "f1", email: "chen@example.com" }, [forbidden.id!]: {} };
   const config = memoryConfig();
   const configuration = createConfiguration({ definitions: policySettings, repository: config, secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
@@ -489,7 +491,7 @@ test("a mention whose speaker the platform does not prove asks before each chang
         agentDecision: async (_context: ExecutionContext, { id }: { id: string }) => id === forbidden.id
           ? { decision: "forbidden", rule: { key: "test", level: "organization" }, because: "A rule forbids it." }
           : { decision: "allowed", rule: { key: "test", level: "default" }, because: "" },
-        catalog: async () => [read, outside, write, forbidden] as CatalogEntry[], register() {}, definitions: () => [],
+        catalog: async () => [read, outside, write, forbidden, administration] as CatalogEntry[], register() {}, definitions: () => [],
         // As the pipeline does: a call its module asks first about (askFirst) is refused with a waiting request until
         // it is approved, unless a rule forbids it; then it runs once.
         async execute(id: string, input: { id?: string }, context: ExecutionContext) {
@@ -546,6 +548,8 @@ test("a mention whose speaker the platform does not prove asks before each chang
   const signed = await run({ task: "t-signed", prompt: "Share the plan", tools: "own" });
   assert.deepEqual(signed.asked, []);
   assert.deepEqual(signed.made.toSorted(), [read.id, outside.id, write.id].toSorted());
+  // Neither run was offered administration.
+  assert.equal(administration.id! in confirming.answers || administration.id! in signed.answers, false);
 });
 
 test("only a run its person started there and then is their conversation, where an administrator's agent may administer (section 13.1)", () => {

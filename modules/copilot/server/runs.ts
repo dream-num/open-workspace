@@ -341,7 +341,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Offered to agents, and over the channel the run calls by: a run a flow's step started is offered what flows are.
     const channel = acting(live).channel as Channel;
     // The calls through connections are offered one operation at a time, never as the bare capability (X8).
-    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
+    // Administration is offered only in a conversation with its person there and then, never in a mention's task or
+    // a flow's step, whatever the organization allows over MCP (section 13.1 of the agent permissions).
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && (live.conversation === true || entry.administrative !== true) && keep(entry));
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */

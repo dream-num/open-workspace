@@ -151,7 +151,7 @@ The shared inbox, bell and desktop preferences are documented in [Notifications]
 
 ## The conversation with oneself and the recipient picker
 
-BR1 (`docs/requirements-chat-bridges.md`, BRG-011, BRG-012). One's own conversation is named "<name> (you)", as Google Chat names a direct message to oneself, sits first among Direct messages once it holds anything, and its header says "Only you can see this conversation" in the place a group conversation's size is shown. Its timeline, composer, threads and search are a direct message's, measured above.
+BR1 ([requirements-chat-bridges.md](../requirements-chat-bridges.md), BRG-011, BRG-012). One's own conversation is named "<name> (you)", as Google Chat names a direct message to oneself, sits first among Direct messages once it holds anything, and its header says "Only you can see this conversation" in the place a group conversation's size is shown. Its timeline, composer, threads and search are a direct message's, measured above.
 
 The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) takes the rows, headings and list of the mention picker measured above: rows 44px, a 32px picture or tile, the name 14px/20px and a second line 12px/16px, headings 500 14px/20px `#444746`, the current row `#e1e3e1`, "No more results" in `#747775`. A space is a tile with radius 8px on `#f0f4f9`, as in the drawer. Its field holds the chosen recipients as chips 28px high, radius 14px, on Chat's people field (44px high, radius 8px). In Chat's "Find a chat" dialog the list stands in place under the field.
 

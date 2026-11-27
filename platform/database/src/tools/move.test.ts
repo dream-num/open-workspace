@@ -34,6 +34,8 @@ import { sqliteChat } from "../sqlite/chat.ts";
 import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
 import { sqlitePlatformGrants } from "../sqlite/chat-platform-grants.ts";
 import { sqliteChatPlatforms } from "../sqlite/chat-platforms.ts";
+import { sqliteChatTargets } from "../sqlite/chat-targets.ts";
+import { postgresChatTargets } from "../postgres/chat-targets.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { openDatabase } from "../sqlite/database.ts";
@@ -138,6 +140,17 @@ async function seeded() {
   await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
   await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
     credentials: { signingSecret: { ref: "secret:" + signingId }, botToken: { ref: "secret:" + tokenId } } });
+  // Chat targets (BR2): a webhook whose address and signing secret are references into the secrets, and a channel the
+  // active installation reaches.
+  const addressId = "00000000-0000-4000-8000-000000000004", signingSecretId = "00000000-0000-4000-8000-000000000005";
+  await config.putSecret(addressId, "sealed-address-fixture", 1, now);
+  await config.putSecret(signingSecretId, "sealed-target-signing-fixture", 1, now);
+  const targets = sqliteChatTargets(database);
+  await targets.create({ id: "target-hook", workspace: "default", platform: "feishu", connection: "webhook", kind: "conversation", name: "Sales",
+    secrets: { address: { ref: "secret:" + addressId }, signingSecret: { ref: "secret:" + signingSecretId } }, addressKey: "a".repeat(64),
+    audience: { who: "groups", groups: ["sales"] }, tested: { at: now, sent: true }, createdBy: "u-ada", createdAt: now, updatedAt: now }, "feishu · sales");
+  await targets.create({ id: "target-channel", workspace: "default", platform: "slack", connection: "app", kind: "conversation", installation: "active",
+    conversation: "C0SALES01", workspaceName: "Univer", name: "#sales", secrets: {}, audience: { who: "rules" }, createdBy: "u-ada", createdAt: now, updatedAt: now }, "univer slack · #sales");
   await sqlitePlatformSchedules(database).add("default", weeklySchedule, "2026-11-01T00:00:00Z");
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
@@ -239,7 +252,7 @@ function expectedTables() {
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
-    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 3 },
+    { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
@@ -282,7 +295,7 @@ function expectedTables() {
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
-    { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 0 },
+    { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 2 },
   ];
 }
 
@@ -319,6 +332,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.ok(await schedules.advance("default", "active", "weekly", "2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"));
   const platforms = postgresChatPlatforms(target);
   assert.deepEqual(await platforms.links("default"), await sqliteChatPlatforms(source).links("default"));
+  // The targets read the same, with their references into the secrets, which moved beside them.
+  const movedTargets = await postgresChatTargets(target).list("default");
+  assert.deepEqual(movedTargets, await sqliteChatTargets(source).list("default"));
+  assert.deepEqual(movedTargets.find(row => row.id === "target-hook")?.secrets, { address: { ref: "secret:00000000-0000-4000-8000-000000000004" }, signingSecret: { ref: "secret:00000000-0000-4000-8000-000000000005" } });
+  assert.equal(movedTargets.find(row => row.id === "target-hook")?.addressKey, "a".repeat(64));
   const hash = "a".repeat(64);
   const address = await sqliteChatPlatforms(source).linkAddress("default", hash, now);
   assert.ok(address);
@@ -384,6 +402,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   await config.record({ scope: "organization", scopeId: "default", key: "files.maxUploadMegabytes", value: "8", lock: null, version: 2, changedBy: "u-ada", changedAt: now + 1 });
   assert.deepEqual((await config.history("organization", "default", "files.maxUploadMegabytes")).map((entry) => entry.value), ["8", "16"]);
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
+  assert.deepEqual(await config.secret("00000000-0000-4000-8000-000000000004"), { sealed: "sealed-address-fixture", version: 1 }, "a target's address moved with the reference to it");
   assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
   assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];

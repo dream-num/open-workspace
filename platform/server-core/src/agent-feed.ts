@@ -16,6 +16,8 @@ import { token } from "./module.ts";
 export interface InsideAgentWork {
   state: string;
   reason: string;
+  /** The agent itself, for where no account of it is kept: a workspace without accounts has one person and their agent. */
+  agent?: { id: string; name: string };
 }
 
 /** What the agent's module knows of one step that the audit does not, or of a step that called nothing. */
@@ -37,6 +39,8 @@ export interface AgentWorkNote {
   /** The proposal that waits, by its id. */
   request?: string;
   resource?: ResourceRef;
+  /** What the agent read to decide, when it decided without a call. */
+  sources?: ResourceRef[];
 }
 
 export interface InsideAgentFeed {

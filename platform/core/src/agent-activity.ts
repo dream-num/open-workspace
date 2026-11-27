@@ -72,6 +72,8 @@ export interface AgentView extends AgentRef {
   /** `paused` by its person; `suspended` while its person is not an active member. */
   state: AgentState;
   pausedAt?: number;
+  /** Whether its person can pause it here: where an account of it is kept. Absent for an app, which is disconnected instead. */
+  pausable?: boolean;
   /** What it may do, on which resources and toward whom. Empty for the inside agent, whose rules are its delegation (AGP-011). */
   items: AgentItemView[];
   /** For the inside agent, where its work on its own stands, when the module that runs it says. */
@@ -124,6 +126,8 @@ export interface ActivityStep {
   /** What it acted on or made. `name` is present only where the reader may see the resource now. */
   resource?: ResourceRef & { name?: string };
   revision?: number;
+  /** What the agent read to decide, when its module says. */
+  sources?: ResourceRef[];
   recipients?: string[];
   /** The connection to an outside system it went through. */
   outside?: string;
@@ -173,7 +177,7 @@ export const agentViewSchema: JsonSchema = {
   properties: {
     kind: { enum: [...agentKinds], description: "inside: the person's Workspace Agent; app: an outside agent or app they connected; service: a service account." },
     id: text, name: text, workspace: text, workspaceName: text, uri: text, grant: text, scopes: { type: "array", items: text }, signIn: { type: "boolean" },
-    grantedAt: time, usedAt: time, state: { enum: [...agentStates] }, pausedAt: time,
+    grantedAt: time, usedAt: time, state: { enum: [...agentStates] }, pausedAt: time, pausable: { type: "boolean" },
     items: { type: "array", items: { ...grantItemSchema, additionalProperties: true, properties: { ...grantItemSchema.properties, resourceName: text, grantedByName: text } } },
     work: { type: "object", required: ["state", "reason"], properties: { state: text, reason: text } },
   },
@@ -197,6 +201,7 @@ export const activityStepSchema: JsonSchema = {
     rule: { type: "object", required: ["key", "level"], properties: { key: text, level: text } },
     request: { ...text, description: "The request or proposal it waits for." },
     resource: { ...named, description: "What it acted on or made; name is given only where the reader may see it now." }, revision: time,
+    sources: { type: "array", items: named, description: "What the agent read to decide." },
     recipients: { type: "array", items: text }, outside: text,
     grant: { type: "object", required: ["id", "items"], properties: { id: text, items: { type: "array", items: text } } },
     channel: text,

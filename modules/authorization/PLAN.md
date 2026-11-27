@@ -72,6 +72,7 @@ Proves: WAT-09 and WAT-24 with `modules/copilot` (`server/service.test.ts`, `app
 ## AP1: Grants bound to acts and resources
 
 - [x] Resolve folder and shared-drive coverage against live placement (AGP-022).
+- [x] Step 4. Review each module's declared acts against AGP-025, correct them in the modules, record the table in the design, and bind Mail's named recipients to an item's audience.
 
 ## Every step
 

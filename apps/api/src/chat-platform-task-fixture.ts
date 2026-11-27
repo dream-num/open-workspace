@@ -6,12 +6,13 @@ import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
+import type { HandOverAnswer } from "@open-workspace/identity-server/chat-platform-task-page";
 
-const question = "Which month should I use?";
+const question = "May the agent send the monthly summary to the finance team?", ask = "browser-fixture-ask";
 const lease = "identity.platform.task.browser-fixture";
 
 /** The shared browser server has no model. Seed only a synthetic delivery of its stand-in platform. */
-export function servePlatformTaskFixture({ app, allow }: ServerContext, records: TaskRepository, store: ChatPlatformRepository) {
+export function servePlatformTaskFixture({ app, allow }: ServerContext, records: TaskRepository, store: ChatPlatformRepository, answer: HandOverAnswer): HandOverAnswer {
   app.post<{ Body: { installation: string } }>("/workspace-api/testing/chat-platform-task", {
     preHandler: allow("write"), schema: { hide: true, body: { type: "object", additionalProperties: false,
       required: ["installation"], properties: { installation: { type: "string", minLength: 1 } } } },
@@ -29,17 +30,17 @@ export function servePlatformTaskFixture({ app, allow }: ServerContext, records:
       await records.add({ id, kind: platformAgentRunTask, queue: "capabilities", priority: "interactive", workspace: as.workspace,
         actor: as.actor, scopes: as.scopes, requestId: as.requestId, correlationId: as.requestId, createdAt: at, state: "waiting",
         attempts: 1, maxAttempts: 1, runAfter: Date.UTC(9999, 0, 1), cancelRequested: false,
-        input: { installationId, deliveryId }, checkpoint: { browserFixture: true, question } });
+        input: { installationId, deliveryId }, checkpoint: { browserFixture: true, question, ask } });
       return { id };
     });
   });
 
-  return async (view: PlatformTaskView) => {
+  return async (view: PlatformTaskView, decision, owner) => {
+    const seeded = await records.get(view.id);
+    // Every task but this stand-in's synthetic one goes to the real run.
+    if (view.platform !== "test-chat" || !(seeded?.checkpoint as { browserFixture?: boolean } | undefined)?.browserFixture) return answer(view, decision, owner);
     await records.atomically(async tx => {
       const task = await tx.get(view.id);
-      if (view.platform !== "test-chat" || !(task?.checkpoint as { browserFixture?: boolean } | undefined)?.browserFixture) {
-        throw new WorkspaceError("not_configured", "The Workspace Agent answer service is unavailable.");
-      }
       if (task?.state !== "waiting") throw new WorkspaceError("conflict", "The task is not waiting for an answer.");
       // Only this stand-in's suspended task can finish here. The SQLite/API cases exercise an injected running agent.
       const at = Date.now();

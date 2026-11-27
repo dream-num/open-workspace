@@ -1,5 +1,9 @@
+import { AsyncResource } from "node:async_hooks";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { taskPrincipal } from "./agent-grants.ts";
+import { agentCall } from "./agents.ts";
 import type { ChatTaskState } from "./chat-posts.ts";
 import { token } from "./module.ts";
 
@@ -36,3 +40,24 @@ export interface AgentRuns {
 }
 
 export const AGENT_RUNS = token<AgentRuns>("workspace.agent-runs", "run a person's Workspace Agent with its own tools or one connector's allowed operations");
+
+/**
+ * Start a person's own agent for what they asked themselves, from inside the task of the app that carried the asking:
+ * a chat platform's bot delivers a mention its speaker signed (requirements-agent-permissions, 13.1, AGP-090). The run
+ * and its calls are then the person's, checked as any of theirs are, and not steps of the app's task, which would be
+ * held to the items the person gave the app. `report` still runs in the caller's task, so what the app sends for the
+ * run stays within that task and its receipt. The context names the person alone: a delegation is refused, and the
+ * task's admitted reach, kept under symbols, is not passed on.
+ */
+export function startOwnRun(runs: AgentRuns, request: AgentRunRequest & { tools: "own" }, context: ExecutionContext,
+  report: (update: AgentRunUpdate) => Promise<void>, signal?: AbortSignal): Promise<void | { reason: AgentRunStartReason }> {
+  if (context.actor.kind !== "person" || agentCall(context)) {
+    return Promise.reject(new WorkspaceError("forbidden", "Only a person's own context starts their own agent."));
+  }
+  const inTask = AsyncResource.bind(report);
+  // The named fields alone: what a queue admitted the app's task with is kept under symbols, and stays with that task.
+  const own = Object.fromEntries(Object.entries(context)) as unknown as ExecutionContext;
+  // Run with no task rather than `exit()`: Node turns the storage off for exit's callback, so a report made at once,
+  // before the provider's first await, would not find the task even through its binding.
+  return taskPrincipal.run(undefined as unknown as ExecutionContext, () => runs.start(request, own, inTask, signal));
+}

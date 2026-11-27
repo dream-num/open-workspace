@@ -3,8 +3,9 @@ import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformS
 import { platformTaskPage } from "@open-workspace/core/chat-platform-runs";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { finished } from "@open-workspace/core/task";
-import type { AgentRuns, AgentRunStartReason, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
-import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { startOwnRun, type AgentRuns, type AgentRunStartReason, type AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
+import { RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { requireLiveReply } from "./chat-platform-deliveries.ts";
 import type { PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
 import type { ChatPlatformRepository } from "./chat-platform-repository.ts";
@@ -19,13 +20,33 @@ type Notice = { state: "queued" | "running" | "waiting" | "done" | "failed" | "c
 interface Progress {
   pending: Notice[];
   question?: string;
+  /** The approval the question asks for, which the person decides on the task's page. */
+  ask?: string;
+  /** When the run began to wait on its person, which bounds the wait. */
+  waitingSince?: number;
+  /** The run once waited on its person: a later attempt follows that run again instead of only finishing its sends. */
+  follow?: true;
+  /** The last state posted, so that following the run again does not post it twice. */
+  shown?: Exclude<Notice, { answer: string }>["state"];
   sending?: string;
   message?: string;
   ending?: "completed" | "failed" | "cancelled" | "no_model";
 }
 
+/**
+ * The person's own context for their agent. The speaker's delegation to the bot covers the bot's replies to this
+ * delivery and nothing else; the run is the person's own asking (requirements-agent-permissions 13.1, AGP-090), which
+ * their agent's rules and their access decide, as a mention in the workspace's Chat is.
+ */
+function ownContext(context: ExecutionContext): ExecutionContext {
+  // Only the named fields: what the queue admitted the app's task with is kept under symbols, and stays with it.
+  const { delegation: _delegation, ...person } = Object.fromEntries(Object.entries(context)) as unknown as ExecutionContext;
+  return person;
+}
+
 export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRun, tasks: Tasks, store: ChatPlatformRepository,
-  grants: PlatformGrantRepository, now: () => number, installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined) {
+  grants: PlatformGrantRepository, now: () => number, installation: string, connector: ChatPlatformConnector, mention: PlatformMention, workspaceUrl: string | undefined,
+  waitLimitMs: number) {
   const { context, signal, task } = run;
   const target = { conversation: mention.conversation, thread: mention.thread };
   const catalog = context.localization?.uiLocale === "zh-CN" ? chinese : english;
@@ -65,7 +86,10 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
         if (child?.state !== "done" || !result || !("message" in result)) {
           throw new WorkspaceError("precondition_failed", "The chat platform could not deliver the agent update.");
         }
-        if ("state" in notice && notice.state !== "no_model") progress.message ??= result.message;
+        if ("state" in notice && notice.state !== "no_model") {
+          progress.message ??= result.message;
+          progress.shown = notice.state;
+        }
       }
       delete progress.sending;
       progress.pending.shift();
@@ -73,10 +97,14 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     }
   }
 
-  async function update(notices: Notice[], ending?: Progress["ending"], question?: string) {
+  async function update(notices: Notice[], ending?: Progress["ending"], waiting?: { question: string; ask?: string }) {
     signal.throwIfAborted();
     if (progress.ending) return;
-    progress.question = question;
+    if (waiting?.ask !== undefined && waiting.ask !== progress.ask) progress.waitingSince = now();
+    progress.question = waiting?.question;
+    progress.ask = waiting?.ask;
+    if (!waiting?.ask) delete progress.waitingSince;
+    if (waiting?.ask !== undefined) progress.follow = true;
     progress.pending = notices;
     progress.ending = ending;
     await run.saveCheckpoint(progress);
@@ -88,21 +116,35 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       case "completed": return update([{ state: "done" }, { answer: updateFromAgent.answer }], "completed");
       case "failed": return update([{ state: "failed" }], "failed");
       case "cancelled": return update([{ state: "cancelled" }], "cancelled");
-      case "waiting_for_input": return update([{ state: "waiting" }], undefined, updateFromAgent.question);
-      default: return update([{ state: updateFromAgent.state }]);
+      case "waiting_for_input": {
+        const { question, ask } = updateFromAgent;
+        // Following the run again repeats the question it still waits on; the thread has it already.
+        if (progress.shown === "waiting" && progress.question === question && progress.ask === ask) return;
+        return update([{ state: "waiting" }], undefined, { question, ...(ask !== undefined && { ask }) });
+      }
+      default: {
+        const state = updateFromAgent.state;
+        if (progress.shown === state && progress.question === undefined) return;
+        return update([{ state }]);
+      }
     }
   }
 
-  if (run.checkpoint) {
-    // Resume committed sends after a lost lease. Starting the provider again could repeat actions it already took.
-    await deliver();
-  } else {
-    await run.saveCheckpoint(progress);
+  const first = !run.checkpoint;
+  if (first) await run.saveCheckpoint(progress);
+  // Resume committed sends after a lost lease or a release.
+  else await deliver();
+  // A provider follows a run again by its task id once it reported that the run waits on its person (AP6). Before
+  // that, starting it again after a lost lease could repeat what it already did, so the task ends instead.
+  if (!progress.ending && (first || progress.follow)) {
+    const expired = progress.waitingSince !== undefined && now() - progress.waitingSince >= waitLimitMs;
     let refusal: void | { reason: AgentRunStartReason } = undefined;
     let reports = Promise.resolve();
     const inOrder = (notice: AgentRunUpdate) => (reports = reports.then(() => report(notice)));
     try {
-      refusal = runs ? await runs.start({ task: task.id, prompt: mention.text, tools: "own" }, context, inOrder, signal) : { reason: noModel };
+      // Nobody answered in time: the run is stopped as a cancellation, which it reports.
+      refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own" }, ownContext(context), inOrder,
+        expired ? AbortSignal.abort(new Error("cancelled")) : signal) : { reason: noModel };
     } catch {
       signal.throwIfAborted();
     }
@@ -116,6 +158,11 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     if (refusal?.reason === noModel) await update([{ state: "no_model" }], "no_model");
   }
 
+  // The run waits on its person's decision: the attempt gives its worker back until the page wakes it, or until the
+  // wait runs out and the next attempt stops the run.
+  if (!progress.ending && progress.ask !== undefined && progress.waitingSince !== undefined) {
+    throw new RetryLater("Waiting for the person to answer their agent's question.", Math.max(0, progress.waitingSince + waitLimitMs - now()));
+  }
   if (!progress.ending) await update([{ state: "failed" }], "failed");
   if (progress.ending === "failed") throw new WorkspaceError("precondition_failed", "The Workspace Agent could not finish the task.");
   if (progress.ending === "no_model") throw new WorkspaceError("not_configured", "The Workspace Agent is unavailable.");

@@ -20,13 +20,17 @@ const features = {
   threads: "identity.platformSetup.threads", editAnswer: "identity.platformSetup.editAnswer", states: "identity.platformSetup.states",
   directMessages: "identity.platformSetup.directMessages", files: "identity.platformSetup.files", links: "identity.platformSetup.links",
 } satisfies Record<keyof PlatformSupport, string>;
-// A platform's own name for the id an installation is made under, where the administrator names it on creating.
-const installationNames: Record<string, string> = { slack: "identity.platformSetup.slackTeam" };
-/** A credential's label in the platform's words, or its id where the page has none. */
-function credentialLabel(t: ReturnType<typeof useT>, platform: string, field: string) {
-  const id = `identity.platformCredential.${platform}.${field}`, label = t(id);
-  return label === id ? field : label;
+/** A message of the platform's own, or the fallback where the page has no words for that platform. */
+function platformText(t: ReturnType<typeof useT>, id: string, fallback: string) {
+  const text = t(id);
+  return text === id ? fallback : text;
 }
+/** The platform's name, or its id where the page has none. */
+const platformName = (t: ReturnType<typeof useT>, platform: string) => platformText(t, `identity.platformName.${platform}`, platform);
+/** A credential's label in the platform's words, or its id where the page has none. */
+const credentialLabel = (t: ReturnType<typeof useT>, platform: string, field: string) => platformText(t, `identity.platformCredential.${platform}.${field}`, field);
+/** The platform's own name for the id an installation is made under, where the administrator names it on creating. */
+const installationLabel = (t: ReturnType<typeof useT>, platform: string) => platformText(t, `identity.platformInstallation.${platform}`, t("identity.platformSetup.installation"));
 /** How an installation is named on the page: the platform's id once it is known, and the app's name before. */
 const titleOf = (row: ChatInstallation) => row.installation ?? row.appName;
 
@@ -91,16 +95,22 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
       <h2>{t("identity.platformSetup.registered")}</h2>
       {!platforms.length ? <p>{t("identity.platformSetup.noPlatforms")}</p> : platforms.map(entry =>
         <div className="ad-card id-platform-card" key={entry.platform}>
-          <div className="id-heading"><h3>{entry.platform}</h3><a className="ad-button primary" href={home + "/new/" + encodeURIComponent(entry.platform)}>{t("identity.platformSetup.setUp")}</a></div>
+          <div className="id-heading"><h3>{platformName(t, entry.platform)}</h3><a className="ad-button primary" href={home + "/new/" + encodeURIComponent(entry.platform)}
+            aria-label={t("identity.platformSetup.setUpNamed", { platform: platformName(t, entry.platform) })}>{t("identity.platformSetup.setUp")}</a></div>
           <dl>{Object.entries(features).map(([key, label]) => <div key={key}>
             <dt>{t(label)}</dt><dd>{t(entry.supports[key as keyof PlatformSupport] ? "identity.platformSetup.supported" : "identity.platformSetup.unsupported")}</dd>
+          </div>)}</dl>
+          {/* What the setup will ask for, in the order and with the labels the installation's form uses. */}
+          <h4>{t("identity.platformSetup.credentials")}</h4>
+          <dl aria-label={t("identity.platformSetup.credentialsOf", { platform: platformName(t, entry.platform) })}>{entry.credentials.map(field => <div key={field.id}>
+            <dt>{credentialLabel(t, entry.platform, field.id)}</dt><dd>{t(field.secret ? "identity.platformSetup.secret" : "identity.platformSetup.notSecret")}</dd>
           </div>)}</dl>
         </div>)}
     </section>
     <section className="ad-section"><h2>{t("identity.platformSetup.installations")}</h2>
       {!installations.length ? <p>{t("identity.platformSetup.empty")}</p> : <div className="id-scroll"><table className="ad-table" aria-label={t("identity.platformSetup.installations")}>
         <thead><tr><th>{t("identity.platformSetup.installation")}</th><th>{t("identity.platformSetup.platform")}</th><th>{t("identity.platformSetup.status")}</th></tr></thead>
-        <tbody>{installations.map(row => <tr key={row.id}><td><a href={home + "/" + row.id}>{titleOf(row)}</a></td><td>{row.platform}</td><td><Status row={row}/></td></tr>)}</tbody>
+        <tbody>{installations.map(row => <tr key={row.id}><td><a href={home + "/" + row.id}>{titleOf(row)}</a></td><td>{platformName(t, row.platform)}</td><td><Status row={row}/></td></tr>)}</tbody>
       </table></div>}
     </section>
   </div>;
@@ -125,12 +135,12 @@ function Create({ platform, installationFrom, onCreate }: { platform: string; in
         cause instanceof CapabilityRefusal && cause.code === "conflict" ? "identity.platformSetup.conflict" : "identity.platformSetup.createError");
     } finally { setBusy(false); }
   }
-  return <><h1>{t("identity.platformSetup.setupFor", { platform })}</h1>
+  return <><h1>{t("identity.platformSetup.setupFor", { platform: platformName(t, platform) })}</h1>
     <form className="ad-card id-form" onSubmit={submit}>
       <h2>{t("identity.platformSetup.nameApp")}</h2>
       <label htmlFor="platform-name">{t("identity.platformSetup.appName")}</label><input id="platform-name" name="appName" required/>
       {installationFrom === undefined ? <>
-        <label htmlFor="platform-installation">{t(installationNames[platform] ?? "identity.platformSetup.installation")}</label>
+        <label htmlFor="platform-installation">{installationLabel(t, platform)}</label>
         <input id="platform-installation" name="installation" required/>
       </> : <p>{t("identity.platformSetup.installationLater", { field: credentialLabel(t, platform, installationFrom) })}</p>}
       {error && <p className="ad-error" role="alert">{t(error)}</p>}
@@ -193,7 +203,7 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
       <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
       <div role="status"><Status row={row}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
     </section>
-    <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {row.platform}</p></section>
+    <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {platformName(t, row.platform)}</p></section>
     <section className="ad-card"><h2>{t("identity.platformSetup.configuration")}</h2>
       <p>{t("identity.platformSetup.copyInstructions")}</p>
       <CopyValue label={t("identity.platformSetup.manifest")} value={JSON.stringify(row.manifest, null, 2)}/>
@@ -201,7 +211,7 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
         <p role="note">{t("identity.platformSetup.addressLater", { field: credentialLabel(t, row.platform, platform?.installationFrom ?? "") })}</p>}
     </section>
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
-      {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: row.platform })}</p>}
+      {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: platformName(t, row.platform) })}</p>}
       {row.credentials.map(field => {
         const input = credentialInput + field.id, label = credentialLabel(t, row.platform, field.id);
         // One input for each credential the platform's connector declares. A platform this page has no words for shows the field's id.

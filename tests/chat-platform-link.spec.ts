@@ -34,12 +34,14 @@ for (const viewport of chatViewports) {
       for (const text of [speaker.platform, speaker.workspace, speaker.user, session.principal.user.name, session.principal.workspace.name]) {
         await expect(card).toContainText(text);
       }
-      const approve = card.getByRole("button", { name: "Link account and allow selected access" });
-      const reply = card.getByRole("checkbox", { name: "Reply in conversations where I mention this bot" });
+      // The shared consent rows and primary action of client-core: nothing is ticked, and Allow waits for a choice.
+      const reply = card.getByRole("checkbox", { name: "Reply in conversations where you mention Example bot", exact: true });
       await expect(reply).not.toBeChecked();
-      await expect(approve).toBeDisabled();
+      await expect(card.getByRole("checkbox", { name: "Select all" })).not.toBeChecked();
+      await expect(card.getByRole("button", { name: "Allow", exact: true })).toBeDisabled();
       await reply.check();
       await card.getByRole("combobox", { name: "Duration" }).selectOption("P7D");
+      const approve = card.getByRole("button", { name: "Allow replying in conversations where you mention Example bot for 7 days", exact: true });
       await expect(approve).toBeEnabled();
       await attachChatScreen(page, info, "Review accounts and selected access");
       await approve.click();
@@ -49,7 +51,7 @@ for (const viewport of chatViewports) {
       expect(links.find(link => link.speaker.user === speaker.user)?.account).toEqual(session.principal.user.id);
       await visit(page, `#/platform-link/${address}`);
       await expect(page.getByRole("main").getByRole("status")).toContainText("This link has been used, has expired");
-      await expect(page.getByRole("button", { name: "Link account and allow selected access" })).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("button", { name: /^Allow/ })).toHaveCount(0);
       await attachChatScreen(page, info, "Used link");
       await call(page, "identity.platform.link.remove", { speaker });
     } finally {

@@ -180,8 +180,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(call.context.actor.kind, "person");
       const grant = await ws.database.apps.grantOf(workspace, account, ws.client);
       assert.ok(grant);
-      assert.deepEqual(call.context.delegation, { grant: grant.id, client: ws.client, name: ws.botName });
+      // The bot's delegation admits the task and its replies; the agent runs as its person, on that person's own asking.
+      assert.equal(call.context.delegation, undefined);
       const stored = await ws.database.work.tasks.get(task.id);
+      assert.equal(stored?.grantId, grant.id);
       assert.deepEqual(stored?.input, { installationId: ws.installation.id, deliveryId: delivery });
       const items = await ws.database.apps.grantItems(grant.id);
       assert.equal(items.length, 1);
@@ -360,7 +362,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     let finish!: () => void;
     const release = new Promise<void>(resolve => { finish = resolve; });
     const ws = await fixture(t, engine, async (_request, _as, report) => {
-      await report({ state: "waiting_for_input", question: privateQuestion });
+      await report({ state: "waiting_for_input", question: privateQuestion, ask: "fixture-ask" });
       await release;
       await report({ state: "completed", answer: "Finished." });
     });
@@ -373,7 +375,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.ok(ws.messages.some(message => message.text.includes("#/platform-task/")));
       }, { timeout: 10_000, interval: 20 });
       const id = ws.calls[0].request.task;
-      const result = await ws.capability(taskOps.answer.id, { id, answer: "Private answer" }, ada);
+      const result = await ws.capability(taskOps.answer.id, { id, ask: "fixture-ask", allow: true }, ada);
       assert.equal(result.body.code, "not_configured");
       safe(result.body);
       const view = await ws.capability(taskOps.get.id, { id }, ada);
@@ -387,32 +389,34 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
   for (const protocol of ["http", "mcp"] as const) {
     test(`${engine}: the signed-in platform task owner reads, answers and cancels over ${protocol}`, async t => {
-      const question = "Which quarter should I use?", text = "Use the second quarter.";
-      const answers = new Map<string, (text: string) => void>();
-      let continued = "", aborted = false;
+      const question = "May the agent share the quarterly summary?", ask = "fixture-quarter-ask";
+      const answers = new Map<string, (allow: boolean) => void>();
+      let continued: boolean | undefined, aborted = false, failOnce = true;
       const ws = await fixture(t, engine, async (request, _as, report, signal) => {
-        await report({ state: "waiting_for_input", question });
-        const value = await new Promise<string>(resolve => {
+        await report({ state: "waiting_for_input", question, ask });
+        const value = await new Promise<boolean>(resolve => {
           answers.set(request.task, resolve);
-          signal!.addEventListener("abort", () => { aborted = true; resolve(""); }, { once: true });
+          signal!.addEventListener("abort", () => { aborted = true; resolve(false); }, { once: true });
         });
         if (signal?.aborted) return;
         continued = value;
         await report({ state: "completed", answer: "The summary is ready." });
-      }, false, async (task, value, owner) => {
+      }, false, async (task, decision, owner) => {
         assert.equal(owner.actor.id, "ada");
-        if (value === "Try again") throw new Error(modelKey);
+        assert.equal(owner.delegation, undefined);
+        assert.deepEqual(decision, { id: task.id, ask, allow: true });
+        if (failOnce) { failOnce = false; throw new Error(modelKey); }
         const resume = answers.get(task.id);
         assert.ok(resume);
         answers.delete(task.id);
-        resume(value);
+        resume(decision.allow);
       });
       const ada = await ws.member("ada");
       const member = await ws.person("same-team", "member"), admin = await ws.person("administrator", "admin");
       await ws.organization("another", "Second organization");
       const outside = await ws.person("other-member", "member", "another");
-      async function call(action: keyof typeof taskOps, id: string, who: Headers, value = text) {
-        const op = taskOps[action].id, input = action === "answer" ? { id, answer: value } : { id };
+      async function call(action: keyof typeof taskOps, id: string, who: Headers, approval = ask) {
+        const op = taskOps[action].id, input = action === "answer" ? { id, ask: approval, allow: true } : { id };
         if (protocol === "http") {
           const result = await ws.capability(op, input, who);
           return result.status === 200 ? { value: result.body } : { error: result.body, status: result.status };
@@ -438,7 +442,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
       const run = await waiting("owner-answer");
       assert.deepEqual(run, { id: run.id, state: "waiting_for_input", mention: "Prompt for owner-answer",
-        platform: "slack", installation: ws.botName, conversation: mention.event.channel, question });
+        platform: "slack", installation: ws.botName, conversation: mention.event.channel, question, ask });
       safe(run);
       await ws.post("ada", "unrelated-thread-content", "message");
       for (const op of ["get", "answer", "cancel"] as const) {
@@ -450,13 +454,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const publicOutput = [await ws.capability("workspace.task.get", { id: run.id }, admin),
         await ws.events.list({ workspace, limit: 100 }), ws.messages].map(entry => JSON.stringify(entry)).join(" ");
       assert.ok(!publicOutput.includes(question) && !publicOutput.includes("unrelated-thread-content"));
-      const refused = await call("answer", run.id, ada, "Try again");
+      assert.equal((await call("answer", run.id, ada, "an-earlier-ask")).error.code, "conflict");
+      const refused = await call("answer", run.id, ada);
       assert.equal(refused.error.code, "unavailable");
       safe(refused);
       assert.equal((await call("get", run.id, ada)).value.state, "waiting_for_input");
       assert.ok((await call("answer", run.id, ada)).value);
       await ws.done(1);
-      assert.equal(continued, text);
+      assert.equal(continued, true);
       const completed = (await call("get", run.id, ada)).value;
       assert.equal(completed.state, "done");
       assert.equal("question" in completed, false);
@@ -470,7 +475,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, { timeout: 20_000, interval: 50 });
       assert.ok(aborted);
       assert.equal((await call("answer", second.id, ada)).error.code, "conflict");
-      assert.ok(ws.messages.every(message => !message.text.includes(text) && !message.text.includes(question)));
+      assert.ok(ws.messages.every(message => !message.text.includes(question) && !message.text.includes(ask)));
       const visible = JSON.stringify([run, completed, stopped, ws.messages]);
       for (const who of [ada, member, admin, outside]) assert.ok(!visible.includes(who.cookie.split("=")[1]));
       assert.ok(!visible.includes("Prompt for unrelated-thread-content"));

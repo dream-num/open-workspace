@@ -13,7 +13,7 @@ import { COLLABORATION, type Collaboration } from "@open-workspace/office-server
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 /*
  * "Agent changes need review" (AP5; AGP-050 to AGP-053, AGP-AT-04), through HTTP and MCP on both databases, on the
@@ -206,6 +206,16 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const saved = await call("PUT", `/workspace-api/files/${quote}/content`, { content: { id: quote }, preview: "Lamp" }, json(assistant.headers));
     assert.deepEqual([saved.status, saved.body.detail?.review], [403, "required"]);
 
+    // An app is granted writing a worktree apart from editing (AGP-025): one granted only to edit cannot write here now.
+    const editor = await app("Edits only", ada, { items: [kindGrant("drive.file", "read", "edit")] });
+    const edits = await capability(...write("Vase 9", "A10"), editor.headers);
+    assert.deepEqual([edits.status, edits.body.detail?.act], [403, "write_worktree"], JSON.stringify(edits.body));
+    const brancher = await app("Writes worktrees", ada, { items: [kindGrant("drive.file", "read", "write_worktree")] });
+    const branched = await capability(...write("Vase 9", "A10"), brancher.headers);
+    assert.equal(branched.status, 200, JSON.stringify(branched.body));
+    assert.doesNotMatch(await content(ada), /Vase/);
+    assert.equal((await capability(...write("Vase 9", "A10"), editor.headers)).status, 403);
+
     // People with edit access keep editing the main document.
     await ok(...write("Chair 70", "A5"), bob);
     assert.match(await content(ada), /Chair 70/);
@@ -215,7 +225,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const submitted = await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers);
     assert.deepEqual([submitted.refused, submitted.output.state, submitted.output.submitted?.by.app?.name], [false, "submitted", "Ada's assistant"]);
     assert.equal((await tool(...write("Late 1", "A7"), assistant.headers)).refused, false, "a later change opens a new worktree");
-    assert.equal((await listed(ada)).length, 3);
+    assert.equal((await listed(ada)).length, 4);
     for (const agent of [assistant.headers, pricing.headers]) {
       assert.equal((await capability("office.worktree.merge", { id: quote, worktree: mine.id }, agent)).status, 403);
       assert.equal((await capability("office.worktree.review", { id: quote, worktree: mine.id, decision: "approved" }, agent)).status, 403);
@@ -260,7 +270,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     // Turning the setting off keeps the worktrees and merges none (AGP-052); an agent's next change is the main document's.
     const turnedOff = await ok("office.review.update", { id: quote, expectedVersion: 1, enabled: false }, ada) as DocumentReviewSetting;
     assert.deepEqual([turnedOff.enabled, turnedOff.version], [false, 2]);
-    assert.deepEqual((await listed(ada)).map((entry) => entry.state).sort(), ["merged", "written", "written", "written"]);
+    assert.deepEqual((await listed(ada)).map((entry) => entry.state).sort(), ["merged", "written", "written", "written", "written"]);
     assert.doesNotMatch(await content(ada), /Rug|Late|Mat/);
     await ok(...write("Direct 5", "A8"), pricing.headers);
     assert.match(await content(ada), /Direct 5/);

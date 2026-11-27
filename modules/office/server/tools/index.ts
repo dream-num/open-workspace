@@ -263,6 +263,22 @@ export const office: ServerModule = {
     const tools = [...capabilities, ...rangeTools(kit), ...slideTools(kit), ...baseTools(kit), ...boardTools(kit), ...exportTools({
       documents, collaboration, convert: services.find(DOCUMENT_EXPORT)?.convert, fileOf, events, repository, locales, tasks: services.find(TASKS),
     })];
+    // A tool that changes a document's content asks `edit` of it, or `write_worktree` where the caller's change is
+    // held for review and goes to its worktree (AP5, AGP-025): an app is granted the one or the other.
+    if (reviews) {
+      for (const tool of tools) {
+        const acts = tool.definition.acts ?? [];
+        const edits = acts.find((act) => act.act === "edit" && act.resource === "drive.file" && act.target === "id");
+        if (tool.definition.kind !== "command" || tool.definition.execution === "task" || !edits) continue;
+        const branch = { ...edits, act: "write_worktree" };
+        tool.definition = { ...tool.definition, acts: [...acts, branch] };
+        const [declaredEdit, declaredBranch] = [tool.definition.acts!.find((act) => act === edits)!, tool.definition.acts!.at(-1)!];
+        tool.acts = async (input, context) => {
+          const held = typeof input.id === "string" && await reviews.holds(context, input.id);
+          return tool.definition.acts!.filter((act) => act !== (held ? declaredEdit : declaredBranch));
+        };
+      }
+    }
     for (const tool of tools) {
       if (tool.definition.kind !== "command" || tool.definition.execution === "task") continue;
       tool.authorizeResult = async (input, context, result) => {

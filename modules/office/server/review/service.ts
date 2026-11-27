@@ -193,6 +193,8 @@ export function documentReviews(options: ReviewOptions) {
         const context = caller.context;
         if (!context || !await holds(context, id)) return main.submit(caller, id, mutations, baseRevision, change);
         if (!mutations.length) return baseRevision;
+        // A worktree is written by those who may edit the document, as the main document is.
+        if (!await documents.allowed(caller, id, "edit")) throw new WorkspaceError("forbidden", "You can view this document but not change it.");
         const drafts = needEngine();
         const open = await repository.openWorktree(caller.workspace, id, authorOf(context), scopeOf(context));
         const from = reads.get(context)?.get(id);

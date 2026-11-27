@@ -282,7 +282,7 @@ function expectedTables() {
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
-    { table: "chat_platform_schedules", rows: 1 },
+    { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 0 },
   ];
 }
 

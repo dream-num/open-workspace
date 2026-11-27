@@ -89,16 +89,13 @@ test("the consent page names Hedy's account and the organization, lets her choos
     expect((await (await secondApp.get(api("files"))).json() as { id: string }[]).some((file) => file.id === mine)).toBe(false);
     expect((await secondApp.post(api("capabilities/drive.access.explain"), { data: { id: mine } })).status()).toBe(404);
 
-    // Her account lists the app once for each organization, under its name; taking one back leaves the other.
-    await visit(hedy, "#/files");
-    await hedy.getByRole("button", { name: /^Account: Hedy Lamarr/ }).click();
-    await hedy.getByRole("button", { name: "Apps with access to your account" }).click();
-    const dialog = hedy.getByRole("dialog", { name: "Apps with access to your account" });
-    const entries = dialog.getByRole("listitem").filter({ hasText: name });
+    // My agents lists the app once for each organization, under its name; disconnecting one leaves the other.
+    await visit(hedy, "#/agents");
+    const entries = hedy.getByRole("region", { name, exact: true });
     await expect(entries).toHaveCount(2);
     await expect(entries.filter({ hasText: `In ${first.name}` })).toHaveCount(1);
     await expect(entries.filter({ hasText: `In ${second.name}` })).toHaveCount(1);
-    await dialog.getByRole("button", { name: `Remove the access of ${name} in ${second.name}` }).click();
+    await hedy.getByRole("button", { name: `Disconnect ${name} in ${second.name}`, exact: true }).click();
     await expect(entries).toHaveCount(1);
     await expect(entries).toContainText(`In ${first.name}`);
     expect((await secondApp.get(api("files"))).status()).toBe(401);

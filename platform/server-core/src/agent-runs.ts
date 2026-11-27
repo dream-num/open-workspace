@@ -14,8 +14,11 @@ export type AgentRunRequest = {
 } & (
   /** A connector mention limits outside tools to the named operations on that connector. */
   | { connector: string; operations: readonly string[]; tools?: never }
-  /** A mention of the workspace bot in an outside chat uses the person's own agent tools under that person's rules. */
-  | { tools: "own"; connector?: never; operations?: never }
+  /** A mention of the workspace bot in an outside chat uses the person's own agent tools under that person's rules.
+   * `confirmChanges` where the platform's statement of who spoke does not cover the message: every call that writes,
+   * sends or deletes then waits for its person's own yes, whatever their rules allow (requirements-agent-permissions
+   * 13.1, the owner on 2026-11-28). A rule that forbids still forbids. */
+  | { tools: "own"; connector?: never; operations?: never; confirmChanges?: true }
 );
 
 export type AgentRunUpdate =

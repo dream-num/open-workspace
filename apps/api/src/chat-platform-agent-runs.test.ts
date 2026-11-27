@@ -17,6 +17,7 @@ import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { createLogger } from "./logs.ts";
 import { installed } from "./modules.ts";
+import { withoutProviders } from "./task-stand-in.testing.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 const botToken = "fixture-only-agent-bot-token";
@@ -61,7 +62,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
   let throttled = false;
   const ws: Awaited<ReturnType<typeof accountsServer>> = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
     WORKSPACE_MODULES: "identityplatformtasks,agentfixture,slack,authorization,organization,localization,files,drive,models,copilot",
-    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, fixtureModule, pages], {
+    ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...withoutProviders(AGENT_RUNS)(installed), fixtureModule, pages], {
     log: createLogger({ level: "debug", format: "json", write: line => logs.push(line) }),
     async outsideTransport(request) {
       assert.ok(request.headers.authorization === `Bearer ${botToken}`);

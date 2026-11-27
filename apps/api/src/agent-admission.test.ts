@@ -13,6 +13,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./modules.ts";
+import { withoutTaskProviders } from "./task-stand-in.testing.ts";
 import { accountsServer, almostNothing, bearer, type Headers } from "./testing.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent admission", async t => {
@@ -159,7 +160,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
     const api = await accountsServer(t, {
       WORKSPACE_DATABASE: engine, ...(postgres ? { WORKSPACE_DATABASE_URL: await postgres.database() } : {}),
       WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,models,copilot,apfixture",
-    }, [...installed, fixture]);
+    }, [...installed, fixture], { accounts: withoutTaskProviders });
     const owner = await api.person("owner", "owner", "default", 600_000);
     const member = await api.person("member", "member", "default", 600_000);
     const app = await api.app("Reader", member, almostNothing);

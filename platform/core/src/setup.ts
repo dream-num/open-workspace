@@ -133,14 +133,12 @@ export const setupCapabilities = {
   administrator: {
     ...administration, module: "identity", id: "identity.setup.administrator", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
     acts: [{ act: "create", resource: "identity.account" }],
-    description: "The first step of the set-up: makes the deployment's first administrator from the session the set-up link started (POST /workspace-api/setup/begin), with their name, their address, which is taken as verified, and a password, or `passkey: true` to add a passkey next on the page; names the organization and sets its language, formats and time zone. Every set-up link left stops working. Refused once an administrator exists.",
+    description: "The first step of the set-up: makes the deployment's first administrator's account from the session the set-up link started (POST /workspace-api/setup/begin), with their name and their address, which is taken as verified; names the organization and sets its language, formats and time zone. Every set-up link left stops working. The account's way in is added next on the same session, as a signed-in person adds one: a password (PUT /workspace-api/account/password) or a passkey, so that no secret is a capability's input; the step is done once it has one. Refused once an administrator exists.",
     input: {
       type: "object", required: ["name", "email", "organization"], additionalProperties: false,
       properties: {
         name: { type: "string", minLength: 1, maxLength: 100, description: "The administrator's name." },
         email: { type: "string", minLength: 3, maxLength: 320, description: "The address they sign in with." },
-        password: { type: "string", minLength: 1, maxLength: 128, description: "Their password, at least 12 characters. Never shown or kept but as its hash." },
-        passkey: { type: "boolean", description: "They add a passkey next instead of a password; the step is done once they did." },
         organization: { type: "string", minLength: 1, maxLength: 100, description: "The organization's name." },
         uiLocale: { type: "string", maxLength: 35, description: "The organization's interface language, a BCP 47 tag." },
         formatLocale: { type: "string", maxLength: 35, description: "Its format region, a BCP 47 tag." },
@@ -148,11 +146,10 @@ export const setupCapabilities = {
       },
     },
     output: {
-      type: "object", required: ["account", "email", "organization", "waysIn"],
+      type: "object", required: ["account", "email", "organization"],
       properties: {
         account: { type: "string" }, email: { type: "string" },
         organization: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
-        waysIn: { enum: ["password", "passkey"], description: "passkey: the account has no way in until the passkey is added." },
       },
     },
   },

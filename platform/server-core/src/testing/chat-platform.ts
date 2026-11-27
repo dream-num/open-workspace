@@ -31,12 +31,16 @@ export interface ChatPlatformFixture {
    * the body, which a signature over the whole body refuses; Bot Framework's token binds the service address, not
    * the body, so its connector names a body whose service address was changed. */
   altered?: PlatformDelivery;
+  /** For a connector with `membership`: the platform's answer for a member of the conversation, and for someone who is not. */
+  membership?: { member: PlatformResponse; stranger: PlatformResponse };
+  /** For a private reply that carries `followUp`: the platform's answer to the first request. */
+  created?: PlatformResponse;
 }
 
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered } = make();
+    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered, membership, created } = make();
     const declared = connector.credentials;
     const secrets = declared.filter(field => field.secret).map(field => credentials[field.id]);
     // A connector that encrypts is read as its caller reads it: verified, then opened with the same credentials.
@@ -93,6 +97,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
           https: URL.parse(exchange.url)?.protocol === "https:",
           presented: Object.keys(exchange.headers).some(key => key.toLowerCase() === "authorization"),
         }),
+        exchangeAt: exchange && !("failed" in exchange) ? URL.parse(exchange.url)?.origin : undefined,
         incomplete: connector.sendsWith.map(id => connector.authorize?.(without([id]))),
         issued: issued && connector.authorized?.(issued.response), notIssued: connector.authorized?.(refusal),
         unreadableIssue: connector.authorized?.({ status: 200, body: "{}" }),
@@ -106,6 +111,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         identified: identity && connector.identified(identity.response), identifyFailure: connector.identified(refusal),
         manifest: connector.manifest({ appName: "Test app", installation: deliveries[0].event.kind === "mention" ? deliveries[0].event.mention.installation : undefined,
           requestUrl: "https://example.test/events" }),
+        membershipRequest: connector.membership?.(first.mention), memberAnswers: membership && connector.member &&
+          [connector.member(membership.member), connector.member(membership.stranger), connector.member({ status: 200, body: "{}" })],
+        followed: created && operations.privateReplies.kind === "request" && operations.privateReplies.followUp !== undefined
+          ? connector.followUp?.(created, operations.privateReplies) : undefined,
         steps, unkeyed: connector.signingKeys ? connector.verify(mention, credentials, now) : undefined,
         unusableKeys: connector.signingKeys?.([{ status: 200, body: "{}" }]),
         bot: connector.bot?.(credentials), noBot: connector.bot?.({}),
@@ -163,6 +172,26 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     assert.equal(value.ignored.kind, "ignored");
     assert.ok(platformIgnoreReasons.includes(value.ignored.reason));
     for (const supported of Object.values(value.supports)) assert.equal(typeof supported, "boolean");
+    assert.ok(connector.speakerSigned === undefined || typeof connector.speakerSigned === "boolean");
+    if (connector.speakerSigned === false) {
+      // A speaker the message does not prove is at least checked to be in the conversation before anything is handed over.
+      assert.ok(connector.membership && connector.member && membership, "a connector whose speaker is unsigned checks membership");
+      assert.equal(value.membershipRequest?.kind, "request");
+      assert.deepEqual(value.memberAnswers?.slice(0, 2), [true, false]);
+      assert.ok(value.memberAnswers && value.memberAnswers[2] !== true, "an answer that is not the platform's proves no membership");
+    }
+    if (value.operations.privateReplies.kind === "request" && value.operations.privateReplies.followUp !== undefined) {
+      assert.ok(connector.followUp && created, "a request with a follow-up is followed with the platform's answer");
+      assert.ok(value.followed && "kind" in value.followed && value.followed.kind === "request" && value.followed.authorization === "bearer");
+    }
+    if (connector.exchangeOrigin !== undefined) assert.equal(value.exchangeAt, connector.exchangeOrigin, "the exchange goes where the connector says");
+    if (connector.origins) {
+      // A request that carries the bearer goes only where the connector says.
+      for (const request of [value.answer, value.state, value.membershipRequest, value.followed, ...Object.values(value.operations)]) {
+        if (!request || !("kind" in request) || request.kind !== "request") continue;
+        assert.ok(connector.origins.includes(new URL(request.url).origin), request.url);
+      }
+    }
     if (connector.bot) {
       // The bot follows from a credential, so there is no lookup to send, and the credentials are proved by their exchange.
       assert.ok(connector.authorize, "a bot named from its credentials is still proved by exchanging them");

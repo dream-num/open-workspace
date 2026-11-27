@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { DocumentReviewSetting, DocumentReviewUpdate, DocumentWorktree, ReviewLimit, WorktreeParty, WorktreePreview } from "@open-workspace/core/office-review";
+import { agentPage, type DocumentReviewSetting, type DocumentReviewUpdate, type DocumentWorktree, type ReviewLimit, type WorktreeParty, type WorktreePreview } from "@open-workspace/core/office-review";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
@@ -69,6 +69,25 @@ const partyOf = ({ actor, delegation }: ExecutionContext): WorktreeParty => ({
 /** A mention's task keeps a worktree of its own; other work of an author shares the author's open one. */
 const scopeOf = (context: ExecutionContext) => context.delegation?.task ?? "";
 
+/** Whether the caller may merge a worktree of `file` now: a person who may edit the document and manages it or is one of its reviewers. */
+export async function mayMerge(documents: Documents, context: ExecutionContext, file: string, setting: DocumentReviewRecord | undefined) {
+  if (agentCall(context) || !await documents.allowed(callerOf(context), file, "edit")) return false;
+  return Boolean(setting?.reviewers.includes(context.actor.id)) || documents.allowed(callerOf(context), file, "manage_access");
+}
+
+/**
+ * Whether the caller may see the document a worktree's merge would make, which holds its author's unmerged changes:
+ * those who may review or merge it, the document's owner, its managers and its named reviewers, and the agent that
+ * wrote it, for its own. Not every reader of the document (the owner, 2026-11-28).
+ */
+export async function seesMerge(documents: Documents, context: ExecutionContext, kept: Pick<WorktreeRecord, "file" | "author">, setting: DocumentReviewRecord | undefined) {
+  if (kept.author === authorOf(context)) return true;
+  if (agentCall(context)) return false;
+  if (await mayMerge(documents, context, kept.file, setting)) return true;
+  return Boolean(setting?.reviewers.includes(context.actor.id)) && documents.allowed(callerOf(context), kept.file, "read");
+}
+export const mergeHidden = "Only the document's owner, whoever manages it and the reviewers its setting names see what merging a worktree would make: it holds changes nobody has merged yet. Ask without content to see whether it fits.";
+
 export type DocumentReviews = ReturnType<typeof documentReviews>;
 
 export function documentReviews(options: ReviewOptions) {
@@ -88,11 +107,7 @@ export function documentReviews(options: ReviewOptions) {
   }
   /** Whether the caller manages the document: its owner, or in a shared drive whoever may manage it. Never an agent. */
   const manages = async (context: ExecutionContext, file: string) => !agentCall(context) && documents.allowed(callerOf(context), file, "manage_access");
-  /** Whether the caller may merge now: a person who may edit the document and manages it or is one of its reviewers. */
-  async function mayMerge(context: ExecutionContext, file: string, setting: DocumentReviewRecord | undefined) {
-    if (agentCall(context) || !await documents.allowed(callerOf(context), file, "edit")) return false;
-    return Boolean(setting?.reviewers.includes(context.actor.id)) || documents.allowed(callerOf(context), file, "manage_access");
-  }
+  const merges = (context: ExecutionContext, file: string, setting: DocumentReviewRecord | undefined) => mayMerge(documents, context, file, setting);
 
   /** One row of the audit record that names the worktree, so that who wrote, reviewed and merged it are found together (AGP-053). */
   async function record(context: ExecutionContext, step: string, file: string, worktree?: string) {
@@ -124,12 +139,13 @@ export function documentReviews(options: ReviewOptions) {
   async function view(context: ExecutionContext, kept: WorktreeRecord, setting: DocumentReviewRecord | undefined): Promise<DocumentWorktree> {
     const { workspace: _workspace, author, scope: _scope, updatedAt: _updatedAt, ...shown } = kept;
     const own = author === authorOf(context);
-    const merges = kept.state === "written" || kept.state === "submitted" ? await mayMerge(context, kept.file, setting) : false;
+    const merger = kept.state === "written" || kept.state === "submitted" ? await merges(context, kept.file, setting) : false;
     return {
       ...shown,
       canSubmit: kept.state === "written" && (own || (!agentCall(context) && await documents.allowed(callerOf(context), kept.file, "edit"))),
-      canMerge: kept.state === "submitted" && merges,
-      canDiscard: (kept.state === "written" || kept.state === "submitted") && (own || merges),
+      canMerge: kept.state === "submitted" && merger,
+      canPreview: kept.state === "submitted" && (merger || await seesMerge(documents, context, kept, setting)),
+      canDiscard: (kept.state === "written" || kept.state === "submitted") && (own || merger),
     };
   }
 
@@ -268,20 +284,31 @@ export function documentReviews(options: ReviewOptions) {
       if (!await holds(context, file.id)) throw new WorkspaceError("invalid_input", "Your changes to this document go to the main document: it keeps no worktree for you.");
       if (!await documents.allowed(callerOf(context), file.id, "edit")) throw new WorkspaceError("forbidden", "Writing a worktree of this document requires edit access to it.", { detail: { resolution: "ask_resource_owner" } });
       const open = await repository.openWorktree(context.workspace, file.id, authorOf(context), scopeOf(context)) ?? (await begun(context, file)).made;
-      return view(context, open, await repository.review(context.workspace, file.id));
+      // An agent driving a browser works in it on the page that names its delegation (AGP-053).
+      return { ...await view(context, open, await repository.review(context.workspace, file.id)), page: agentPage(file.id) };
     },
 
-    /** What merging a submitted worktree would come to now, without merging it: for whoever may read the document. */
-    async preview(context: ExecutionContext, id: string): Promise<WorktreePreview> {
+    /**
+     * What merging a submitted worktree would come to now, without merging it: for whoever may read the document.
+     * With `content`, the document the merge would make, so that the reviewer looks at it first (AGP-052): only for
+     * those who may review or merge it and for the agent that wrote it, as on the SDK's merge-preview route (sdk.ts,
+     * `guardWorktrees`). One agent never reads another's draft (AGP-051).
+     */
+    async preview(context: ExecutionContext, id: string, content = false): Promise<WorktreePreview> {
       const kept = await found(context, id);
+      if (content && !await seesMerge(documents, context, kept, await repository.review(context.workspace, kept.file))) {
+        const message = agentCall(context) ? "An agent reads only the worktree it is the author of. Ask without content to see whether this one fits." : mergeHidden;
+        throw new WorkspaceError("forbidden", message, { detail: { resolution: "ask_resource_owner" } });
+      }
       const caller = callerOf(context);
       const { revision } = await collaboration?.open(caller, kept.file) ?? { revision: kept.baseRevision };
       if (kept.state === "merged") return { id: kept.id, file: kept.file, status: "merged", revision };
       if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is evaluated, since its changes are frozen then.`);
-      const evaluation = await needEngine().evaluate(caller, { worktree: kept.id, unit: kept.file });
+      const evaluation = await needEngine().evaluate(caller, { worktree: kept.id, unit: kept.file }, content);
       return {
         id: kept.id, file: kept.file, status: evaluation.status, revision,
-        ...(evaluation.status === "fits" ? { behind: evaluation.behind } : {}), ...(evaluation.status === "conflict" ? { message: evaluation.message } : {}),
+        ...(evaluation.status === "fits" ? { behind: evaluation.behind, ...(evaluation.content !== undefined ? { content: evaluation.content } : {}) } : {}),
+        ...(evaluation.status === "conflict" ? { message: evaluation.message } : {}),
       };
     },
 
@@ -305,7 +332,7 @@ export function documentReviews(options: ReviewOptions) {
       const kept = await found(context, input.id);
       noAgent(context, "reviews a worktree");
       const setting = await repository.review(context.workspace, kept.file);
-      if (!await mayMerge(context, kept.file, setting)) {
+      if (!await merges(context, kept.file, setting)) {
         throw new WorkspaceError("forbidden", "A worktree is reviewed by whoever manages the document or by one of its reviewers, with edit access.", { detail: { resolution: "ask_resource_owner" } });
       }
       if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is reviewed.`);
@@ -327,7 +354,7 @@ export function documentReviews(options: ReviewOptions) {
       const kept = await found(context, input.id);
       noAgent(context, "merges a worktree");
       const setting = await repository.review(context.workspace, kept.file);
-      if (!await mayMerge(context, kept.file, setting)) {
+      if (!await merges(context, kept.file, setting)) {
         throw new WorkspaceError("forbidden", "A worktree is merged by whoever manages the document or by one of its reviewers, with edit access at that moment.", { detail: { resolution: "ask_resource_owner" } });
       }
       if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is merged.`);
@@ -355,7 +382,7 @@ export function documentReviews(options: ReviewOptions) {
     async discard(context: ExecutionContext, id: string): Promise<DocumentWorktree> {
       const kept = await found(context, id);
       const setting = await repository.review(context.workspace, kept.file);
-      if (kept.author !== authorOf(context) && !await mayMerge(context, kept.file, setting)) {
+      if (kept.author !== authorOf(context) && !await merges(context, kept.file, setting)) {
         throw new WorkspaceError("forbidden", "A worktree is discarded by whoever wrote it, or by a person who may merge it.", { detail: { resolution: "ask_resource_owner" } });
       }
       if (kept.state !== "written" && kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state} already.`);

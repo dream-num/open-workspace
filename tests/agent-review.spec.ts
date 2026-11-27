@@ -1,52 +1,104 @@
-import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, remove, visit } from "./support/accounts";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { turnOnWithDefaults } from "./support/features";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { SERVER } from "./support/workspace";
 
 /*
  * "Agent changes need review" (AP5; AGP-050 to AGP-053), on the server with accounts, as a document's owner sees it
- * in File › Agent changes. What programs see, every kind of document included, is tested with the server
- * (apps/api/src/agent-review.test.ts).
+ * in File › Agent changes: the entry disabled with the reason until the organization offers worktrees, the review of a
+ * submitted worktree with the document as merging would leave it in a read-only editor beside what merging changes,
+ * at 1440×900 and 390×844, disabled with the reason for an editor who may not review it, and the page a browser agent works in with its app's token. A Copilot run, the person's
+ * own agent, goes through the same review on the server without accounts. What programs see, every kind of document
+ * included, is tested with the server (apps/api/src/agent-review.test.ts, agent-review-copilot.test.ts).
  */
 
 const OFFERED = "features.worktree.enabled";
+const DESKTOP = { width: 1440, height: 900 };
+const PHONE = { width: 390, height: 844 };
+const A3 = { x: 76, y: 81 };
 interface Listed { key: string; own?: { version: number } }
+interface Worktree { id: string; state: string; written: { by: { kind: string; name: string } } }
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser); });
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
-async function openReview(page: Page) {
+/** File › Agent changes, from the menu bar on a desktop and from More actions on a phone. */
+async function reviewEntry(page: Page) {
+  if ((page.viewportSize()?.width ?? DESKTOP.width) < 600) {
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    return page.getByRole("button", { name: "Agent changes", exact: true });
+  }
   await page.getByRole("menubar").getByRole("menuitem", { name: "File", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Agent changes", exact: true }).click();
+  return page.getByRole("menuitem", { name: "Agent changes", exact: true });
+}
+async function openReview(page: Page) {
+  await (await reviewEntry(page)).click();
   const dialog = page.getByRole("dialog", { name: "Agent changes" });
   await expect(dialog.getByLabel("Agent changes need review", { exact: true })).toBeVisible();
   return dialog;
 }
-/** Offers worktrees in Hedy's organization for the time of `work`, then puts the switch back to what it inherits. */
-async function offering(hedy: Page, work: () => Promise<void>) {
-  const version = (await call<Listed[]>(hedy, "admin.setting.list", { scope: "organization" })).find((setting) => setting.key === OFFERED)?.own?.version ?? 0;
-  await call(hedy, "admin.setting.change", { key: OFFERED, value: true, expectedVersion: version });
-  try { await work(); } finally { await call(hedy, "admin.setting.change", { key: OFFERED, expectedVersion: version + 1 }); }
+/** Offers worktrees in the organization for the time of `work`, then puts the switch back to what it inherits. */
+async function offering(change: (id: string, input: object) => Promise<unknown>, work: () => Promise<void>) {
+  const version = ((await change("admin.setting.list", { scope: "organization" })) as Listed[]).find((setting) => setting.key === OFFERED)?.own?.version ?? 0;
+  await change("admin.setting.change", { key: OFFERED, value: true, expectedVersion: version });
+  try { await work(); } finally { await change("admin.setting.change", { key: OFFERED, expectedVersion: version + 1 }); }
+}
+const asHedy = (hedy: Page) => (id: string, input: object) => call(hedy, id, input);
+
+/** A service account Hedy lets edit `file`, and its token: the organization's agent. */
+async function serviceAgent(hedy: Page, file: string, name: string) {
+  const issued = await call<{ account: { id: string }; credential: { secret: string } }>(hedy, "identity.serviceaccount.create",
+    { name, purpose: "Keeps the prices of the quotes up to date", responsible: (await (await hedy.request.get(api("session"))).json()).principal.user.id });
+  await call(hedy, "drive.access.grant", { id: file, subject: { kind: "user", id: issued.account.id }, role: "editor" });
+  const { access_token: token } = await (await hedy.request.post(api("oauth/token"), {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    data: new URLSearchParams({ grant_type: "client_credentials", client_id: issued.account.id, client_secret: issued.credential.secret }).toString(),
+  })).json() as { access_token: string };
+  const as = (id: string, input: object) => hedy.request.post(api(`capabilities/${id}`), { data: input, headers: { Authorization: `Bearer ${token}`, Cookie: "" } });
+  return { token, as };
 }
 
-test("File › Agent changes is off with the reason until the organization offers worktrees (AGP-050)", async () => {
+/** The review's measured styles, for docs/ui/editor.md, attached to the run. */
+async function measure(page: Page, name: string) {
+  const measured = await page.locator(".office-merge").evaluate((dialog) => {
+    const box = (element: Element | null) => element && (({ x, y, width, height }) => ({ x, y, width, height }))(element.getBoundingClientRect());
+    const style = getComputedStyle(dialog);
+    return {
+      dialog: box(dialog), padding: style.padding, radius: style.borderRadius, background: style.backgroundColor,
+      editor: box(dialog.querySelector(".office-merge-editor")), side: box(dialog.querySelector(".office-merge-side")),
+      title: getComputedStyle(dialog.querySelector("h2")!).font, list: getComputedStyle(dialog.querySelector(".office-merge-side")!).font,
+    };
+  });
+  await test.info().attach(`${name}.json`, { contentType: "application/json", body: JSON.stringify(measured, null, 2) });
+  // Also in the run's log, where the measures are read when the report cannot be fetched.
+  console.log(`MEASURED ${name} ${JSON.stringify(measured)}`);
+  await test.info().attach(`${name}.png`, { contentType: "image/png", body: await page.screenshot() });
+  return measured;
+}
+
+test("File › Agent changes is disabled with the reason until the organization offers worktrees (AGP-050)", async () => {
   test.setTimeout(120_000);
   const [hedy] = accounts;
   const quote = (await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: `Quote ${Date.now()}`, rows: [["Item", "Price"], ["Desk", 100]] })).id;
   try {
-    await hedy.setViewportSize({ width: 1440, height: 900 });
+    await hedy.setViewportSize(DESKTOP);
     await visit(hedy, `#/file/${quote}`);
-    // Until the organization offers worktrees, the switch says so.
-    let dialog = await openReview(hedy);
-    const enabled = dialog.getByLabel("Agent changes need review", { exact: true });
-    await expect(enabled).not.toBeChecked();
-    await expect(enabled).toBeDisabled();
-    await expect(enabled).toHaveAccessibleDescription(/your organization does not offer worktrees/);
-    await expect(dialog.getByRole("heading", { name: "Worktrees of this document" })).toBeHidden();
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    // Until the organization offers worktrees, the entry says so where it stands.
+    await expect(hedy.locator(".univer-host canvas").first()).toBeVisible({ timeout: 30_000 });
+    await expect(async () => {
+      const entry = await reviewEntry(hedy);
+      try {
+        await expect(entry).toBeDisabled({ timeout: 1_000 });
+        await expect(entry).toHaveAttribute("title", /Your organization does not offer this/, { timeout: 1_000 });
+      } finally { await hedy.keyboard.press("Escape"); }
+    }).toPass({ timeout: 20_000 });
 
-    await offering(hedy, async () => {
-      // Offered, the owner may turn it on; a PDF says why it cannot have it.
-      dialog = await openReview(hedy);
+    await offering(asHedy(hedy), async () => {
+      // Offered, the entry opens the setting, which the owner may turn on; a PDF says why it cannot have it.
+      await visit(hedy, `#/file/${quote}`);
+      const dialog = await openReview(hedy);
       const offered = dialog.getByLabel("Agent changes need review", { exact: true });
       await expect(offered).not.toBeChecked();
       await expect(offered).toBeEnabled();
@@ -66,50 +118,185 @@ test("File › Agent changes is off with the reason until the organization offer
   }
 });
 
-test("the owner turns the setting on, an agent's change is not in the document until a reviewer merges it (AGP-AT-04)", async () => {
+for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
+  test(`on a ${form}, the reviewer sees the document as merging would leave it, beside what it changes, and merges it (AGP-AT-04)`, async () => {
+    test.setTimeout(180_000);
+    const [hedy, grace] = accounts;
+    const stamp = Date.now();
+    const quote = (await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: `Quote ${stamp}`, rows: [["Item", "Price"], ["Desk", 100]] })).id;
+    const values = async () => JSON.stringify((await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote })).values);
+    try {
+      const agent = await serviceAgent(hedy, quote, `Pricing ${stamp}`);
+      await offering(asHedy(hedy), async () => {
+        await call(hedy, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
+
+        // The agent's change is kept apart; Hedy goes on writing the quote, and the agent submits.
+        expect((await agent.as("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp", 40]] })).ok()).toBe(true);
+        await call(hedy, "office.sheet.write", { id: quote, cell: "A4", rows: [["Chair", 70]] });
+        expect(await values()).not.toContain("Lamp");
+        const [worktree] = await call<Worktree[]>(hedy, "office.worktree.list", { id: quote });
+        expect((await agent.as("office.worktree.submit", { id: quote, worktree: worktree.id })).ok()).toBe(true);
+        expect((await agent.as("office.worktree.merge", { id: quote, worktree: worktree.id })).status()).toBe(403);
+
+        if (form === "desktop") {
+          // Grace may edit the quote and is not among its reviewers: she sees that the agent's changes wait for review,
+          // not what merging them would make, and is told why (the owner, 2026-11-28).
+          const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+          await call(hedy, "drive.access.grant", { id: quote, subject: { kind: "user", id: graceId }, role: "editor" });
+          await grace.setViewportSize(DESKTOP);
+          await visit(grace, `#/file/${quote}`);
+          const waiting = (await openReview(grace)).getByRole("row", { name: /Submitted for review/ });
+          const hidden = waiting.getByRole("button", { name: "Review changes", exact: true });
+          await expect(hidden).toBeDisabled();
+          await expect(hidden).toHaveAccessibleDescription(/^Only the document's owner, whoever manages it and its reviewers/);
+          await expect(waiting).toContainText("since it holds changes nobody has merged yet");
+          await visit(grace, "#/files");
+        }
+
+        await hedy.setViewportSize(size);
+        await visit(hedy, `#/file/${quote}`);
+        const list = await openReview(hedy);
+        const row = list.getByRole("row", { name: /Submitted for review/ });
+        await expect(row).toContainText(`Pricing ${stamp}`);
+        await row.getByRole("button", { name: "Review changes", exact: true }).click();
+
+        // The review: the SDK's merge of the agent's lamp over Hedy's chair, in a read-only editor, and the list of
+        // what merging changes beside it, with nothing changed yet.
+        const review = hedy.getByRole("dialog", { name: "Review agent changes" });
+        await expect(review.getByText(/changes are applied over what people wrote meanwhile/)).toBeVisible({ timeout: 30_000 });
+        // The canvas that draws the sheet: an editor also holds hidden ones, such as its cell editor's.
+        await expect(review.locator(".office-merge-editor canvas:visible").first()).toBeVisible();
+        const changes = review.getByRole("table", { name: "What merging changes" });
+        await expect(changes.getByRole("row", { name: /A3/ })).toContainText("Lamp");
+        await expect(changes.getByRole("row", { name: /B3/ })).toContainText("40");
+        await expect(changes.getByRole("row", { name: /A4/ })).toHaveCount(0);
+        expect(await values()).not.toContain("Lamp");
+        const measured = await measure(hedy, `agent-review-${form}`);
+        expect(measured.dialog!.width).toBeLessThanOrEqual(size.width);
+        expect(measured.dialog!.x).toBeGreaterThanOrEqual(0);
+
+        // Merged from the review: the list shows who merged it, and the quote has both lines.
+        await review.getByRole("button", { name: "Merge", exact: true }).click();
+        const back = hedy.getByRole("dialog", { name: "Agent changes" });
+        await expect(back.getByRole("row", { name: /^Merged\b/ })).toContainText("Hedy Lamarr");
+        expect(await values()).toContain("Lamp");
+        expect(await values()).toContain("Chair");
+      });
+    } finally {
+      await hedy.setViewportSize(DESKTOP);
+      await remove(hedy, quote);
+    }
+  });
+}
+
+test("a browser agent's page asks for its session with the app's token: what it types lands in the agent's worktree, not in the document (AGP-053)", async () => {
   test.setTimeout(180_000);
   const [hedy] = accounts;
   const stamp = Date.now();
   const quote = (await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: `Quote ${stamp}`, rows: [["Item", "Price"], ["Desk", 100]] })).id;
-  const values = async () => JSON.stringify((await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote })).values);
   try {
-    // The organization's agent: a service account Hedy lets edit the quote.
-    const issued = await call<{ account: { id: string }; credential: { secret: string } }>(hedy, "identity.serviceaccount.create",
-      { name: `Pricing ${stamp}`, purpose: "Keeps the prices of the quotes up to date", responsible: (await (await hedy.request.get(api("session"))).json()).principal.user.id });
-    await call(hedy, "drive.access.grant", { id: quote, subject: { kind: "user", id: issued.account.id }, role: "editor" });
-    const token = await (await hedy.request.post(api("oauth/token"), {
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      data: new URLSearchParams({ grant_type: "client_credentials", client_id: issued.account.id, client_secret: issued.credential.secret }).toString(),
-    })).json() as { access_token: string };
-    const asAgent = (id: string, input: object) => hedy.request.post(api(`capabilities/${id}`), { data: input, headers: { Authorization: `Bearer ${token.access_token}`, Cookie: "" } });
+    const agent = await serviceAgent(hedy, quote, `Browser agent ${stamp}`);
+    await offering(asHedy(hedy), async () => {
+      await call(hedy, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
+      // The agent asks where to send its browser, and opens that page in Hedy's browser with its own token.
+      const opened = await (await agent.as("office.worktree.open", { id: quote })).json() as { id: string; page: string };
+      expect(opened.page).toBe(`#/file/${quote}/agent`);
+      await hedy.setViewportSize(DESKTOP);
+      // It moves there from a page of the workspace without loading another: the token leaves the address before the
+      // shell reads it, so neither the address, nor its history entry, nor a copied link holds it.
+      await visit(hedy, "#/files");
+      await expect(hedy.getByRole("button", { name: /^Account: Hedy Lamarr/ })).toBeVisible();
+      await hedy.evaluate((hash) => { window.location.hash = hash; }, `${opened.page}?token=${encodeURIComponent(agent.token)}`);
+      await expect.poll(() => hedy.url()).toBe(`${PAGE}/${opened.page}`);
+      expect(await hedy.evaluate(() => window.location.href)).not.toContain(agent.token);
+      const canvas = hedy.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+      await expect(canvas).toBeVisible({ timeout: 30_000 });
+      // The page says whom it works as, and leaves the person's own actions to the person.
+      await expect(hedy.getByRole("status").filter({ hasText: `Working as Browser agent ${stamp}` })).toBeVisible();
+      await hedy.getByRole("menubar").getByRole("menuitem", { name: "File", exact: true }).click();
+      for (const name of ["Agent changes", "Settings"]) {
+        const entry = hedy.getByRole("menuitem", { name, exact: true });
+        await expect(entry).toBeDisabled();
+        await expect(entry).toHaveAttribute("title", /This page works for an app/);
+      }
+      await hedy.keyboard.press("Escape");
+      expect(hedy.url()).not.toContain(agent.token);
+      await canvas.click({ position: A3 });
+      await hedy.keyboard.type("Vase");
+      await hedy.keyboard.press("Enter");
 
-    await offering(hedy, async () => {
-      await visit(hedy, `#/file/${quote}`);
-      let dialog = await openReview(hedy);
-      await dialog.getByLabel("Agent changes need review", { exact: true }).check();
-      await expect(dialog.getByLabel("Agent changes need review", { exact: true })).toBeChecked();
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-
-      // The agent's change is kept, and is not in the main document.
-      expect((await asAgent("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp", 40]] })).ok()).toBe(true);
-      expect(await values()).not.toContain("Lamp");
-      const [worktree] = await call<{ id: string }[]>(hedy, "office.worktree.list", { id: quote });
-      expect((await asAgent("office.worktree.submit", { id: quote, worktree: worktree.id })).ok()).toBe(true);
-      expect((await asAgent("office.worktree.merge", { id: quote, worktree: worktree.id })).status()).toBe(403);
-
-      // Hedy opens the agent's worktree in the editor beside it, then sees who wrote it and merges; now the document shows it.
-      dialog = await openReview(hedy);
-      await expect(dialog.getByRole("row", { name: /Submitted for review/ })).toBeVisible();
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      dialog = await openReview(hedy);
-      const row = dialog.getByRole("row", { name: /Submitted for review/ });
-      await expect(row).toContainText(`Pricing ${stamp}`);
-      await row.getByRole("button", { name: "Merge", exact: true }).click();
-      // The header's "Merged by" column is not the worktree's state: the row is the one that starts with it.
-      await expect(dialog.getByRole("row", { name: /^Merged\b/ })).toContainText("Hedy Lamarr");
-      expect(await values()).toContain("Lamp");
+      // The agent reads its change in its worktree; Hedy's document does not have it.
+      await expect.poll(async () => JSON.stringify(await (await agent.as("office.sheet.read", { id: quote })).json()), { timeout: 30_000 }).toContain("Vase");
+      expect(JSON.stringify((await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote })).values)).not.toContain("Vase");
+      const listed = await call<Worktree[]>(hedy, "office.worktree.list", { id: quote });
+      expect(listed.map((entry) => [entry.id, entry.written.by.kind, entry.state])).toEqual([[opened.id, "service", "written"]]);
     });
   } finally {
     await remove(hedy, quote);
+  }
+});
+
+/* Copilot, the person's own Workspace Agent, on the server without accounts. */
+
+async function local(request: APIRequestContext, id: string, input: object = {}) {
+  const response = await request.post(`${SERVER}/workspace-api/capabilities/${id}`, { data: input });
+  expect(response.ok(), `${id}: ${await response.text()}`).toBe(true);
+  return response.json();
+}
+
+test("a Copilot run's edit lands in its agent's worktree, and the person merges it from the review (AGP-AT-04)", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const stub = await startModelStub();
+  const script = (responses: object[]) =>
+    fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses }) });
+  const made = await local(request, "models.connection.create", { preset: "openai-compatible", name: "Review stand-in", address: stub.url, key: STUB_KEY });
+  const quote = (await local(request, "office.document.create", { kind: "sheet", name: `Quote ${Date.now()}`, rows: [["Item", "Price"], ["Desk", 100]] })).id as string;
+  const values = async () => JSON.stringify((await local(request, "office.sheet.read", { id: quote })).values);
+  try {
+    await local(request, "models.connection.test", { id: made.id });
+    await local(request, "models.default.set", { kind: "chat", model: { connection: made.id, model: "gpt-4.1" } });
+    await turnOnWithDefaults((id, input) => local(request, id, input), ["copilot.assistant"]);
+    await offering((id, input) => local(request, id, input), async () => {
+      await local(request, "office.review.update", { id: quote, expectedVersion: 0, enabled: true });
+      const sheet = { schemaVersion: 1, contextId: `quote-${Date.now()}`, workspaceId: "default", moduleId: "office", surfaceId: `sheet:${quote}`, capturedAt: Date.now(),
+        providerId: "office.sheet", resources: [{ workspace: "default", type: "drive.file", id: quote }] };
+      const ran = async (prompt: string) => {
+        const started = await local(request, "copilot.run.start", { prompt, context: sheet });
+        let run: { state: string; steps: { capability: string; outcome: string }[] } | undefined;
+        await expect.poll(async () => {
+          run = (await local(request, "copilot.run.read", { id: started.id })).run;
+          return run!.state;
+        }, { timeout: 60_000 }).toMatch(/^(done|failed|cancelled)$/);
+        return run!;
+      };
+      await script([
+        { toolCalls: [{ name: "office_sheet_write", arguments: { id: quote, cell: "A3", rows: [["Lamp", 40]] } }] },
+        { text: "Added, for your review." },
+      ]);
+      expect((await ran("Add a lamp at 40.")).steps.map((step) => step.outcome)).toEqual(["done"]);
+      expect(await values()).not.toContain("Lamp");
+      const [worktree] = await local(request, "office.worktree.list", { id: quote }) as Worktree[];
+      await script([
+        { toolCalls: [{ name: "office_worktree_submit", arguments: { id: quote, worktree: worktree.id } }] },
+        { toolCalls: [{ name: "office_worktree_merge", arguments: { id: quote, worktree: worktree.id } }] },
+        { text: "Submitted." },
+      ]);
+      expect((await ran("Submit it, then merge it.")).steps.map((step) => [step.capability, step.outcome]))
+        .toEqual([["office.worktree.submit", "done"], ["office.worktree.merge", "failed"]]);
+
+      await page.setViewportSize(DESKTOP);
+      await page.goto(`/#/file/${quote}`);
+      const list = await openReview(page);
+      await list.getByRole("row", { name: /Submitted for review/ }).getByRole("button", { name: "Review changes", exact: true }).click();
+      const review = page.getByRole("dialog", { name: "Review agent changes" });
+      await expect(review.getByText(/These changes fit the document/)).toBeVisible({ timeout: 30_000 });
+      await expect(review.getByRole("table", { name: "What merging changes" }).getByRole("row", { name: /A3/ })).toContainText("Lamp");
+      await review.getByRole("button", { name: "Merge", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Agent changes" }).getByRole("row", { name: /^Merged\b/ })).toBeVisible();
+      expect(await values()).toContain("Lamp");
+    });
+  } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: made.id } });
+    await stub.close();
   }
 });

@@ -37,8 +37,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # action-setup replaces its installation directory on each job. Keep the store outside it and the checkout.
+      - run: pnpm install --frozen-lockfile --prefer-offline --store-dir "$RUNNER_TOOL_CACHE/open-workspace-pnpm-store"
       - run: pnpm build
       - run: pnpm build:render
       - name: Browser tests

@@ -402,3 +402,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-settings-sections { flex: 0 0 auto; }
   .ch-settings-sections a { width: auto; }
 }
+/* "Find a chat" (BR1): the shared recipient picker with its list in place under the field, inside the dialog, which
+   keeps its height while the list changes. */
+.ch-dialog.ch-find { min-height: min(520px, calc(100vh - 32px)); }
+.ch-find .pp-popup { position: static; width: 100%; max-width: none; max-height: 392px; margin-top: 4px; box-shadow: none; }
+.ch-find .dialog-actions { margin-top: auto; }

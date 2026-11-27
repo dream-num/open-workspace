@@ -26,7 +26,7 @@ export default function AdminChat() {
   }, []);
   useEffect(load, [load]);
   const act = (work: Promise<unknown>) => void work.then(load, (failure) => setError(errorText(failure)));
-  const kind = (value: string) => value === "space" ? t("chat.adminSpace") : value === "group" ? t("chat.adminGroup") : t("chat.adminDirect");
+  const kind = (value: string) => value === "space" ? t("chat.adminSpace") : value === "group" ? t("chat.adminGroup") : value === "self" ? t("chat.adminSelf") : t("chat.adminDirect");
   return <>
     <h1>{t("chat.adminTitle")}</h1>
     <p className="ad-lead">{t("chat.adminLead")}</p>

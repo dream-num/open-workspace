@@ -15,7 +15,8 @@ import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
  * Framework's token does not bind the message, so a token captured from one person's message can carry a body that
  * names another linked person. Such a mention may be read and answered, but no change happens without that person's
  * own yes in the workspace, whatever their agent's rules allow; and a body that names someone who is not in the
- * conversation makes nothing (requirements-agent-permissions, section 11 item 25 and 13.1).
+ * conversation makes nothing; and an answer made from their data goes to them alone until they post it themselves
+ * (requirements-agent-permissions, section 11 items 27 and 28, and 13.1).
  */
 
 const origin = "https://workspace.example.test";
@@ -33,7 +34,7 @@ async function until<T>(read: () => Promise<T | undefined>, description: string)
   assert.fail(description);
 }
 
-for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Teams body forged under a captured token names a linked person, and nothing changes without their yes`, async t => {
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Teams body forged under a captured token names a linked person: nothing changes without their yes, and their data reaches the thread only when they post it`, async t => {
   const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
   const model = await startModelStub();
   t.after(() => model.close());
@@ -132,6 +133,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Teams b
     return view.state === "waiting_for_input" && view.ask ? view : undefined;
   }, "the change did not wait for Bob's own yes");
   assert.match(waiting.question!, /drive\.folder\.create/);
+  // The page shows Bob what the call would be made with.
+  assert.match(waiting.input!, /"name": "Forged folder"/);
   // Nothing was written while it waits, and only Bob's own page can answer: Ada cannot, over HTTP or MCP.
   assert.deepEqual(await folders(), []);
   assert.notEqual((await ws.capability(taskOps.answer.id, { id: task.id, ask: waiting.ask, allow: true }, ada)).status, 200);
@@ -140,19 +143,60 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Teams b
   assert.deepEqual(await folders(), []);
   // Bob did not ask for it, and declines: nothing is written.
   await ok<PlatformTaskView>(taskOps.answer.id, { id: task.id, ask: waiting.ask, allow: false }, bobAccount);
-  const done = await until(async () => {
+  // The run ends; its answer, which may rest on Bob's data, is kept for him alone (item 28).
+  const answered = await until(async () => {
     const view = await ok<PlatformTaskView>(taskOps.get.id, { id: task.id }, bobAccount);
-    return view.state === "done" || view.state === "failed" ? view : undefined;
-  }, "the task did not finish after the decision");
-  assert.equal(done.state, "done");
+    if (view.state === "failed") assert.fail(JSON.stringify((await ws.database.work.tasks.get(task.id))?.error));
+    return view.post ? view : undefined;
+  }, "the run did not answer after the decision");
+  assert.equal(answered.answer, "I did not create the folder.");
   assert.deepEqual(await folders(), []);
   assert.ok(sent.some(message => message.body.replyToId === "forged-1"), "the forged mention may still be answered in its thread");
 
+  // Item 28: Bob's agent reads Bob's files for a mention Teams does not prove, and its answer goes to Bob alone. The
+  // thread says only that it was answered privately, until Bob himself posts it; Ada cannot.
+  await ok("drive.folder.create", { name: "Secret plan" }, bobAccount);
+  const shown = (text: string) => sent.filter(message => message.url.includes(encodeURIComponent(mention.conversation.id)) && JSON.stringify(message.body).includes(text));
+  const privately = (text: string) => sent.filter(message => message.url.includes("/a%3Apersonal-" + bob) && JSON.stringify(message.body).includes(text));
+  await fetch(modelBase + "/stub/reset", { method: "POST" });
+  await script([{ toolCalls: [{ name: toolName("drive.file.list"), arguments: {} }] }, { text: "Your folder Secret plan is there." }]);
+  await post({ headers: signed(activity("ada-real-2", speaker, "hello"), Date.now()).headers, rawBody: JSON.stringify(activity("forged-2", bob, "what is in my drive")) });
+  const reading = await until(async () => (await ws.database.work.tasks.list({ workspace: "default", actor: "bob", limit: 100 }))
+    .find(entry => entry.kind === platformAgentRunTask && (entry.input as { deliveryId: string }).deliveryId.endsWith("\nforged-2")), "no task for the second forged mention");
+  const kept = await until(async () => {
+    const view = await ok<PlatformTaskView>(taskOps.get.id, { id: reading.id }, bobAccount);
+    if (view.state === "failed") assert.fail(JSON.stringify((await ws.database.work.tasks.get(reading.id))?.error));
+    return view.post ? view : undefined;
+  }, "the answer was not kept for Bob");
+  assert.equal(kept.answer, "Your folder Secret plan is there.");
+  await until(async () => privately("Your folder Secret plan is there.").length ? true : undefined, "Bob did not get the answer in his personal chat");
+  assert.deepEqual(shown("Secret plan"), [], "the answer appeared in the shared thread");
+  assert.equal(shown("Your Workspace Agent answered privately.").length > 0, true);
+  // Ada, over HTTP or MCP, cannot post Bob's answer, nor read it.
+  assert.notEqual((await ws.capability(taskOps.post.id, { id: reading.id }, ada)).status, 200);
+  assert.notEqual((await ws.capability(taskOps.get.id, { id: reading.id }, ada)).status, 200);
+  const adaOverMcp = await ws.mcp("tools/call", { name: toolName(taskOps.post.id), arguments: { id: reading.id } }, ada);
+  assert.ok(adaOverMcp.body.error || adaOverMcp.body.result?.isError);
+  await delay(300);
+  assert.deepEqual(shown("Secret plan"), []);
+  // Bob chooses to post it: it goes to the thread once, and the task ends.
+  const posting = await ok<PlatformTaskView>(taskOps.post.id, { id: reading.id }, bobAccount);
+  assert.equal(posting.id, reading.id);
+  await until(async () => shown("Your folder Secret plan is there.").length ? true : undefined, "Bob's post did not reach the thread");
+  const ended = await until(async () => {
+    const view = await ok<PlatformTaskView>(taskOps.get.id, { id: reading.id }, bobAccount);
+    return view.state === "done" ? view : undefined;
+  }, "the task did not end after the post");
+  assert.equal(ended.post, undefined);
+  assert.equal(shown("Your folder Secret plan is there.").length, 1);
+  assert.equal(shown("Your folder Secret plan is there.")[0].body.replyToId, "forged-2");
+  assert.notEqual((await ws.capability(taskOps.post.id, { id: reading.id }, bobAccount)).status, 200);
+
   // The same captured token with a body naming someone who is not in the conversation makes nothing at all.
   const before = (await ws.database.work.tasks.list({ workspace: "default", limit: 200 })).length;
-  await post({ headers: captured.headers, rawBody: JSON.stringify(activity("forged-2", outsider, "make a folder called Forged two")) });
-  const kept = await ws.database.chatPlatforms.delivery(created.installation.id, mention.conversation.id + "\nforged-2");
-  assert.equal(kept?.outcome, "not_a_member");
+  await post({ headers: captured.headers, rawBody: JSON.stringify(activity("forged-3", outsider, "make a folder called Forged two")) });
+  const refused = await ws.database.chatPlatforms.delivery(created.installation.id, mention.conversation.id + "\nforged-3");
+  assert.equal(refused?.outcome, "not_a_member");
   assert.equal(invitations.has(outsider), false);
   assert.equal((await ws.database.work.tasks.list({ workspace: "default", limit: 200 })).length, before);
   assert.deepEqual(await folders(), []);

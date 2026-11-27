@@ -46,6 +46,8 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
   const requests: Sent[] = [];
   const reads = { metadata: 0, keys: 0 };
   const lookups: string[] = [];
+  // How many token requests the tenant answers with a 503 before it answers again.
+  const outage = { left: 0 };
   let exchanges = 0;
   let tasks!: Tasks;
   const observer: ServerModule = {
@@ -59,6 +61,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
     if (request.url === `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`) {
       exchanges++;
       assert.equal(request.method, "POST");
+      if (outage.left > 0) { outage.left--; return { status: 503, body: JSON.stringify({ error: "temporarily_unavailable" }) }; }
       assert.equal(request.headers.authorization, undefined);
       const form = new URLSearchParams(request.body);
       assert.equal(form.get("scope"), "https://api.botframework.com/.default");
@@ -91,7 +94,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
   try {
     const server = await accountsServer(t, { WORKSPACE_URL: page, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) },
       [...installed, observer], { log: createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } }), outsideTransport });
-    return { ...server, lines, requests, reads, lookups, exchanges: () => exchanges, tasks: () => tasks };
+    return { ...server, lines, requests, reads, lookups, outage, exchanges: () => exchanges, tasks: () => tasks };
   } finally {
     if (postgres) t.after(() => postgres.stop());
   }
@@ -159,12 +162,18 @@ for (const engine of engines) {
     assert.equal((await post(signed(activity(), Date.now()))).status, 401);
     assert.equal((await call(ops.update.id, { id, credentials: { tenantId } })).body.state, "pending");
     assert.equal(ws.exchanges(), 0);
+    // The tenant cannot answer for a moment: the secret is kept, and identification is queued to be tried again.
+    ws.outage.left = 1;
+    const waiting = await call(ops.update.id, { id, credentials: { appSecret } });
+    assert.equal(waiting.status, 200);
+    assert.deepEqual([waiting.body.state, waiting.body.botUserId], ["pending", undefined]);
+    assert.ok((await ws.database.work.tasks.list({ workspace: "default", limit: 100 })).some(task => task.kind === "identity.platform.identify" && task.state === "queued"));
     // The App ID, the client secret and the tenant are exchanged for a bearer once all are there, and the bot is named from the App ID.
     const active = await call(ops.update.id, { id, credentials: { appSecret } });
     assert.equal(active.status, 200);
     assert.equal(active.body.botUserId, botUserId);
     assert.equal(active.body.state, "active");
-    assert.equal(ws.exchanges(), 1);
+    assert.equal(ws.exchanges(), 2);
     assert.deepEqual(active.body.credentials, [{ id: "appId", secret: false, set: true, value: appId }, { id: "appSecret", secret: true, set: true },
       { id: "tenantId", secret: false, set: true, value: tenantId }]);
 
@@ -287,7 +296,7 @@ for (const engine of engines) {
     assert.equal(cardText(answer.body), "The plan has three steps.");
     assert.deepEqual(answer.body.attachments[0].content.body[1].inlines[0].selectAction, { type: "Action.OpenUrl", url: page + "/d/plan" });
     // One bearer served the identification, the private messages and the three sends.
-    assert.equal(ws.exchanges(), 1);
+    assert.equal(ws.exchanges(), 2);
 
     // Over MCP an administrator's app sees the same installation and none of its secrets.
     assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);

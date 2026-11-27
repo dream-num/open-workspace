@@ -12,6 +12,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { GLOSSARIES, type GlossaryReader } from "@open-workspace/server-core/glossaries";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { automaticSettings, automaticTranslations } from "./automatic.ts";
@@ -42,7 +43,7 @@ const outdating = ["chat.message.edited", "chat.message.removed", "chat.message.
 export const translation: ServerModule = {
   manifest: {
     id: "translation", version: "0.1.0", platform: PLATFORM_API,
-    requires: [CAPABILITIES, EVENTS, TASKS], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY],
+    requires: [CAPABILITIES, EVENTS, TASKS], optional: [DOCUMENTS, EDITOR_SNAPSHOTS, MODELS, GLOSSARIES, CONFIGURATION, TRANSLATION_REPOSITORY, SERVER_SKILLS],
     events: [translatedDocumentCreated, automaticTranslationChanged],
     configuration: automaticSettings,
     models: [
@@ -58,6 +59,8 @@ export const translation: ServerModule = {
     ],
   },
   start(_host, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("translation", new URL("../skills/", import.meta.url));
     const documents = services.find(DOCUMENTS);
     const snapshots = services.find(EDITOR_SNAPSHOTS);
     const models = services.find(MODELS);

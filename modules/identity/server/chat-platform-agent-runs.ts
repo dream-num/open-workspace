@@ -4,7 +4,7 @@ import { platformAgentRunTask, platformAgentRunTaskSchema, type PlatformAgentRun
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
-import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
+import { askedInPerson, CAPABILITIES, contextFor, fingerprintOf } from "@open-workspace/server-core/capabilities";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -74,7 +74,8 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
       const { mention } = original;
       if (installation !== mention.installation || conversation !== mention.conversation || outside?.platform !== mention.speaker.platform
         || outside.workspace !== mention.speaker.workspace || outside.user !== mention.speaker.user) return;
-      await registry.execute(platformAgentRunTask, input, as);
+      // The mention is the speaker's own asking, signed by their platform: they are not asked back whether to run it.
+      await registry.execute(platformAgentRunTask, input, askedInPerson(as, fingerprintOf(platformAgentRunTask, input)));
     },
   });
 

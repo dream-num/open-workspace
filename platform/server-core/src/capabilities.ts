@@ -8,7 +8,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, boundTargets, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, boundTargets, inPerson, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
@@ -232,6 +232,14 @@ function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
 export function confirmedAgentCall(context: ExecutionContext, fingerprint: string): ExecutionContext {
   return Object.assign({ ...context }, { [approval]: fingerprint });
 }
+/**
+ * Server-only proof that the context's person asked for exactly this call themselves, a moment ago and verified, as by
+ * a mention their chat platform signed (AGP-060). A rule that says "ask first" has its answer in the asking, so the
+ * person is not asked back; a rule that forbids still forbids, and every other check is made.
+ */
+export function askedInPerson(context: ExecutionContext, fingerprint: string): ExecutionContext {
+  return Object.assign({ ...context }, { [approval]: fingerprint, [inPerson]: true as const });
+}
 export type { AgentResources, GrantStore } from "./agent-grants.ts";
 export { missingGrant } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
@@ -415,9 +423,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         operation.rule = auditedRule(ruling);
         // A rule that may be excepted asks the administrator it names (AGP-011, check 1). Nobody excepts themselves:
         // only a request's approval, which a task carries, lets the act through.
-        const excepted = ruling.exception !== undefined && !own;
-        if (!excepted || (!confirmedInput && !options.requests)) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
-        if (!confirmedInput) asks = ruling;
+        const reach = (context as GrantContext)[admittedReach];
+        const carried = confirmedInput !== undefined && context.taskId !== undefined && reach?.confirmedInput === confirmedInput && reach.exceptedRule === ruling.rule.key;
+        const excepted = ruling.exception !== undefined && !own && !(context as GrantContext)[inPerson] && options.requests !== undefined;
+        if (!carried && !excepted) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
+        if (!carried) asks = ruling;
       }
       if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
@@ -466,7 +476,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const shown = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
     // A person's own agent shows its person's answer itself (Copilot's proposals). For an app and a service account
     // only a task carries one: that of the request approved before the task was made, kept in its admitted reach.
-    const answered = (!context.delegation && context.actor.kind !== "service") || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
+    const answered = (!context.delegation && context.actor.kind !== "service") || context[inPerson] === true
+      || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
     let confirmedInput = shown && answered ? shown : undefined;
     const asks = await checkCaller(capability, definition, context, operation, confirmedInput);
     let given = input ?? {};
@@ -562,7 +573,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     if (agentCall(context)) {
       const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
-      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }) } };
+      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }),
+        ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
     return { entry, capability, definition, given, callback, context, grantCheck, confirmation, askAgain };
   }

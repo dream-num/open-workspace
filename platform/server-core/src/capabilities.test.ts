@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit } from "./audit.ts";
-import { confirmedAgentCall, contextFor, createRegistry, fingerprintOf, Picture, type Capability } from "./capabilities.ts";
+import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -601,6 +601,22 @@ test("an app cannot show its person's answer itself: only a task carries an appr
   const forged = confirmedAgentCall(app(), fingerprintOf("notes.note.send", quote));
   assert.equal((await refused(registry.execute("notes.note.send", quote, forged))).detail.request?.state, "waiting");
   assert.equal(sent.length, 0);
+});
+
+test("what its person asked for themselves, verified, is not asked back; a rule that forbids still forbids", async () => {
+  const { registry, requests, tasks, sent, app, signedIn, refused, turn } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  assert.deepEqual(await registry.execute("notes.note.send", quote, askedInPerson(app(), fingerprintOf("notes.note.send", quote))), { id: "sent-1" });
+  // Only for exactly what was asked.
+  assert.equal((await refused(registry.execute("notes.note.send", { to: ["li@example.com"] }, askedInPerson(app(), fingerprintOf("notes.note.send", quote))))).detail.request?.state, "waiting");
+  // Queued, its task runs it without asking either.
+  const queued = await registry.execute("notes.note.queue", quote, askedInPerson(app(), fingerprintOf("notes.note.queue", quote))) as { id: string };
+  await turn();
+  await turn();
+  assert.deepEqual([(await tasks.get(queued.id))?.state, sent.length], ["done", 2]);
+  assert.equal((await requests.list(signedIn(), { role: "decider" })).length, 1);
+  const forbids = confirming({ async decide() { return { decision: "forbidden", rule: { key: "data.leaves", level: "organization" }, because: "Quote data stays inside.", exception: {} }; } });
+  assert.deepEqual((await forbids.refused(forbids.registry.execute("notes.note.send", quote, askedInPerson(forbids.app(), fingerprintOf("notes.note.send", quote))))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
 });
 
 test("an agent whose person lacks access is refused with a request to whoever may grant it (AGP-033, AGP-034)", async () => {

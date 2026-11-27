@@ -81,6 +81,16 @@ export class RetryLater extends Error {
   }
 }
 
+/** What a task says it waits for, which names the request: the request service finds the task a decision missed by it. */
+export const waitingForRequest = (id: string) => `A decision on request ${id}.`;
+
+/** The waiting request a refusal carries in `detail.request` (AGP-034), when it carries one. */
+function waitsFor(refusal: { code: string; detail?: unknown }): { id: string; expiresAt?: number } | undefined {
+  const request = refusal.code === "forbidden" && refusal.detail && typeof refusal.detail === "object" ? (refusal.detail as { request?: { id?: unknown; state?: unknown; expiresAt?: unknown } }).request : undefined;
+  return request && typeof request.id === "string" && request.state === "waiting"
+    ? { id: request.id, ...(typeof request.expiresAt === "number" ? { expiresAt: request.expiresAt } : {}) } : undefined;
+}
+
 /** Refusals that another attempt cannot change. */
 const final = new Set<ErrorCode>(["invalid_input", "unauthenticated", "forbidden", "not_found", "conflict", "precondition_failed", "unsupported", "not_enabled", "not_configured"]);
 
@@ -120,6 +130,8 @@ export interface Tasks {
   cancel(id: string): Promise<TaskView | undefined>;
   /** Puts a failed or cancelled task back in its queue. */
   retry(id: string): Promise<TaskView | undefined>;
+  /** Lets a task that waits for a decision go on now (AP3). Answers whether it was waiting. */
+  wake(id: string): Promise<boolean>;
   stats(): Promise<QueueStats[]>;
   /** One pass of the worker: takes what the queues let it and starts it. */
   tick(): Promise<void>;
@@ -166,6 +178,11 @@ export interface TaskOptions {
    * event that tells whoever asked for the task (AGF-005).
    */
   ending?(task: TaskRecord): Promise<void>;
+  /**
+   * Whether a request a task is about to wait for still waits (AP3). Asked once the task is waiting, so that a
+   * decision made while its step was being refused does not leave it waiting for what is already decided.
+   */
+  stillAsked?(request: string): Promise<boolean>;
 }
 
 /** A pause that grows with each attempt, with jitter so that retries do not arrive together: 1 s, 2 s, 4 s … up to 5 min. */
@@ -318,6 +335,15 @@ export function createTasks(options: TaskOptions): Tasks {
       const state = breaker(task.queue);
       state.failures += 1;
       if (state.failures >= queue.breaker.failures) state.restingUntil = now() + queue.breaker.cooldownMs;
+    }
+    // A step refused until someone decides a request (AGP-031, AGP-033): the task waits for the decision instead of
+    // failing, and goes on when the request service wakes it. It is due by itself a little after the request's stage
+    // ends, should a wake be lost. A request that ended is an ordinary refusal: the task fails with its reason.
+    const asked = !timedOut ? waitsFor(refusal) : undefined;
+    if (asked) {
+      await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: Math.max(now(), asked.expiresAt ?? now() + 7 * 86_400_000) + 60_000, error: refusal, waitingFor: waitingForRequest(asked.id) });
+      if (options.stillAsked && !await options.stillAsked(asked.id).catch(() => true)) await repository.wake(task.id, now());
+      return;
     }
     if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
@@ -476,6 +502,11 @@ export function createTasks(options: TaskOptions): Tasks {
       const after = await repository.retry(id, now());
       if (after && timer) soon();
       return after && view(after);
+    },
+    async wake(id) {
+      const woken = await repository.wake(id, now());
+      if (woken && timer) soon();
+      return woken;
     },
     async stats() {
       const counts = await repository.counts();

@@ -153,6 +153,11 @@ export interface ChatPlatformConnector {
    * installation: a second delivery under the same signature makes nothing, whatever its body, so headers seen
    * elsewhere cannot carry another body. Nothing where the delivery has no signature to take. */
   signatureId?(delivery: PlatformDelivery): string | undefined;
+  /** Present where an installation belongs to one organization of the platform that each delivery names but the
+   * signature does not bind (DingTalk's `chatbotCorpId`). After verification it returns that organization, or nothing
+   * where the delivery names none. The caller keeps the first one a verified delivery names with the installation and
+   * refuses every delivery that names another. */
+  tenant?(delivery: PlatformDelivery): string | undefined;
   /** After verification, use this id to claim a delivery once per installation. Challenges may have no id. */
   deliveryId(delivery: PlatformDelivery): string | undefined;
   /** The caller must verify this delivery before interpreting it or answering its challenge. */

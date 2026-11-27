@@ -488,8 +488,9 @@ test("a mention whose speaker the platform does not prove asks before each chang
   const entry = (id: string, effect: "none" | "write", openWorld = false) => ({
     id, module: id.split(".")[0], channels: ["mcp"], availability: { state: "ready" }, effect, kind: effect === "none" ? "query" : "command", description: id + ".", input: { type: "object" }, ...(openWorld && { openWorld }),
   }) as Partial<CatalogEntry>;
-  const entries = [entry("drive.file.list", "none"), entry("automation.connection.read", "none", true), entry("drive.file.share", "write"), entry("drive.file.forbidden", "write")];
-  const inputs: Record<string, unknown> = { "drive.file.list": { folder: "f" }, "automation.connection.read": { operation: "lookup" }, "drive.file.share": { id: "f1", email: "chen@example.com" }, "drive.file.forbidden": {} };
+  // An open-world read stands for one that sends to an outside service, as a call through a connection does.
+  const entries = [entry("drive.file.list", "none"), entry("fixture.lookup", "none", true), entry("drive.file.share", "write"), entry("drive.file.forbidden", "write")];
+  const inputs: Record<string, unknown> = { "drive.file.list": { folder: "f" }, "fixture.lookup": { operation: "lookup" }, "drive.file.share": { id: "f1", email: "chen@example.com" }, "drive.file.forbidden": {} };
   async function run(mention: Parameters<ReturnType<typeof createRuns>["start"]>[2]) {
     const repository = memoryCopilot();
     const asked: { capability: string; input: unknown }[] = [];
@@ -547,16 +548,18 @@ test("a mention whose speaker the platform does not prove asks before each chang
       await runs.answer(started.id, event.ask.id, true, ada);
     }
     runs.close();
-    return { asked, ran, gates };
+    // Tools come in the run's own order (Drive's first): what was asked and run is compared by capability.
+    const byCapability = (left: { capability: string }, right: { capability: string }) => left.capability.localeCompare(right.capability);
+    return { asked: asked.sort(byCapability), ran: ran.sort(), gates };
   }
   const confirming = await run({ task: "t-unsigned", prompt: "Share the plan", tools: "own", confirmChanges: true });
   // A read inside the workspace is not asked; a read that leaves it and a change are, with what they would be done with.
-  assert.deepEqual(confirming.asked, [{ capability: "automation.connection.read", input: { operation: "lookup" } }, { capability: "drive.file.share", input: { id: "f1", email: "chen@example.com" } }]);
-  assert.deepEqual(confirming.ran, ["drive.file.list", "automation.connection.read", "drive.file.share"], "each runs once, the asked ones after their yes");
+  assert.deepEqual(confirming.asked, [{ capability: "drive.file.share", input: { id: "f1", email: "chen@example.com" } }, { capability: "fixture.lookup", input: { operation: "lookup" } }]);
+  assert.deepEqual(confirming.ran, ["drive.file.list", "drive.file.share", "fixture.lookup"], "each runs once, the asked ones after their yes");
   // A rule that forbids still forbids: it is not turned into a question.
   assert.deepEqual(confirming.gates["drive.file.forbidden"], { allow: false, outcome: "refused", reason: "A rule forbids it." });
   // The same person's own run without the flag, from a platform that signs who spoke, asks nothing her rules allow.
   const signed = await run({ task: "t-signed", prompt: "Share the plan", tools: "own" });
   assert.deepEqual(signed.asked, []);
-  assert.deepEqual(signed.ran, ["drive.file.list", "automation.connection.read", "drive.file.share"]);
+  assert.deepEqual(signed.ran, ["drive.file.list", "drive.file.share", "fixture.lookup"]);
 });

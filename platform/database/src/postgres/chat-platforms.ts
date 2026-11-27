@@ -44,7 +44,7 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
     async create(on, row) {
       return (await on.query("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (platform, installation) DO NOTHING", installationValues(row))).rowCount === 1;
     },
-    async update(on, row) { await on.query("UPDATE chat_platform_installations SET bot_user_id = $1, credentials = $2, state = $3, updated_at = $4, verified_at = $5, reason = $6, revoked_at = $7 WHERE workspace_id = $8 AND id = $9", updateValues(row)); },
+    async update(on, row) { await on.query("UPDATE chat_platform_installations SET installation = $1, bot_user_id = $2, credentials = $3, state = $4, updated_at = $5, verified_at = $6, reason = $7, revoked_at = $8 WHERE workspace_id = $9 AND id = $10", updateValues(row)); },
     async remove(on, workspace, id) { await on.query("DELETE FROM chat_platform_installations WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
     async claim(on, row) {
       return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;

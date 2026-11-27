@@ -24,7 +24,7 @@ export const deliveryRow = (r: DeliveryRow): StoredChatDelivery => ({
 });
 export const installationValues = (r: StoredInstallation) => [r.id, r.workspace, r.platform, r.installation, r.botUserId ?? null,
   JSON.stringify(r.credentials), r.state, r.createdBy, r.createdAt, r.updatedAt, r.appName, r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null];
-export const updateValues = (r: StoredInstallation) => [r.botUserId ?? null, JSON.stringify(r.credentials), r.state, r.updatedAt,
+export const updateValues = (r: StoredInstallation) => [r.installation, r.botUserId ?? null, JSON.stringify(r.credentials), r.state, r.updatedAt,
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.workspace, r.id];
 export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state];
 export type { DeliveryRow, InstallationRow };

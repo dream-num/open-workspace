@@ -8,7 +8,7 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
   const one = database.prepare("SELECT * FROM chat_platform_installations WHERE workspace_id = ? AND id = ?");
   const dest = database.prepare("SELECT * FROM chat_platform_installations WHERE platform = ? AND installation = ?");
   const create = database.prepare("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (platform, installation) DO NOTHING");
-  const update = database.prepare("UPDATE chat_platform_installations SET bot_user_id = ?, credentials = ?, state = ?, updated_at = ?, verified_at = ?, reason = ?, revoked_at = ? WHERE workspace_id = ? AND id = ?");
+  const update = database.prepare("UPDATE chat_platform_installations SET installation = ?, bot_user_id = ?, credentials = ?, state = ?, updated_at = ?, verified_at = ?, reason = ?, revoked_at = ? WHERE workspace_id = ? AND id = ?");
   const remove = database.prepare("DELETE FROM chat_platform_installations WHERE workspace_id = ? AND id = ?");
   const claim = database.prepare("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, delivery_id) DO NOTHING");
   const delivery = database.prepare("SELECT * FROM chat_platform_deliveries WHERE installation_id = ? AND delivery_id = ?");

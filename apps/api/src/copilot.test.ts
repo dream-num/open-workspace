@@ -705,6 +705,52 @@ copilotScenario("an administrator's own agent asks once for a whole plan of admi
   assert.match(JSON.stringify((await asked()).at(-1)!.messages.at(-1)), /approved/, "the agent is told what each act answered");
 });
 
+copilotScenario("a flow's step that starts an administrator's own agent gets no administration and no plan: nobody is there to review it (section 13.1)", async (context, db) => {
+  const server = await localServer(context, db, `${MODULES},automation`);
+  await connect(server);
+  const ok = async <T,>(id: string, input: object = {}): Promise<T> => {
+    const answer = await server.capability(id, input);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+  const functions = await ok<{ id: string; name: string }[]>("automation.function.list");
+  const start = functions.find((entry) => entry.id === "copilot.run.start")!.name;
+  const definition = {
+    document: { dsl: "1.0.0", namespace: "default", name: "ask", version: "1.0.0", title: "Ask the agent" },
+    do: [{ ask: { call: start, with: { prompt: "Read the audit log and plan the settings." } } }],
+  };
+  const flow = await ok<{ id: string; draftRevision: number }>("automation.flow.create", { definition });
+  await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision });
+  // The model tries an administration read and a plan: neither is a tool of a run a flow's step started.
+  await script([
+    { toolCalls: [{ name: "admin_audit_list", arguments: {} }] },
+    { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Slow down", acts: [{ tool: "admin_setting_change", input: { key: "copilot.agentWakeMinutes", value: 120, expectedVersion: 0 } }] } }] },
+    { text: "Nothing I may do." },
+  ]);
+  const { run: flowRun } = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live" });
+  let flowView: { state: string; answer?: { id?: string }; error?: unknown } = { state: "queued" };
+  for (let tries = 0; tries < 400 && !ended(flowView); tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    flowView = await ok("automation.run.get", { id: flowRun });
+  }
+  assert.equal(flowView.state, "done", JSON.stringify(flowView));
+  const finished = await until(server, flowView.answer!.id!, ended) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
+  assert.equal(finished.state, "done", JSON.stringify(finished));
+  const requests = await asked();
+  assert.ok(requests.length >= 1);
+  const catalog = (await server.call("GET", "/workspace-api/capabilities")).body as { id: string; administrative?: boolean }[];
+  const administration = new Set(catalog.filter((entry) => entry.administrative).map((entry) => entry.id.replaceAll(".", "_")));
+  assert.ok(administration.has("admin_audit_list") && administration.has("admin_setting_change"));
+  for (const request of requests) {
+    assert.deepEqual(request.tools.filter((name) => administration.has(name) || name === "ask_for_plan"), [], "a flow's run is offered no administration and no plan");
+  }
+  assert.ok(finished.steps.every((step) => step.outcome !== "done"), JSON.stringify(finished.steps));
+  // Nothing was read or asked for in the administrator's name: no administration call by the agent, and no plan waits.
+  const records = (await ok<{ capability: string; actor: { agent?: unknown } }[]>("admin.audit.list", { capability: "admin.audit.list" })).filter((record) => record.actor.agent);
+  assert.deepEqual(records, []);
+  assert.deepEqual(await ok("workspace.request.list", { role: "decider" }), []);
+});
+
 copilotScenario("a plan approved after its administrator became a member runs nothing: each act is checked again as things are then (section 13.1)", async (context, db) => {
   const { capability, person, database } = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const hedy = await person("hedy", "owner");

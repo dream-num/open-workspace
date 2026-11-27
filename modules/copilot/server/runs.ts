@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { toolName, type Availability, type CatalogEntry, type JsonSchema } from "@open-workspace/core/capability";
+import { toolName, type Availability, type CatalogEntry, type Channel, type JsonSchema } from "@open-workspace/core/capability";
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -94,6 +94,18 @@ export const PLAN_TOOL = "ask_for_plan";
 
 /** The conversation that holds a person's agent's own work: one per person, kept out of their list of conversations. */
 export const workSession = (person: string) => `agent-work:${person}`;
+
+/**
+ * Whether a run started in this context is its person's conversation with their own agent, there and then (section
+ * 13.1 of the agent permissions): asked for by the person themselves on the page or over HTTP, through no app and in
+ * no task, and not for a mention. Only such a run marks its calls `inOwnConversation`, where an administrator's own
+ * agent is offered administration and `ask_for_plan`. A flow's step (the channel `automation`, in its run's task), an
+ * outside program (`mcp`, or any delegation) and a task's work are not: nobody is there to review what it administers.
+ */
+export function talksWithItsPerson(context: ExecutionContext, mention?: AgentRunRequest): boolean {
+  return !mention && context.taskId === undefined && !context.delegation && (context.channel === "page" || context.channel === "http")
+    && context.actor.kind === "person" && !agentCall(context);
+}
 const isWorkSession = (id: string) => id.startsWith("agent-work:");
 /** How long an ended run's events stay in memory, for a page that reconnects. */
 const KEEP_MS = 10 * 60_000;
@@ -123,6 +135,8 @@ interface Live {
   background?: { source: WorkSource };
   /** The answer a run asked for one gave (WA4). */
   answer?: { given: boolean; value?: unknown };
+  /** Whether the run is its person's conversation with their agent, there and then: `talksWithItsPerson` when it started. */
+  conversation?: true;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -292,21 +306,27 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
    */
   function acting(live: Live): ExecutionContext {
     const { base } = live;
+    // A run a flow's step started calls over flows and in the step's task, as the step would: the pipeline then offers
+    // it what flows are offered, and never what is kept for a conversation with its person.
+    const started = !live.mention && !live.background;
     const context: ExecutionContext = {
-      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: live.self ? { ...base.actor, agent: live.self } : base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
+      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: live.self ? { ...base.actor, agent: live.self } : base.actor, scopes: live.scopes,
+      channel: started && base.channel === "automation" ? "automation" : "mcp", requestId: randomUUID(),
       correlationId: `copilot.run:${live.record.id}`, causationId: base.requestId,
-      ...(live.mention ? { taskId: live.mention.task } : {}),
+      ...(live.mention ? { taskId: live.mention.task } : started && base.taskId !== undefined ? { taskId: base.taskId } : {}),
       ...(base.delegation ? { delegation: base.delegation } : {}), ...(base.localization ? { localization: base.localization } : {}),
     };
-    // A conversation with its person there and then, not a mention's task nor work the agent does on its own: where
-    // an administrator's own agent may administer, asked first (section 13.1 of the agent permissions).
-    return live.mention || live.background ? context : inOwnConversation(context);
+    // A conversation with its person there and then, decided when the run started: where an administrator's own agent
+    // may administer, asked first (section 13.1 of the agent permissions).
+    return live.conversation ? inOwnConversation(context) : context;
   }
 
   /** What of the catalog a run may be offered as its tools: offered to agents, ready, and not Copilot's own. */
   function offerable(catalog: CatalogEntry[], live: Live, keep: (entry: CatalogEntry) => boolean = () => true) {
+    // Offered to agents, and over the channel the run calls by: a run a flow's step started is offered what flows are.
+    const channel = acting(live).channel as Channel;
     // The calls through connections are offered one operation at a time, never as the bare capability (X8).
-    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
@@ -874,6 +894,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
         ...(mention ? { mention } : {}), ...(timing.calendar ? { calendar: timing.calendar } : {}),
+        ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
       if (self) live.self = self;

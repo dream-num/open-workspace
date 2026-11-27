@@ -20,7 +20,7 @@ import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
 import { createAgents } from "./workspace-agent.ts";
 import { createPolicy, policySettings } from "./policy.ts";
-import { createRuns } from "./runs.ts";
+import { createRuns, talksWithItsPerson } from "./runs.ts";
 import { serverSkills } from "@open-workspace/server-core/server-skills";
 import { createTimeService, fixedClock } from "@open-workspace/intl/time";
 
@@ -463,4 +463,21 @@ test("an administrator's agent is offered the runbooks for administration and re
   assert.match(member, /- core: /);
   assert.doesNotMatch(member, /admin-slack|admin-models|identity_platform_installation/);
   runs.close();
+});
+
+test("only a run its person started there and then is their conversation, where an administrator's agent may administer (section 13.1)", () => {
+  const signedIn: ExecutionContext = { workspace: "default", role: "admin", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "r1" };
+  assert.equal(talksWithItsPerson(signedIn), true, "the page, over HTTP");
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "page" }), true);
+  // A flow's step, in its run's task and over flows, whichever of the two it carries.
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "automation", taskId: "task-1" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "automation" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, taskId: "task-1" }), false);
+  // An outside program, an app acting for her, a mention, and an agent's own call.
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "mcp" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "cli" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, delegation: { client: "app", grant: "g1" } } as ExecutionContext), false);
+  assert.equal(talksWithItsPerson(signedIn, { task: "mention-1" } as never), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, actor: { ...signedIn.actor, agent: { id: "agent-ada", name: "Mochi" } } }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, actor: { id: "svc", name: "Robot", kind: "service" } }), false);
 });

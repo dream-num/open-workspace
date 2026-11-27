@@ -27,8 +27,14 @@ export interface PlatformTaskView {
   platform: string;
   installation: string;
   conversation: string;
+  /** The question the agent waits on, for the person the task runs for alone. */
   question?: string;
+  /** The id of the approval that question asks for, which `identity.platform.task.answer` decides. */
+  ask?: string;
 }
+
+/** The person's decision on one approval their agent asked for, as Chat's mention tasks take it. */
+export interface PlatformTaskAnswer { id: string; ask: string; allow: boolean }
 
 const text = { type: "string" };
 const id = { ...text, minLength: 1 };
@@ -36,7 +42,7 @@ const input = { type: "object", additionalProperties: false, required: ["id"], p
 const output = {
   type: "object", additionalProperties: false, required: ["id", "state", "mention", "platform", "installation", "conversation"],
   properties: { id, state: { enum: [...taskStates, "waiting_for_input", "cancelling"] }, mention: text, platform: id,
-    installation: id, conversation: id, question: text },
+    installation: id, conversation: id, question: text, ask: id },
 };
 const personal = { module: "identity", version: 1, channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false, input, output } as const;
 const command = { ...personal, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
@@ -46,8 +52,9 @@ export const platformTaskCapabilities = {
     acts: [{ act: "read", resource: "workspace.task" }],
     description: "Read your task from a verified platform mention, its origin and its current private question." },
   answer: { ...command, id: "identity.platform.task.answer", idempotent: false, acts: [{ act: "resume", resource: "workspace.task" }],
-    description: "Answer the current question of your waiting platform task so that your agent can continue.",
-    input: { ...input, required: ["id", "answer"], properties: { id, answer: { ...id, pattern: "\\S" } } } },
+    description: "Allow or decline the write your agent asked about in your waiting platform task, so that it can continue.",
+    input: { ...input, required: ["id", "ask", "allow"], properties: { id, ask: { ...id, description: "The approval's id, from the task's ask." },
+      allow: { type: "boolean", description: "Whether the asked write may be made." } } } },
   cancel: { ...command, id: "identity.platform.task.cancel", idempotent: true, acts: [{ act: "cancel", resource: "workspace.task" }],
     description: "Ask your platform task to stop. A task that already ended keeps its final state." },
 } satisfies Record<string, CapabilityDefinition>;

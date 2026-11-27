@@ -77,6 +77,12 @@ export const platformLinkLifetime = {
   default: 10, minimum: 1, scopes: ["organization"], effect: "live",
 } satisfies ConfigDefinition;
 
+export const platformTaskInputHours = {
+  key: "identity.platform.taskInputHours", version: 1, type: "integer", label: "Hours a chat task waits for its person's answer",
+  description: "How long the Workspace Agent's task from a chat platform mention waits for its person to answer the question it asks before it is stopped. The 24-hour default is the one a mention in the workspace's Chat waits (automation.mentionInputHours); Google Chat apps publish no such figure.",
+  default: 24, minimum: 1, maximum: 168, scopes: ["organization"], effect: "live",
+} satisfies ConfigDefinition;
+
 export const chatDeliveryRetention = {
   key: "identity.platform.deliveryRetentionDays", version: 1, type: "integer", label: "Chat delivery retention in days",
   description: "How long to keep signed chat deliveries and their mention text for this organization.",

@@ -235,8 +235,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a termina
       assert.equal(await trustedUntil(bearer(await refresh(second.tokens.refresh_token))), undefined);
     });
 
-    await t.test("the organization's longest cuts a standing trust at its next call, and off trusts no terminal", async () => {
+    await t.test("the organization's longest cuts a standing trust at its next call, and off ends every trust", async () => {
       const terminal = await api.app("Long", ada, "read write", undefined, undefined, { trust: "P7D" });
+      const grant = (await ok<AgentList>("identity.agent.list", {}, ada)).agents.find((agent) => agent.id === terminal.client)!.grant!;
       try {
         await setting("identity.terminalTrustMaximum", "PT1H");
         const cut = (await trustedUntil(terminal.headers))!;
@@ -250,6 +251,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a termina
         const started = await device(terminal.client);
         assert.equal((await api.call("POST", "/workspace-api/oauth/request", { userCode: started.user_code }, ada)).body.trust, undefined);
         assert.equal((await api.call("POST", "/workspace-api/oauth/consent", { ...await api.approval({ userCode: started.user_code }, ada), trust: "PT1H" }, ada)).status, 400);
+        // Turning it off ended the trust, as the administrator's doing: turned on again, it does not come back.
+        await setting("identity.terminalTrustMaximum", "P7D");
+        assert.equal(await trustedUntil(terminal.headers), undefined);
+        assert.equal(await told("identity.app.trust.ended", grant), 1);
+        const audited = await ok<AuditRecord[]>("admin.audit.list", { capability: "identity.app.trust.end", limit: 50 }, owner);
+        assert.ok(audited.some((record) => record.operation?.resource?.id === grant && record.actor.id === "owner"), JSON.stringify(audited.map((record) => [record.actor.id, record.operation?.resource?.id])));
       } finally { await setting("identity.terminalTrustMaximum", "P7D"); }
     });
   } finally {

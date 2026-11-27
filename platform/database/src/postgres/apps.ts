@@ -1,7 +1,7 @@
 import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import {
   itemColumns, itemValues, itemOf, type ItemRow, attemptsOf, clientOf, codeColumns, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
-  serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery, trustOf, trustQuery, standingTrustsQuery, type TrustRow,
+  serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery, trustOf, trustQuery, standingTrustsQuery, standingTrustsInQuery, endTrustsInStatement, type TrustRow,
   type AttemptsRow, type ClientsInRow, type GrantsOfRow, type ServiceAccountRow, type ServiceCredentialRow, type TokenRow,
 } from "../sqlite/apps.ts";
 import { platformAppMethods } from "../chat-platform-grants.ts";
@@ -72,6 +72,11 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     async endTrusts(on, grantId, now) {
       const standing = (await on.query<TrustRow>(`${standingTrustsQuery("$1")} FOR UPDATE`, [grantId])).rows.map((row) => trustOf(row)!);
       await on.query("UPDATE oauth_trusts SET ended_at = $1 WHERE grant_id = $2 AND ended_at IS NULL", [now, grantId]);
+      return standing;
+    },
+    async endTrustsIn(on, workspace, now) {
+      const standing = (await on.query<TrustRow & { tr_app: string }>(standingTrustsInQuery("$1"), [workspace])).rows.map((row) => ({ ...trustOf(row)!, app: row.tr_app }));
+      await on.query(endTrustsInStatement("$1", "$2"), [now, workspace]);
       return standing;
     },
     async revokeGrant(on, id, now) {
@@ -217,5 +222,5 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("DELETE FROM credential_attempts WHERE blocked_until <= $1 AND last_at <= $2", [now, now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: platformAppMethods });
+  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"] });
 }

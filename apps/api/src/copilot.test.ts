@@ -610,7 +610,8 @@ copilotScenario("a delegated run waits for its person's decision on what its rul
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await person("ada", "owner");
   await database.accounts.claimAdministrator("ada@example.com", "ada");
-  const browser = await app("Writing companion", ada, { items: [kindGrant("copilot.run", "run_once"), kindGrant("models.use", "spend")] });
+  // The app may run Copilot and make folders: the folder its run makes is still confirmed where her rules ask first.
+  const browser = await app("Writing companion", ada, { items: [kindGrant("copilot.run", "run_once"), kindGrant("models.use", "spend"), kindGrant("drive.folder", "create")] });
   const made = await capability("models.connection.create", { preset: "openai-compatible", name: "Local test", address: stub.url, key: KEY }, ada);
   await capability("models.connection.test", { id: made.body.id }, ada);
   await capability("models.default.set", { kind: "chat", model: { connection: made.body.id, model: "gpt-4.1" } }, ada);

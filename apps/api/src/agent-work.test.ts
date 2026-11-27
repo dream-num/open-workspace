@@ -138,6 +138,8 @@ copilotScenario("Ada's agent's proposal is a request only she decides, over HTTP
   assert.deepEqual(events.map((event) => event.type).reverse(), ["workspace.request.created", "workspace.request.approved"]);
   assert.equal((await ok<Status>("copilot.agent.status", {}, ada)).waiting, 0);
 
+  // Under For me and others, an app of hers invites within the organization without asking; a guest is still asked about.
+  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
   await server.person("guest", "guest");
   const internal = await app("Team scheduler", ada, { items: [
     { ...kindGrant("calendar.event", "create", "change_guests"), audience: "organization" },

@@ -131,7 +131,10 @@ export interface RunsOptions {
    * The request service (AP3): where a call the rules ask first about waits for its person's decision. Without it
    * such a call is refused, as the pipeline refuses it.
    */
-  requests?: Pick<Requests, "standing"> & { decide(context: ExecutionContext, id: string, decision: "approve" | "decline"): Promise<unknown>; cancel(context: ExecutionContext, id: string): Promise<unknown> };
+  requests?: Pick<Requests, "standing"> & {
+    decide(context: ExecutionContext, id: string, decision: "approve" | "decline"): Promise<unknown>;
+    cancel(context: ExecutionContext, id: string): Promise<unknown>;
+  };
   taskModel?(context: ExecutionContext): Promise<Availability>;
   registry: CapabilityRegistry;
   provider: AgentProvider;
@@ -186,10 +189,15 @@ type Called = { capability: string; effect: AgentTool["effect"]; description: st
 class Proposed extends Error {}
 /** How often a run that waits for a decision looks again, should the event that tells it be missed. */
 const DECISION_POLL_MS = 2_000;
-/** The waiting request a refusal carries (AGP-034), when it carries one. */
+/**
+ * The waiting request a refusal carries (AGP-034), when it is one its person decides themselves: a confirmation. A
+ * request for access goes to whoever may grant it, and a run does not wait for someone else's decision.
+ */
 function waitingRequest(error: unknown): RequestRef | undefined {
   if (!isWorkspaceError(error) || error.code !== "forbidden") return undefined;
-  const request = (error.toBody().detail as { request?: Partial<RequestRef> } | undefined)?.request;
+  const detail = error.toBody().detail as { resolution?: string; request?: Partial<RequestRef> } | undefined;
+  if (detail?.resolution !== "approve_yourself") return undefined;
+  const request = detail.request;
   return request && typeof request.id === "string" && request.state === "waiting" && typeof request.link === "string" ? request as RequestRef : undefined;
 }
 
@@ -303,7 +311,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const asked = stems(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
     // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
-    const first = (entry: CatalogEntry) => entry.id === "workspace.skills.get" || entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
+    // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
+    // after every other tool, what the person named first: it is asked about first in any case, and must not push
+    // their apps out.
+    const first = (entry: CatalogEntry) => entry.administrative ? (named(entry) ? 4 : 5)
+      : entry.id === "workspace.skills.get" || entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
     const outside = await outsideTools(registry, catalog, acting(live), keep, connector);
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
@@ -313,7 +325,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
         let request: string | undefined;
         try {
-          const context = acting(live);
+          // A call of the run is one operation, by its id: what its person confirms is that call, made again once
+          // approved, and not the same act in another run (AGP-031).
+          const context: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
           request = context.requestId;
           // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
           // same holds again after its person approved it, for what may have changed while they decided.
@@ -333,6 +347,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             if (refusal && !refusal.allow) {
               live.gates.set(call, refusal);
               throw new Proposed(refusal.reason);
+            }
+            // A rule may have changed while the person decided: one that forbids now refuses the step.
+            const ruled = await registry.agentDecision(context, { id: entry.id, effect: entry.effect });
+            if (ruled.decision === "forbidden") {
+              live.gates.set(call, { allow: false, outcome: "refused", reason: ruled.because });
+              throw new Proposed(ruled.because);
             }
           });
           if (connector && as && live.record.context && "mentionRead" in live.record.context) {
@@ -383,12 +403,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
    * question with the request's link, and the decision is heard from the request service, in whichever process it was
    * made. Answers how the request ended, or `undefined` once the run stopped; a run that stops takes the request back.
    */
-  function waitFor(live: Live, call: string, tool: Called, ref: RequestRef, signal?: AbortSignal): Promise<RequestState | undefined> {
+  function waitFor(live: Live, call: string, tool: Called, ref: RequestRef, because: string, signal?: AbortSignal): Promise<RequestState | undefined> {
     const requests = options.requests;
     if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
     const question: RunAsk = {
       id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link,
-      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${firstSentence(tool.description)}`,
+      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
       let settled = false;
@@ -461,7 +481,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.gates.set(call, { allow: false, outcome: "proposed", reason });
           throw new Proposed(reason);
         }
-        const state = await waitFor(live, call, tool, ref, signal);
+        // Why it is asked, as the rule said it: the refusal's words before the request it names.
+        const because = isWorkspaceError(error) ? error.message.replace(/\s*Request \S+ waits for a decision\.$/, "").trim() : "";
+        const state = await waitFor(live, call, tool, ref, because, signal);
         if (state === "approved") continue;
         const reason = state === undefined ? "The run was stopped." : state === "declined" ? "The person declined this step. Do not try it again."
           : state === "lapsed" ? "Nobody decided this step within its life. Do not try it again." : "The request for this step was taken back. Do not try it again.";

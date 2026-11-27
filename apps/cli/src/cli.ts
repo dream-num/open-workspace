@@ -846,7 +846,11 @@ async function skills(terminal: Terminal, session: Session, args: string[]) {
   if (sub === "list" || sub === undefined) {
     const listed = await run(terminal, session, "workspace.skills.list", {}) as { name: string; description: string; version: string }[];
     if (asJson) print(terminal, listed);
-    else for (const skill of listed) terminal.out(`${skill.name.padEnd(12)} ${skill.description}`);
+    else {
+      // One column for the names, as wide as the longest: the administrators' runbooks have long names.
+      const width = Math.max(12, ...listed.map((skill) => skill.name.length));
+      for (const skill of listed) terminal.out(`${skill.name.padEnd(width)} ${skill.description}`);
+    }
     return exitCodes.ok;
   }
   if (sub === "get") {

@@ -100,7 +100,10 @@ function fakeServer() {
         if (url.pathname === "/workspace-api/capabilities/office.sheet.reshape") {
           return answer(400, { code: "invalid_input", message: 'There is no sheet named "Costs". The sheets are: Sheet1.', detail: { fields: ["sheet"], allowed: { sheet: ["Sheet1"] } }, hintCapabilities: ["office.sheet.read"], hint: "Read the workbook with `office.sheet.read` first.", retryable: false });
         }
-        if (url.pathname === "/workspace-api/capabilities/workspace.skills.list") return answer(200, [{ name: "core", description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md" }]);
+        if (url.pathname === "/workspace-api/capabilities/workspace.skills.list") return answer(200, [
+          { name: "core", description: "How to work here.", version: "4.5.6", uri: "skill://open-workspace/core/SKILL.md" },
+          { name: "admin-agent-permissions", description: "Requests, confirmations and worktrees.", version: "4.5.6", uri: "skill://open-workspace/admin-agent-permissions/SKILL.md" },
+        ]);
         if (url.pathname === "/workspace-api/capabilities/workspace.skills.get") {
           const { name } = JSON.parse(String(init.body)) as { name: string };
           if (name !== "core") return answer(404, { code: "not_found", message: `There is no skill ${name}.`, hintCapabilities: ["workspace.skills.list"], hint: "List the skills with `workspace.skills.list`.", retryable: false });
@@ -397,7 +400,8 @@ test("skills come from the server, written for its version, with capabilities na
   const { run, out, err } = await signedIn(context);
   out.length = 0;
   assert.equal(await run("skills", "list"), 0);
-  assert.deepEqual(out.splice(0), ["core         How to work here."]);
+  // The names take one column as wide as the longest, so that every description starts in the same place.
+  assert.deepEqual(out.splice(0), ["core                    How to work here.", "admin-agent-permissions Requests, confirmations and worktrees."]);
   assert.equal(await run("skills", "get", "core"), 0);
   const text = out.splice(0).join("\n");
   assert.match(text, /This is Open Workspace 4\.5\.6\./);

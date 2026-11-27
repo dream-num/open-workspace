@@ -340,9 +340,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
     const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
     await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
-    // The agent's session is answered its worktree before it edits, as office.worktree.open says.
+    // The agent's session is answered its worktree before it edits, as office.worktree.open says, and the page where a
+    // browser agent works in it with its token (AGP-053).
     const mine = (await tool("office.worktree.open", { id: quote }, assistant.headers)).output as DocumentWorktree;
-    assert.equal(mine.state, "written");
+    assert.deepEqual([mine.state, mine.page], ["written", `#/file/${quote}/agent`]);
 
     // The SDK's routes are on the HTTP server itself.
     await server.server.app.listen({ port: 0, host: "127.0.0.1" });

@@ -71,6 +71,7 @@ const worktreeSchema = {
     reviewed: step({ decision: { type: "string", enum: ["approved", "changes_requested"] }, note: { type: "string" } }),
     merged: step({ revision: { type: "number" } }), discarded: step(),
     canSubmit: { type: "boolean" }, canMerge: { type: "boolean" }, canDiscard: { type: "boolean" },
+    page: { type: "string", description: "Answered by office.worktree.open: the address, after the workspace's own, of the page where a browser agent works in this worktree. Append ?token= and the access token the agent calls the workspace with: the page then asks for its session and makes every request with it, so its changes are held as the app's. The token is taken out of the address at once and kept nowhere." },
   },
 };
 const one = { type: "object" as const, required: ["id", "worktree"], properties: { id: fileId, worktree: worktreeId } };
@@ -129,7 +130,7 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
 
     defined<{ id: string }>({
       ...command, id: ids.open, idempotent: true, acts: [{ act: "write_worktree", resource: "drive.file", target: "id" }],
-      description: "Answers your worktree of a document whose agent changes need review, making it from the main document when you have none being written. The document tools do this by themselves at your first change; an agent that edits through a collaboration session calls it first and then opens the worktree's own routes, /universer-api/worktrees/<worktree id>, where its changes are taken. Refused for a caller whose changes go to the main document.",
+      description: "Answers your worktree of a document whose agent changes need review, making it from the main document when you have none being written. The document tools do this by themselves at your first change; an agent that edits through a collaboration session calls it first and then opens the worktree's own routes, /universer-api/worktrees/<worktree id>, where its changes are taken. An agent that drives a browser opens `page` instead, with ?token= and its access token after it: an agent in a person's ordinary browser session would otherwise be taken for the person. Refused for a caller whose changes go to the main document.",
       input: { type: "object", required: ["id"], properties: { id: fileId } }, output: worktreeSchema,
     }, ({ id }, context) => reviews.open(context, id), working),
 

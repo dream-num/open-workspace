@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { DocumentReviewSetting, DocumentReviewUpdate, DocumentWorktree, ReviewLimit, WorktreeParty, WorktreePreview } from "@open-workspace/core/office-review";
+import { agentPage, type DocumentReviewSetting, type DocumentReviewUpdate, type DocumentWorktree, type ReviewLimit, type WorktreeParty, type WorktreePreview } from "@open-workspace/core/office-review";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
@@ -268,7 +268,8 @@ export function documentReviews(options: ReviewOptions) {
       if (!await holds(context, file.id)) throw new WorkspaceError("invalid_input", "Your changes to this document go to the main document: it keeps no worktree for you.");
       if (!await documents.allowed(callerOf(context), file.id, "edit")) throw new WorkspaceError("forbidden", "Writing a worktree of this document requires edit access to it.", { detail: { resolution: "ask_resource_owner" } });
       const open = await repository.openWorktree(context.workspace, file.id, authorOf(context), scopeOf(context)) ?? (await begun(context, file)).made;
-      return view(context, open, await repository.review(context.workspace, file.id));
+      // An agent driving a browser works in it on the page that names its delegation (AGP-053).
+      return { ...await view(context, open, await repository.review(context.workspace, file.id)), page: agentPage(file.id) };
     },
 
     /**

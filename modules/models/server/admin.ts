@@ -166,8 +166,9 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
    * bound, the connection at its version with the key it holds. The input names only the connection.
    */
   function reachOf(connection: ModelConnection): ConfirmedAct {
-    const address = connection.address ?? presetOf(connection.preset)?.address ?? "";
-    return { shown: { audience: address }, bound: { connection: connection.id, version: connection.version, key: connection.keyRef ?? null } };
+    const address = connection.address ?? presetOf(connection.preset)?.address;
+    // A connection without an address sends nothing anywhere, which is what the confirmation shows.
+    return { shown: address ? { audience: address } : {}, bound: { connection: connection.id, version: connection.version, address: address ?? null, key: connection.keyRef ?? null } };
   }
   /** A connection's test, with whom it reaches resolved for its confirmation. */
   const tested = (made: Capability): Capability => ({ ...made, confirmation: async (input, context) => {

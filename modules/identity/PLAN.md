@@ -107,6 +107,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Hand the installation's id to the connector's manifest, for a platform whose app configuration names it. The [Teams API test](../../apps/api/src/chat-platform-teams.test.ts) covers the three on both databases, and Slack's and Feishu's tests run unchanged.
 - [x] Name Teams and its three credentials on the Admin page in English and Chinese.
 - [x] The review and the owner's answer of 2026-11-28: for a platform whose speaker is unsigned, ask the speaker's membership before a hand-over and start the agent with `confirmChanges`; send a private reply in two steps and post a neutral notice where the platform refuses it; retry `unavailable`; check `origins` and `exchangeOrigin`; look the installation up before reading keys, wait a minute after a failed reading, read again only for an unknown key; 403 for `"forbidden"`. `apps/api/src/chat-platform-teams.test.ts` and `chat-platform-teams-runs.test.ts` on both databases.
+- [x] Item 28: keep an answer that used the person's data for them alone on such a platform, privately and on the task page, with "Post to the conversation" (`identity.platform.task.post`, migration 274); show the asked call's input on the task page; retry identification when the platform is unavailable; refuse an unsigned connector without membership.
 
 ## AP8.3 Chat platform setup (AGP-091)
 

@@ -191,6 +191,9 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       const bearer = await bearerFor(platform, credentials);
       if (typeof bearer !== "string") {
         if (bearer.failed === "rate_limited") throw new WorkspaceError("rate_limited", "The chat platform asked to retry later.");
+        // The platform said it cannot answer now (Entra's 5xx): identification is queued and tried again, as after a rate
+        // limit. A transport that could not reach it at all still answers 503 at once.
+        if (bearer.failed === "unavailable") throw new RetryLater("The chat platform could not answer the request.", backoff(1), { unavailable: true });
         return bearer;
       }
       const bot = platform.bot(credentials);
@@ -237,7 +240,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     const credentials = await readCredentials(secrets, platform, row);
     if (!platform.sendsWith.every(id => credentials[id] !== undefined)) return { failed: "unknown" };
     const result = await transmit(platform, request, credentials, response => {
-      const answer = platform.member!(response);
+      const answer = platform.member!(response, mention);
       return typeof answer === "boolean" ? { member: answer } : answer;
     });
     return "member" in result ? result.member : result;

@@ -87,8 +87,10 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         }
         const { mention } = event;
         // Where the message does not prove who spoke, the platform is first asked whether they are in the conversation,
-        // outside this transaction; this one ends without a claim and runs again with the answer.
-        if (connector.membership && membership === undefined) return { status: 0, row, check: mention };
+        // outside this transaction; this one ends without a claim and runs again with the answer. A connector that
+        // cannot ask is refused rather than trusted.
+        if (!connector.speakerSigned && (!connector.membership || !connector.member)) return { status: 503 };
+        if (!connector.speakerSigned && membership === undefined) return { status: 0, row, check: mention };
         if (membership === false) {
           await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "not_a_member", state: "ignored" });
           return { status: 200 };

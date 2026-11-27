@@ -15,4 +15,6 @@ export default {
   "identity.platformAgent.cancelled": "Your Workspace Agent task was cancelled.",
   "identity.platformAgent.replyEnded": "Your permission for this reply ended. Mention the bot again to give permission for a new task.",
   "identity.platformAgent.no_model": "Your Workspace Agent is unavailable.",
+  "identity.platformAgent.private": "Your Workspace Agent answered privately.",
+  "identity.platformAgent.privateAnswer": "{answer}\n\nOnly you see this answer. To post it to the conversation, open {url}",
 };

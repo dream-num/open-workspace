@@ -84,6 +84,8 @@ if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   const domain = addDomain("openworkspace.test");
   addAccount("alice", domain.id, "alice-secret");
   addAccount("bob", domain.id, "bob-secret");
+  // More mailboxes a test needs, by name: JMAP_SEED_ACCOUNTS=hedy,grace.
+  for (const name of (process.env.JMAP_SEED_ACCOUNTS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean)) addAccount(name, domain.id, `${name}-secret`);
   state.relay = "false";
 }
 

@@ -27,7 +27,7 @@ const SENDER = "no-reply@openworkspace.test";
 const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_SEED_ACCOUNTS: "hedy", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -77,8 +77,8 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
     return answer.body as T;
   };
   const hedy = await server.person("hedy", "owner");
-  // Hedy is told of each request by mail through the same route: her address is one the local instance takes, so that
-  // the only failure this test reads is the one it causes.
+  // Hedy is told of each request by mail through the same route: her address is a mailbox of the local instance, so
+  // that the only failure this test reads is the one it causes.
   await server.database.accounts.putUser({ id: "hedy", name: "hedy", email: "hedy@openworkspace.test" }, Date.now(), true);
   // A test message leaves the workspace, so Hedy's app is asked first; she approves, and the same call is made again (AGP-031).
   const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {

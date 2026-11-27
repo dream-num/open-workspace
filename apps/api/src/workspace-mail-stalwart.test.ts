@@ -77,6 +77,9 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
     return answer.body as T;
   };
   const hedy = await server.person("hedy", "owner");
+  // Hedy is told of each request by mail through the same route: her address is one the local instance takes, so that
+  // the only failure this test reads is the one it causes.
+  await server.database.accounts.putUser({ id: "hedy", name: "hedy", email: "hedy@openworkspace.test" }, Date.now(), true);
   // A test message leaves the workspace, so Hedy's app is asked first; she approves, and the same call is made again (AGP-031).
   const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
     const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[]; structuredContent?: unknown };

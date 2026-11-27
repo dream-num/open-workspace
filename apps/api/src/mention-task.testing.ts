@@ -367,6 +367,25 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       const posted = await eventually(async () => (await replies(entry.id, bob)).find(row => row.text === answer), "The answer made from its own thread was not posted");
       assert.equal(posted.sender.kind, "app");
     });
+    await t.test("a task's bearer learns nothing of a conversation through the file check (AGP-084)", async () => {
+      stub.finish(false);
+      const entry = await waiting([file]);
+      await entry.approve();
+      const request = await sent(entry.task);
+      const access = await redeem(request.params.message!.parts.find(part => part.data)!.data!.credential.reference);
+      try {
+        // The file is in the task's reach; the conversation whose members and guests the check answers about is not.
+        for (const room of [guestRoom, conversation]) {
+          const refused = await call("chat.file.check", { conversation: room, files: [file] }, access);
+          assert.equal(refused.failed, true, room);
+          assert.equal(refused.body.code, "forbidden", room);
+          assert.equal(refused.body.external, undefined);
+        }
+        // Ada herself still checks her files before sending them.
+        assert.equal((await ok("chat.file.check", { conversation: guestRoom, files: [file] })).external, true);
+      } finally { stub.finish(true); }
+      await state(entry.task, "completed");
+    });
     await t.test("with a guest in the conversation the answer goes to its author alone, and the thread says why (CHAT-103)", async () => {
       // The reply item is for the organization's people; a guest is not among them, so Chat does not post it.
       const entry = await waiting([], undefined, "ada", guestRoom);

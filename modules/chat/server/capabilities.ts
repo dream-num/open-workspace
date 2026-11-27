@@ -1,5 +1,5 @@
 import {
-  chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
+  CONVERSATION, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -113,15 +113,17 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
   });
   /**
-   * The files an app's call names, so that an item on each covers it instead of one on every file (AGP-021). Chat
-   * still decides for itself what the caller may see of them; a person's own call is decided as before.
+   * What an app's file check reaches: the files it names, so that an item on each covers it (AGP-021), and the
+   * conversation whose members and guests it answers about, which the caller must be able to read and a task's reach
+   * must hold (AGP-084). A person's own call is decided as before.
    */
   const namingFiles = (capability: Capability<Input>): Capability<Input> => ({
     ...capability,
     resources(input, context) {
-      if (!agentCall(context) || !Array.isArray(input.files)) return [];
+      if (!agentCall(context) || typeof input.conversation !== "string" || !Array.isArray(input.files)) return [];
+      const conversation = { workspace: context.workspace, type: CONVERSATION, id: input.conversation };
       const files = input.files.filter((id): id is string => typeof id === "string");
-      return { targets: files.map(id => ({ workspace: context.workspace, type: "drive.file", id })), uses: [] };
+      return { targets: [conversation, ...files.map(id => ({ workspace: context.workspace, type: "drive.file", id }))], uses: [{ resource: conversation, action: "read" }] };
     },
   });
   /** A capability that needs calls: Chat's own availability first, then whether the organization has calls on. */

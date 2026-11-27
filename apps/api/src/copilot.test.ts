@@ -672,6 +672,11 @@ copilotScenario("an administrator's own agent asks once for a whole plan of admi
   const wake = { key: "copilot.agentWakeMinutes", value: 120, expectedVersion: 0 };
   const budgeted = { key: "copilot.agentDailyBudget", value: 100, expectedVersion: 0 };
   await script([
+    // What is not administration does not go into a plan, nor what the run is never offered: nothing is asked.
+    { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Slow down and summarize", acts: [
+      { tool: "admin_setting_change", input: wake }, { tool: "modelsfixture_text_summarize", input: { text: "Draft." } },
+    ] } }] },
+    { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Read the run", acts: [{ tool: "copilot.run.read", input: { id: "x" } }] } }] },
     { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Slow the agents down", runbook: "admin-agent-rules", acts: [
       { tool: "admin_setting_change", input: wake, why: "Fewer wakes." }, { tool: "admin.setting.change", input: budgeted, why: "A smaller budget." },
     ] } }] },
@@ -690,10 +695,38 @@ copilotScenario("an administrator's own agent asks once for a whole plan of admi
   // Approved once, the set runs, each act once and recorded with the plan, and nothing more is asked.
   assert.equal((await server.capability("workspace.request.decide", { id: asking.ask!.id, decision: "approve" })).status, 200);
   const finished = await until(server, started.body.id, ended) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
-  assert.deepEqual([finished.state, finished.steps.map((step) => [step.capability, step.outcome])], ["done", [["ask_for_plan", "done"]]]);
+  assert.deepEqual([finished.state, finished.steps.map((step) => [step.capability, step.outcome])], ["done", [["ask_for_plan", "failed"], ["ask_for_plan", "failed"], ["ask_for_plan", "done"]]]);
+  const told = JSON.stringify((await asked()).map((request) => request.messages.filter((message) => message.role === "tool")));
+  assert.match(told, /modelsfixture\.text\.summarize is not administration/);
+  assert.match(told, /There is no tool copilot\.run\.read for you/);
+  assert.ok((await asked())[0].tools.includes("ask_for_plan"), "a conversation of an administrator's own agent is offered plans");
   assert.deepEqual((await changes()).map((record) => record.operation?.confirmedBy), [asking.ask!.id, asking.ask!.id]);
   assert.deepEqual((await server.capability("workspace.request.list", { role: "decider" })).body, []);
   assert.match(JSON.stringify((await asked()).at(-1)!.messages.at(-1)), /approved/, "the agent is told what each act answered");
+});
+
+copilotScenario("a plan approved after its administrator became a member runs nothing: each act is checked again as things are then (section 13.1)", async (context, db) => {
+  const { capability, person, database } = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const hedy = await person("hedy", "owner");
+  const ada = await person("ada", "admin");
+  await database.accounts.addAdministrator("hedy@example.com", Date.now());
+  await database.accounts.claimAdministrator("hedy@example.com", "hedy");
+  await connect({ capability: (id, input = {}) => capability(id, input, hedy) });
+  const wake = { key: "copilot.agentWakeMinutes", value: 120, expectedVersion: 0 };
+  await script([{ toolCalls: [{ name: "ask_for_plan", arguments: { title: "Look less often", acts: [{ tool: "admin_setting_change", input: wake }] } }] }, { text: "Stopped." }]);
+  const started = await capability("copilot.run.start", { prompt: "Make the agents look less often." }, ada);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const server = { capability: (id: string, input: object = {}) => capability(id, input, ada) };
+  const asking = await until(server, started.body.id, (view) => view.state === "waiting" || ended(view)) as unknown as { state: string; ask?: { id: string; capability: string } };
+  assert.deepEqual([asking.state, asking.ask?.capability], ["waiting", "ask_for_plan"], JSON.stringify(asking));
+  // While the plan waits, Hedy makes Ada a member; Ada still decides her own request, and nothing runs.
+  assert.equal((await capability("organization.member.update", { userId: "ada", role: "member" }, hedy)).status, 200);
+  assert.equal((await capability("workspace.request.decide", { id: asking.ask!.id, decision: "approve" }, ada)).status, 200);
+  const finished = await until(server, started.body.id, ended) as unknown as { steps: { capability: string; outcome: string }[] };
+  assert.deepEqual(finished.steps.map((step) => [step.capability, step.outcome]), [["ask_for_plan", "failed"]]);
+  assert.match(JSON.stringify((await asked()).at(-1)!.messages.at(-1)), /no longer administers/);
+  const changes = (await capability("admin.audit.list", { capability: "admin.setting.change" }, hedy)).body as { outcome: string }[];
+  assert.equal(changes.filter((record) => record.outcome === "done").length, 0, "the setting was not changed");
 });
 
 copilotScenario("a worker-only process leaves an API's waiting conversation active", async (context, db) => {

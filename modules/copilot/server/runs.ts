@@ -15,7 +15,7 @@ import {
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { administratorsOwnAgent, fingerprintOf, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { administratorsOwnAgent, fingerprintOf, inOwnConversation, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
@@ -292,20 +292,28 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
    */
   function acting(live: Live): ExecutionContext {
     const { base } = live;
-    return {
+    const context: ExecutionContext = {
       workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: live.self ? { ...base.actor, agent: live.self } : base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
       correlationId: `copilot.run:${live.record.id}`, causationId: base.requestId,
       ...(live.mention ? { taskId: live.mention.task } : {}),
       ...(base.delegation ? { delegation: base.delegation } : {}), ...(base.localization ? { localization: base.localization } : {}),
     };
+    // A conversation with its person there and then, not a mention's task nor work the agent does on its own: where
+    // an administrator's own agent may administer, asked first (section 13.1 of the agent permissions).
+    return live.mention || live.background ? context : inOwnConversation(context);
+  }
+
+  /** What of the catalog a run may be offered as its tools: offered to agents, ready, and not Copilot's own. */
+  function offerable(catalog: CatalogEntry[], live: Live, keep: (entry: CatalogEntry) => boolean = () => true) {
+    // The calls through connections are offered one operation at a time, never as the bare capability (X8).
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
   async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true): Promise<AgentTool[]> {
     const catalog = await registry.catalog(acting(live));
     const connector = live.mention?.connector !== undefined ? live.mention : undefined;
-    // The calls through connections are offered one operation at a time, below, never as the bare capability (X8).
-    const offered = connector ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
+    const offered = offerable(catalog, live, keep);
     // Past the limit, the tools whose name holds a word the person used come next after the open app's, so that what
     // they asked for is not the part cut. A name's words are compared by their first five letters, enough for
     // "summary" and "summarize"; descriptions are left out, since their common words would name every tool.
@@ -431,11 +439,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const asked = given as { title: string; runbook?: string; acts: { tool: string; input: Record<string, unknown>; why?: string }[] };
         const context = acting(live);
         try {
-          const definitions = registry.definitions();
+          // A plan holds administration alone, of what the run may be offered (section 13.1): anything else is asked
+          // about on its own, as a call of the run.
+          const definitions = offerable(await registry.catalog(context), live);
           const acts = [];
           for (const act of asked.acts) {
             const definition = definitions.find((entry) => entry.id === act.tool || toolName(entry.id) === act.tool);
-            if (!definition) return { text: `not_found: There is no tool ${act.tool}.`, isError: true };
+            if (!definition) return { text: `not_found: There is no tool ${act.tool} for you.`, isError: true };
+            if (!definition.administrative) return { text: `invalid_input: ${definition.id} is not administration. A plan holds administration acts alone; make other calls on their own.`, isError: true };
             // As it would run now, with what it resolves to do: a refusal for any other reason than asking is said.
             const planned = await registry.planned(definition.id, act.input, context);
             const target = planned.act.targets[0];
@@ -452,12 +463,21 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             : request.state;
           if (state === "approved") {
             // The approved set runs, in order, each act once under the plan's key for its place.
+            // Each act is checked again as things are now, as a call of the run is: the person may have left or been
+            // made a member while the plan waited, the agent stopped, Copilot turned off, a rule changed, the target
+            // moved on. The first refusal stops the rest.
             const done: { capability: string; output?: unknown; error?: string }[] = [];
-            for (const act of acts) {
+            for (const [index, act] of acts.entries()) {
               if (live.stopping || signal?.aborted) break;
               try {
-                if (live.self) await options.agents?.prepare(context);
-                const output = await registry.execute(act.capability, act.input, withinPlan(acting(live), request.id), signal);
+                const refusal = await checkAction(live, { capability: act.capability, effect: act.effect } as AgentTool, act.input);
+                if (refusal && !refusal.allow) throw new WorkspaceError("forbidden", refusal.reason);
+                const now = withinPlan(acting(live), request.id, index);
+                if (!administratorsOwnAgent(now)) throw new WorkspaceError("forbidden", `${live.base.actor.name} no longer administers this organization, so the plan stops here.`);
+                const ruled = await registry.agentDecision(now, { id: act.capability, effect: act.effect });
+                if (ruled.decision === "forbidden") throw new WorkspaceError("forbidden", ruled.because);
+                if (live.self) await options.agents?.prepare(now);
+                const output = await registry.execute(act.capability, act.input, now, signal);
                 done.push({ capability: act.capability, output: output ?? null });
               } catch (error) {
                 done.push({ capability: act.capability, error: isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
 import {
@@ -8,9 +8,9 @@ import {
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
-import { targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
+import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { ChatTargetQuery, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
+import { ruleActorId, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
@@ -61,25 +61,32 @@ function matches(query: string, ...names: (string | undefined)[]) {
   });
 }
 
+/** A hash of what identifies an address or a platform's unit, so that neither is kept in the clear beside the secrets. */
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+/** The address as one target keeps it, and the key that tells two targets of one address apart from any other. */
+export const addressKeyOf = (platform: string, address: string) => digest(`${platform}\u0000${address}`);
+
 /**
- * Posts to each webhook no faster than its platform takes (BRG-053): the posts of the last span are counted per target
- * in this process, and one more waits for the first of them to leave the span.
+ * Posts to each webhook no faster than its platform takes (BRG-053): the posts of the last span are counted per unit
+ * the platform counts on (a Google Chat space; the address itself elsewhere), whichever targets reach it, in this
+ * process, and one more waits for the first of them to leave the span.
  */
 function postWindows(now: () => number) {
   const sent = new Map<string, number[]>();
   return {
     /** Milliseconds to wait before the next post, or 0 when it may go now, in which case it is counted. */
-    take(target: string, webhook: ChatWebhook): number {
+    take(address: string, webhook: ChatWebhook): number {
       const at = now();
+      const unit = digest(`${webhook.platform}\u0000${webhook.unit?.(address) ?? address}`);
       const longest = Math.max(...webhook.limits.windows.map(window => window.seconds)) * 1000;
-      const times = (sent.get(target) ?? []).filter(time => time > at - longest);
+      const times = (sent.get(unit) ?? []).filter(time => time > at - longest);
       let wait = 0;
       for (const { posts, seconds } of webhook.limits.windows) {
         const inside = times.filter(time => time > at - seconds * 1000);
         if (inside.length >= posts) wait = Math.max(wait, inside[inside.length - posts] + seconds * 1000 - at);
       }
       if (wait === 0) times.push(at);
-      sent.set(target, times);
+      sent.set(unit, times);
       return wait;
     },
   };
@@ -143,23 +150,27 @@ export function chatTargets(chat: ChatTargetServices) {
     if ("kind" in result) throw new WorkspaceError("unsupported", "This platform's app may not read its conversations.");
     if ("failed" in result) {
       const why = targetFailureOf(result.failed);
-      throw new WorkspaceError(why === "not_in_conversation" ? "invalid_input" : "unavailable", targetFailureReasons[why], { detail: { why } });
+      const code = why === "not_in_conversation" ? "invalid_input" : why === "missing_permission" ? "precondition_failed" : "unavailable";
+      throw new WorkspaceError(code, targetFailureReasons[why], { detail: { why } });
     }
     return result as T;
   }
-  function audienceOf(audience: TargetAudience | undefined): TargetAudience {
+  /** Who may send: groups named only for groups, or for rules, where they say who may make a rule; each of this organization. */
+  async function audienceOf(as: ExecutionContext, audience: TargetAudience | undefined): Promise<TargetAudience> {
     if (!audience) return { who: "everyone" };
-    if (audience.who === "groups") {
-      if (!audience.groups?.length) throw new WorkspaceError("invalid_input", "Name the groups whose members may send to this target.");
-      return { who: "groups", groups: [...new Set(audience.groups)] };
+    if (audience.who === "groups" && !audience.groups?.length) throw new WorkspaceError("invalid_input", "Name the groups whose members may send to this target.");
+    if (audience.who === "everyone" && audience.groups?.length) throw new WorkspaceError("invalid_input", "Groups are named only when the target is for members of groups, or for rules.");
+    const groups = [...new Set(audience.groups ?? [])];
+    for (const group of groups) {
+      if (chat.memberships?.groupExists && !await chat.memberships.groupExists(as.workspace, group)) throw new WorkspaceError("invalid_input", "There is no such group in this organization.");
     }
-    if (audience.groups?.length) throw new WorkspaceError("invalid_input", "Groups are named only when the target is for members of groups.");
-    return { who: audience.who };
+    return groups.length ? { who: audience.who, groups } : { who: audience.who };
   }
+  /** The address as the platform gave it, written as one (`URL.href`), so that one address is one target. */
   function checkedAddress(webhook: ChatWebhook, address: string) {
     const refused = webhook.check(address);
     if (refused) throw new WorkspaceError("invalid_input", refused);
-    return address.trim();
+    return new URL(address.trim()).href;
   }
   function checkedSecrets(webhook: ChatWebhook, entered: Record<string, string> = {}) {
     const declared = new Set(webhook.secrets.map(field => field.id));
@@ -177,7 +188,7 @@ export function chatTargets(chat: ChatTargetServices) {
   async function save(store: ChatTargetRepository, row: StoredTarget, create: boolean) {
     const shown = shownName(displayOf(row));
     if (!(create ? await store.create(row, shown) : await store.update(row, shown))) {
-      throw new WorkspaceError("conflict", `Another target is shown as "${targetName(displayOf(row))}" or reaches the same conversation. Give this one a name that tells them apart.`);
+      throw new WorkspaceError("conflict", `Another target is shown as "${targetName(displayOf(row))}", or reaches the same conversation or webhook. Give this one a name that tells them apart, or use the one there.`);
     }
   }
 
@@ -189,7 +200,7 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!webhook || !kept) return failure("connection_off");
       const address = await secrets.read(kept.ref);
       if (!address || webhook.check(address)) return failure("removed");
-      const wait = windows.take(row.id, webhook);
+      const wait = windows.take(address, webhook);
       if (wait > 0) return { ...failure("rate_limited"), retryAfterMs: wait };
       const values: Record<string, string> = {};
       for (const field of webhook.secrets) {
@@ -228,11 +239,21 @@ export function chatTargets(chat: ChatTargetServices) {
     return (catalog["identity.platformTarget.test"] ?? english["identity.platformTarget.test"]).replace("{target}", targetName(displayOf(row)));
   }
 
-  // A send another module queues (BR3): it waits within the platform's rate rather than failing (BRG-053).
+  /*
+   * A send another module queued through the port (BR3): it waits within the platform's rate rather than failing
+   * (BRG-053). It is checked again when it runs, as the one who queued it is now (the worker reads their role
+   * afresh): an audience narrowed, a member who became a guest, a rule's creator who left, a connection turned off
+   * or a webhook found removed stop it, with the reason. A payload without its use is refused: the kind alone
+   * never sends.
+   */
   tasks.define({ kind: targetSendTask, queue: OUTSIDE_QUEUE, description: "Send a text to a chat target through its webhook or its app.",
-    async run({ id, text }: { id: string; text: string }, { context }) {
+    async run(input: Partial<QueuedText>, { context }) {
+      const { id, text, use } = input;
+      if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
       const row = await targets.get(context.workspace, id);
       if (!row) return failure("removed");
+      if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return failure("not_allowed");
+      if (!await usable(row)) return failure(row.tested?.why === "removed" ? "removed" : "connection_off");
       const result = await send(context, row, text);
       if (!result.sent && result.why === "rate_limited") throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
       return result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
@@ -261,7 +282,7 @@ export function chatTargets(chat: ChatTargetServices) {
       const at = now();
       const row: StoredTarget = { id: randomUUID(), workspace: as.workspace, platform: input.platform, connection: input.connection, kind: "conversation",
         name: input.conversation?.trim() ?? "", ...(input.workspace?.trim() ? { workspaceName: input.workspace.trim() } : {}), secrets: {},
-        audience: audienceOf(input.audience), createdBy: as.actor.id, createdAt: at, updatedAt: at };
+        audience: await audienceOf(as, input.audience), createdBy: as.actor.id, createdAt: at, updatedAt: at };
       let entered: Record<string, string> = {};
       if (input.connection === "webhook") {
         const webhook = platforms.webhook(input.platform);
@@ -273,27 +294,30 @@ export function chatTargets(chat: ChatTargetServices) {
         if (!row.name) throw new WorkspaceError("invalid_input", "Name the conversation the webhook posts to.");
         entered = { [WEBHOOK_ADDRESS]: checkedAddress(webhook, input.address), ...checkedSecrets(webhook, input.secrets) };
         for (const field of webhook.secrets) if (field.required && !entered[field.id]) throw new WorkspaceError("invalid_input", `A ${webhook.name} webhook needs its ${field.id}.`);
+        row.addressKey = addressKeyOf(row.platform, entered[WEBHOOK_ADDRESS]);
       } else {
         if (input.address !== undefined || input.secrets !== undefined) throw new WorkspaceError("invalid_input", "An app's target keeps no address or secret: the installation sends.");
         if (!input.installation) throw new WorkspaceError("invalid_input", "Choose the installation whose app reaches the conversation.");
         const { row: installation, conversations } = await installationOf(as, input.installation);
         if (installation.platform !== input.platform) throw new WorkspaceError("invalid_input", "The installation is of another platform.");
         if ((input.link === undefined) === (input.conversationId === undefined)) throw new WorkspaceError("invalid_input", "Paste a link to the conversation, or choose it by name.");
+        const known = knownInstallation(installation);
+        const elsewhere = () => new WorkspaceError("invalid_input", `This conversation is in another ${conversations.name} workspace than the app's installation.`);
         let conversation = input.conversationId;
         if (input.link !== undefined) {
           const link = conversations.link(input.link);
           if (!link) throw new WorkspaceError("invalid_input", `This is not a link to a ${conversations.name} conversation the app can reach. Copy the conversation's link on ${conversations.name}, or find it by name.`);
-          const known = knownInstallation(installation);
-          if (link.workspace !== undefined && known !== undefined && link.workspace !== known) throw new WorkspaceError("invalid_input", `This link is to another ${conversations.name} workspace than the app's installation.`);
+          if (link.workspace !== undefined && known !== undefined && link.workspace !== known) throw elsewhere();
           conversation = link.conversation;
-          if (!row.workspaceName && link.workspaceName) row.workspaceName = link.workspaceName;
         }
+        if (!conversation || !conversations.accepts(conversation)) throw new WorkspaceError("invalid_input", `This is not a ${conversations.name} conversation a target can be: choose a channel or a group.`);
+        // Nothing the link or the caller says is believed: the app reads the conversation, and the platform says where it is.
+        const described = await ask(installation, conversations.describe(conversation), conversations.described);
+        if (described.workspace !== undefined && known !== undefined && described.workspace !== known) throw elsewhere();
+        if (described.sharedOutside) throw new WorkspaceError("invalid_input", `This conversation is shared with another company (${conversations.name === "Slack" ? "Slack Connect" : "an outside organization"}), which is never a target. Choose one of your own workspace.`);
         row.installation = installation.id;
         row.conversation = conversation;
-        if (!row.name) {
-          if (!conversations.describe || !conversations.described) throw new WorkspaceError("invalid_input", "Name the conversation: the app may not read its name.");
-          row.name = (await ask(installation, conversations.describe(conversation!), conversations.described)).name;
-        }
+        if (!row.name) row.name = described.name;
       }
       return targets.atomically(async store => {
         await keep(row, entered);
@@ -302,26 +326,31 @@ export function chatTargets(chat: ChatTargetServices) {
         return view(row);
       });
     }),
-    admin<{ id: string; address?: string; secrets?: Record<string, string>; conversation?: string; workspace?: string; audience?: TargetAudience }>(ops.update, (input, as) => targets.atomically(async store => {
-      const row = await existing(store, as, input.id);
-      let entered: Record<string, string> = {};
-      if (input.address !== undefined || input.secrets !== undefined) {
-        const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
-        if (!webhook) throw new WorkspaceError("invalid_input", "Only a webhook keeps an address and secrets.");
-        entered = { ...(input.address !== undefined ? { [WEBHOOK_ADDRESS]: checkedAddress(webhook, input.address) } : {}), ...checkedSecrets(webhook, input.secrets) };
-      }
-      if (input.conversation !== undefined) row.name = input.conversation.trim();
-      if (!row.name) throw new WorkspaceError("invalid_input", "Name the conversation.");
-      if (input.workspace !== undefined) row.workspaceName = input.workspace.trim() || undefined;
-      if (input.audience !== undefined) row.audience = audienceOf(input.audience);
-      await keep(row, entered);
-      // A new address is another conversation, perhaps: what the last test said no longer holds.
-      if (entered[WEBHOOK_ADDRESS]) row.tested = undefined;
-      row.updatedAt = Math.max(now(), row.updatedAt + 1);
-      await save(store, row, false);
-      await changed(as, row, "updated");
-      return view(row);
-    })),
+    admin<{ id: string; address?: string; secrets?: Record<string, string>; conversation?: string; workspace?: string; audience?: TargetAudience }>(ops.update, async (input, as) => {
+      // The groups are the organization's to say, read before the targets' own transaction.
+      const audience = input.audience === undefined ? undefined : await audienceOf(as, input.audience);
+      return targets.atomically(async store => {
+        const row = await existing(store, as, input.id);
+        let entered: Record<string, string> = {};
+        if (input.address !== undefined || input.secrets !== undefined) {
+          const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
+          if (!webhook) throw new WorkspaceError("invalid_input", "Only a webhook keeps an address and secrets.");
+          entered = { ...(input.address !== undefined ? { [WEBHOOK_ADDRESS]: checkedAddress(webhook, input.address) } : {}), ...checkedSecrets(webhook, input.secrets) };
+          if (entered[WEBHOOK_ADDRESS]) row.addressKey = addressKeyOf(row.platform, entered[WEBHOOK_ADDRESS]);
+        }
+        if (input.conversation !== undefined) row.name = input.conversation.trim();
+        if (!row.name) throw new WorkspaceError("invalid_input", "Name the conversation.");
+        if (input.workspace !== undefined) row.workspaceName = input.workspace.trim() || undefined;
+        if (audience) row.audience = audience;
+        await keep(row, entered);
+        // A new address is another conversation, perhaps: what the last test said no longer holds.
+        if (entered[WEBHOOK_ADDRESS]) row.tested = undefined;
+        row.updatedAt = Math.max(now(), row.updatedAt + 1);
+        await save(store, row, false);
+        await changed(as, row, "updated");
+        return view(row);
+      });
+    }),
     admin<{ id: string }>(ops.remove, (input, as) => targets.atomically(async store => {
       const row = await store.get(as.workspace, input.id);
       if (!row) return { removed: false };
@@ -345,29 +374,45 @@ export function chatTargets(chat: ChatTargetServices) {
     }),
   ];
 
-  /** Whether a target may be offered now: its connection is registered and on. */
+  /** Whether a target may be offered now: its connection is registered and on, and a webhook not found removed at its last test. */
   async function usable(row: StoredTarget) {
-    if (row.connection === "webhook") return Boolean(platforms.webhook(row.platform) && row.secrets[WEBHOOK_ADDRESS]);
+    if (row.connection === "webhook") {
+      return Boolean(platforms.webhook(row.platform) && row.secrets[WEBHOOK_ADDRESS]) && !(row.tested && !row.tested.sent && row.tested.why === "removed");
+    }
     if (!platforms.get(row.platform)?.conversations || !row.installation) return false;
     return (await repository.installation(row.workspace, row.installation))?.state === "active";
   }
   /**
-   * Who may send to a target for a use (BRG-006): never a guest; a target kept for rules only for a conversation's
-   * rule; one for groups only for their members. Which targets a conversation may reach (BRG-034) is the
+   * Who may send to a target for a use (BRG-006): never a guest; a target for groups only their members; a target kept
+   * for rules only a conversation's rule, never a forward or a flow, and only a rule whose creator is in its rule
+   * audience (its groups, every member where it names none). A person is checked as themselves: that is how a rule is
+   * made, by someone who also manages the source conversation, which Chat checks. A rule's sends run as the rule's
+   * own system actor (`ruleActor`) and are checked against its creator as they are now: an active member, not a
+   * guest, in the audience. No other system actor sends. Which targets a conversation may reach (BRG-034) is the
    * organization's policy of BR7, and where a bridged message may go (BRG-014) waits for the sync of BR9: neither
    * narrows anything yet.
    */
   async function mayUse(context: ExecutionContext, row: StoredTarget, use: ChatTargetUse, groups: () => Promise<string[]>) {
-    if (context.role === "guest" || context.actor.kind === "system") return false;
-    if (row.audience.who === "rules") return use.purpose === "rule";
-    if (row.audience.who === "everyone") return true;
-    const mine = await groups();
+    if (row.audience.who === "rules" && use.purpose !== "rule") return false;
+    let member = groups;
+    if (context.actor.kind === "system") {
+      if (use.purpose !== "rule" || !use.rule || context.actor.id !== ruleActorId(use.rule.id)) return false;
+      const creator = use.rule.creator;
+      const role = (await chat.memberships?.roles?.(context.workspace, [creator]))?.get(creator);
+      if (!role || role === "guest") return false;
+      member = () => chat.memberships?.groupsOf(context.workspace, creator) ?? Promise.resolve([]);
+    } else if (context.role === "guest") return false;
+    if (row.audience.who === "everyone" || (row.audience.who === "rules" && !row.audience.groups?.length)) return true;
+    const mine = await member();
     return Boolean(row.audience.groups?.some(group => mine.includes(group)));
   }
   function groupsOf(context: ExecutionContext) {
     let groups: Promise<string[]> | undefined;
     return () => groups ??= chat.memberships?.groupsOf(context.workspace, context.actor.id) ?? Promise.resolve([]);
   }
+  /** What sends: a person for a forward or a flow, and a rule's own actor for a rule (BRG-006). */
+  const mayQueue = (context: ExecutionContext, use: ChatTargetUse) => context.role !== "guest"
+    && (use.purpose === "rule" ? context.actor.kind === "system" && use.rule !== undefined && context.actor.id === ruleActorId(use.rule.id) : context.actor.kind !== "system");
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
@@ -391,24 +436,43 @@ export function chatTargets(chat: ChatTargetServices) {
     async people() {
       return [];
     },
-    async get(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
-      if (context.role === "guest") return [];
-      const groups = groupsOf(context);
-      const found: ChatTarget[] = [];
-      for (const id of new Set(ids)) {
-        const row = await targets.get(context.workspace, id);
-        if (row && await mayUse(context, row, use, groups) && await usable(row)) found.push(target(row));
+    get: (context: ExecutionContext, ids: string[], use: ChatTargetUse) => allowed(context, ids, use),
+    async send(context: ExecutionContext, ids: string[], text: string, use: ChatTargetUse) {
+      if (!isUse(use)) throw new WorkspaceError("invalid_input", "Say what the text is sent for.");
+      if (!mayQueue(context, use)) {
+        throw new WorkspaceError("forbidden", context.role === "guest" ? "Guests can't send outside the workspace."
+          : use.purpose === "rule" ? "A rule sends as the rule itself." : "Only a person forwards a message or sends a flow's message.");
       }
-      return found;
+      const queued: QueuedSend[] = [];
+      for (const found of await allowed(context, ids, use)) {
+        const payload: QueuedText = { id: found.id, text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}) } };
+        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context)).id });
+      }
+      return queued;
     },
   };
+  async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
+    if (context.role === "guest") return [];
+    const groups = groupsOf(context);
+    const found: ChatTarget[] = [];
+    for (const id of new Set(ids)) {
+      const row = await targets.get(context.workspace, id);
+      if (row && await mayUse(context, row, use, groups) && await usable(row)) found.push(target(row));
+    }
+    return found;
+  }
 
   return { capabilities, port, send };
 }
 
 export type ChatTargetService = ReturnType<typeof chatTargets>;
 
-/** Queues a text for a target, sent by the worker within the platform's rate (BRG-053). */
-export function queueTargetSend(tasks: Tasks, as: ExecutionContext, id: string, text: string) {
-  return tasks.enqueue(targetSendTask, { id, text }, as);
+/** What a queued send carries: the target, the text and what it is for, which is checked again when it runs. */
+interface QueuedText { id: string; text: string; use: ChatTargetUse }
+
+function isUse(use: unknown): use is ChatTargetUse {
+  if (typeof use !== "object" || use === null) return false;
+  const { purpose, rule } = use as ChatTargetUse;
+  if (!recipientPurposes.includes(purpose)) return false;
+  return rule === undefined || (typeof rule === "object" && rule !== null && typeof rule.id === "string" && typeof rule.creator === "string");
 }

@@ -9,8 +9,9 @@ import { chatPlatformCapabilities as installations } from "@open-workspace/core/
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { CHAT_TARGETS, type ChatTargets } from "@open-workspace/server-core/chat-targets";
+import { CHAT_TARGETS, ruleActor, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
@@ -21,8 +22,9 @@ import { accountsServer, type Headers } from "./testing.ts";
  * and for Slack's Web API: webhooks of the five platforms added with their addresses checked, which then offer only
  * sending; "Send test message" says in words that a webhook was removed, that the app is not in the channel and that
  * the rate was limited; an app's channel added from a pasted link and found by name; who may send to each, and a
- * guest to none; and nobody, the administrator included, ever reading an address or a secret again, in any answer,
- * event, audit record or log line. What a person sees is in tests/chat-targets.spec.ts.
+ * guest to none; a queued send checked again when it runs; a rule's sends as the rule, checked against its creator;
+ * and nobody, the administrator included, ever reading an address or a secret again, in any answer, event, audit
+ * record or log line. What a person sees is in tests/chat-targets.spec.ts.
  */
 
 const MATRIX_KEY = "chat-targets-test-key";
@@ -48,8 +50,11 @@ async function homeserver(context: TestContext) {
 function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
-  let inChannel = true;
-  const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" }];
+  let inChannel = true, scoped = true;
+  const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
+    // A Slack Connect channel, and a channel of another team, which a link to this workspace's address name may still reach.
+    { id: "C0PARTNER", name: "sales-partners", is_ext_shared: true }, { id: "C0ELSEWHR", name: "elsewhere", context_team_id: "T0OTHER" }]
+    .map(channel => ({ context_team_id: "T0UNIVER", is_ext_shared: false, ...channel }));
   const answer = (status: number, body: unknown = "") => Promise.resolve({ status, body: typeof body === "string" ? body : JSON.stringify(body) });
   const transport: GuardedOutsideTransport = async ({ url, body, headers }) => {
     const address = new URL(url);
@@ -57,6 +62,7 @@ function platforms() {
       assert.equal(headers.authorization, `Bearer ${BOT_TOKEN}`);
       const method = address.pathname.slice("/api/".length);
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
+      if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
         return answer(200, channel ? { ok: true, channel } : { ok: false, error: "channel_not_found" });
@@ -80,7 +86,7 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, notInChannel: () => { inChannel = false; } };
+  return { transport, removed, posts, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -93,13 +99,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const log = createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } });
       // Forward's check at sending (BR3) asks the port itself.
       let port: () => ChatTargets | undefined = () => undefined;
+      let tasks!: Tasks;
       const asker: ServerModule = {
-        manifest: { id: "targetsfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, optional: [CHAT_TARGETS] },
-        start(_context, services) { port = () => services.find(CHAT_TARGETS); return {}; },
+        manifest: { id: "targetsfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, requires: [TASKS], optional: [CHAT_TARGETS] },
+        start(_context, services) { port = () => services.find(CHAT_TARGETS); tasks = services.get(TASKS); return {}; },
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
         WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        // Queued sends run when the test says, so that what changes between queueing and running is seen.
+        WORKSPACE_WORKER: "off",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
         ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
       }, [...installed, asker], { log, outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -107,6 +116,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const ada = await person("ada", "owner"), grace = await person("grace", "member"), bob = await person("bob", "member"), hedy = await person("hedy", "guest");
       await database.organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: 1 });
       await database.organization.addGroupMember("default", "sales", "user", "grace");
+      await database.organization.putGroup({ workspace: "default", id: "board", name: "Board", createdAt: 1 });
 
       const answers: unknown[] = [];
       const call = async (id: string, input: object, who: Headers = ada) => {
@@ -150,9 +160,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.deepEqual(target.can, webhookAbilities, "a webhook offers only sending");
         assert.equal(target.connection, "webhook");
       }
-      // Two targets shown alike are refused; a name that tells them apart is taken.
+      // Two targets shown alike are refused; a name that tells them apart is taken. One address is one target, however written.
       assert.equal((await call(ops.create.id, { platform: "feishu", connection: "webhook", address: webhookAddresses.feishu, conversation: "sales" })).status, 409);
+      const shouted = webhookAddresses.feishu.replace("open.feishu.cn", "OPEN.Feishu.CN");
+      assert.equal((await call(ops.create.id, { platform: "feishu", connection: "webhook", address: ` ${shouted} `, conversation: "Sales again" })).status, 409);
+      assert.equal((await call(ops.create.id, { platform: "feishu", connection: "webhook", address: webhookAddresses.feishu, conversation: "Board", audience: { who: "groups", groups: ["nobody"] } })).status, 400,
+        "a group of the audience is one of the organization's");
       const rules = await ok<AdministeredTarget>(ops.create.id, { platform: "lark", connection: "webhook", address: webhookAddresses.lark, conversation: "Board", audience: { who: "rules" } });
+      assert.equal((await call(ops.update.id, { id: rules.id, audience: { who: "everyone", groups: ["sales"] } })).status, 400);
 
       // Send test message: sent, as each platform takes it, within the platform's rate: Slack takes one a second from a webhook.
       assert.deepEqual(await ok<TargetSent>(ops.test.id, { id: made.slack.id }), { sent: true });
@@ -161,8 +176,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       for (const target of Object.values(made).filter(item => item.platform !== "slack")) {
         assert.deepEqual(await ok<TargetSent>(ops.test.id, { id: target.id }), { sent: true }, target.platform);
       }
+      // Another webhook of the same Google Chat space is another target, and shares the space's one message a second.
+      const sameSpace = await ok<AdministeredTarget>(ops.create.id, { platform: "google-chat", connection: "webhook", address: webhookAddresses["google-chat"] + "-two", conversation: "Sales two" });
+      await ok<TargetSent>(ops.test.id, { id: made["google-chat"].id });
+      const shared = await ok<TargetSent>(ops.test.id, { id: sameSpace.id });
+      assert.equal(shared.sent === false && shared.why, "rate_limited");
+      assert.deepEqual(await ok(ops.remove.id, { id: sameSpace.id }), { removed: true });
       const feishuPost = stand.posts.find(post => post.url === webhookAddresses.feishu)!.body;
-      assert.deepEqual(feishuPost.content, { text: "This is a test message from Open Workspace. Messages sent from the workspace to Feishu · Sales arrive here." });
+      assert.deepEqual(feishuPost.content, { post: { zh_cn: { title: "", content: [[{ tag: "text", text: "This is a test message from Open Workspace. Messages sent from the workspace to Feishu · Sales arrive here." }]] } } });
       assert.ok(stand.posts.some(post => post.url === webhookAddresses.discord + "?wait=true"));
 
       // BAT-04: a removed webhook is said in words, and kept as the target's last test.
@@ -173,6 +194,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(listed.find(entry => entry.id === made.discord.id)?.tested?.why, "removed");
       stand.removed.add("feishu");
       assert.equal((await ok<TargetSent & { why?: string }>(ops.test.id, { id: made.feishu.id })).why, "removed");
+      // A webhook its last test found removed is offered to nobody, until a test finds it again.
+      const offered = async (who: Headers) => (await ok<{ results: Recipient[] }>("chat.recipient.search", { kinds: ["target"], limit: 50 }, who)).results.map(entry => entry.name);
+      assert.ok(!(await offered(grace)).includes("Feishu · Sales"));
+      stand.removed.delete("feishu");
+      assert.deepEqual(await ok<TargetSent>(ops.test.id, { id: made.feishu.id }), { sent: true });
+      assert.ok((await offered(grace)).includes("Feishu · Sales"));
       // A replaced address forgets the last test.
       const replaced = await ok<AdministeredTarget>(ops.update.id, { id: made.discord.id, address: webhookAddresses.discord, conversation: "Sales floor" });
       assert.equal(replaced.tested, undefined);
@@ -184,6 +211,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok(installations.update.id, { id: installation, credentials: { signingSecret: "test-only-signing", botToken: BOT_TOKEN } });
       assert.equal((await call(ops.create.id, { platform: "slack", connection: "app", installation, link: "https://app.slack.com/client/T0OTHER/C0SALES01" })).status, 400);
       assert.equal((await call(ops.create.id, { platform: "slack", connection: "app", installation, link: "https://example.com/archives/C0SALES01" })).status, 400);
+      // Nothing a link says is believed: Slack's answer for the channel says its team, and whether it is Slack Connect.
+      const refusedChannel = async (input: object) => (await call(ops.create.id, { platform: "slack", connection: "app", installation, ...input })).body as { code: string; message: string };
+      assert.match((await refusedChannel({ link: "https://univer.slack.com/archives/C0ELSEWHR" })).message, /another Slack workspace/);
+      assert.match((await refusedChannel({ link: "https://app.slack.com/client/E0GRID01/C0ELSEWHR" })).message, /another Slack workspace/);
+      assert.match((await refusedChannel({ conversationId: "C0PARTNER" })).message, /Slack Connect/);
+      for (const id of ["D0DIRECT01", "U0PERSON01"]) assert.equal((await refusedChannel({ conversationId: id, conversation: "Someone" })).code, "invalid_input", id);
+      // An installation made before the manifest asked for channels:read is told what to do.
+      stand.scopes(false);
+      const unscoped = await call(ops.create.id, { platform: "slack", connection: "app", installation, conversationId: "C0SUPPORT" });
+      assert.equal(unscoped.status, 412);
+      assert.equal(unscoped.body.message, "The app lacks a permission. Update its scopes on the platform and reinstall it.");
+      stand.scopes(true);
       const channel = await ok<AdministeredTarget>(ops.create.id, { platform: "slack", connection: "app", installation, link: "https://univer.slack.com/archives/C0SALES01", workspace: "Univer" });
       assert.deepEqual(channel.display, { platform: "Slack", workspace: "Univer", conversation: "#sales" });
       assert.equal(channel.can.post && channel.can.threadReply && !channel.can.directMessages, true);
@@ -202,8 +241,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(names(await outside(bob)), ["Discord · Sales floor", "Google Chat · Sales", "Microsoft Teams · Sales", "Slack · Sales", "Univer Slack · #sales", "Univer Slack · #sales-board"]);
       assert.ok(names(await outside(grace)).includes("Feishu · Sales"));
       assert.ok(!names(await outside(grace)).includes("Lark · Board"), "nobody but rules");
-      const forRule = (await ok<{ results: Recipient[] }>("chat.recipient.search", { kinds: ["target"], purpose: "rule", limit: 50 }, bob)).results;
+      // A rule's recipients are found by a manager of the space it forwards, and only a rule is offered a rules-only target.
+      const space = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Deals", people: ["grace"] }, bob);
+      const forRule = (await ok<{ results: Recipient[] }>("chat.recipient.search", { kinds: ["target"], purpose: "rule", from: space.id, limit: 50 }, bob)).results;
       assert.ok(names(forRule).includes("Lark · Board"), "a target kept for rules is offered for a rule");
+      assert.equal((await call("chat.recipient.search", { kinds: ["target"], purpose: "rule", from: space.id }, grace)).status, 403, "only its managers make its rules");
+      assert.equal((await call("chat.recipient.search", { kinds: ["target"], purpose: "rule" }, bob)).status, 400);
       // Sending checks the chosen targets again: those the caller may not use are left out.
       const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });
       const checked = await port()!.get(context("bob", "member"), [made.slack.id, made.feishu.id, rules.id, "unknown"], { purpose: "forward" });
@@ -223,6 +266,51 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales"));
       assert.equal((await ok<TargetSent & { why?: string }>(ops.test.id, { id: channel.id })).why, "connection_off");
 
+      // A queued send (BR3) goes only to what the caller may use, and is checked again when it runs.
+      const drive = async () => { await tasks.tick(); await tasks.idle(); };
+      const outcome = async (task: string) => (await tasks.get(task))?.output as TargetSent | undefined;
+      const queued = await port()!.send(context("bob", "member"), [made.teams.id, made.feishu.id, rules.id], "From the workspace", { purpose: "forward" });
+      assert.deepEqual(queued.map(entry => entry.target), [made.teams.id], "Bob may send to none of the others");
+      const forGrace = await port()!.send(context("grace", "member"), [made.feishu.id, made.teams.id], "From the workspace", { purpose: "forward" });
+      assert.deepEqual(forGrace.map(entry => entry.target).sort(), [made.feishu.id, made.teams.id].sort());
+      // Between queueing and running: the Feishu target is narrowed to a group Grace is not in, and Bob becomes a guest.
+      await ok(ops.update.id, { id: made.feishu.id, audience: { who: "groups", groups: ["board"] } });
+      await database.organization.putMember("default", "bob", "guest", "active", "test", Date.now());
+      const postsBefore = stand.posts.length;
+      await drive();
+      const notAllowed = { sent: false, why: "not_allowed", reason: "Whoever sent it may no longer send to this target." };
+      assert.deepEqual(await outcome(queued[0].task), notAllowed, "a member who became a guest sends nothing");
+      assert.deepEqual(await outcome(forGrace.find(entry => entry.target === made.feishu.id)!.task), notAllowed, "a narrowed audience is read again");
+      assert.deepEqual(await outcome(forGrace.find(entry => entry.target === made.teams.id)!.task), { sent: true });
+      assert.deepEqual(stand.posts.slice(postsBefore).map(post => post.url), [webhookAddresses.teams], "Grace's one allowed send alone went out");
+      await database.organization.putMember("default", "bob", "member", "active", "test", Date.now());
+      // The kind alone never sends: a payload without what it is for is refused.
+      const bare = await tasks.enqueue("identity.platform.target.send", { id: made.slack.id, text: "Bare" }, context("grace", "member"));
+      await drive();
+      assert.equal((await tasks.get(bare.id))?.state, "failed");
+
+      // A rule sends as the rule, and is checked against its creator as they are now (BRG-006).
+      const rule = { id: "rule-deals", creator: "grace" };
+      const asRule = { workspace: "default", actor: ruleActor({ id: rule.id, name: "Forward Deals" }), scopes: ["write" as const], channel: "automation" as const, requestId: "rule" };
+      await assert.rejects(port()!.send(context("grace", "member"), [rules.id], "Deal won", { purpose: "rule", from: space.id, rule }), /rule itself/, "a person never sends for a rule");
+      await assert.rejects(port()!.send(asRule, [rules.id], "Deal won", { purpose: "forward" }), /Only a person/, "a rule's actor sends for a rule alone");
+      await assert.rejects(port()!.send(context("hedy", "guest"), [made.teams.id], "Hi", { purpose: "forward" }), /Guests/);
+      assert.deepEqual(await port()!.send(asRule, [rules.id], "Deal won", { purpose: "rule", from: space.id, rule: { ...rule, creator: "hedy" } }), [], "a guest's rule sends nothing");
+      await assert.rejects(port()!.send(asRule, [rules.id], "Deal won", { purpose: "rule", from: space.id, rule: { id: "another", creator: "grace" } }), /rule itself/, "the actor names its own rule");
+      const ruled = await port()!.send(asRule, [rules.id, made.teams.id], "Deal won", { purpose: "rule", from: space.id, rule });
+      assert.deepEqual(ruled.map(entry => entry.target).sort(), [rules.id, made.teams.id].sort());
+      await drive();
+      assert.deepEqual(await outcome(ruled.find(entry => entry.target === rules.id)!.task), { sent: true });
+      // The rules audience narrowed to the board, which its creator is not in: the rule's next send is refused.
+      await ok(ops.update.id, { id: rules.id, audience: { who: "rules", groups: ["board"] } });
+      const late = await port()!.send(asRule, [rules.id], "Deal lost", { purpose: "rule", from: space.id, rule });
+      assert.deepEqual(late, []);
+      await ok(ops.update.id, { id: rules.id, audience: { who: "rules" } });
+      const pending = await port()!.send(asRule, [rules.id], "Deal lost", { purpose: "rule", from: space.id, rule });
+      await ok(ops.update.id, { id: rules.id, audience: { who: "rules", groups: ["board"] } });
+      await drive();
+      assert.deepEqual(await outcome(pending[0].task), notAllowed, "the creator is checked again when the rule's send runs");
+
       // Over MCP, where the organization opened administration to apps.
       assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);
       const tool = async <T>(id: string, input: object) => {
@@ -232,7 +320,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.ok(result.body.result && !result.body.result.isError, JSON.stringify(result.body));
         return JSON.parse(result.body.result.content[0].text) as T;
       };
-      const overMcp = await tool<AdministeredTarget>(ops.create.id, { platform: "google-chat", connection: "webhook", address: webhookAddresses["google-chat"], conversation: "Support" });
+      const overMcp = await tool<AdministeredTarget>(ops.create.id, { platform: "google-chat", connection: "webhook", address: webhookAddresses["google-chat"].replace("AAAATESTSPACE", "AAAASUPPORT"), conversation: "Support" });
       assert.deepEqual(overMcp.can, webhookAbilities);
       stand.removed.add("google-chat");
       assert.deepEqual(await tool<TargetSent>(ops.test.id, { id: overMcp.id }), { sent: false, why: "removed", reason: "The webhook or the conversation was removed on the platform." });

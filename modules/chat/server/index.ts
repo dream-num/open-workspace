@@ -86,7 +86,7 @@ export const chat: ServerModule = {
     async function admit(input: ChatPostTarget) {
       if (await isOn(input.workspace)) return service.admitApp(input);
     }
-    services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent }));
+    services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent, outside: service.appOutside }));
     events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {

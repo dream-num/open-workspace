@@ -3,18 +3,19 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { chatTaskStates } from "@open-workspace/core/mention-task";
+import { chatTaskStates, type AnswerKept } from "@open-workspace/core/mention-task";
 import type { AgentRuns, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { ChatPosts } from "@open-workspace/server-core/chat-posts";
+import { outsideAudience, type ChatPosts } from "@open-workspace/server-core/chat-posts";
+import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import type { MentionTaskStart } from "@open-workspace/server-core/mention-tasks";
 import { backoff, RetryLater, type Tasks, type TaskRun } from "@open-workspace/server-core/tasks";
 import { mentionReach, type startMentionDispatch } from "./mention-dispatch.ts";
-import { canReadAnswer, endedMention, mentionMessage, mentionViews, readableFiles, taskReads } from "./mention-view.ts";
+import { endedMention, mentionMessage, mentionViews, readableFiles, shareableFiles, taskReads } from "./mention-view.ts";
 import { hasRemoteConflict, remoteMentionConflict, type AutomationRepository, type StoredMentionTask } from "./repository.ts";
 
 const RUN = "automation.mentiontask.run";
@@ -35,6 +36,7 @@ interface Dependencies {
   posts(): ChatPosts | undefined;
   runs(): AgentRuns | undefined;
   memberships?: Memberships;
+  notifications?: Notifications;
   audit?: AuditRepository;
   dispatch: ReturnType<typeof startMentionDispatch>;
   now(): number;
@@ -101,6 +103,7 @@ export function startMentionTasks(deps: Dependencies) {
         if (grant) {
           task.grant = grant.id;
           task.reach.items = grant.items;
+          if (grant.replyAudience !== undefined) task.replyAudience = grant.replyAudience;
           task.endpoint = (await repository.connector(workspace, connector))?.address;
           caller = await dispatch.admittedContext(task, context, grant.id);
         }
@@ -188,16 +191,37 @@ export function startMentionTasks(deps: Dependencies) {
     if (task.answer === undefined) task = await save(task, { state: "running", answer, reply: undefined }, context);
     const reads = await taskReads(task, deps.audit);
     if (!task.reads) task = await save(task, { reads }, context);
-    // The completed state message links to the answer even when its inputs cannot be shared.
-    for (let start = 0; start < answer.length;) {
-      if (!await canReadAnswer(registry, task, reads, context, "thread")) break;
+    // Posting in the thread is a step of its own that checks the thread's audience (CHAT-103): Chat posts only where
+    // every member is within the reply item's audience and may open what the answer was made from.
+    const files = shareableFiles(task, reads);
+    let kept: { kept: AnswerKept; reason?: string } | undefined = files ? undefined : { kept: "files" };
+    for (let start = 0; files && !kept && start < answer.length;) {
       let end = Math.min(answer.length, start + 4096);
       if (end < answer.length && /[\uD800-\uDBFF]/u.test(answer[end - 1])) end--;
       const text = answer.slice(start, end);
-      if (text.trim()) await posts().post({ ...postTarget(task), text, id: task.id + "-answer-" + start });
+      try {
+        if (text.trim()) await posts().post({ ...postTarget(task), text, id: task.id + "-answer-" + start, files,
+          ...(task.replyAudience !== undefined && { audience: task.replyAudience }) });
+      } catch (error) {
+        if (!(error instanceof WorkspaceError)) throw error;
+        const detail = error.toBody().detail;
+        if (typeof detail !== "object" || detail.reason !== outsideAudience) throw error;
+        kept = { kept: detail.kept === "audience" ? "audience" : "files", reason: error.message };
+      }
       start = end;
     }
-    await save(task, { state: "completed", answer, reply: undefined }, context);
+    // Kept back, the answer goes to its author alone: in the task's page, and told to them; the thread says why.
+    await save(task, { state: "completed", answer, reply: undefined, ...(kept && { kept: kept.kept, ...(kept.reason && { reason: kept.reason }) }) }, context);
+    if (kept) await tellAuthor(task, context);
+  }
+
+  async function tellAuthor(task: StoredMentionTask, context: ExecutionContext) {
+    const app = (await repository.connector(task.workspace, task.connector))?.name ?? task.connector;
+    await deps.notifications?.notify(context, {
+      recipients: [task.author], includeActor: true, app: "chat", category: "message", key: "automation.mentiontask.kept:" + task.id,
+      title: { id: "automation.notify.answerKept", params: { app } }, body: { id: "automation.notify.answerKeptBody" },
+      link: "/#/chat/" + encodeURIComponent(task.conversation) + "/task/" + encodeURIComponent(task.id), resource: { type: "automation.mentiontask", id: task.id },
+    });
   }
 
   async function perform(run: TaskRun) {
@@ -213,7 +237,7 @@ export function startMentionTasks(deps: Dependencies) {
       return;
     }
     const retry = (reason: string, remaining: number) => new RetryLater(reason, Math.max(0, Math.min(backoff(run.task.attempts), remaining)));
-    const project = () => posts().setState({ ...postTarget(task), state: task.state, sequence: task.sequence });
+    const project = () => posts().setState({ ...postTarget(task), state: task.state, sequence: task.sequence, ...(task.kept && { kept: task.kept }) });
     const active = async () => {
       signal.throwIfAborted();
       const queued = await tasks.get(task.id);
@@ -294,7 +318,7 @@ export function startMentionTasks(deps: Dependencies) {
       if (task.grant && (grant.id !== task.grant || connector.address !== task.endpoint)) throw new WorkspaceError("forbidden", "The approved grant or connector address changed.");
       if (task.dispatchStartedAt === undefined) {
         const started = now();
-        task = await save(task, { state: "running", grant: grant.id, endpoint: connector.address,
+        task = await save(task, { state: "running", grant: grant.id, endpoint: connector.address, replyAudience: grant.replyAudience,
           dispatchStartedAt: started, deadline: started + limit, reach: { ...task.reach, items: grant.items } }, context);
       }
       const remaining = task.deadline! - now();
@@ -354,7 +378,8 @@ export function startMentionTasks(deps: Dependencies) {
     async handle(event) {
       const { id, state, sequence } = event.data as Pick<StoredMentionTask, "id" | "state" | "sequence">;
       const task = await load(event.workspace, id);
-      await posts().setState({ ...postTarget(task), state, sequence });
+      // The stored task says why an answer was kept back; the event carries the state and its sequence.
+      await posts().setState({ ...postTarget(task), state, sequence, ...(state === "completed" && task.kept && { kept: task.kept }) });
     } });
   events.subscribe({ name: "automation.mentionEnd", types: ["workspace.task.failed", "workspace.task.cancelled", "workspace.task.completed"],
     wants: async event => (event.data as { kind: string }).kind === RUN,

@@ -133,7 +133,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
   const startServer = () => accountsServer(t, {
     PORT: String(listening), WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
-    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,models,copilot,admin,automation,chat,mentionfixture",
+    WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,files,drive,office,models,copilot,admin,automation,chat,notifications,mentionfixture",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port,
     WORKSPACE_CHAT_MATRIX_JWT_KEY: key, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
   }, [...installed.map(module => module.manifest.id === "automation" ? stub.automation : module), fixture], { log });
@@ -200,22 +200,25 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.ok(!result.failed, id + ": " + (result.body?.message ?? JSON.stringify(result.body)));
       return result.body;
     }
-    const conversation = (await ok("chat.conversation.create", { kind: "space", name: channel, people: ["bob", "guest"], allowsGuests: true })).id;
-    const mention = { ref: { kind: "connector", id: connector, resource: { workspace: "default", type: "chat.conversation", id: conversation } }, start: 0, length: 8 };
-    const draft = { conversation, text: "@Analyst review this", mentions: [mention] };
+    // The organization's people only: the app may reply to them. A guest is in a room of its own (CHAT-064, CHAT-103).
+    const conversation = (await ok("chat.conversation.create", { kind: "space", name: channel, people: ["bob"] })).id;
+    const guestRoom = (await ok("chat.conversation.create", { kind: "space", name: channel + " with a guest", people: ["bob", "guest"], allowsGuests: true })).id;
+    const draftIn = (room: string) => ({ conversation: room, text: "@Analyst review this",
+      mentions: [{ ref: { kind: "connector", id: connector, resource: { workspace: "default", type: "chat.conversation", id: room } }, start: 0, length: 8 }] });
+    const draft = draftIn(conversation);
     const detail = (id: string, who = ada) => ok(mentionTaskCapabilities.get, { id }, who);
-    const replies = async (thread: string, who = ada): Promise<Reply[]> => (await ok("chat.message.list", { conversation, thread }, who)).messages;
+    const replies = async (thread: string, who = ada, room = conversation): Promise<Reply[]> => (await ok("chat.message.list", { conversation: room, thread }, who)).messages;
     const file = (await setup("office.document.create", { name: "Private workbook title", kind: "sheet" }, ada)).id;
     const snapshot = { name: "Workbook contents visible to the requester" };
     await api.database.files.putContent("default", file, { kind: "snapshot", body: JSON.stringify(snapshot) });
-    async function waiting(files: string[] = [], thread?: string, requester = "ada") {
+    async function waiting(files: string[] = [], thread?: string, requester = "ada", room = conversation) {
       const caller = requester === "ada" ? ada : bob;
       const id = randomUUID();
-      const message = await ok("chat.message.send", { ...draft, files, thread, id }, caller);
+      const message = await ok("chat.message.send", { ...draftIn(room), files, thread, id }, caller);
       assert.equal(message.id, id);
       const tasks = taskProvider();
       assert.ok(tasks);
-      const input = { workspace: "default", connector, conversation, thread: thread ?? id, message: id, requester };
+      const input = { workspace: "default", connector, conversation: room, thread: thread ?? id, message: id, requester };
       const record = await eventually(async () => {
         const record = await api.database.automation.mentionTaskFor("default", id, connector);
         if (record?.state === "failed") assert.fail(record.reason ?? "Mention task failed before consent");
@@ -238,7 +241,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.equal(record.grantExpiresAt - record.createdAt, 7 * 86_400_000);
       return { id, task: record.id, async approve() {
         const redirect = await approveMentionConsent(consentApi, view.grantUrl, caller);
-        assert.equal(redirect, "/#/chat/" + conversation + "/task/" + record.id);
+        assert.equal(redirect, "/#/chat/" + room + "/task/" + record.id);
       } };
     }
     const state = (task: string, expected: string) => eventually(async () => {
@@ -271,12 +274,12 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       const fileRefusal = await call("chat.message.send", { ...draft, id: restricted, files: [file] }, bob);
       assert.ok(fileRefusal.failed);
       assert.match(fileRefusal.body.message, /only send files you can open/i);
-      const guestRefusal = await call("chat.message.send", { ...draft, id: guestMention }, guest);
+      const guestRefusal = await call("chat.message.send", { ...draftIn(guestRoom), id: guestMention }, guest);
       assert.ok(guestRefusal.failed);
       assert.match(guestRefusal.body.message, /guests cannot mention an app/i);
-      for (const message of [restricted, guestMention]) {
+      for (const [room, message] of [[conversation, restricted], [guestRoom, guestMention]]) {
         assert.equal(await api.database.automation.mentionTaskFor("default", message, connector), undefined);
-        assert.ok((await call("chat.message.get", { conversation, message })).failed);
+        assert.ok((await call("chat.message.get", { conversation: room, message })).failed);
       }
       assert.equal(sends().length, before);
     });
@@ -363,6 +366,25 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.deepEqual(read.resources, [{ workspace: "default", type: "chat.thread", id: entry.id }]);
       const posted = await eventually(async () => (await replies(entry.id, bob)).find(row => row.text === answer), "The answer made from its own thread was not posted");
       assert.equal(posted.sender.kind, "app");
+    });
+    await t.test("with a guest in the conversation the answer goes to its author alone, and the thread says why (CHAT-103)", async () => {
+      // The reply item is for the organization's people; a guest is not among them, so Chat does not post it.
+      const entry = await waiting([], undefined, "ada", guestRoom);
+      await entry.approve();
+      const done = await state(entry.task, "completed");
+      assert.equal(done.answer, answer);
+      assert.match(done.reason, /guest/i);
+      const status = await eventually(async () => (await replies(entry.id, bob, guestRoom)).find(row => row.task?.task === entry.task && row.task.state === "completed"),
+        "No completed state in the thread");
+      assert.equal((status.task as { kept?: string }).kept, "audience");
+      assert.ok(!(await replies(entry.id, bob, guestRoom)).some(row => row.text === answer));
+      assert.ok(!(await replies(entry.id, ada, guestRoom)).some(row => row.text === answer));
+      assert.equal((await detail(entry.task, bob)).answer, undefined);
+      // Told to its author, with the way to the task's page.
+      const told = await eventually(async () => (await ok("notifications.notification.list", { app: "chat" })).notifications
+        .find((row: { link?: string }) => row.link === "/#/chat/" + encodeURIComponent(guestRoom) + "/task/" + encodeURIComponent(entry.task)), "The author was not told");
+      assert.match(told.title, /privately/);
+      assert.ok(!(await ok("notifications.notification.list", { app: "chat" }, bob)).notifications.some((row: { link?: string }) => row.link === told.link));
     });
     await t.test("a first grant that reaches seven days expires and ends in the thread (AGP-032)", async () => {
       const entry = await waiting();
@@ -629,7 +651,8 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
 
     // Reload both stores: SQL indexes attachments and task state, while Matrix keeps the bodies, edits and metadata.
     const spaces = await api.database.chat.allConversations("default", 100);
-    assert.equal(spaces.length, 2);
+    // One room per channel for the organization's people, and one with a guest.
+    assert.equal(spaces.length, 4);
     const messages = await api.database.chat.messagesAfter("default", 0, 1000);
     assert.ok(messages.length < 1000 && messages.some(row => row.files.length));
     assert.ok(messages.some(row => row.app?.state === "completed") && messages.some(row => row.app && !row.app.state));
@@ -639,7 +662,11 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       const { rooms } = JSON.parse(await readFile(matrixData, "utf8")) as { rooms: Record<string, Room> };
       for (const space of spaces) {
         const room = rooms[space.room!];
-        if (!room?.events.some(event => event.content.body === answer)) return;
+        if (!room) return;
+        // The answer was posted where everyone may read it, and never in the room with a guest (CHAT-103).
+        const withGuest = space.name.endsWith(" with a guest");
+        if (withGuest) assert.ok(!room.events.some(event => event.content.body === answer), "An answer reached the room with a guest");
+        else if (!room.events.some(event => event.content.body === answer)) return;
         const ids = new Set(room.events.map(event => event.event_id));
         if (messages.some(row => row.conversation === space.id && !row.notice && (!ids.has(row.eventId) || row.editEvent && !ids.has(row.editEvent)))) return;
       }

@@ -81,6 +81,8 @@ export function startMentionDispatch(options: Options) {
     const id = active[0]?.grant;
     if (!id || active.some(item => item.grant !== id)) return;
     const items = new Set<string>();
+    // Whom the app may reply to, as the item that covers the reply says: absent, the item names no audience.
+    let replyAudience: GrantItem["audience"];
     for (const detail of mentionGrantDetails(task)) {
       const resource = { workspace: task.workspace, type: detail.resource.kind, id: detail.resource.id! };
       for (const act of detail.actions) {
@@ -95,9 +97,10 @@ export function startMentionDispatch(options: Options) {
         }
         if (!covering) return;
         items.add(covering.id);
+        if (act === "reply") replyAudience = covering.audience;
       }
     }
-    return { id, items: [...items] };
+    return { id, items: [...items], ...(replyAudience !== undefined && { replyAudience }) };
   }
 
   // An entry of `acts` with `when` applies whenever its property is given, an empty list included: no files, no property.

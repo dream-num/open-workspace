@@ -5,6 +5,8 @@ export default {
   "chat.task.details": "任务详情",
   "chat.task.open": "打开任务",
   "chat.task.viewAnswer": "在任务中查看答复",
+  "chat.task.kept.audience": "答复保存在任务页面中：这里有人不在该应用可回复的范围内。",
+  "chat.task.kept.files": "答复保存在任务页面中：这里有人无法打开答复所依据的内容。",
   "chat.task.back": "返回对话",
   "chat.task.read": "已读取的资源",
   "chat.task.answer": "答复",

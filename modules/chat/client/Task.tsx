@@ -98,6 +98,7 @@ export function ThreadTaskStatus({ conversation, task, me, onCancel }: {
     <a href={`#/chat/${encodeURIComponent(conversation)}/task/${encodeURIComponent(task.task)}`}>
       {task.state === "completed" ? t("chat.task.viewAnswer") : t("chat.task.open")}</a>
     {task.state === "waiting_for_input" && task.requester === me && <ThreadGrant id={task.task} conversation={conversation} me={me}/>}
+    {task.state === "completed" && task.kept && <span className="ch-task-kept">{t(`chat.task.kept.${task.kept}`)}</span>}
   </TaskStatus>;
 }
 

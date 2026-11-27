@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { defaultSpaceSettings } from "@open-workspace/chat-contracts";
 import { memoryAudit } from "@open-workspace/server-core/audit";
 import { chatPosts } from "./app-posts.ts";
+import { outsideAudience } from "@open-workspace/server-core/chat-posts";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryChat } from "./memory.ts";
 import { project } from "./projection.ts";
 import type { ProviderEvent } from "./provider.ts";
@@ -27,8 +29,11 @@ test("app state retries converge on one thread message and a different requester
   const now = () => ++at;
   const events = new Map<string, ProviderEvent>();
   let admitted = true;
+  let outsider: "audience" | "files" | undefined;
   const posts = chatPosts({
     repository, audit, now,
+    outside: async (_workspace, _conversation, reach) => outsider && (outsider === "audience" ? reach.audience !== undefined : Boolean(reach.files?.length))
+      ? { kept: outsider, message: "Someone here may not read it." } : undefined,
     admit: async () => admitted ? { conversation, root, connector: { id: target.connector, name: "Planner", kind: "agent", description: "" } } : undefined,
     provider: {
       async send(_workspace, room, sender, message, eventId) {
@@ -87,4 +92,19 @@ test("app state retries converge on one thread message and a different requester
   assert.equal((await repository.message(target.workspace, id))?.app?.state, undefined);
   const appLog = await audit.list({ workspace: target.workspace, capability: "chat.app.post", limit: 8 });
   assert.deepEqual(appLog.map(({ outcome }) => outcome).sort(), ["conflict", "conflict", "done", "done"]);
+
+  // A post that names whom it may reach is refused, with the reason, where someone in the conversation is outside it (CHAT-103).
+  for (const kept of ["audience", "files"] as const) {
+    outsider = kept;
+    const refused = await posts.post({ ...draft, id: "kept-" + kept, text: "Private", audience: "organization", files: ["sheet"] }).catch((error: unknown) => error);
+    assert.ok(refused instanceof WorkspaceError);
+    assert.deepEqual([refused.code, refused.toBody().detail], ["forbidden", { reason: outsideAudience, kept }]);
+    assert.equal(await repository.message(target.workspace, "kept-" + kept), undefined);
+  }
+  outsider = undefined;
+  assert.equal(await posts.post({ ...draft, id: "shared", text: "Shared", audience: "organization", files: ["sheet"] }), "shared");
+  // A state message carries why the answer was kept, for every member to read.
+  await posts.setState({ ...target, state: "completed", sequence: 99, kept: "audience" });
+  const state = [...(await repository.timeline(target.workspace, target.conversation, { thread: target.thread, from: 0, limit: 50, order: "asc" }))].find(row => row.app?.state === "completed");
+  assert.equal(state?.app?.kept, "audience");
 });

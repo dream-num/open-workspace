@@ -44,9 +44,13 @@ export function readableFiles(task: StoredMentionTask, message: Message) {
 
 type Reads = NonNullable<StoredMentionTask["reads"]>;
 
-/** Outside sources and an incomplete report have no audience Chat can check. */
-export async function canReadAnswer(registry: CapabilityRegistry, task: StoredMentionTask, reads: Reads, context: ExecutionContext, audience: "thread" | "reader") {
-  const requester = audience === "reader" && isRequester(task, context);
+/**
+ * Whether this reader may see the answer in the task's page: its author always, another reader where they may open
+ * each file it was made from. Outside sources and an incomplete report keep it with its author. Posting it in the
+ * thread is Chat's check of every member, at posting (`shareableFiles`, `CHAT_POSTS.post`).
+ */
+export async function canReadAnswer(registry: CapabilityRegistry, task: StoredMentionTask, reads: Reads, context: ExecutionContext) {
+  const requester = isRequester(task, context);
   if (reads.incomplete && !requester) return false;
   // When a task credential could have read a file without leaving a receipt, its author still needs access.
   const files = new Set(reads.incomplete && task.grant ? task.files : []);
@@ -60,7 +64,23 @@ export async function canReadAnswer(registry: CapabilityRegistry, task: StoredMe
   const check = await registry.execute("chat.file.check", { conversation: task.conversation, files: [...files] }, context) as {
     files: { file: { id: string; state: string }; cannotOpen: unknown[] }[];
   };
-  return [...files].every(id => check.files.some(row => row.file.id === id && row.file.state === "ok" && (audience === "reader" || !row.cannotOpen.length)));
+  return [...files].every(id => check.files.some(row => row.file.id === id && row.file.state === "ok"));
+}
+
+/**
+ * The files a post of the answer in the thread must be readable from by every member, or nothing when it cannot be
+ * posted there at all: what it was made from is not fully known, or comes from outside the workspace (CHAT-103).
+ * Chat decides at posting whether every member may open them (`CHAT_POSTS.post`).
+ */
+export function shareableFiles(task: StoredMentionTask, reads: Reads): string[] | undefined {
+  if (reads.incomplete) return;
+  const files = new Set<string>();
+  for (const ref of reads.resources) {
+    if (!ref.source && ref.type === "chat.thread" && ref.workspace === task.workspace && ref.id === task.thread) continue;
+    if (!ref.source && ref.type === "drive.file" && ref.workspace === task.workspace) files.add(ref.id);
+    else return;
+  }
+  return [...files];
 }
 
 export async function taskReads(task: StoredMentionTask, audit?: AuditRepository): Promise<Reads> {
@@ -152,7 +172,9 @@ export function mentionViews(repository: AutomationRepository, registry: Capabil
         if (conflict && own) return { ...view, reason: remoteMentionConflict };
         if (!message || task.state === "failed" && !own) return view;
         const reads = await taskReads(task, audit);
-        if (!await canReadAnswer(registry, task, reads, context, "reader")) {
+        // An answer kept back because someone here is outside whom the app may reply to is its author's alone (CHAT-103).
+        if (task.kept === "audience" && !own) return view;
+        if (!await canReadAnswer(registry, task, reads, context)) {
           return own && task.refused ? { ...view, reason: task.reason } : view;
         }
         return { ...view, author: task.author, canCancel: own && !endedMention(task), ...((!reads.incomplete || reads.resources.length > 0) && { read: reads.resources }),

@@ -11,6 +11,8 @@ import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CHAT_POSTS } from "@open-workspace/server-core/chat-posts";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { notificationTexts } from "./notification-texts.ts";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
@@ -228,7 +230,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -291,7 +293,9 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const timeoutMs = (workspace: string) => value<number>("automation.mentionTimeoutMs", workspace);
     const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport,
       credentials: () => services.find(TASK_CREDENTIALS), authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
-    const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG),
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("automation", notificationTexts);
+    const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG), notifications,
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
       grantDays: workspace => value<number>("automation.mentionGrantDays", workspace) });
     services.provide(MENTION_TASKS, mentionTasks);

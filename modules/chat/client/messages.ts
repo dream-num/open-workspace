@@ -5,6 +5,8 @@ export default {
   "chat.task.details": "Task details",
   "chat.task.open": "Open task",
   "chat.task.viewAnswer": "View answer in task",
+  "chat.task.kept.audience": "The answer is in the task's page: someone here is outside the people the app may reply to.",
+  "chat.task.kept.files": "The answer is in the task's page: someone here can't open what it was made from.",
   "chat.task.back": "Back to conversation",
   "chat.task.read": "Resources read",
   "chat.task.answer": "Answer",

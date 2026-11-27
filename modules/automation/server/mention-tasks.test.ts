@@ -15,7 +15,7 @@ import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { memoryAutomation } from "./memory.ts";
 import { mentionReach, startMentionDispatch } from "./mention-dispatch.ts";
 import { mentionChanged, startMentionTasks } from "./mention-tasks.ts";
-import { canReadAnswer, mentionViews, taskReads } from "./mention-view.ts";
+import { canReadAnswer, mentionViews, shareableFiles, taskReads } from "./mention-view.ts";
 import { mentionableConnectors } from "./mentionable.ts";
 import type { Connector } from "./repository.ts";
 
@@ -239,7 +239,7 @@ test("a reported personal connection and an incomplete read report keep the answ
       state: "completed" as const, files: [], reach: mentionReach("org", id, []), sequence: 1, createdAt: 0, grantExpiresAt: 100,
       reads, answer: "Acme renewal" };
     await repository.addMentionTask(record);
-    assert.equal(await canReadAnswer(registry, record, reads, context("ada"), "thread"), false);
+    assert.equal(shareableFiles(record, reads), undefined);
     const author = await registry.execute(mentionTaskCapabilities.get, { id }, context("ada")) as MentionTaskView;
     assert.equal(author.answer, record.answer);
     assert.deepEqual(author.read, reads.incomplete ? undefined : reads.resources);
@@ -259,7 +259,8 @@ test("a delegated thread read contributes to the answer while the worker's place
   await audit.add({ ...receipt, id: "read", requestId: "remote", channel: "mcp", capability: "chat.message.list" });
   const reads = await taskReads(task, audit);
   assert.deepEqual(reads, { resources: [{ workspace: "org", type: "chat.thread", id: "root" }] });
-  assert.equal(await canReadAnswer(createRegistry(), task, reads, { ...receipt, scopes: ["read"], channel: "automation" }, "thread"), false);
+  // Its own thread keeps nothing back: whoever sees the thread may read it (AGP-087).
+  assert.deepEqual(shareableFiles(task, reads), []);
 });
 
 test("an A2A answer with an unconfirmed file read stays private and still requires access to that file", async () => {
@@ -288,11 +289,11 @@ test("an A2A answer with an unconfirmed file read stays private and still requir
   await audit.add(read);
   const unconfirmed = await taskReads(task, audit);
   assert.deepEqual(unconfirmed, noReceipt);
-  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller, "thread"), false);
-  assert.equal(await canReadAnswer(registry, task, unconfirmed, { ...caller, actor: { ...caller.actor, id: "bob" } }, "reader"), false);
-  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller, "reader"), true);
+  assert.equal(shareableFiles(task, unconfirmed), undefined);
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, { ...caller, actor: { ...caller.actor, id: "bob" } }), false);
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller), true);
   hasAccess = false;
-  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller, "reader"), false);
+  assert.equal(await canReadAnswer(registry, task, unconfirmed, caller), false);
 
   const downloadOnly = memoryAudit();
   await downloadOnly.add(download);

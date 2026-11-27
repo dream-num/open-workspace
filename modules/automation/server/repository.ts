@@ -10,7 +10,7 @@ import type { FlowStepAwait } from "@open-workspace/automation-contracts/durable
 import type { FlowAgentStarter, FlowJudgmentView } from "@open-workspace/automation-contracts/judgment";
 import type { TableTarget } from "@open-workspace/automation-contracts/tables";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { MentionTask } from "@open-workspace/core/mention-task";
+import type { AnswerKept, MentionTask } from "@open-workspace/core/mention-task";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "@open-workspace/server-core/module";
 
@@ -416,6 +416,10 @@ export type StoredMentionTask = MentionTask & {
   /** Copilot's pending approval for an outside write. */
   askId?: string;
   answer?: string;
+  /** Whom the app may reply to, from the author's reply item; absent when the item names no audience. */
+  replyAudience?: "organization" | string[];
+  /** Why the answer stays in the task's page (CHAT-103). */
+  kept?: AnswerKept;
   /** The inputs that contributed to the answer, sealed before it can be posted. */
   reads?: { resources: ResourceRef[]; incomplete?: true };
   /** Operations admitted on the mentioned MCP connector when the person asked. */

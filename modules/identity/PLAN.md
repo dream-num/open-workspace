@@ -98,6 +98,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Open an encrypted delivery after verifying it, exchange a stored credential for the platform's bearer before sending, and pass the request to `sent`. The [Feishu API test](../../apps/api/src/chat-platform-feishu.test.ts) covers the three on both databases, and Slack's tests run unchanged.
 - [x] Keep an installation's credentials by the ids its connector declares: migration 257 on both databases, a map in `identity.platform.installation.update`, each declared credential's presence in a view, readiness once all are there, and only the refused sending secrets forgotten on revocation. Slack and the fixture platform moved with it.
 - [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
+- [x] List each platform's declared credentials on its card, with whether each is a secret, and name platforms and a platform's installation id by messages.
 
 ## AP8.3 Chat platform setup (AGP-091)
 
@@ -120,11 +121,10 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Exercise two speakers in one thread, their own task histories and file links opened under each reader's access (AGP-AT-03). Reusable grants cover localized states, edits and answers. Missing models produce a private notice and failures use fixed text.
 - [x] Build the signed-in Identity task page and waiting link. Verify owner-only read, answer hand-over and cancellation over HTTP and MCP. [Task page decision](https://github.com/dream-num/open-workspace/issues/455#issuecomment-7189326225)
 
-### Not done
-
-- [ ] Replace the link page's temporary row and primary button with the client-core exports from [AP1 #453](https://github.com/dream-num/open-workspace/issues/453).
-- [ ] Pass the single-use delivery test once [AP2 #459](https://github.com/dream-num/open-workspace/issues/459) passes the root receipt to child send tasks.
-- [ ] Bind the page module in the API composition, run its browser scenarios at both sizes and connect AP6’s production answer operation.
+- [x] Draw the link page's reply row and primary action with client-core's `ConsentItems` and `ConsentPrimaryAction` from [AP1 #453](https://github.com/dream-num/open-workspace/issues/453).
+- [x] One use of `reply` covers the states and answer of its delivery: AP2 passes the root receipt to child send tasks ([#459](https://github.com/dream-num/open-workspace/issues/459)), and `one use of reply covers the states and answer of its admitted delivery` passes on both databases.
+- [x] Run the speaker's agent as that person on their own asking, apart from the bot's task (`startOwnRun` in `platform/server-core`, requirements 13.1); release the attempt while the agent waits on its person, bounded by `identity.platform.taskInputHours`; decide the approval on the private page through AP6's `AGENT_RUNS.answer`, which the API composition binds, and follow the same run to its answer in the thread. [The Slack end-to-end test](../../apps/api/src/chat-platform-slack.test.ts) runs it with the real Copilot and the model stand-in on both databases.
+- [ ] Run the browser scenarios of the link and task pages at both sizes ([link](../../tests/chat-platform-link.spec.ts), [task](../../tests/chat-platform-task.spec.ts)).
 
 ## AP8.4 Scheduled team work (AGP-012, AGP-061)
 
@@ -132,7 +132,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Resolve the designated service account at execution. Exercise local time and daylight-saving transitions, removal, inactive installations and refusal of a personal principal.
 - [x] Audit a refused Drive read under the service account and send a localized notice. Retrying the report after the notice was queued preserves the refusal and queues no second notice.
 - [x] Store the named folder or shared drive in migration 243. Test the completed local week, distinct additions and edits, the ten newest names, ordinary workspace URLs, overflow and quiet weeks in English and Chinese.
-- [ ] Pass the [scheduled folder, shared drive, quiet week and source-refusal scenarios](../../apps/api/src/chat-platform-schedules.test.ts). AP2 currently refuses the delegated listing before Drive can evaluate the source.
+- [x] Pass the [scheduled folder, shared drive, quiet week and source-refusal scenarios](../../apps/api/src/chat-platform-schedules.test.ts) on both databases: the report checks the named source before it lists, and AP2's resource check no longer refuses the listing. One scenario posts through a Slack installation.
 
 ## AP1: Grants bound to acts and resources
 

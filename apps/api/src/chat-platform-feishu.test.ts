@@ -93,28 +93,54 @@ for (const engine of engines) {
     };
 
     // The workspace writes what the administrator gives to Feishu, for either service (AGP-091).
-    const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object; credentials: object[] }[];
+    const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object; credentials: object[]; installationFrom?: string }[];
     const declared = [{ id: "appId", secret: false }, { id: "appSecret", secret: true }, { id: "verificationToken", secret: true }, { id: "encryptKey", secret: true }];
     for (const platform of ["feishu", "lark"]) {
       const entry = platforms.find(listed => listed.platform === platform);
       assert.deepEqual(entry?.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
       assert.deepEqual(entry.credentials, declared);
+      assert.equal(entry.installationFrom, "appId");
     }
-    const lark = await call(ops.create.id, { platform: "lark", installation: "cli_lark_app", appName: "Workspace" });
+    const lark = await call(ops.create.id, { platform: "lark", appName: "Workspace" });
     assert.equal(lark.body.manifest.console, "https://open.larksuite.com/app");
     assert.equal((await call(ops.remove.id, { id: lark.body.installation.id })).status, 200);
-    // The installation is the app, by the App ID the developer console shows.
-    const created = await call(ops.create.id, { platform: "feishu", installation: appId, appName: "Workspace bot" });
+    // The installation is the app, by the App ID the developer console shows, and that is entered once: as a credential.
+    assert.equal((await call(ops.create.id, { platform: "feishu", installation: appId, appName: "Workspace bot" })).status, 400);
+    assert.equal((await call(ops.create.id, { platform: "slack", appName: "Workspace bot" })).status, 400);
+    const created = await call(ops.create.id, { platform: "feishu", appName: "Workspace bot" });
     assert.equal(created.status, 200);
-    const { installation, manifest, requestUrl } = created.body;
-    const id = installation.id as string, path = new URL(requestUrl).pathname;
-    assert.equal(requestUrl, `${page}/workspace-api/chat-platforms/feishu/${appId}/events`);
-    assert.deepEqual(installation.credentials, declared.map(field => ({ ...field, set: false })));
-    assert.equal(manifest.events.request_url, requestUrl);
+    const { installation, manifest } = created.body;
+    const id = installation.id as string;
+    // Until the App ID is entered there is no address to copy, and the configuration is written without it.
+    assert.equal(created.body.requestUrl, undefined);
+    assert.equal(installation.installation, undefined);
+    assert.equal(installation.requestUrl, undefined);
+    assert.equal(manifest.events.request_url, undefined);
     assert.deepEqual(manifest.events.subscribe, [{ event: "im.message.receive_v1", as: "tenant" }]);
     assert.ok(manifest.scopes.tenant.length > 0);
-    assert.deepEqual(manifest, feishuConnector().manifest({ appName: "Workspace bot", requestUrl }));
+    assert.deepEqual(installation.credentials, declared.map(field => ({ ...field, set: false })));
     assert.equal(installation.state, "pending");
+    // The placeholder the server keeps it under is no address.
+    const placeholder = await ws.call("POST", `/workspace-api/chat-platforms/feishu/${encodeURIComponent("pending:" + id)}/events`,
+      challenge("test-challenge").rawBody, { "content-type": "application/json" });
+    assert.equal(placeholder.status, 404);
+    assert.equal((await call(ops.update.id, { id, credentials: { appId: ".." } })).status, 400);
+    const named = await call(ops.update.id, { id, credentials: { appId } });
+    assert.equal(named.body.installation, appId);
+    assert.equal(named.body.state, "pending");
+    const requestUrl = named.body.requestUrl as string, path = new URL(requestUrl).pathname;
+    assert.equal(requestUrl, `${page}/workspace-api/chat-platforms/feishu/${appId}/events`);
+    assert.equal(named.body.manifest.events.request_url, requestUrl);
+    assert.deepEqual(named.body.manifest, feishuConnector().manifest({ appName: "Workspace bot", requestUrl }));
+    // A value another installation already has is refused, in this organization and in another.
+    const twin = await call(ops.create.id, { platform: "feishu", appName: "Second bot" });
+    assert.equal((await call(ops.update.id, { id: twin.body.installation.id, credentials: { appId } })).status, 409);
+    assert.equal((await call(ops.list.id, {})).body.find((row: { id: string }) => row.id === twin.body.installation.id).installation, undefined);
+    assert.equal((await call(ops.remove.id, { id: twin.body.installation.id })).status, 200);
+    await ws.organization("second", "Second");
+    const stranger = await ws.person("feishu-other-admin", "owner", "second");
+    const elsewhere = await call(ops.create.id, { platform: "feishu", appName: "Elsewhere" }, stranger);
+    assert.equal((await call(ops.update.id, { id: elsewhere.body.installation.id, credentials: { appId } }, stranger)).status, 409);
 
     const post = async (delivery: PlatformDelivery) => {
       const response = await ws.call("POST", path, delivery.rawBody, { "content-type": "application/json", ...delivery.headers as Headers });
@@ -124,7 +150,7 @@ for (const engine of engines) {
     const at = () => String(Math.floor(Date.now() / 1000));
     const event = (message: object = {}, header: object = {}) => JSON.stringify({ ...mention, header: { ...mention.header, ...header },
       event: { ...mention.event, message: { ...mention.event.message, ...message } } });
-    const listed = async () => (await call(ops.list.id, {})).body[0];
+    const listed = async () => (await call(ops.list.id, {})).body.find((row: { id: string }) => row.id === id);
     const saved = (delivery: string) => ws.database.chatPlatforms.delivery(id, delivery);
     const handovers = () => ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 100 });
 
@@ -144,12 +170,12 @@ for (const engine of engines) {
     assert.equal(typeof (await listed()).verifiedAt, "number");
 
     // The app's id and secret are exchanged for a bearer once both are there, and the bearer tells the workspace which bot it is.
-    const half = await call(ops.update.id, { id, credentials: { appId } });
-    assert.equal(half.body.state, "pending");
-    assert.equal(half.body.botUserId, undefined);
+    const half = await listed();
+    assert.equal(half.state, "pending");
+    assert.equal(half.botUserId, undefined);
     assert.equal(ws.exchanges(), 0);
     // A view names what is set, and shows only the value that is no secret.
-    assert.deepEqual(half.body.credentials, [{ id: "appId", secret: false, set: true, value: appId }, { id: "appSecret", secret: true, set: false },
+    assert.deepEqual(half.credentials, [{ id: "appId", secret: false, set: true, value: appId }, { id: "appSecret", secret: true, set: false },
       { id: "verificationToken", secret: true, set: true }, { id: "encryptKey", secret: true, set: true }]);
     const active = await call(ops.update.id, { id, credentials: { appSecret } });
     assert.equal(active.status, 200);
@@ -254,7 +280,8 @@ for (const engine of engines) {
     noCredentials(tool);
     const [overMcp] = JSON.parse(tool.body.result.content[0].text);
     assert.deepEqual([overMcp.id, overMcp.platform, overMcp.state, overMcp.botUserId], [id, "feishu", "active", botUserId]);
-    assert.deepEqual(overMcp.manifest, manifest);
+    assert.deepEqual(overMcp.manifest, named.body.manifest);
+    assert.equal(overMcp.requestUrl, requestUrl);
 
     // A replaced app secret that Feishu refuses turns the installation off, and the address then answers as an unknown one.
     // The refused secret is forgotten. What is no secret and what deliveries are checked with stay.

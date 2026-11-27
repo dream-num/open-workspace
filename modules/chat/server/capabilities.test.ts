@@ -30,7 +30,7 @@ test("Chat grants posting a file link separately from sharing the file", () => {
   assert.deepEqual(selectCapabilityActs(send, { thread: "parent" }), [post, reply]);
   // A voice message into a thread is a reply there too; reading, replying and adding members are apart (AGP-025).
   assert.deepEqual(acts("chat.voice.send"), [
-    { act: "post", resource: "chat.voice", reaches: ["people", "outside"], undo: "chat.message.remove" },
+    { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people", "outside"], undo: "chat.message.remove" },
     reply,
     { act: "spend", resource: "models.use" },
   ]);

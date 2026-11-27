@@ -108,9 +108,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
   });
   /**
-   * A post with what it reaches resolved for its confirmation (AGP-031): the conversation's members as they are now,
-   * who read it, and the files it carries; bound, a digest of the text and whom it mentions. A conversation that
-   * gains a member after approval is another audience, and asks again.
+   * A post, a voice message or an edit with what it reaches resolved for its confirmation (AGP-031): the
+   * conversation's members as they are now, who read it, and the files it carries; bound, the message edited, a
+   * digest of the text and of the recording, and whom it mentions. A conversation that gains a member after approval
+   * is another audience, and asks again.
    */
   const posting = (made: Capability<Input>): Capability<Input> => ({
     ...made,
@@ -120,8 +121,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       return {
         shown: { audience: members.map((member) => member.id).sort().join(", "), ...(files.length ? { attachments: files.map((id) => ({ id })) } : {}) },
         bound: {
-          conversation: input.conversation, thread: input.thread ?? null, everyone: input.everyone ?? false, mentions: input.mentions ?? [], meeting: input.meeting ?? null,
+          conversation: input.conversation, thread: input.thread ?? null, message: input.message ?? null, everyone: input.everyone ?? false, mentions: input.mentions ?? [], meeting: input.meeting ?? null,
           text: createHash("sha256").update(String(input.text ?? "")).digest("hex"),
+          ...(typeof input.audio === "string" ? { audio: createHash("sha256").update(input.audio).digest("hex") } : {}),
         },
       };
     },
@@ -315,10 +317,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
     })),
-    command({
+    posting(command({
       id: "chat.voice.send", version: 2, idempotent: true,
       acts: [
-        { act: "post", resource: "chat.voice", reaches: ["people", "outside"], undo: "chat.message.remove" },
+        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people", "outside"], undo: "chat.message.remove" },
         // A voice message sent into a thread is a reply there, as a written one is (AGP-025).
         { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
         { act: "spend", resource: "models.use" },
@@ -333,7 +335,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
       }, ["conversation", "audio", "mediaType"]),
       output: message,
-    }, (input, context) => chat.sendVoice(context, input as never)),
+    }, (input, context) => chat.sendVoice(context, input as never))),
     query({
       id: "chat.voice.get",
       acts: [{ act: "read", resource: "chat.voice", target: "message" }],
@@ -344,13 +346,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         properties: { conversation: { type: "string" }, message: { type: "string" }, mediaType: { type: "string" }, size: { type: "integer" }, seconds: { type: "number" }, audio: { type: "string", description: "The recording, in base64." } },
       },
     }, (input, context) => chat.voice(context, input as { conversation: string; message: string })),
-    command({
+    posting(command({
       id: "chat.message.edit", version: 2, idempotent: true,
       acts: [{ act: "edit", resource: "chat.message", target: "message", reaches: ["people"] }],
       description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by reference and range in the new text.",
       input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
       output: message,
-    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean })),
+    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }))),
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],

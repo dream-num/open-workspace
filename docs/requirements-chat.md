@@ -25,7 +25,7 @@ Open Workspace Chat gives a team direct messages, group conversations and spaces
 | Apps and events | Installing apps, their grants and event subscriptions, proven first with GitHub notifications |
 | Agent tasks | A request to `@workspacebot` in a thread handed to an agent as an authorized task |
 
-Not in scope here: calls in Chat and Meet ([requirements-rtc-meet.md](requirements-rtc-meet.md)); voice input and voice messages ([requirements-voice-input.md](requirements-voice-input.md)); federation with other organizations' servers and bridges to other chat products; end-to-end encrypted conversations, an option after the first release (DESIGN). They must not be ruled out.
+Not in scope here: calls in Chat and Meet ([requirements-rtc-meet.md](requirements-rtc-meet.md)); voice input and voice messages ([requirements-voice-input.md](requirements-voice-input.md)); federation with other organizations' servers; bridges to other chat products, which are [requirements-chat-bridges.md](requirements-chat-bridges.md); end-to-end encrypted conversations, an option after the first release (DESIGN). They must not be ruled out.
 
 | Term | Meaning |
 | --- | --- |

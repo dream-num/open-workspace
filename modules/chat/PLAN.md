@@ -101,12 +101,12 @@ Proves: CAT-50 to CAT-56. The same GitHub delivery posts once. An invalid signat
 
 ### Agent tasks in a thread
 
-AP6 step 2a implements the server side of PEO-004, PEO-006, CHAT-064, CHAT-082, CHAT-084, CHAT-102 and CHAT-105. The HTTP and MCP scenarios in `apps/api/src/chat-mentions.testing.ts` exercise CAT-61 and the Chat refusal in CAT-65 on SQLite and PostgreSQL. They use a task handler fixture for the CAT-60 handoff and verify app attribution, admission on retry and a single state reply. CAT-60 cancellation and the file, credential and policy checks of CAT-62 to CAT-64 and CAT-66 belong to step 2b.
+AP6 step 2a implements the server side of PEO-004, PEO-006, CHAT-064, CHAT-082, CHAT-084, CHAT-102 and CHAT-105. The HTTP and MCP scenarios in `apps/api/src/chat-mentions.testing.ts` exercise CAT-61 and the Chat refusal in CAT-65 on SQLite and PostgreSQL. The startup tests install Chat and Automation in both orders and approve the task through Identity’s consent endpoint. Chat registers thread placement for grants and dispatch. Step 2b exercises CAT-60 cancellation and the file, credential and policy checks of CAT-62 to CAT-64 and CAT-66.
 
 Needs: App grants, W9 for user delegation and task identity, W14 for tasks, and one configured agent adapter. The pilot can use an approved existing agent runtime through that adapter.
 
 1. Accept a structured `@workspacebot` mention from an authorized person. Start a read-only task with the selected references and a scoped credential. Use the same task contract for other adapters
-2. Show progress and a task link in the originating thread. Support cancellation and private results in the task view
+2. The Chat client opens the task from its state in the originating thread. It displays the reads, private result and waiting question returned by Automation for that reader. The requester can answer or cancel. Automation serves these capabilities. The first-grant action appears only for the author.
 
 Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run and returns its status to the original thread. Replay, bot output and copied mention text create no additional tasks. A requester without file access cannot send its contents to the agent. Revocation before a retry prevents the agent from reading the file again. A result that the thread's audience cannot read stays in the authorized task view.
 

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 export { send as sendOutside } from "./outside.ts";
+export { mentionableConnectors } from "./mentionable.ts";
 import { flowDslVersion } from "@open-workspace/automation-contracts";
-import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, TableWatch, AgentWatch } from "./repository.ts";
+import type { Approval, AutomationRepository, CallbackWait, Connection, Connector, ConnectorLink, DocumentFlow, DocumentRun, Flow, FlowRevisionRecord, FlowRun, RunWait, StepRecord, StoredMentionTask, TableWatch, AgentWatch } from "./repository.ts";
 
 /* What every store of flows does, run against each (memory here, both databases in platform/database). */
 
@@ -17,6 +18,29 @@ const run = (id: string, change: Partial<FlowRun> = {}): FlowRun => {
 };
 
 export function automationRepositoryContract(name: string, make: () => AutomationRepository | Promise<AutomationRepository>) {
+  test(`${name}: one task per Chat mention and connector survives redelivery and stale state changes (CAT-60, CAT-61)`, async () => {
+    const store = await make();
+    const task: StoredMentionTask = {
+      workspace: "default", id: "task", author: "ada", message: "source", thread: "root", conversation: "room", connector: "agent",
+      state: "waiting_for_input", waitReason: "grant", sequence: 0, createdAt: 10, grantExpiresAt: 20, files: [],
+      reach: { channel: "automation", capability: "automation.mentiontask.send", items: [], uses: [], targets: [] },
+    };
+    const race = await Promise.all(["first", "replay"].map(id => store.addMentionTask({ ...task, id })));
+    assert.equal(race.filter(Boolean).length, 1);
+    const kept = await store.mentionTaskFor(task.workspace, task.message, task.connector);
+    assert.ok(kept);
+    assert.deepEqual(await store.mentionTask(task.workspace, kept.id), { ...task, id: kept.id });
+    assert.equal(await store.mentionTask("other", kept.id), undefined);
+    assert.equal(await store.addMentionTask({ ...task, workspace: "other", id: "other-room-task" }), true);
+    assert.equal(await store.addMentionTask({ ...task, connector: "another-agent", id: "other-agent-task" }), true);
+    const { waitReason: _grant, ...source } = kept;
+    const next = { ...source, state: "running" as const, remoteId: "remote", sequence: kept.sequence + 1 };
+    assert.equal(await store.updateMentionTask(next, kept.sequence), true);
+    assert.equal(await store.updateMentionTask({ ...next, state: "cancelled" }, kept.sequence), false);
+    assert.deepEqual(await store.mentionTask(task.workspace, kept.id), next);
+    assert.equal((await store.mentionTaskFor("other", task.message, task.connector))?.state, "waiting_for_input");
+  });
+
   test(`${name}: flows are kept as given, per organization, and the enabled ones an event starts are found`, async () => {
     const store = await make();
     await store.putFlow(flow("f1"));

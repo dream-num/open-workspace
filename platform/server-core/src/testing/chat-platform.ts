@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { platformIgnoreReasons, platformSendFailures, type ChatPlatformConnector, type PlatformAnswer, type PlatformCredentials, type PlatformDelivery, type PlatformRequest, type PlatformResponse, type PlatformSupport } from "@open-workspace/core/chat-platform";
+import { platformIgnoreReasons, platformSendFailures, type ChatPlatformConnector, type PlatformAnswer, type PlatformCredentials, type PlatformDelivery, type PlatformKeyStep, type PlatformRequest, type PlatformResponse, type PlatformSupport } from "@open-workspace/core/chat-platform";
 import { captureOutput } from "./output.ts";
 
 export interface ChatPlatformFixture {
@@ -25,12 +25,18 @@ export interface ChatPlatformFixture {
   issued?: { response: PlatformResponse; bearer: string; expiresIn: number };
   /** For a platform whose answer to an edit names no message: that answer, read together with the edit's request. */
   edited?: PlatformResponse;
+  /** For a connector with `signingKeys`: the platform's answers to the addresses it names, in order. */
+  published?: PlatformResponse[];
+  /** The mention with its body changed in what the platform's signature binds. By default a byte is appended to
+   * the body, which a signature over the whole body refuses; Bot Framework's token binds the service address, not
+   * the body, so its connector names a body whose service address was changed. */
+  altered?: PlatformDelivery;
 }
 
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited } = make();
+    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered } = make();
     const declared = connector.credentials;
     const secrets = declared.filter(field => field.secret).map(field => credentials[field.id]);
     // A connector that encrypts is read as its caller reads it: verified, then opened with the same credentials.
@@ -44,12 +50,23 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     const links = [{ text: "*Budget* <@someone> & <!channel>", url: "https://workspace.example.test/d/budget" },
       { text: "Schedule", url: "https://workspace.example.test/d/schedule" }];
     const { value, stdout, stderr } = captureOutput(t, () => {
+      // A platform that publishes its keys is read as its caller reads it: each address the connector names, in turn.
+      const answers: PlatformResponse[] = [];
+      const steps: PlatformKeyStep[] = [];
+      let keys: string | undefined;
+      while (connector.signingKeys && keys === undefined && steps.length <= (published?.length ?? 0)) {
+        const step = connector.signingKeys(answers);
+        steps.push(step);
+        if ("keys" in step) keys = step.keys;
+        else if ("read" in step && published && answers.length < published.length) answers.push(published[answers.length]);
+        else break;
+      }
       const verified = [
-        connector.verify(mention, credentials, now), connector.verify(wrongSignature, credentials, now),
-        connector.verify(old.delivery, credentials, now), connector.verify(old.delivery, credentials, old.signedAt),
-        connector.verify({ ...mention, rawBody: mention.rawBody + " " }, credentials, now),
+        connector.verify(mention, credentials, now, keys), connector.verify(wrongSignature, credentials, now, keys),
+        connector.verify(old.delivery, credentials, now, keys), connector.verify(old.delivery, credentials, old.signedAt, keys),
+        connector.verify(altered ?? { ...mention, rawBody: mention.rawBody + " " }, credentials, now, keys),
         // An installation whose credentials were not entered yet verifies nothing.
-        connector.verify(mention, {}, now),
+        connector.verify(mention, {}, now, keys),
       ];
       const deliveries = [mention, mention, retry, otherMention].map(opened).map(delivery => ({
         id: connector.deliveryId(delivery), event: connector.read(delivery),
@@ -87,7 +104,11 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
           connector.answer({ ...reply, links: [links[0], { text: "Invalid", url }] })),
         success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
         identified: identity && connector.identified(identity.response), identifyFailure: connector.identified(refusal),
-        manifest: connector.manifest({ appName: "Test app", requestUrl: "https://example.test/events" }),
+        manifest: connector.manifest({ appName: "Test app", installation: deliveries[0].event.kind === "mention" ? deliveries[0].event.mention.installation : undefined,
+          requestUrl: "https://example.test/events" }),
+        steps, unkeyed: connector.signingKeys ? connector.verify(mention, credentials, now) : undefined,
+        unusableKeys: connector.signingKeys?.([{ status: 200, body: "{}" }]),
+        bot: connector.bot?.(credentials), noBot: connector.bot?.({}),
         // Before its id is known an installation's configuration is written without the address.
         unaddressed: connector.installationFrom === undefined ? undefined : connector.manifest({ appName: "Test app" }),
       };
@@ -119,6 +140,16 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.equal(typeof value.unaddressed, "object");
     }
     assert.deepEqual(value.verified, [true, false, false, true, false, false]);
+    if (connector.signingKeys) {
+      assert.ok(published, "a connector that reads published keys supplies the platform's answers");
+      const reads = value.steps.filter(step => "read" in step);
+      assert.equal(reads.length, published.length, "each answer was asked for");
+      for (const step of reads) assert.equal("read" in step && URL.parse(step.read)?.protocol, "https:");
+      const last = value.steps.at(-1);
+      assert.ok(last && "keys" in last && last.keepFor > 0, "the answers give keys to keep");
+      assert.equal(value.unkeyed, false, "without its keys a connector verifies nothing");
+      assert.ok(value.unusableKeys && "failed" in value.unusableKeys, "an answer that is not the platform's gives no keys");
+    }
     const [first, repeated, retried, other] = value.deliveries;
     for (const { id, event } of value.deliveries) {
       assert.ok(id);
@@ -132,8 +163,16 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     assert.equal(value.ignored.kind, "ignored");
     assert.ok(platformIgnoreReasons.includes(value.ignored.reason));
     for (const supported of Object.values(value.supports)) assert.equal(typeof supported, "boolean");
+    if (connector.bot) {
+      // The bot follows from a credential, so there is no lookup to send, and the credentials are proved by their exchange.
+      assert.ok(connector.authorize, "a bot named from its credentials is still proved by exchanging them");
+      assert.ok(value.bot && value.bot.trim() === value.bot);
+      assert.equal(value.noBot, undefined);
+      assert.deepEqual(value.operations.identify, { kind: "unsupported", feature: "identify" });
+    }
     for (const key of Object.keys(value.operations) as (keyof PlatformSupport)[]) {
       assert.equal(typeof value.supports[key], "boolean", key);
+      if (key === "identify" && connector.bot) continue;
       if (value.supports[key]) assert.equal(value.operations[key].kind, "request");
       else assert.deepEqual(value.operations[key], { kind: "unsupported", feature: key });
     }
@@ -162,7 +201,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.equal(request.authorization, "bearer");
       assert.ok(Object.keys(request.headers).every(key => key.toLowerCase() !== "authorization"));
     }
-    if (value.supports.identify) {
+    if (value.supports.identify && !connector.bot) {
       assert.ok(identity);
       assert.deepEqual(value.identified, { botUserId: identity.botUserId });
       assert.ok("failed" in value.identifyFailure && platformSendFailures.includes(value.identifyFailure.failed));

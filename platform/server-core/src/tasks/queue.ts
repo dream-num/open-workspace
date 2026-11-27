@@ -107,7 +107,8 @@ export interface EnqueueOptions {
   /** Not before this time. */
   runAfter?: number;
   /**
-   * An earlier task of the same organization whose principal this one runs as: its actor with the reach it was
+   * Internal to the module that queued the earlier task, never taken from a caller's input: an earlier task of the
+   * same organization and kind, the module's own, whose principal this one runs as: its actor with the reach it was
    * admitted to, its scopes and the grant of the app it came through. For work that goes on after a wait, where
    * whoever ends the wait is not whom the work is for: work an app started stays the app's (requirements for agent
    * permissions, section 13, item 3). The caller's context is then used only for the organization, or for all of it
@@ -465,7 +466,7 @@ export function createTasks(options: TaskOptions): Tasks {
         && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
       const earlier = enqueueOptions.like !== undefined ? await repository.get(enqueueOptions.like) : undefined;
       // One no longer kept, its organization's retention past, leaves the work to the caller's context.
-      if (earlier && earlier.workspace !== caller.workspace) throw new WorkspaceError("not_found", "There is no such task to go on from.");
+      if (earlier && (earlier.workspace !== caller.workspace || earlier.kind !== kindId)) throw new WorkspaceError("not_found", "There is no such task to go on from.");
       const context: GrantContext = systemEvent || earlier ? caller : withinTask(caller);
       // A queued child cannot restore a connector's live credential from the person's app grant.
       if (context.delegation?.task) throw missingGrant();

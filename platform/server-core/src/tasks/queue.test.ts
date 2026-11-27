@@ -273,6 +273,8 @@ test("work that goes on after a wait runs as the task it goes on from: the same 
   const next = await tasks.enqueue("test.thing.do", {}, { ...ada, requestId: "r9" }, { like: first.id });
   const [earlier, later] = [await repository.get(first.id), await repository.get(next.id)];
   assert.deepEqual([later?.actor, later?.scopes, later?.grantId], [earlier?.actor, ["read"], "g-app"]);
-  // An earlier task of another organization is not gone on from.
+  // An earlier task of another organization, or of another kind, is not gone on from.
   await assert.rejects(tasks.enqueue("test.thing.do", {}, grace, { like: first.id }), /no such task/);
+  tasks.define(kind(async () => ({}), { kind: "test.other.do" }));
+  await assert.rejects(tasks.enqueue("test.other.do", {}, ada, { like: first.id }), /no such task/);
 });

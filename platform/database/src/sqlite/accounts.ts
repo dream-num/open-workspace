@@ -25,6 +25,8 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     SELECT users.id, users.name, users.email, users.picture FROM user_identities
     JOIN users ON users.id = user_identities.user_id WHERE issuer = ? AND subject = ?
   `);
+  const verifiedAccounts = database.prepare(`SELECT lower(email) AS address, id FROM users
+    WHERE email IS NOT NULL AND email_verified = 1 AND lower(email) IN (SELECT value FROM json_each(?)) ORDER BY id`);
   const putUser = database.prepare(`
     INSERT INTO users (id, name, email, picture, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
@@ -154,6 +156,13 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     countSignedIn: () => (count.get() as { users: number }).users,
     userOf: (issuer, subject) => person(userOf.get(issuer, subject) as UserRow | undefined),
     putUser: (user, now, emailVerified = false) => void putUser.run(user.id, user.name, user.email ?? null, user.picture ?? null, now, emailVerified ? 1 : 0),
+    verifiedAccounts(addresses) {
+      const found = new Map<string, string[]>();
+      const asked = [...new Set(addresses.map((address) => address.trim().toLowerCase()).filter(Boolean))];
+      if (!asked.length) return found;
+      for (const row of verifiedAccounts.all(JSON.stringify(asked)) as { address: string; id: string }[]) found.set(row.address, [...found.get(row.address) ?? [], row.id]);
+      return found;
+    },
     link: (issuer, subject, userId) => void link.run(issuer, subject, userId),
     putSession: (id, userId, now, expiresAt) => void putSession.run(id, userId, now, expiresAt),
     session(id, now): SessionHolder | undefined {

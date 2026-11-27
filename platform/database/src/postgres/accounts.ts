@@ -95,6 +95,15 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       SELECT users.id, users.name, users.email, users.picture FROM user_identities
       JOIN users ON users.id = user_identities.user_id WHERE issuer = $1 AND subject = $2
     `, [issuer, subject])).rows[0]),
+    async verifiedAccounts(on, addresses) {
+      const found = new Map<string, string[]>();
+      const asked = [...new Set(addresses.map((address) => address.trim().toLowerCase()).filter(Boolean))];
+      if (!asked.length) return found;
+      const { rows } = await on.query<{ address: string; id: string }>(`SELECT lower(email) AS address, id FROM users
+        WHERE email IS NOT NULL AND email_verified = 1 AND lower(email) = ANY($1::text[]) ORDER BY id`, [asked]);
+      for (const row of rows) found.set(row.address, [...found.get(row.address) ?? [], row.id]);
+      return found;
+    },
     async putUser(on, user, now, emailVerified = false) {
       await on.query(`
         INSERT INTO users (id, name, email, picture, created_at, email_verified) VALUES ($1, $2, $3, $4, $5, $6)

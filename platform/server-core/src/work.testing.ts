@@ -118,4 +118,19 @@ export function idempotencyContract(name: string, make: () => IdempotencyReposit
     await store.sweep(5000);
     assert.equal(await store.claim({ ...entry, createdAt: 5000, expiresAt: 6000 }), undefined);
   });
+
+  test(`${name}: a key is read without being claimed, and not once it ran out`, async () => {
+    const store = await make();
+    const entry = { workspace: "default", actor: "ada", key: "k-read", capability: "drive.file.create", fingerprint: "f1", createdAt: 100, expiresAt: 1000 };
+    assert.equal(await store.get("default", "ada", "k-read", 100), undefined);
+    assert.equal(await store.claim(entry), undefined);
+    assert.deepEqual([(await store.get("default", "ada", "k-read", 200))?.state, (await store.get("default", "ada", "k-read", 200))?.fingerprint], ["pending", "f1"]);
+    await store.complete("default", "ada", "k-read", { id: "f-1" });
+    const done = await store.get("default", "ada", "k-read", 300);
+    assert.deepEqual([done?.state, done?.output, done?.capability], ["done", { id: "f-1" }, "drive.file.create"]);
+    // Reading changes nothing: the key is still the first claim's, and another caller's is another key.
+    assert.equal((await store.claim({ ...entry, createdAt: 400 }))?.state, "done");
+    assert.equal(await store.get("default", "grace", "k-read", 300), undefined);
+    assert.equal(await store.get("default", "ada", "k-read", 1000), undefined);
+  });
 }

@@ -387,14 +387,16 @@ async function moveWithoutAuthorization(context: TestContext, databaseUrl?: stri
   assert.deepEqual(await database.work.outbox.list({ workspace: "default", type: "files.file.changed", limit: 100 }), events);
 }
 
-test("sqlite: a move uses the permissions held when its file transaction starts (W15)", { timeout: 15_000 }, (context) =>
+// Each starts a server and migrates a database: on a machine running many test files at once that alone can take most
+// of 15 seconds, so the bound is a minute.
+test("sqlite: a move uses the permissions held when its file transaction starts (W15)", { timeout: 60_000 }, (context) =>
   moveTransactionContract(context));
 
-test("sqlite: files check current membership in a reduced module set (W15)", { timeout: 15_000 }, (context) =>
+test("sqlite: files check current membership in a reduced module set (W15)", { timeout: 60_000 }, (context) =>
   moveWithoutAuthorization(context));
 
 test("postgres: a move uses the permissions held when its file transaction starts (W15)", {
-  timeout: 15_000, skip: process.env.WORKSPACE_TEST_DATABASE_URL ? false : "requires the PostgreSQL test service",
+  timeout: 60_000, skip: process.env.WORKSPACE_TEST_DATABASE_URL ? false : "requires the PostgreSQL test service",
 }, async (context) => {
   const postgres = await startTestPostgres();
   try {

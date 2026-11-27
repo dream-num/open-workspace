@@ -10,6 +10,7 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { EVENTS } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
 import { sealedAccounts } from "./accounts.ts";
 import { nextcloudDrive } from "./drive.ts";
@@ -64,10 +65,12 @@ const accountSchema = {
 
 export const nextcloud: ServerModule = {
   manifest: {
-    id: "nextcloud", version: "0.1.0", platform: 1, requires: [DRIVE_SOURCES, CONFIGURATION, SECRETS], optional: [EVENTS],
+    id: "nextcloud", version: "0.1.0", platform: 1, requires: [DRIVE_SOURCES, CONFIGURATION, SECRETS], optional: [EVENTS, SERVER_SKILLS],
     configuration: settings, events,
   },
   start(context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("nextcloud", new URL("./skills/", import.meta.url));
     const configuration = services.get(CONFIGURATION);
     const events = services.find(EVENTS);
     const accounts = sealedAccounts(services.get(SECRETS));

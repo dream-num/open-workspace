@@ -94,7 +94,8 @@ export async function accountsServer(context: TestContext, variables: Record<str
     return { ...request, approve: true, account: asked.person?.id as string, workspace: asked.workspace?.id as string };
   }
   /** An app signed in for someone with the device flow, approved by them on the page, in one of their organizations. */
-  async function app(name: string, who: Headers, access: string | { scope?: string; items: AuthorizationDetail[] } = "read write", workspace?: string, client?: string) {
+  /** `answer` adds to the person's answer, such as `{ trust: "PT8H" }` to trust the terminal (K1). */
+  async function app(name: string, who: Headers, access: string | { scope?: string; items: AuthorizationDetail[] } = "read write", workspace?: string, client?: string, answer: object = {}) {
     const scope = typeof access === "string" ? access : access.scope ?? "read write";
     const items = typeof access === "string" ? [] : access.items;
     client ??= (await call("POST", "/workspace-api/oauth/register", { client_name: name, grant_types: [DEVICE_GRANT, "refresh_token"] })).body.client_id as string;
@@ -102,7 +103,7 @@ export async function accountsServer(context: TestContext, variables: Record<str
       ...(items.length && { authorization_details: JSON.stringify(items) }) }), { "content-type": "application/x-www-form-urlencoded" })).body;
     if (!started.user_code) throw new Error(started.error_description ?? "No device code was issued.");
     const consent = await approval({ userCode: started.user_code }, who, workspace);
-    const result = await call("POST", "/workspace-api/oauth/consent", { ...consent,
+    const result = await call("POST", "/workspace-api/oauth/consent", { ...consent, ...answer,
       ...(items.length && { selected: items.map((_item, index) => ({ index, duration: "P7D" })) }) }, who);
     if (result.status !== 200) throw new Error(result.body.message ?? "Device consent failed.");
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;

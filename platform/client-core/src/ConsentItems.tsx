@@ -1,10 +1,10 @@
 import { Fragment, useId } from "react";
-import type { GrantDuration } from "@open-workspace/core/grant";
+import type { GrantDuration, TrustDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { getLocale, translateParts, useT } from "./i18n";
 import { embedded, UserText } from "./text";
 import { Checkbox } from "./ui/Checkbox";
-import { FileText, Folder, ShieldCheck } from "./ui/icons";
+import { FileText, Folder, Monitor, ShieldCheck } from "./ui/icons";
 
 type ConsentItem = NonNullable<ConsentRequestView["items"]>[number];
 type Selection = readonly (GrantDuration | undefined)[];
@@ -117,6 +117,39 @@ export function ConsentEverything({ app, organization, choices, initial, selecte
         </label>}
       </div>
       <Checkbox id={id} aria-describedby={`${id}-warning`} checked={Boolean(selected)} disabled={busy}
+        onChange={event => onChange(event.target.checked ? initial : undefined)}/>
+    </li>
+  </ul>;
+}
+
+/**
+ * "Trust this terminal for …", offered for a device sign-in alone (requirements-agent-permissions.md, section 11, item
+ * 23). It starts empty, as every box of an app's own request does; ticked, it offers the organization's durations with
+ * its default first. Trusted, what would ask the person first runs without asking; what is forbidden stays forbidden.
+ */
+export function ConsentTrust({ app, choices, initial, selected, onChange, busy }: {
+  app: string;
+  choices: readonly TrustDuration[];
+  initial: TrustDuration;
+  selected: TrustDuration | undefined;
+  onChange: (selected: TrustDuration | undefined) => void;
+  busy: boolean;
+}) {
+  const t = useT();
+  const id = useId();
+  return <ul className="consent-items consent-everything consent-trust">
+    <li>
+      <Monitor size={22}/>
+      <div>
+        <label htmlFor={id}>{t("workspace.trustTerminal")}</label>
+        <p className="consent-wide" id={`${id}-help`}>{t("workspace.trustTerminalHelp", { app: embedded(app) })}</p>
+        {selected && <label className="consent-duration">{t("workspace.trustFor")}
+          <select value={selected} disabled={busy} onChange={event => onChange(event.target.value as TrustDuration)}>
+            {choices.map(value => <option key={value} value={value}>{t(`workspace.trust.${value}`)}</option>)}
+          </select>
+        </label>}
+      </div>
+      <Checkbox id={id} aria-describedby={`${id}-help`} checked={Boolean(selected)} disabled={busy}
         onChange={event => onChange(event.target.checked ? initial : undefined)}/>
     </li>
   </ul>;

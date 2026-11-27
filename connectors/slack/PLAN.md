@@ -9,7 +9,9 @@ The [work package](https://github.com/dream-num/open-workspace/issues/455) cover
 - [x] Hand a verified delivery to one personal agent task through the AP6 port. For reusable grants, send the first state to the thread, edit it for later states and post the answer. A missing model produces one private notice.
 - [x] Send an unlinked speaker a private confirmation address and resolve each linked participant through their signed-in workspace account (AGP-060, account-resolution half of AGP-AT-03).
 - [x] Bind the installation's reply grant and the signed delivery to the linked speaker. Exercise separate task histories and file links under the reader's own access.
-- [ ] Complete the single-use child send with AP2's root receipt (#459) and link the waiting state to Identity's private task page.
+- [x] Complete the single-use child send with AP2's root receipt (#459) and link the waiting state to Identity's private task page.
+- [x] Run the speaker's own agent with the real Copilot from a signed Slack mention, decide its approval on the private task page through AP6's answer operation, and post the answer in the thread ([end-to-end test](../../apps/api/src/chat-platform-slack.test.ts), both databases).
 - [x] Identify the bot from its token and manage the organization's installations in Admin.
-- [ ] Verify the setup screens in Chrome and the generated manifest against a live Slack installation.
-- [ ] Run scheduled team work as the organization's service account (AGP-061).
+- [x] Verify the setup screens in Chrome at both sizes (on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27).
+- [ ] Verify the generated manifest against a live Slack installation (the owner's).
+- [x] Run scheduled team work as the organization's service account (AGP-061), posted through Slack with each file as a labeled link ([schedule scenarios](../../apps/api/src/chat-platform-schedules.test.ts)).

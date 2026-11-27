@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
+    inputs:
+      local:
+        description: "Run the unit tests on the project's own Linux machines (ow-linux)"
+        type: boolean
+        default: false
 
 # A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
@@ -23,6 +28,10 @@ jobs:
   # what it is built from changed.
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       code: ${{ steps.decide.outputs.code }}
       image: ${{ steps.decide.outputs.image }}
@@ -34,7 +43,22 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # A merge into the main line whose tree is the tree of the pull request's head, which passed, was tested
+          # already: the same files are not tested again. The night's run still tests everything.
+          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+            head=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" --jq '.[0].head.sha // empty' 2>/dev/null || true)
+            if [ -n "$head" ] && git cat-file -e "$head^{commit}" 2>/dev/null && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
+              passed=$(gh api "repos/$REPO/actions/runs?head_sha=$head&event=pull_request&status=success" --jq '[.workflow_runs[] | select(.name == "Verify")] | length' 2>/dev/null || echo 0)
+              if [ "${passed:-0}" -gt 0 ]; then
+                echo "The pull request's head $head has this tree and passed: nothing to test again."
+                echo "code=false" >> "$GITHUB_OUTPUT"; echo "image=false" >> "$GITHUB_OUTPUT"; exit 0
+              fi
+            fi
+          fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -105,16 +129,19 @@ jobs:
           if-no-files-found: error
 
   # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
-  # are those of `pnpm test:unit`; a test file must not depend on another having run before it.
+  # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on GitHub's
+  # machines as four shards. The repository variable OW_CI_LOCAL=true sends them to the project's own Linux machines
+  # (label ow-linux) as two shards instead, for when those machines are faster than four of GitHub's; a run started by
+  # hand may ask for them too.
   unit:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON((vars.OW_CI_LOCAL == 'true' || inputs.local) && '[1, 2]' || '[1, 2, 3, 4]') }}
     services:
       postgres:
         image: postgres:15
@@ -139,12 +166,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
+          # The project's own machines keep pnpm's store on disk between jobs; fetching GitHub's copy took them minutes.
+          cache: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && '' || 'pnpm' }}
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
-      - name: Unit and API tests, shard ${{ matrix.shard }} of 4
-        run: node --experimental-strip-types --test --test-shard=${{ matrix.shard }}/4 "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+      # Each test file has its own servers, and a machine with many processors runs as many files at once: the
+      # database is given room for all their connections, which its default of 100 is not.
+      - name: PostgreSQL takes as many connections as the files run at once need
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" psql -U workspace -d workspace -c "ALTER SYSTEM SET max_connections = 1000" -c "ALTER SYSTEM SET shared_buffers = '512MB'"
+          docker restart "$POSTGRES"
+          for attempt in $(seq 1 30); do docker exec "$POSTGRES" pg_isready -U workspace && break; sleep 1; done
+          docker exec "$POSTGRES" psql -U workspace -d workspace -tAc "SHOW max_connections"
+      - name: The machine the tests share
+        run: |
+          echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) files at once"
+      - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+        # At most 12 files at once: more, on a machine with many processors, starves the tests that measure time and load.
+        run: >-
+          node --experimental-strip-types --test --test-concurrency=$(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333

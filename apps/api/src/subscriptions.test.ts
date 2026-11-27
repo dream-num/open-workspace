@@ -12,6 +12,7 @@ import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { installed } from "./server.ts";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { DeliveryView, EventPage, SubscriptionView, SubscriptionWithSecret } from "@open-workspace/core/subscription";
+import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { TaskView } from "@open-workspace/core/task";
 import { verify } from "@open-workspace/server-core/subscriptions/webhooks";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -66,8 +67,8 @@ async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean,
 const settled = (ms = 600) => new Promise((resolve) => setTimeout(resolve, ms));
 const signedBy = (secret: string, entry: Received) => verify(secret, entry.headers, entry.body);
 
-async function workspace(context: TestContext) {
-  const server = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1" });
+async function workspace(context: TestContext, variables: Record<string, string> = {}) {
+  const server = await accountsServer(context, { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1", ...variables });
   const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
     const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
     return { ...(result.isError ? { isError: true } : {}), value: (result.isError ? result.content[0].text : JSON.parse(result.content[0].text)) as T };
@@ -333,3 +334,56 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: turning r
   await drain();
   assert.deepEqual(hook.received.map(row => row.event.id), [before.id, resumed.id]);
 });
+
+for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: a test or an update confirmed for an address goes nowhere else, over HTTP and MCP (AGP-031, issue #479)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (context) => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) context.after(() => pg.stop());
+    const { person, app, ok, capability, mcp, confirmedOk } = await workspace(context, pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {});
+    const hook = await receiver(context);
+    const ada = await person("ada", "member");
+    const sync = await app("Ada's sync", ada);
+    const call = async (channel: "http" | "mcp", id: string, input: object) => {
+      if (channel === "http") return (await capability(id, input, sync.headers)).body;
+      const result = (await mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, sync.headers)).body.result;
+      return result.isError ? result.structuredContent : JSON.parse(result.content[0].text);
+    };
+    const asked = async (channel: "http" | "mcp", id: string, input: object) => {
+      const request = (await call(channel, id, input) as { detail?: { request?: { id: string; state: string } } }).detail?.request;
+      assert.equal(request?.state, "waiting", `${id} was not asked about`);
+      return ok<WorkspaceRequest>("workspace.request.get", { id: request!.id }, ada);
+    };
+    const tested = () => hook.received.filter((entry) => entry.event.type === "workspace.subscription.tested").map((entry) => entry.path);
+
+    for (const channel of ["http", "mcp"] as const) {
+      const subscription = await confirmedOk<SubscriptionWithSecret>("workspace.subscription.create", { address: hook.url(`/${channel}-first`), types: ["files.file.saved"] }, sync.headers, ada);
+      // Ada is shown where the test goes, which the input only points at, and says yes to that.
+      const first = await asked(channel, "workspace.subscription.test", { id: subscription.id });
+      assert.deepEqual(first.shown?.recipients, [hook.url(`/${channel}-first`)]);
+      await ok("workspace.request.decide", { id: first.id, decision: "approve" }, ada);
+      // An update is shown the address it sets, as the subscription will keep it.
+      const moving = await asked(channel, "workspace.subscription.update", { id: subscription.id, address: hook.url(`/${channel}-second`) });
+      assert.deepEqual(moving.shown?.recipients, [hook.url(`/${channel}-second`)]);
+      await ok("workspace.request.decide", { id: moving.id, decision: "approve" }, ada);
+      // Before the update runs, the address is changed again elsewhere: the approved update asks again.
+      const elsewhere = await confirmedOk<SubscriptionView>("workspace.subscription.update", { id: subscription.id, description: "Changed first" }, sync.headers, ada);
+      assert.equal(elsewhere.address, hook.url(`/${channel}-first`), "a description changes nothing of where it sends");
+      assert.equal((await confirmedOk<SubscriptionView>("workspace.subscription.update", { id: subscription.id, address: hook.url(`/${channel}-third`) }, sync.headers, ada)).address, hook.url(`/${channel}-third`));
+      const again = await asked(channel, "workspace.subscription.update", { id: subscription.id, address: hook.url(`/${channel}-second`) });
+      assert.notEqual(again.id, moving.id);
+      // The test approved for the first address does not go to the third.
+      const retest = await asked(channel, "workspace.subscription.test", { id: subscription.id });
+      assert.notEqual(retest.id, first.id);
+      assert.deepEqual(retest.shown?.recipients, [hook.url(`/${channel}-third`)]);
+      await settled(300);
+      assert.deepEqual(tested(), [], "no test was sent anywhere");
+      // Approved as it is now, the test goes there.
+      await ok("workspace.request.decide", { id: retest.id, decision: "approve" }, ada);
+      const queued = await call(channel, "workspace.subscription.test", { id: subscription.id }) as TaskView;
+      assert.equal(typeof queued.id, "string", JSON.stringify(queued));
+      await until(tested, (paths) => paths.length === 1);
+      assert.deepEqual(tested(), [`/${channel}-third`]);
+      hook.received.length = 0;
+    }
+  });
+}

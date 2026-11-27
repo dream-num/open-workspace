@@ -42,7 +42,7 @@ Each rule is a setting, changed with `capability:admin.setting.change` from the 
 
 A change applies from each agent's next call, also inside a run that is going. A person sets their own agent within what is left open, in Copilot's settings; a level above is never loosened from below.
 
-Document branches (`setting:features.worktree.enabled`) are off in this release: version history, comments and saving remain.
+Whether agents' changes to a document wait in a worktree for a person's review is not a rule of these levels: it is the organization's "Offer worktrees" (`setting:features.worktree.enabled`) and each document's own setting, in the skill `admin-agent-permissions`, with requests and confirmations.
 
 ## Outside the workspace
 

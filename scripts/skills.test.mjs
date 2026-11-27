@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkSkills, RUNBOOK_RULES, RUNBOOK_SECTIONS, skillProblems, uncoveredParts } from "./skills.mjs";
+import { checkSkills, EXEMPTIONS, exemptionProblems, RUNBOOK_RULES, RUNBOOK_SECTIONS, skillProblems, uncoveredItems } from "./skills.mjs";
 
 // The check of the skills in `pnpm check` (X9): what a skill names must exist, its frontmatter be complete, a runbook
-// for administrators have its parts and rules; parts with something to configure and no skill are reported.
+// for administrators have its parts, none empty, steps that name what they call or set, and its rules under its Rules;
+// and every setting and administrative capability is named by a runbook for administrators, or exempted with a reason.
 
 const runbook = (body) => [
   ...RUNBOOK_SECTIONS.map((section) => `## ${section}\n\n${section === "Rules" ? RUNBOOK_RULES.join("\n") : body}\n`),
@@ -44,10 +45,11 @@ test("an incomplete frontmatter, and a runbook without its parts or its rules, a
     'metadata.version is "{{version}}": a skill is written for the server version it comes with',
     "metadata.audience says who it is for: everyone or administrators",
   ]);
-  const unordered = skill({ text: runbook("x").replace("## Verify", "## Later").replace("## Check first", "## Verify\n\nx\n\n## Check first") });
+  const body = "Read `capability:identity.platform.installation.list`.";
+  const unordered = skill({ text: runbook(body).replace("## Verify", "## Later").replace("## Check first", `## Verify\n\n${body}\n\n## Check first`) });
   assert.deepEqual(skillProblems(unordered, known), [`slack: skills/admin-slack: its sections come in the order ${RUNBOOK_SECTIONS.join(", ")}`]);
-  const ruleless = skill({ text: runbook("x").replace(RUNBOOK_RULES[0], "Be careful.") });
-  assert.deepEqual(skillProblems(ruleless, known), [`slack: skills/admin-slack: a skill for administrators states the rule ${RUNBOOK_RULES[0]}`]);
+  const ruleless = skill({ text: runbook(body).replace(RUNBOOK_RULES[0], "Be careful.") });
+  assert.deepEqual(skillProblems(ruleless, known), [`slack: skills/admin-slack: a skill for administrators states the rule ${RUNBOOK_RULES[0]} under its Rules`]);
   const missing = skill({ text: "## Rules\n\n" + RUNBOOK_RULES.join("\n") });
   assert.match(skillProblems(missing, known)[0], /it lacks Check first, Steps, Outside the workspace, Verify, When it fails, Undo$/);
   // A skill for everyone is guidance, not a runbook: it needs no sections.
@@ -55,24 +57,79 @@ test("an incomplete frontmatter, and a runbook without its parts or its rules, a
   assert.deepEqual(skillProblems(everyone, known), []);
 });
 
-test("parts with settings or administration and no skill are reported; a part another part's skill covers is not", () => {
-  const capabilities = [
-    { id: "chat.admin.overview.get", module: "chat", administrative: true },
-    { id: "outbound.sender.get", module: "outbound", administrative: true },
-    { id: "drive.file.list", module: "drive" },
-  ];
-  const settings = [{ key: "chat.retention", part: "chat" }, { key: "identity.platform.linkLifetimeMinutes", part: "identity" }, { key: "todos.x", part: "todos" }];
-  // Slack's skill names identity's setting; outbound's capability is named by none, and outbound ships none.
-  assert.deepEqual(uncoveredParts([skill()], capabilities, settings), [
-    { part: "chat", settings: ["chat.retention"], capabilities: ["chat.admin.overview.get"] },
-    { part: "outbound", settings: [], capabilities: ["outbound.sender.get"] },
-    { part: "todos", settings: ["todos.x"], capabilities: [] },
+test("a placeholder is not a runbook: empty sections, steps that name nothing, and rules outside the Rules are refused", () => {
+  // The headings and the rule lines with nothing under the rest.
+  const empty = RUNBOOK_SECTIONS.map((section) => `## ${section}\n\n${section === "Rules" ? RUNBOOK_RULES.join("\n") : ""}\n`).join("\n");
+  assert.deepEqual(skillProblems(skill({ text: empty }), known).map((problem) => problem.replace("slack: skills/admin-slack: ", "")),
+    RUNBOOK_SECTIONS.slice(1).map((section) => `its section ${section} is empty`));
+  // Words in every section, and steps that call and set nothing.
+  const vague = runbook("Set it up as needed.");
+  assert.deepEqual(skillProblems(skill({ text: vague }), known), ["slack: skills/admin-slack: its Steps name no `capability:` and no `setting:`: a runbook's steps are what an agent calls and sets"]);
+  // The rules written somewhere else in the file do not count: they are stated under Rules.
+  const moved = runbook("Read `capability:identity.platform.installation.list`.").replace(RUNBOOK_RULES.join("\n"), "Be careful.") + "\n" + RUNBOOK_RULES.join("\n") + "\n";
+  assert.deepEqual(skillProblems(skill({ text: moved }), known), RUNBOOK_RULES.map((rule) => `slack: skills/admin-slack: a skill for administrators states the rule ${rule} under its Rules`));
+});
+
+const capabilities = [
+  { id: "chat.admin.overview.get", module: "chat", administrative: true },
+  { id: "outbound.sender.get", module: "outbound", administrative: true },
+  { id: "drive.file.list", module: "drive" },
+  { id: "identity.platform.installation.list", module: "identity", administrative: true },
+];
+const settings = [
+  { key: "chat.retention", part: "chat", variable: "WORKSPACE_CHAT_RETENTION" },
+  { key: "identity.platform.linkLifetimeMinutes", part: "identity", variable: "WORKSPACE_IDENTITY_PLATFORM_LINK_LIFETIME_MINUTES" },
+  { key: "todos.reminder", part: "todos", variable: "WORKSPACE_TODOS_REMINDER" },
+];
+const server = (skills, extra = {}) => ({
+  version: "1.0.0", skills, capabilities, variables: ["WORKSPACE_S3_BUCKET", "WORKSPACE_URL"],
+  settings, ...extra,
+});
+const named = (part, name, text, audience = "administrators") => ({
+  name, part, audience, frontmatter: { name, description: "A runbook.", metadata: { version: "1.0.0", audience } }, text,
+});
+const items = (entries) => entries.map((entry) => [entry.part, [...entry.settings, ...entry.capabilities]]);
+
+test("every setting and administrative capability no runbook for administrators names fails the check, by part and item", () => {
+  // Slack's runbook names identity's two items; nothing names chat's, outbound's or todos'.
+  assert.deepEqual(items(uncoveredItems([skill()], capabilities, settings, {})), [
+    ["chat", ["chat.retention", "chat.admin.overview.get"]],
+    ["outbound", ["outbound.sender.get"]],
+    ["todos", ["todos.reminder"]],
   ]);
-  const { problems, report } = checkSkills({
-    version: "1.0.0", skills: [skill()], capabilities: [...capabilities, { id: "identity.platform.installation.list", module: "identity" }],
-    settings: [...settings.map((setting) => ({ ...setting, variable: `WORKSPACE_${setting.key.toUpperCase()}` })), { key: "workspace.url", part: "workspace", variable: "WORKSPACE_URL" }],
-    variables: ["WORKSPACE_S3_BUCKET"],
-  });
-  assert.deepEqual(problems, []);
-  assert.deepEqual(report, ["chat: 1 setting, 1 administrative capability", "outbound: 1 administrative capability", "todos: 1 setting"]);
+  const { problems } = checkSkills(server([skill()]), {});
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /^chat: no runbook for administrators names setting:chat\.retention, capability:chat\.admin\.overview\.get: name each in the runbook that sets it up, or exempt it with its reason in scripts\/skills\.mjs \(EXEMPTIONS\)$/);
+  // Named with their marks by runbooks for administrators, of the part or of another, they are covered.
+  const chat = named("chat", "admin-chat", runbook("Read `capability:chat.admin.overview.get`; set `setting:chat.retention`."));
+  const mail = named("notifications", "admin-mail", runbook("Read `capability:outbound.sender.get`; set `setting:todos.reminder`."));
+  assert.deepEqual(checkSkills(server([skill(), chat, mail]), {}).problems, []);
+});
+
+test("a skill for everyone, a variable named in prose and a part's own runbook that names none of its items cover nothing", () => {
+  const forEveryone = named("chat", "chat-guide", "Read `capability:chat.admin.overview.get` and set `setting:chat.retention`.", "everyone");
+  const inProse = named("notifications", "admin-mail", runbook("Read `capability:outbound.sender.get`. On the machine, WORKSPACE_TODOS_REMINDER sets the reminder."));
+  const ownButEmpty = named("chat", "admin-chat", runbook("Read `capability:identity.platform.installation.list`."));
+  assert.deepEqual(items(uncoveredItems([skill(), forEveryone, inProse, ownButEmpty], capabilities, settings, {})), [
+    ["chat", ["chat.retention", "chat.admin.overview.get"]],
+    ["todos", ["todos.reminder"]],
+  ]);
+});
+
+test("an item is exempted only with its reason, and an exemption that is no longer true is refused", () => {
+  const exemptions = { todos: { "todos.reminder": "A person's own setting, chosen in their own settings." }, outbound: { "outbound.sender.get": "A read anyone may make, so it needs no runbook." } };
+  const chat = named("chat", "admin-chat", runbook("Read `capability:chat.admin.overview.get`; set `setting:chat.retention`."));
+  assert.deepEqual(checkSkills(server([skill(), chat]), exemptions).problems, []);
+  const stale = {
+    todos: { "todos.reminder": "Short." },
+    chat: { "chat.retention": "Exempted while a runbook names it after all." },
+    drive: { "drive.file.list": "Not an administrative capability, so not one to exempt." },
+  };
+  assert.deepEqual(exemptionProblems([skill(), chat], capabilities, settings, stale), [
+    "todos: the exemption of todos.reminder says why in a sentence",
+    "chat: chat.retention is exempted and a runbook names it: remove the exemption",
+    "drive: the exemption of drive.file.list names nothing drive declares as a setting or an administrative capability",
+  ]);
+  // The workspace's own list holds a reason for each item.
+  for (const [part, listed] of Object.entries(EXEMPTIONS)) for (const [id, reason] of Object.entries(listed)) assert.ok(reason.length >= 20, `${part}: ${id}`);
 });

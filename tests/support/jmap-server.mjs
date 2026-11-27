@@ -4,6 +4,8 @@
 // accounts with a password, network listeners and the RCPT stage's relaying rule). It is not a mail server: messages
 // are records in memory, delivered at once to the local recipients, and nothing leaves the process.
 //
+// JMAP_TEST_CHANGES=1 lets a test change an email's recipients in place after a number of reads (see changeAfterRead).
+//
 // It is started as Stalwart is: `jmap-server.mjs --config <config.json>`, where the file names a SQLite path that the
 // stand-in uses, with `.stand-in.json` added, to keep its state across restarts. With STALWART_RECOVERY_MODE it serves
 // on STALWART_RECOVERY_MODE_BIND:STALWART_RECOVERY_MODE_PORT; otherwise on the HTTP listener it was given. As Stalwart
@@ -82,6 +84,8 @@ if (process.env.JMAP_SEED === "1" && !state.domains.length) {
   const domain = addDomain("openworkspace.test");
   addAccount("alice", domain.id, "alice-secret");
   addAccount("bob", domain.id, "bob-secret");
+  // More mailboxes a test needs, by name: JMAP_SEED_ACCOUNTS=hedy,grace.
+  for (const name of (process.env.JMAP_SEED_ACCOUNTS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean)) addAccount(name, domain.id, `${name}-secret`);
   state.relay = "false";
 }
 
@@ -443,6 +447,7 @@ function run(name, args, who, responses, created) {
     case "Email/get": {
       const ids = args["#ids"] ? resolveReference(args["#ids"], responses) : args.ids ?? account.emails.map((email) => email.id);
       const list = ids.map((wanted) => account.emails.find((email) => email.id === wanted)).filter(Boolean).map((email) => shown(email, args));
+      for (const email of list) changeAfterRead(account.emails.find((each) => each.id === email.id));
       return { accountId: account.id, list, notFound: ids.filter((wanted) => !account.emails.some((email) => email.id === wanted)), state: "1" };
     }
     case "Email/set": {
@@ -614,6 +619,24 @@ function rawOf(email) {
   return Buffer.from([...head, `Content-Type: multipart/mixed; boundary="mixed"`, "", "--mixed", body, ...files.map((file) => `--mixed${CRLF}${file}`), "--mixed--", ""].join(CRLF));
 }
 
+/*
+ * For the tests of what a confirmation binds (issue #479), with JMAP_TEST_CHANGES=1: POST /test/changes as the
+ * administrator, with { email, after, to }, changes that email's recipients in place once it has been read `after` more
+ * times, as a mail server that edits a draft under the same id would while a send is on its way. Answers how often each
+ * email was read, which GET /test/changes also answers.
+ */
+const changes = new Map();
+const reads = new Map();
+function changeAfterRead(email) {
+  if (!email) return;
+  reads.set(email.id, (reads.get(email.id) ?? 0) + 1);
+  const change = changes.get(email.id);
+  if (!change || --change.after > 0) return;
+  changes.delete(email.id);
+  email.to = change.to.map((address) => ({ name: null, email: address }));
+  save();
+}
+
 /** The first request that submits mail is answered this much later, once, as a submission that times out. */
 let slowSubmission = Number(process.env.JMAP_SLOW_SUBMISSION_MS ?? 0);
 
@@ -659,6 +682,17 @@ const server = createServer((request, response) => {
     if (!account || !blob || !blob.accounts.includes(account.id)) { send(404, { type: "about:blank", status: 404 }); return; }
     response.writeHead(200, { "content-type": new URL(request.url, "http://stand-in").searchParams.get("accept") || blob.type });
     response.end(Buffer.from(blob.data, "base64"));
+    return;
+  }
+  if (process.env.JMAP_TEST_CHANGES === "1" && path === "/test/changes" && who.admin) {
+    if (request.method === "GET") { send(200, { reads: Object.fromEntries(reads) }); return; }
+    let body = "";
+    request.on("data", (chunk) => { body += chunk; });
+    request.on("end", () => {
+      const { email, after, to } = JSON.parse(body);
+      changes.set(email, { after, to });
+      send(200, { reads: Object.fromEntries(reads) });
+    });
     return;
   }
   if (request.method === "POST" && path === "/jmap/") {

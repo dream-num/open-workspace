@@ -6,6 +6,7 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
@@ -30,7 +31,7 @@ import { serveVoice } from "./voice.ts";
 export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY], provides: [MODELS],
+    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY, SERVER_SKILLS], provides: [MODELS],
     events: [...modelEvents, ...policyEvents, ...featureEvents],
     configuration: [...voiceSettings, ...policySettings, ...featureSettings],
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
@@ -38,6 +39,8 @@ export const models: ServerModule = {
     aiFeatures: [tidyFeature],
   },
   start(context, services) {
+    // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("models", new URL("../skills/", import.meta.url));
     const { config, modules = [] } = context;
     const repository = services.get(MODELS_REPOSITORY);
     const secrets = services.get(SECRETS);

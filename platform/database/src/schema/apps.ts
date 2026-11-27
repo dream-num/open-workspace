@@ -158,6 +158,21 @@ const grantItems = (time: string) => `
   CREATE INDEX oauth_grant_items_resource ON oauth_grant_items(resource_kind,resource_id);
 `;
 
+/* The credential of one mention task (AP6, AGP-084): a one-use reference and the bearer exchanged for it are rows of oauth_tokens. */
+const taskCredentials = `
+  ALTER TABLE oauth_clients ADD COLUMN task_only INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE oauth_tokens ADD COLUMN task_id TEXT;
+  ALTER TABLE oauth_tokens ADD COLUMN task_nonce TEXT;
+  ALTER TABLE oauth_tokens ADD COLUMN task_scopes TEXT;
+  ALTER TABLE oauth_tokens ADD COLUMN task_recipient TEXT;
+  CREATE INDEX oauth_tokens_task ON oauth_tokens(task_id) WHERE task_id IS NOT NULL;
+  CREATE UNIQUE INDEX oauth_task_dispatch ON oauth_tokens(grant_id, task_id) WHERE task_nonce IS NOT NULL;
+  CREATE TABLE oauth_task_decisions (
+    workspace_id TEXT NOT NULL, task_id TEXT NOT NULL, decision TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, task_id)
+  );
+`;
+
 const grantReceipts = `
   ALTER TABLE oauth_grant_items ADD COLUMN use_operation TEXT;
   ALTER TABLE oauth_grant_items ADD COLUMN use_task TEXT;
@@ -174,4 +189,5 @@ export const appsMigrations: Migration[] = [
   { id: 230, name: "OAuth resource grant items", sqlite: grantItems("INTEGER"), postgres: grantItems("BIGINT") },
   { id: 245, name: "operation receipts for single-use grants", sqlite: grantReceipts, postgres: grantReceipts },
   { id: 246, name: "acts spent by a root task", sqlite: receiptActs, postgres: receiptActs },
+  { id: 258, name: "the credential of one mention task: its reference, its bearer and its consent", sqlite: taskCredentials, postgres: taskCredentials },
 ];

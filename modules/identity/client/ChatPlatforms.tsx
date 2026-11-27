@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { adminPages, type AdminPageProps } from "@open-workspace/client-core/admin";
+import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -46,12 +46,6 @@ function Status({ row }: { row: ChatInstallation }) {
     {row.reason === "revoked" && row.revokedAt !== undefined && <span>{t("identity.platformSetup.revoked", {
       time: displayFormats()?.dateTime(row.revokedAt, options) ?? new Intl.DateTimeFormat(locale, options).format(row.revokedAt),
     })}</span>}</>;
-}
-
-/** Where Admin › Connections is: the Connections page beside this one where it is installed, and Apps otherwise. */
-function connectionsLink() {
-  return adminPages().some(page => page.id === "automation.connectors")
-    ? { href: "#/admin/p/automation.connectors", label: "identity.platformSetup.connections" } : { href: "#/admin/p/console.apps", label: "identity.platformSetup.apps" };
 }
 
 export default function ChatPlatforms({ route }: AdminPageProps) {
@@ -117,9 +111,7 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
           <p role="status">{t("identity.platformSetup.missing")}</p>}
     </section>;
   }
-  const connections = connectionsLink();
   return <div className="id-platforms">
-    <a className="id-platform-back" href={connections.href}><ArrowLeft size={18}/>{t(connections.label)}</a>
     <h1>{t("identity.platformSetup.title")}</h1>
     <p className="ad-lead">{t("identity.platformSetup.lead")}</p>
     <section className="ad-section">

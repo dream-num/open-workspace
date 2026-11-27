@@ -105,6 +105,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Take a signature that covers only its time with the first delivery that carries it, in the receiver's transaction, by its hash: migration 268 on both databases, purged with the deliveries.
 - [x] Present the bearer in the header a connector names, identify with the credentials that are no secret and hand `identified` the request, and refuse a manual bot id by the platform's `supports.identify`. The [DingTalk API test](../../apps/api/src/chat-platform-dingtalk.test.ts) covers them on both databases, and Slack's and Feishu's tests run unchanged.
 - [x] Name DingTalk's three credentials on the Admin page in English and Chinese.
+- [x] After review: take a signature by an id that does not depend on its spelling (contract kit); pin an installation to the platform organization its first verified post names and refuse another (migration 269); refuse a queued request to any other origin than its connector's before adding the bearer.
 
 ## AP8.3 Chat platform setup (AGP-091)
 

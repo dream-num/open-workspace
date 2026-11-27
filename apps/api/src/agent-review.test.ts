@@ -80,6 +80,48 @@ function callers({ capability, mcp }: Server) {
   };
   return { ok, tool, tools };
 }
+/** The SDK's own routes on the server's HTTP port, and a session in a worktree as the editors' client opens one. */
+async function sdkRoutes(server: Server, context: TestContext) {
+  await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+  const port = (server.server.app.server.address() as AddressInfo).port;
+  const raw = (method: string, path: string, who: Headers, payload?: object) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+    const sent = httpRequest({ host: "127.0.0.1", port, method, path, headers: { host: "127.0.0.1:4999", ...(payload ? { "content-type": "application/json" } : {}), ...who } }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => { text += chunk; });
+      response.on("end", () => { let body: unknown = text; try { body = JSON.parse(text); } catch { /* Not JSON. */ } resolve({ status: response.statusCode ?? 0, body }); });
+    });
+    sent.on("error", reject);
+    sent.end(payload ? JSON.stringify(payload) : undefined);
+  });
+  /** A session in the worktree at `root`: its ticket, the WebSocket, HELLO, then JOIN of the document. */
+  async function joins(who: Headers, root: string, unit: string) {
+    const asked = await raw("GET", `/universer-api/user/session-ticket?unitID=${unit}`, who);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    const sessionTicket = (asked.body?.ticket ?? asked.body?.sessionTicket ?? asked.body?.data?.ticket) as string;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${root}/comb/connect?unitID=${unit}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
+    const received: any[] = [];
+    socket.onmessage = (message) => { received.push(JSON.parse(String(message.data))); };
+    await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The worktree session did not open.")); });
+    context.after(() => socket.close());
+    const until = async (what: string, found: () => boolean) => {
+      const end = Date.now() + 5_000;
+      while (!found()) {
+        if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+    socket.send(JSON.stringify({ cmd: 1, routeKey: "" }));
+    await until("HELLO", () => received.some((message) => message.cmd === 1));
+    socket.send(JSON.stringify({ cmd: 2, routeKey: unit, joinReq: { rooms: [{ roomID: unit, args: "" }] } }));
+    await until("an answer to JOIN", () => received.some((message) => message.cmd === 2) || socket.readyState === WebSocket.CLOSED);
+    const joined = received.find((message) => message.cmd === 2);
+    // The service answers a JOIN with code 1 when it took it, and with its error's code and reason when it did not.
+    return { received, until, joined, admitted: joined?.code === 1 };
+  }
+  return { port, raw, joins };
+}
+
 const json = (who: Headers) => ({ ...who, "content-type": "application/json" });
 const OFFERED = "features.worktree.enabled";
 
@@ -376,21 +418,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.deepEqual([mine.state, mine.page], ["written", `#/file/${quote}/agent`]);
 
     // The SDK's routes are on the HTTP server itself.
-    await server.server.app.listen({ port: 0, host: "127.0.0.1" });
-    const port = (server.server.app.server.address() as AddressInfo).port;
-    const raw = (method: string, path: string, who: Headers, payload?: object) => new Promise<{ status: number; body: any }>((resolve, reject) => {
-      const sent = httpRequest({ host: "127.0.0.1", port, method, path, headers: { host: "127.0.0.1:4999", ...(payload ? { "content-type": "application/json" } : {}), ...who } }, (response) => {
-        let text = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk) => { text += chunk; });
-        response.on("end", () => { let body: unknown = text; try { body = JSON.parse(text); } catch { /* Not JSON. */ } resolve({ status: response.statusCode ?? 0, body }); });
-      });
-      sent.on("error", reject);
-      sent.end(payload ? JSON.stringify(payload) : undefined);
-    });
+    const { raw, joins } = await sdkRoutes(server, context);
     const root = `/universer-api/worktrees/${mine.id}`;
 
-    // Who may read the document reads the worktree; a member it was not shared with does not.
+    // Who may read the document sees the worktree's state; a member it was not shared with does not.
     const read = await raw("GET", root, ada);
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.match(JSON.stringify(read.body), /"draft"/);
@@ -414,43 +445,21 @@ for (const kind of ["sqlite", "postgres"] as const) {
     }
     assert.equal(((await ok("office.worktree.get", { id: quote, worktree: mine.id }, ada)) as DocumentWorktree).state, "written", "and nothing changed its state");
 
-    /** A session in the worktree, as the editors' client opens it: its ticket, the WebSocket, HELLO, then JOIN of the document. */
-    async function session(who: Headers) {
-      const asked = await raw("GET", `/universer-api/user/session-ticket?unitID=${quote}`, who);
-      assert.equal(asked.status, 200, JSON.stringify(asked.body));
-      const sessionTicket = (asked.body?.ticket ?? asked.body?.sessionTicket ?? asked.body?.data?.ticket) as string;
-      const socket = new WebSocket(`ws://127.0.0.1:${port}${root}/comb/connect?unitID=${quote}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
-      const received: any[] = [];
-      socket.onmessage = (message) => { received.push(JSON.parse(String(message.data))); };
-      await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The worktree session did not open.")); });
-      context.after(() => socket.close());
-      const until = async (what: string, found: () => boolean) => {
-        const end = Date.now() + 5_000;
-        while (!found()) {
-          if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-      };
-      socket.send(JSON.stringify({ cmd: 1, routeKey: "" }));
-      await until("HELLO", () => received.some((message) => message.cmd === 1));
-      socket.send(JSON.stringify({ cmd: 2, routeKey: quote, joinReq: { rooms: [{ roomID: quote, args: "" }] } }));
-      await until("an answer to JOIN", () => received.some((message) => message.cmd === 2) || socket.readyState === WebSocket.CLOSED);
-      return { received, until, joined: received.find((message) => message.cmd === 2) };
-    }
+    const session = (who: Headers) => joins(who, root, quote);
     // The owner joins the agent's worktree and hears what the agent writes there as it is committed (AGP-051).
     const joined = await session(ada);
-    assert.ok(joined.joined && !JSON.stringify(joined.joined).includes("PERMISSION_DENIED"), JSON.stringify(joined.joined));
+    assert.ok(joined.admitted, JSON.stringify(joined.joined));
     assert.equal((await tool("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp 40"]] }, assistant.headers)).refused, false);
     await joined.until("the agent's change in the worktree's session", () => joined.received.some((message) => message.cmd === 6 && message.collaMsg?.newCsEvent?.cs));
     assert.doesNotMatch(JSON.stringify((await ok("office.sheet.read", { id: quote }, ada)).values), /Lamp/, "which is still not in the main document");
     // A session opened with the app's token joins its own worktree: that is where a delegated session writes (AGP-053).
     const delegated = await session(assistant.headers);
-    assert.ok(delegated.joined && !JSON.stringify(delegated.joined).includes("PERMISSION_DENIED"), JSON.stringify(delegated.joined));
+    assert.ok(delegated.admitted, JSON.stringify(delegated.joined));
     // Someone the document was not shared with is not let into the room.
     const outside = await session(carol);
-    assert.ok(!outside.joined || /PERMISSION_DENIED|do not have access/.test(JSON.stringify(outside.joined)), JSON.stringify(outside.received));
+    assert.equal(outside.admitted, false, JSON.stringify(outside.received));
 
-    // Submitted, its merge is evaluated in the reviewer's page by the SDK's Worktree client at the worktree's own
+    // route, which answers the result's snapshot to those who may review or merge it, and to nobody else (AGP-052).
     // route, which answers the result's snapshot to who may read the document, and to nobody else (AGP-052).
     assert.equal((await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers)).refused, false);
     await ok("office.sheet.write", { id: quote, cell: "A5", rows: [["Chair 70"]] }, ada);
@@ -471,6 +480,72 @@ for (const kind of ["sqlite", "postgres"] as const) {
     // The agent that wrote it is answered its own worktree's result there too.
     const own = await raw("GET", `${root}/units/${quote}/merge-preview`, assistant.headers);
     assert.deepEqual([own.status, own.body.evaluation?.status], [200, "preview"], JSON.stringify(own.body).slice(0, 300));
+  });
+
+  scenario(kind, "AGP-051: reading or joining an agent's worktree needs edit access to the document, or a reviewer's place (the owner, 2026-11-28)", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    const bob = await person("bob", "member");
+    const vera = await person("vera", "member");
+    const dan = await person("dan", "member");
+    const assistant = await app("Ada's assistant", ada);
+    const other = await app("Everything", ada);
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    // Bob may edit the quote; Vera and Dan may only read it, and Dan is a reviewer its setting names.
+    await ok("drive.access.grant", { id: quote, subject: { kind: "user", id: "bob" }, role: "editor" }, ada);
+    for (const id of ["vera", "dan"]) await ok("drive.access.grant", { id: quote, subject: { kind: "user", id }, role: "viewer" }, ada);
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true, reviewers: ["dan"] }, ada);
+    assert.equal((await tool("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp 40"]] }, assistant.headers)).refused, false);
+    const [mine] = await ok("office.worktree.list", { id: quote }, ada) as DocumentWorktree[];
+    const people: [string, Headers, boolean][] = [
+      ["the owner", ada, true], ["an editor", bob, true], ["a reader", vera, false], ["a reviewer who only reads", dan, true],
+      ["the agent that wrote it", assistant.headers, true], ["another agent", other.headers, false],
+    ];
+
+    // Each is told whether they may read what it holds, over HTTP and MCP; every reader sees that it exists and its state.
+    for (const [who, headers, reads] of people) {
+      const read = await ok("office.worktree.get", { id: quote, worktree: mine.id }, headers) as DocumentWorktree;
+      assert.deepEqual([read.state, read.canRead], ["written", reads], who);
+      const listed = await tool("office.worktree.list", { id: quote }, headers);
+      assert.deepEqual([listed.refused, listed.output[0]?.canRead], [false, reads], `${who} over MCP`);
+    }
+
+    // The worktree's own routes: its content and its room for those, its state for every reader of the document.
+    const { raw, joins } = await sdkRoutes(server, context);
+    const root = `/universer-api/worktrees/${mine.id}`;
+    const snapshot = `${root}/snapshot/2/unit/${quote}/rev/0`;
+    for (const [who, headers, reads] of people) {
+      const content = await raw("GET", snapshot, headers);
+      if (reads) assert.equal(content.status, 200, `${who}: ${JSON.stringify(content.body).slice(0, 300)}`);
+      else {
+        assert.notEqual(content.status, 200, `${who}: ${JSON.stringify(content.body).slice(0, 300)}`);
+        assert.doesNotMatch(JSON.stringify(content.body), /Lamp|Desk/, who);
+      }
+      const joined = await joins(headers, root, quote);
+      assert.equal(joined.admitted, reads, `${who}: ${JSON.stringify(joined.received).slice(0, 300)}`);
+    }
+    const refused = await raw("GET", snapshot, vera);
+    assert.match(JSON.stringify(refused.body), /requires edit access to its document, or being one of its reviewers/);
+    assert.equal((await raw("GET", root, vera)).status, 200, "a reader sees the worktree's state");
+    assert.notEqual((await raw("GET", root, other.headers)).status, 200, "another agent does not");
+
+    // Submitted, the reviewer who only reads sees what merging would make, as item 25 says; the reader does not.
+    assert.equal((await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers)).refused, false);
+    const reviewed = await ok("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, dan) as WorktreePreview;
+    assert.match(JSON.stringify(reviewed.content), /Lamp 40/);
+    const hidden = await tool("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, vera);
+    assert.equal(hidden.refused, true);
+    assert.doesNotMatch(JSON.stringify(hidden.output), /Lamp/);
+    assert.equal((await raw("GET", `${root}/units/${quote}/merge-preview`, dan)).status, 200);
+    assert.notEqual((await raw("GET", `${root}/units/${quote}/merge-preview`, vera)).status, 200);
+
+    // Given edit access, the reader reads the worktree and joins its room at once.
+    await ok("drive.access.grant", { id: quote, subject: { kind: "user", id: "vera" }, role: "editor" }, ada);
+    assert.equal((await raw("GET", snapshot, vera)).status, 200);
+    assert.equal((await joins(vera, root, quote)).admitted, true);
   });
 
   scenario(kind, "AGP-070, AGP-071: an app's session on the collaboration routes is decided by its grant at each call, and reaches only its own worktree", async (context, variables) => {
@@ -508,7 +583,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await status(versions(plain), other.headers), 200);
     assert.equal(await status(versions(quote), writer.headers), 200, "nor the quote's beyond its item");
 
-    // The Worktree routes: each agent its own worktree, and a person with access any.
+    // The Worktree routes: each agent its own worktree, and a person who may edit the document any.
     assert.equal(await status(worktree(mine.id), writer.headers), 200);
     assert.notEqual(await status(worktree(theirs.id), writer.headers), 200, "not another agent's worktree");
     assert.notEqual(await status(worktree(mine.id), other.headers), 200);

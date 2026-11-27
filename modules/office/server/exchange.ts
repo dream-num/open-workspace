@@ -33,6 +33,7 @@ import { OFFICE_REPOSITORY } from "./locale/repository.ts";
 import { WORKTREE_ENGINE } from "./review/engine.ts";
 import { reviewHolds, worktreesOffered } from "./review/holds.ts";
 import { guardWorktrees, sdkWorktrees } from "./review/sdk.ts";
+import { worktreeHidden } from "./review/service.ts";
 import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
 import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -217,7 +218,9 @@ export const exchange: ServerModule = {
     // A worktree's own snapshot, changeset and session routes, under /universer-api/worktrees/:worktreeID, for the
     // editors that work in one. It takes its sessions' tickets from the main endpoint's store, as the SDK asks.
     const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, { ticketStore: nodes.ticketStore, ...(nodes.pubSub ? { pubSub: nodes.pubSub } : {}) });
-    // Who is in a worktree is shown as in the main document, and its rooms are joined by who may read its document.
+    // Who is in a worktree is shown as in the main document. Its rooms are joined by who may edit its document, by the
+    // reviewers its setting names and by the agent that wrote it, for its own (the owner, 2026-11-28): a reader who
+    // may not edit sees that the worktree exists and its state, not what it holds.
     worktreeEndpoint.use("connect", async (ctx, next) => {
       const context = ctx.session.customData?.context as ExecutionContext | undefined;
       const [person] = context ? await peopleIn(context.workspace, [ctx.session.userID], context.localization) : [];
@@ -226,7 +229,7 @@ export const exchange: ServerModule = {
       await next();
     });
     worktreeEndpoint.use("joinUnit", async (ctx, next) => {
-      if (!await worktreeGuard.joins(ctx.session.customData, ctx.worktreeID, ctx.unitID)) throw new CollabError("PERMISSION_DENIED", "You do not have access to this worktree's document.");
+      if (!await worktreeGuard.joins(ctx.session.customData, ctx.worktreeID, ctx.unitID)) throw new CollabError("PERMISSION_DENIED", worktreeHidden);
       await next();
     });
     // The document a worktree's merge would make is shown to those who may review or merge it, not to every reader.

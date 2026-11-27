@@ -62,7 +62,7 @@ const settingSchema = {
   },
 };
 const worktreeSchema = {
-  type: "object", required: ["id", "file", "state", "baseRevision", "written", "canSubmit", "canMerge", "canPreview", "canDiscard"],
+  type: "object", required: ["id", "file", "state", "baseRevision", "written", "canSubmit", "canMerge", "canPreview", "canDiscard", "canRead"],
   properties: {
     id: { type: "string" }, file: { type: "string" }, state: { type: "string", enum: [...worktreeStates] },
     task: { type: "string", description: "The task its author worked in when it was made." },
@@ -72,6 +72,7 @@ const worktreeSchema = {
     merged: step({ revision: { type: "number" } }), discarded: step(),
     canSubmit: { type: "boolean" }, canMerge: { type: "boolean" }, canDiscard: { type: "boolean" },
     canPreview: { type: "boolean", description: "Whether you may see what merging it would make: office.worktree.preview with content." },
+    canRead: { type: "boolean", description: "Whether you may read what it holds and join its room at /universer-api/worktrees/<worktree id>: its author, for its own; a person who may edit the document; and the document's owner, its managers and the reviewers its setting names. Anyone else who may read the document sees that the worktree exists and its state, not its content." },
     page: { type: "string", description: "Answered by office.worktree.open: the address, after the workspace's own, of the page where a browser agent works in this worktree. Append ?token= and the access token the agent calls the workspace with, and open it in a browser where the person the agent works for is signed in: the page's live session needs that person's sign-in, while its ticket and every request of its editor carry the token, so its changes are held as the app's. The page takes the token out of its address at once and forgets it once its session is open, but the address as it was opened stays in that browser's own history." },
   },
 };
@@ -125,7 +126,7 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
 
     defined<{ id: string; worktree: string }>({
       ...query, id: ids.read, acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Reads one worktree of a document by the document's id and the worktree's: its state, the task it was made in, the main document's revision it was branched from, who wrote, submitted, reviewed, merged or discarded it and through which agent or app, and what you may do to it now.",
+      description: "Reads one worktree of a document by the document's id and the worktree's: its state, the task it was made in, the main document's revision it was branched from, who wrote, submitted, reviewed, merged or discarded it and through which agent or app, and what you may do to it now. It answers the worktree's state to whoever may read the document; what it holds is read on its own routes, by those `canRead` names.",
       input: one, output: worktreeSchema,
     }, (input, context) => of(input, reviews.read(context, input.worktree)), offeredTo),
 

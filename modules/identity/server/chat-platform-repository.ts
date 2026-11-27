@@ -63,7 +63,11 @@ export interface ChatPlatformRepository {
   update(row: StoredInstallation): Promise<void>;
   remove(workspace: string, id: string): Promise<void>;
   claim(row: StoredChatDelivery): Promise<boolean>;
+  /** Takes a signature that covers its time and not the body (DingTalk's) for the first delivery that carries it, by
+   * its hash. False when the installation took it already. Kept and purged with the deliveries. */
+  takeSignature(installationId: string, signatureHash: string, receivedAt: number): Promise<boolean>;
   delivery(installationId: string, deliveryId: string): Promise<StoredChatDelivery | undefined>;
+  /** The organizations with kept deliveries or taken signatures, which `purge` removes once they are old. */
   workspacesWithDeliveries(): Promise<string[]>;
   purge(workspace: string, before: number): Promise<void>;
   atomically<T>(change: (store: ChatPlatformRepository) => Promise<T>): Promise<T>;

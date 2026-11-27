@@ -85,3 +85,19 @@ export const chatPlatformCredentialsMigration: Migration = {
   // It drops the two columns, which this release no longer reads.
   removes: { since: "0.1.0" },
 };
+
+// DingTalk signs a delivery's timestamp and not its body (AP10), so a signature is taken with the first delivery that
+// carries it and refuses every other body for as long as it is kept. Its hash is kept, never the signature itself.
+const signatures = (time: string) => `
+  CREATE TABLE chat_platform_signatures (
+    installation_id TEXT NOT NULL REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
+    signature_hash TEXT NOT NULL,
+    received_at ${time} NOT NULL,
+    PRIMARY KEY (installation_id, signature_hash)
+  );
+  CREATE INDEX chat_platform_signatures_age ON chat_platform_signatures(installation_id, received_at);
+`;
+
+export const chatPlatformSignaturesMigration: Migration = {
+  id: 268, name: "identity: chat platform signatures taken once, for a platform that signs only its time", sqlite: signatures("INTEGER"), postgres: signatures("BIGINT"),
+};

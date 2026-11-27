@@ -28,3 +28,13 @@ export const updateValues = (r: StoredInstallation) => [r.installation, r.botUse
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.workspace, r.id];
 export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state];
 export type { DeliveryRow, InstallationRow };
+
+/** A signature that covers its time and not the body (DingTalk's) is taken once per installation, by its hash. */
+export function signatureStatements(slot: (index: number) => string) {
+  return {
+    take: `INSERT INTO chat_platform_signatures (installation_id, signature_hash, received_at) VALUES (${slot(1)}, ${slot(2)}, ${slot(3)}) ON CONFLICT (installation_id, signature_hash) DO NOTHING`,
+    purge: `DELETE FROM chat_platform_signatures WHERE received_at < ${slot(1)} AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = ${slot(2)})`,
+    organizations: `SELECT DISTINCT i.workspace_id FROM chat_platform_installations i WHERE EXISTS (SELECT 1 FROM chat_platform_deliveries d WHERE d.installation_id = i.id)
+      OR EXISTS (SELECT 1 FROM chat_platform_signatures s WHERE s.installation_id = i.id)`,
+  };
+}

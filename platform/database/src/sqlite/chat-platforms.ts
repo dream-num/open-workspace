@@ -1,6 +1,6 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { deliveryRow, deliveryValues, installationRow, installationValues, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
+import { deliveryRow, deliveryValues, installationRow, installationValues, signatureStatements, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepository {
@@ -12,8 +12,11 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
   const remove = database.prepare("DELETE FROM chat_platform_installations WHERE workspace_id = ? AND id = ?");
   const claim = database.prepare("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, delivery_id) DO NOTHING");
   const delivery = database.prepare("SELECT * FROM chat_platform_deliveries WHERE installation_id = ? AND delivery_id = ?");
-  const orgs = database.prepare("SELECT DISTINCT i.workspace_id FROM chat_platform_installations i JOIN chat_platform_deliveries d ON d.installation_id = i.id");
+  const signatures = signatureStatements(() => "?");
+  const takeSignature = database.prepare(signatures.take);
+  const orgs = database.prepare(signatures.organizations);
   const purge = database.prepare("DELETE FROM chat_platform_deliveries WHERE received_at < ? AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = ?)");
+  const purgeSignatures = database.prepare(signatures.purge);
   const sql = linkStatements(() => "?");
   const createLink = database.prepare(sql.create);
   const listLink = database.prepare(sql.list);
@@ -53,11 +56,15 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
     update: row => void update.run(...updateValues(row)),
     remove: (workspace, id) => void remove.run(workspace, id),
     claim: row => claim.run(...deliveryValues(row)).changes === 1,
+    takeSignature: (installation, hash, at) => takeSignature.run(installation, hash, at).changes === 1,
     delivery(installation, id) {
       const row = delivery.get(installation, id) as DeliveryRow | undefined;
       return row && deliveryRow(row);
     },
     workspacesWithDeliveries: () => (orgs.all() as { workspace_id: string }[]).map(row => row.workspace_id),
-    purge: (workspace, before) => void purge.run(before, workspace),
+    purge(workspace, before) {
+      purge.run(before, workspace);
+      purgeSignatures.run(before, workspace);
+    },
   });
 }

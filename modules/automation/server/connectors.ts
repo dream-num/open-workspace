@@ -49,7 +49,7 @@ import type { StepFinding, StepVerifier } from "./verify.ts";
  */
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-const ADMIN_HINT = "An administrator manages connectors in Admin › Apps › Connections.";
+const ADMIN_HINT = "An administrator manages connectors in Admin › Connections › Outside services and agents.";
 const SETTINGS_HINT = "Connect it in Settings › Connections.";
 /** How long a sign-in that was started may be finished: ten minutes, the lifetime RFC 6749 recommends for a code. */
 const SIGN_IN_MINUTES = 10;
@@ -290,7 +290,7 @@ export function startConnectors(options: ConnectorsOptions) {
       }
       if (!await namedOn(link, actor.id, flow)) {
         throw new WorkspaceError("forbidden", `${actor.name} is not named on the organization's connection ${link.name ?? link.id} to ${connector.name}${flow ? ", and neither is this flow" : ""}.`, {
-          hint: "An administrator names the people, groups and flows that may use it in Admin › Apps › Connections; or connect your own account in Settings › Connections and leave the connection out.",
+          hint: "An administrator names the people, groups and flows that may use it in Admin › Connections › Outside services and agents; or connect your own account in Settings › Connections and leave the connection out.",
         });
       }
       if (link.state === "off") throw new WorkspaceError("not_enabled", `The organization's connection ${link.name ?? link.id} to ${connector.name} is turned off.`, { hint: ADMIN_HINT });
@@ -308,7 +308,7 @@ export function startConnectors(options: ConnectorsOptions) {
       return usable[0];
     }
     if (!await offeredTo(connector, actor.id)) {
-      throw new WorkspaceError("forbidden", `${connector.name} is not offered to ${actor.name}.`, { hint: "An administrator offers a connector to people and groups in Admin › Apps › Connections." });
+      throw new WorkspaceError("forbidden", `${connector.name} is not offered to ${actor.name}.`, { hint: "An administrator offers a connector to people and groups in Admin › Connections › Outside services and agents." });
     }
     if (connector.signIn.kind === "none") return (await repository.connectorLinks(context.workspace, { connector: connector.id, person: actor.id }))[0];
     const [link] = await repository.connectorLinks(context.workspace, { connector: connector.id, person: actor.id });
@@ -478,7 +478,7 @@ export function startConnectors(options: ConnectorsOptions) {
       if (error instanceof Held) {
         return {
           waiting: {
-            for: "approval", connection: input.connector, reason: `${error.message} The run goes on once one does, in Admin › Apps › Connections.`,
+            for: "approval", connection: input.connector, reason: `${error.message} The run goes on once one does, in Admin › Connections › Outside services and agents.`,
             came: async () => (await repository.connector(run.workspace, input.connector))?.operations.find((entry) => entry.name === input.operation)?.state === "allowed",
           },
         };
@@ -697,7 +697,7 @@ export function startConnectors(options: ConnectorsOptions) {
       link = await repository.connectorLink(context.workspace, input.connection);
       if (!link || link.connector !== connector.id || link.kind !== "organization") throw new WorkspaceError("not_found", `${connector.name} has no organization's connection ${input.connection}.`);
     } else {
-      if (!await offeredTo(connector, context.actor.id)) throw new WorkspaceError("forbidden", `${connector.name} is not offered to ${context.actor.name}.`, { hint: "An administrator offers a connector to people and groups in Admin › Apps › Connections." });
+      if (!await offeredTo(connector, context.actor.id)) throw new WorkspaceError("forbidden", `${connector.name} is not offered to ${context.actor.name}.`, { hint: "An administrator offers a connector to people and groups in Admin › Connections › Outside services and agents." });
       [link] = await repository.connectorLinks(context.workspace, { connector: connector.id, person: context.actor.id });
       if (link?.state === "off") throw new WorkspaceError("not_enabled", `An administrator turned off ${context.actor.name}'s connection to ${connector.name}.`, { hint: ADMIN_HINT });
     }

@@ -153,6 +153,11 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
         [entry.name, entry.updatedAt, entry.workspace, entry.id, entry.person]);
       return Boolean(renamed.rowCount);
     },
+    async pauseAgentAccount(on, workspace, person, pausedAt, now) {
+      const changed = await on.query("UPDATE agent_accounts SET paused_at = $1, updated_at = $2 WHERE workspace_id = $3 AND person_id = $4 AND (paused_at IS NULL) = $5",
+        [pausedAt ?? null, now, workspace, person, pausedAt !== undefined]);
+      return Boolean(changed.rowCount);
+    },
     memberNamed: async (on, workspace, name) => (await on.query(`SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
       WHERE m.workspace_id = $1 AND m.state = 'active' AND (lower(u.name) = lower($2) OR lower(u.name) LIKE lower($2) || ' %') LIMIT 1`, [workspace, name])).rowCount! > 0,
     async sweep(on, now, attemptsBefore) {

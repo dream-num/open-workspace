@@ -187,11 +187,55 @@ It is drawn on the sign-in card with the consent page's classes (`consent consen
 
 Those who answer for a service account are deciders of the type `identity.serviceaccount` (`server/index.ts`): a rule a level set to "ask first" asks them before the administrators (requirements, section 13).
 
+## My agents (AP4)
+
+[Decision 0069](../../docs/decisions/0069-agent-delegation-and-confirmations.md), item 7; [requirements-agent-permissions.md](../../docs/requirements-agent-permissions.md), section 6. Contract: `platform/core/src/agent-activity.ts`. Server: `server/my-agents.ts`. Page: `client/AgentsPage.tsx`, `client/AgentActivity.tsx`.
+
+### What it is made from
+
+- **Permissions** are the grants this module keeps (`oauth_grants`, the grant items of AP1) and, for the person's own Workspace Agent, its account (`agent_accounts`) with `paused_at` (migration 254). A person's own agent has no items: decision 0042's rules are its delegation (AGP-011), so the page shows the rules instead. The rules in effect, with the level that set each and its lock, come from whoever keeps them, through `INSIDE_AGENT_FEED`; where nothing does, the page shows the pipeline's own defaults (`defaultAgentPolicy`).
+- **Activity** is read from the audit record and the tasks. Nothing is logged a second time. The pipeline writes on every record the task, the operation and, for an app's call, the grant items that allowed it (`platform/server-core/src/capabilities.ts`, migration 253), and for an agent's or app's call the acts it was, the resource it acted on or made, the way out a refusal named and the task it was queued as. The audit answers by task, operation, grant and agent, by an index on a person's records made through an agent.
+
+### The three ids (AGP-044)
+
+| Id | Is | Kept as |
+| --- | --- | --- |
+| Task | The task of a mention when the credential was made for one; else the chain the call belongs to (a run of the inside agent `copilot.run:<id>`, a flow's run, a queued task and the call that asked for it); else the call alone. A lone call its caller keyed is named by its operation, so that a retry, which arrives as another request, is the same task | `audit_log.activity_task` |
+| Operation | One act. A retry under the same `Idempotency-Key`, and a task's step repeating the call it was queued for, carry the same id; anything else is an act of its own | `audit_log.operation_id`, and `ExecutionContext.operationId` for the capability |
+| Grant | The person's grant to the app, as the token names it, with the items of it that allowed the call | `audit_log.grant_id`, `grant_items` |
+
+"It was sent twice" is then read off: two tasks are two task ids; one retry is one operation recorded more than once (a step's `attempts`); one act shown twice is one record id. Admin's audit shows the same three and filters by each.
+
+### A step
+
+One step is one operation with every record of it. It is `done` when any attempt was; `refused` for `forbidden`, `unauthenticated` and `not_enabled`, with the resolution of AGP-034; `failed` otherwise; `waiting` when the refusal named a request, or the inside agent's module says a proposal waits; `decided` for what the inside agent decided without calling anything, which only its module knows. Deciding what waits is not done here (AP3's page, Copilot's proposals).
+
+Undo is offered only where the act's capability declares one (AP1's `undo`), and only where the record holds all the inverse needs: something the act made, named by its result, or something it changed in place, named by its target (`platform/server-core/src/undo.ts`). The undoing is the person's own act, run through the pipeline with their access as it is now; its own audit record names the operation it undid (`operation.undoes`), which is how a step is known to be undone. An act with no declared undo says that it stands.
+
+### Who reads what
+
+A person reads the tasks done for them through every agent. An app reads the tasks it did for its person and nothing of their other agents; a service account reads its own; an organization's administrators read a service account's (`identity.serviceaccount.activity.list`, in App access control). A resource is named only where the reader may see it now: Drive's names are read as the reader, through the catalog, and left out when that is refused. Other kinds of resource are shown by kind and id.
+
+### Without Copilot, without a model, without accounts
+
+Identity looks `INSIDE_AGENT_FEED` up when a person opens the page (the token is `on-use`), and works without it. In a workspace without accounts the accounts module is not loaded; the server entry loads `localAgents` in its place, which serves My agents for the one person: no app holds a grant there and every program acts as that person, so only their own agent is told apart.
+
+### Interface
+
+The page follows the account pages beside it (Connect an AI assistant, Signing in and security): a title, a lead and a column of cards, with two tabs. Its measures are those pages', recorded in [docs/ui/sign-in.md](../../docs/ui/sign-in.md), "My agents"; nothing was measured anew, and it was not compared with Google's page in the batch that built it.
+
 ## Open
 
 - The deciding page (AP3) was not compared with a Google screen: Google's consent screen, which the card follows, is recorded in `docs/ui/sign-in.md`, and nothing of Google's asks to confirm one act. It has no entry in the account menu; "My agents" (AP4) is where a waiting step is shown and opened from.
 - The deciding page (AP3) names a decider by kind ("One person", "The shared drive's managers"), not by name: a request carries its deciders' keys, and the names are the directory's.
-
+- **My agents: a task for an outside agent's separate calls.** Calls an outside agent makes one by one, outside a mention's task and without a chain, are each a task of their own: nothing in a request says they belong together. Whether a client may name its task (a header, an MCP `_meta` field) is the protocols' to add and the owner's to decide.
+- **My agents: reads.** The audit records commands and refusals, and reads only inside a mention's task. An agent's ordinary reads are therefore not in its activity. Recording every read of an agent would grow the audit by an order of magnitude; whether to, and for which kinds, is the owner's.
+- **My agents: waiting steps.** A step waits when its refusal named a request (`detail.request`, AGP-034). Until AP3 keeps requests, nothing names one for an outside app, whose "ask first" is refused with `approve_yourself`; and a request's present state will have to be read from AP3's service, which this page does not yet ask.
+- **My agents: recipients and versions.** A step shows whom it was sent to and which version it wrote only where the capability's module notes them on its audit record (`noteAudit`). None does yet; a step shows that it reaches people or outside, from the capability's declaration.
+- **My agents: names of resources other than Drive's.** A calendar event, a chat or a flow is shown by kind and id. A port that names any resource under its reader's access would serve this page and the consent page alike.
+- **My agents: pausing without accounts.** Where the workspace has no accounts, no account of the agent is kept, so it cannot be paused here; Copilot's stop remains. Whether a workspace of one's own should keep the agent's account is the owner's.
+- **My agents: pausing and outside apps acting on the agent.** A pause holds the agent's runs (Copilot's gate and the authorization service's limit). An outside app that calls `copilot.agent.wake` for its person is refused by the same limit only once the run makes a call.
+- **My agents: the audience of its events.** `identity.agent.paused`, `identity.agent.resumed` and `identity.activity.undone` are published without a resource resolver, so the live channel brings them to nobody but subscribers who may read every event; the page reads again after its own actions.
 - AP1 permits the workspace issuer and its canonical MCP URL as RFC 9396 locations. Should other same-workspace resource URLs be registered?
 - A new consent item starts with confirmation off. A person can turn it on by narrowing. Should a future consent policy require it from the start?
 - AP2 uses the private single-use flag and receipt. Does AP6 need to distinguish a single-use item in the public grant contract?

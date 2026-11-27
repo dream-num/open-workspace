@@ -1,16 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { routes } from "@open-workspace/core/api";
 import { administers } from "@open-workspace/core/organization";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
-import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
-import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { errorText } from "@open-workspace/client-core/shell";
+import { useT } from "@open-workspace/client-core/i18n";
 import { Copy, KeyRound, Keyboard, Sparkles } from "@open-workspace/client-core/ui/icons";
 import "./connect.css";
-
-interface Granted { grant: string; app: string; name: string; workspaceName?: string; scopes: string[]; grantedAt: number; usedAt?: number }
+import "./agents.css";
 
 /** The toolsets the page offers to put in the address; `core` is what the address lists without one (AGF-017). */
 const toolsetChoices = ["core", "all"] as const;
@@ -30,37 +27,18 @@ function Copyable({ label, value }: { label: string; value: string }) {
 /**
  * The person's page for connecting an AI assistant (AGF-016, AGT-12), after Google Account's "Your connections to
  * third-party apps & services": a lead, then cards. MCP is for every assistant, the command line for those that run
- * commands; both act as the person, with the scopes they allow, and the apps that have access are listed with a way
- * to take it back. A workspace of one's own has no accounts: assistants on this computer connect without signing in.
+ * commands; both act as the person, with the scopes they allow. What a connected assistant may do, and taking it
+ * back, is in My agents. A workspace of one's own has no accounts: assistants on this computer connect without signing in.
  */
 export default function ConnectAssistant({ app }: AppPageProps) {
   const t = useT();
-  const locale = useLocale();
   const who = useSession();
   const withAccounts = Boolean(who?.methods.some((method) => method.start));
   const [toolsets, setToolsets] = useState<(typeof toolsetChoices)[number]>("core");
-  const [apps, setApps] = useState<Granted[]>();
-  const [failure, setFailure] = useState("");
-  const load = useCallback(() => {
-    if (!withAccounts) return;
-    callCapability<Granted[]>("identity.app.list").then(setApps, (error: unknown) => setFailure(errorText(error)));
-  }, [withAccounts]);
-  useEffect(load, [load]);
   const origin = window.location.origin;
   const address = `${origin}${routes.mcp}${toolsets === "core" ? "" : `?toolsets=${toolsets}`}`;
   const scopes = ["read", "write", ...administers(who?.principal?.workspace?.role) ? ["administer"] : []];
   const scopeText = (scope: string) => t(scope === "read" ? "workspace.appCanRead" : scope === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister");
-  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
-  // A grant is for one organization (AGF-030): an app allowed in several has a way out of each, named apart.
-  const removal = (entry: Granted) => entry.workspaceName && apps?.some((other) => other.app === entry.app && other.grant !== entry.grant)
-    ? t("workspace.removeAccessOfIn", { app: entry.name, organization: entry.workspaceName }) : t("workspace.removeAccessOf", { app: entry.name });
-  async function remove(entry: Granted) {
-    setFailure("");
-    try {
-      await callCapability("identity.app.revoke", { grant: entry.grant });
-      load();
-    } catch (error) { setFailure(errorText(error)); }
-  }
   return <div className="ph ca-shell">
     <ProductBar app={app}/>
     <main className="ca-page">
@@ -113,20 +91,8 @@ export default function ConnectAssistant({ app }: AppPageProps) {
       </section>
 
       <section className="ca-card" aria-labelledby="ca-apps">
-        <header><KeyRound size={24}/><div><h2 id="ca-apps">{t("workspace.appsWithAccess")}</h2><p>{withAccounts ? t("workspace.appsWithAccessLead") : t("identity.connect.noTokens")}</p></div></header>
-        {failure && <p className="ca-error" role="alert">{t(failure)}</p>}
-        {withAccounts && apps && !apps.length && <p className="ca-row">{t("workspace.noAppsWithAccess")}</p>}
-        {withAccounts && apps && apps.length > 0 && <ul className="ca-apps" aria-label={t("workspace.appsWithAccess")}>
-          {apps.map((entry) => <li key={entry.grant} className="ca-row">
-            <div>
-              <strong>{entry.name}</strong>
-              {entry.workspaceName && <span>{t("workspace.consentIn", { name: entry.workspaceName })}</span>}
-              <span>{entry.scopes.map(scopeText).join(" · ")}</span>
-              <span>{t("workspace.appGrantedOn", { date: date(entry.grantedAt) })}{entry.usedAt ? ` · ${t("workspace.appLastUsed", { date: date(entry.usedAt) })}` : ""}</span>
-            </div>
-            <button type="button" className="text-button" aria-label={removal(entry)} onClick={() => void remove(entry)}>{t("workspace.removeAccess")}</button>
-          </li>)}
-        </ul>}
+        <header><KeyRound size={24}/><div><h2 id="ca-apps">{t("identity.connect.agentsTitle")}</h2><p>{withAccounts ? t("identity.connect.agentsLead") : t("identity.connect.noTokens")}</p></div></header>
+        {withAccounts && <div className="ca-row"><a className="ma-link" href="#/agents">{t("identity.connect.agentsOpen")}</a></div>}
       </section>
     </main>
   </div>;

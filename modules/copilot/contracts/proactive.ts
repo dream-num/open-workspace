@@ -6,8 +6,8 @@ import type { ResourceRef } from "@open-workspace/core/resource";
  * 0032 and 0033). A person's agent is woken on a schedule inside its person's working hours and when something that
  * concerns its person happens; each wake reads what changed since it last looked, decides by rules first, the fast
  * model next and the main model last, and acts as its person's agent under exactly the rules a run its person started
- * would. What it may not do directly waits as a proposal; what it did is in the activity list, undone from there where
- * it can be; what failed is said once, with what to do about it.
+ * would. What it may not do directly waits as a proposal; what it did is in its person's activity in My agents, undone
+ * from there where its capability declares an undo; what failed is said once, with what to do about it.
  */
 
 /** The use of a model the agent works on its own with (decision 0032). */
@@ -108,7 +108,11 @@ export interface ProposalView {
 export const activityOutcomes = ["done", "refused", "proposed", "failed", "decided"] as const;
 export type ActivityOutcome = (typeof activityOutcomes)[number];
 
-/** One thing the agent did on its own, or tried to (WSA-013, WSA-065). */
+/**
+ * One thing the agent did on its own, or tried to (WSA-013, WSA-065), as its module notes it: why it acted, the rule
+ * that asked or refused, what it made. A person reads what their agents did, and undoes it, in My agents, which is the
+ * identity module's and is made from the audit record (AGP-040); these notes are what Copilot adds to it there.
+ */
 export interface ActivityView {
   id: string;
   agent: string;
@@ -128,10 +132,6 @@ export interface ActivityView {
   resource?: ResourceRef;
   /** What it read to decide, when it decided whether a flow runs (WA4). */
   sources?: ResourceRef[];
-  /** Whether it can be undone in one step, and why not when it cannot. */
-  undo: { available: boolean; reason?: string };
-  undoneAt?: number;
-  undoneBy?: string;
 }
 
 /** What a failure asks of the person, as a button where there is one (WSA-017). */

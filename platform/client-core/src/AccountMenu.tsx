@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense } from "react";
 import type { User } from "@open-workspace/core/api";
 import { useSession } from "./account";
 import { useBrand } from "./brand";
@@ -7,7 +7,6 @@ import { Popover } from "./shell";
 import { UserText } from "./text";
 
 const AccountPanel = lazy(() => import("./AccountPanel"));
-const AppsWithAccess = lazy(() => import("./AppsWithAccess"));
 
 // Someone without a picture gets their initial on a color that stays theirs.
 const tones = ["#1a73e8", "#d93025", "#188038", "#e37400", "#9334e6", "#129eaf", "#c2185b", "#5f6368"];
@@ -44,13 +43,12 @@ function OrganizationMark() {
 export function AccountMenu({ organization = true }: { organization?: boolean } = {}) {
   const t = useT();
   const who = useSession();
-  const [appsOpen, setAppsOpen] = useState(false);
   const withAccounts = Boolean(who?.methods.some((method) => method.start));
   const user: User = who?.principal?.user ?? { id: "local-user", name: "Local user" };
   // The local person's name is a description, so it is said in the reader's language. A real name is not.
   const name = withAccounts ? user.name : t(user.name);
   return <>{organization && <OrganizationMark/>}<Popover className="account" label={`${t("workspace.account")}: ${name}${user.email ? ` (${user.email})` : ""}`}
     icon={<Avatar user={user} name={name} size={32}/>} offset={14} inset={29}>
-    <Suspense fallback={<div className="account-panel" role="status"/>}><AccountPanel onApps={() => setAppsOpen(true)}/></Suspense>
-  </Popover>{appsOpen && <Suspense fallback={null}><AppsWithAccess onClose={() => setAppsOpen(false)}/></Suspense>}</>;
+    <Suspense fallback={<div className="account-panel" role="status"/>}><AccountPanel/></Suspense>
+  </Popover></>;
 }

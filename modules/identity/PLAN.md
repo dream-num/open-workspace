@@ -135,6 +135,20 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Step 3. Accept only act and resource pairs in the capability registry and require an audience when a declared action reaches people (AGP-024, AGP-025).
 - [x] Step 5. Tell the page of the one item a request for scopes alone would be given and the durations offered for it; record it with the duration the person chose, or connect the app with no item when they untick it, taking back one that stood (AGP-023, AGP-030, AGP-032). The owner confirmed the arrangement on 2026-11-27: ticked by default, with the organization's default duration (requirements, section 13, item 1).
 
+## AP4: My agents
+
+Requirements AGP-003, AGP-040 to AGP-044. The contract is `platform/core/src/agent-activity.ts`; the design is in [DESIGN.md](DESIGN.md), "My agents".
+
+- [x] The audit record names the task, the operation and the grant items of a call, and answers by each (`platform/server-core`, migration 253).
+- [x] `identity.agent.list`: the person's own agent and every app, per organization, with items, who granted each, its end and last use, and the rules in effect with their locks.
+- [x] `identity.agent.pause` and `.resume`, kept on the agent's account (migration 254), with their events; Copilot holds a paused agent to it.
+- [x] `identity.activity.list` by task from the audit record and the tasks, with Copilot's notes through `INSIDE_AGENT_FEED`; `identity.activity.undo` by the undo a capability declares; `identity.serviceaccount.activity.list` for administrators.
+- [x] The page in the account menu, with Permissions and Activity, in English and Chinese, at a phone's width; the service account's activity in App access control; the account menu's "Apps with access" and the list on Connect an AI assistant removed.
+- [x] Served for the one person of a workspace without accounts (`localAgents`).
+- [ ] The browser cases run on the production build (`tests/my-agents.spec.ts`, written in a batch that ran no browser).
+- [ ] A waiting step shows its request's present state, once AP3 keeps requests; today it shows the request the refusal named.
+- [ ] Recipients and versions on a step, once the modules that send and save note them on their audit records (`noteAudit`).
+
 ## AP2.1 Agent admission
 
 - [x] Register the grant service during Identity startup. Record the operation, root task and spent acts so an admitted delivery can send its updates after a retry.

@@ -28,6 +28,7 @@ An act's optional `target` names the string input property holding its resource 
 
 | Step | Delivers | State |
 | --- | --- | --- |
+| AP4 | The shape of an agent's activity for My agents: an agent as its person lists it, a task, its steps, the grant each ran under and its undo (`agent-activity.ts`); `ExecutionContext.operationId`; the resource kinds `identity.agent` and `identity.activity` (AGP-040 to AGP-044) | done |
 | AP8.2 | Installation views, administrator operations and hand-over event schemas | implemented |
 | AP1, step 1 | Publish grant item and request schemas, duration calculation and optional lists of capability acts (AGP-020, AGP-023, AGP-024, AGP-032) | implemented on `wp/ap1-grants` |
 | AP1, step 2 | Describe the items, visible names and duration choices the consent page receives (AGP-023, AGP-032) | implemented on `wp/ap1-grants-acts` |

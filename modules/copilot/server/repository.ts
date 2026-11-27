@@ -135,8 +135,13 @@ export type StoredProposal = ProposalView & { workspace: string; person: string 
 export type StoredActivity = ActivityView & {
   workspace: string;
   person: string;
-  /** How it is undone, when it can be: the capability and its input, run as the person. */
-  inverse?: { capability: string; input: Record<string, unknown> };
+  /** The request id of the call it is about, when it is about one the pipeline took: what ties it to the audit's record. */
+  request?: string;
+  /** The chain that call was made in, when it is neither a run's nor a proposal's. */
+  chain?: string;
+  /** When its person undid it in My agents, and who: what it made is then no longer listed as made. */
+  undoneAt?: number;
+  undoneBy?: string;
 };
 /** A failure, under the key that makes the same failure one entry: `model`, `routine:<id>`, `budget`. */
 export type StoredFailure = FailureView & { workspace: string; person: string; key: string; resolvedAt?: number };

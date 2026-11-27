@@ -39,7 +39,7 @@ import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repos
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { accountModules } from "@open-workspace/identity-server";
+import { accountModules, localAgents } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-platform-grants-repository";
@@ -323,7 +323,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
-  for (const module of [...loaded, ...(hasAccounts ? accounts : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  for (const module of [...loaded, ...(hasAccounts ? accounts : [localAgents])]) events.declare(module.manifest.id, module.manifest.events ?? []);
   events.declare("workspace", [...taskEvents, ...requestEvents, ...Object.values(operationsEvents), ...clusterEvents]);
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
@@ -475,6 +475,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();
     if (config.worker !== "only" && !await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
+    // That one person still sees what their own agent did, and undoes it, in My agents (AGP-040).
+    loaded.push(localAgents);
   } else loaded.push(...accounts);
 
   const app = fastify({
@@ -618,7 +620,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     run: async (_input, context) => {
       const off = await modulesOff(context.workspace);
-      return [...available, ...(hasAccounts ? accounts : [])].map(({ manifest }) => ({
+      return [...available, ...(hasAccounts ? accounts : [localAgents])].map(({ manifest }) => ({
         id: manifest.id, version: manifest.version, ...serviceLabels[manifest.id],
         state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
         requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),

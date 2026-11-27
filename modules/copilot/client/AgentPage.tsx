@@ -3,20 +3,21 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
-import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, Undo2, X } from "@open-workspace/client-core/ui/icons";
-import { CALENDAR_EVENT_RESOURCE, type ActivityView, type FailureView, type ProposalView } from "@open-workspace/copilot-contracts";
+import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
+import { CALENDAR_EVENT_RESOURCE, type FailureView, type ProposalView } from "@open-workspace/copilot-contracts";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { useAgent } from "./agent-store";
 import { AgentFaceView, type FaceState } from "./face";
-import { useActivity, useProposals, useWorkStatus } from "./work-store";
+import { useProposals, useWorkStatus } from "./work-store";
 import "./copilot.css";
 
 /*
  * The Agent page (WA2; WSA-016, WSA-017, WAT-19, WAT-20): whether the person's agent is working, paused, out of budget
- * or stopped and why, what it is doing now, the proposals waiting for its person, what it did with undo, what it made,
- * what failed with what to do about it, today's spending against its budget, and where its settings are. There is no
- * Google page to follow; the list of what it did follows Workspace Studio's Activity (docs/ui/copilot.md, "The agent").
+ * or stopped and why, what it is doing now, the proposals waiting for its person, what it made, what failed with what
+ * to do about it, today's spending against its budget, and where its settings are. What it did, with undo, is in My
+ * agents, the identity module's page for every agent of the person's (AGP-040), which this page links to. There is no
+ * Google page to follow (docs/ui/copilot.md, "The agent").
  */
 
 const faceOf: Record<string, FaceState> = { working: "working", stopped: "blocked", outOfBudget: "blocked", notConfigured: "blocked", suspended: "blocked", off: "idle", idle: "idle", outsideHours: "idle" };
@@ -79,14 +80,13 @@ export default function AgentPage({ app }: AppPageProps) {
   const { agent } = useAgent();
   const { status, error, load } = useWorkStatus();
   const { proposals, load: loadProposals } = useProposals();
-  const { activity, load: loadActivity } = useActivity();
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const act = async (key: string, work: () => Promise<unknown>) => {
     setBusy(key); setProblem("");
     try { await work(); } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
     setBusy("");
-    await Promise.all([load(), loadProposals(), loadActivity()]);
+    await Promise.all([load(), loadProposals()]);
   };
   const time = (at: number) => new Date(at).toLocaleString();
   const waiting = (proposals ?? []).filter((proposal) => proposal.state === "waiting");
@@ -141,9 +141,8 @@ export default function AgentPage({ app }: AppPageProps) {
 
         <section className="ag-section" aria-labelledby="ag-activity">
           <h2 id="ag-activity">{t("copilot.work.activity")}</h2>
-          {activity?.length
-            ? <ul className="ag-list">{activity.map((entry) => <Activity key={entry.id} entry={entry} busy={busy !== ""} onUndo={() => act(entry.id, () => callCapability("copilot.activity.undo", { id: entry.id }))}/>)}</ul>
-            : <p className="ag-empty">{t("copilot.work.noActivity")}</p>}
+          <p className="ag-empty">{t("copilot.work.activityLead", { agent: status.agent.name })}</p>
+          <a className="ag-link" href={`#/agents/activity/${encodeURIComponent(status.agent.id)}`}><ExternalLink size={16}/>{t("copilot.work.activityOpen")}</a>
         </section>
 
         <section className="ag-section" aria-labelledby="ag-outputs">
@@ -190,22 +189,6 @@ function Proposal({ proposal, busy, onAccept, onDecline }: { proposal: ProposalV
       <button type="button" className="primary" disabled={busy} onClick={onAccept}><Check size={18}/>{t("copilot.work.accept")}</button>
       <button type="button" className="secondary" disabled={busy} onClick={onDecline}><X size={18}/>{t("copilot.work.decline")}</button>
     </div>
-  </li>;
-}
-
-function Activity({ entry, busy, onUndo }: { entry: ActivityView; busy: boolean; onUndo: () => void }) {
-  const t = useT();
-  const link = hrefOf(entry.resource);
-  return <li className="ag-row" data-outcome={entry.outcome}>
-    <div className="ag-text">
-      <strong>{entry.title}</strong>
-      <span className="ag-detail">{t(`copilot.work.source.${entry.source.kind}`)}{entry.reason && (entry.outcome !== "done" || entry.sources?.length) ? ` · ${entry.reason}` : ""}</span>
-      {Boolean(entry.sources?.length) && <span className="ag-detail">{t("copilot.work.sources", { count: String(entry.sources!.length) })}</span>}
-    </div>
-    <span className="ag-chip" data-outcome={entry.undoneAt ? "undone" : entry.outcome}>{t(entry.undoneAt ? "copilot.work.undone" : `copilot.work.outcome.${entry.outcome}`)}</span>
-    <span className="ag-time">{new Date(entry.at).toLocaleString()}</span>
-    {link && !entry.undoneAt && <a className="ag-link" href={link}><ExternalLink size={16}/>{t("copilot.work.open")}</a>}
-    {entry.undo.available && !entry.undoneAt && <button type="button" className="secondary" disabled={busy} onClick={onUndo}><Undo2 size={18}/>{t("copilot.work.undo")}</button>}
   </li>;
 }
 

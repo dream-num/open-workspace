@@ -30,7 +30,7 @@ const proposal = (id: string, change: Partial<StoredProposal> = {}): StoredPropo
 });
 const entry = (id: string, at: number, change: Partial<StoredActivity> = {}): StoredActivity => ({
   workspace: "default", person: "ada", id, agent: "agent-ada", at, capability: "calendar.event.create", title: "Creates an event.", effect: "write", outcome: "done",
-  source: { kind: "schedule" }, undo: { available: true }, inverse: { capability: "calendar.event.delete", input: { event: "e1" } }, ...change,
+  source: { kind: "schedule" }, resource: { workspace: "default", type: "calendar.event", id: "e1" }, ...change,
 });
 const failure = (key: string, change: Partial<StoredFailure> = {}): StoredFailure => ({
   workspace: "default", person: "ada", key, id: `f-${key}`, kind: "modelUnavailable", code: "unavailable", message: "The model is out of reach.", paused: false, count: 1, firstAt: 100, lastAt: 100, ...change,
@@ -140,16 +140,16 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
 
   test(`${name}: activity is listed the latest first, in pages, and undone once (WA2)`, async () => {
     const store = await make();
-    await store.addActivity(entry("a1", 100));
-    await store.addActivity(entry("a2", 200, { outcome: "refused", rule: { key: "copilot.agentAppDrive", level: "organization" }, undo: { available: false, reason: "Nothing was done." } }));
+    await store.addActivity(entry("a1", 100, { request: "r-1" }));
+    await store.addActivity(entry("a2", 200, { outcome: "refused", rule: { key: "copilot.agentAppDrive", level: "organization" } }));
     await store.addActivity(entry("a3", 300, { person: "bob" }));
-    assert.deepEqual(await store.activity("default", "a1"), entry("a1", 100));
+    assert.deepEqual(await store.activity("default", "a1"), entry("a1", 100, { request: "r-1" }));
     assert.deepEqual((await store.activities("default", "ada", { limit: 10 })).map((each) => each.id), ["a2", "a1"]);
     assert.deepEqual((await store.activities("default", "ada", { before: 200, limit: 10 })).map((each) => each.id), ["a1"]);
     assert.equal(await store.markUndone("default", "bob", "a1", 400, "bob"), false, "another person's is not touched");
     assert.equal(await store.markUndone("default", "ada", "a1", 400, "ada"), true);
     assert.equal(await store.markUndone("default", "ada", "a1", 500, "ada"), false, "undone once");
-    assert.deepEqual(await store.activity("default", "a1"), { ...entry("a1", 100), undoneAt: 400, undoneBy: "ada" });
+    assert.deepEqual(await store.activity("default", "a1"), { ...entry("a1", 100, { request: "r-1" }), undoneAt: 400, undoneBy: "ada" });
   });
 
   test(`${name}: a failure is one entry under its key, and leaves the list once resolved (WA2)`, async () => {

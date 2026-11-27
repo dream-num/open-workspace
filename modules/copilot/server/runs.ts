@@ -240,24 +240,27 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ...(as ? { request: as.request, title: as.title } : {}),
       async execute(call, given) {
         const input = as ? as.request(given) : given;
+        // The audit's record of the call carries this request id: the note of it names the same, for My agents.
+        let request: string | undefined;
         try {
           const approved = live.approvals.get(call);
           live.approvals.delete(call);
           const context = approved ? confirmedAgentCall(acting(live), approved) : acting(live);
+          request = context.requestId;
           // What the agent may do during this call is read before it, outside any module's transaction (WA1).
           if (live.self) await options.agents?.prepare(context);
           const output = await registry.execute(entry.id, input, context);
           const made = entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined;
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
-          // What the agent did on its own is in its person's activity list, with what undoes it (WSA-013).
+          // What the agent did on its own is noted for its person's activity, with why it acted (WSA-013).
           if (live.background && entry.effect !== "none") {
-            await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "done", source: live.background.source, run: live.record.id, input, output }).catch(() => undefined);
+            await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "done", source: live.background.source, run: live.record.id, request, input, output }).catch(() => undefined);
           }
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           const text = isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
           if (live.background && entry.effect !== "none") {
-            await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, reason: text }).catch(() => undefined);
+            await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, ...(request ? { request } : {}), reason: text }).catch(() => undefined);
           }
           return { text, isError: true };
         }
@@ -357,14 +360,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // time in it runs first (GLB-051).
         const unsettled = tool.effect !== "none" && live.record.time && carriesTime(input) ? waitingFor(live.record.time.mentions) : undefined;
         if (unsettled) return decide(id, { allow: false, outcome: "refused", reason: unsettled });
+        // The registry records what a rule forbids under the request it was asked with: the note names the same.
+        const deciding = acting(live);
         const forbidden = async (ruled: AgentDecision) => {
           if (live.background) {
-            await options.work?.record(live.base, { capability: tool.capability, effect: tool.effect, outcome: "refused", source: live.background.source, run: live.record.id, ...(ruled.rule ? { rule: ruled.rule } : {}), reason: ruled.because }).catch(() => undefined);
+            await options.work?.record(live.base, { capability: tool.capability, effect: tool.effect, outcome: "refused", source: live.background.source, run: live.record.id, request: deciding.requestId, ...(ruled.rule ? { rule: ruled.rule } : {}), reason: ruled.because }).catch(() => undefined);
           }
           return decide(id, { allow: false, outcome: "refused", reason: ruled.because });
         };
         const capability = { id: tool.capability, effect: tool.effect };
-        const ruled = await registry.agentDecision(acting(live), capability);
+        const ruled = await registry.agentDecision(deciding, capability);
         if (ruled.decision === "forbidden") return forbidden(ruled);
         if (ruled.decision === "ask" && live.background && options.work) {
           // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).

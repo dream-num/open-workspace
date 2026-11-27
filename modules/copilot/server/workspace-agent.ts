@@ -21,7 +21,8 @@ import type { CopilotRepository, StoredAgent } from "./repository.ts";
  * deployment has accounts, the accounts module keeps its account and its id, and the name it goes by there follows
  * every rename; a workspace without accounts has one person, and the agent's id is Copilot's own.
  *
- * Whether the agent may act is read at every question: it is suspended while its person is not an active member.
+ * Whether the agent may act is read at every question: it is suspended while its person is not an active member, and
+ * does nothing while its person has it paused in My agents.
  */
 
 /** How long what a call of the agent may do is kept for it: the call's own span. */
@@ -97,12 +98,19 @@ export function createAgents(options: AgentsOptions) {
     return kept ?? (await repository.agent(context.workspace, context.actor.id))!;
   }
 
-  /** Why the agent a call names may not act, or nothing when it is its actor's and its person a member. */
+  /**
+   * Since when the person's agent is paused, when it is (AGP-041). The pause is the account's, which the accounts
+   * module keeps and the person sets in My agents; where there are no accounts, nothing pauses it.
+   */
+  const pausedAt = async (workspace: string, person: string) => (await accounts?.forPerson(workspace, person).catch(() => undefined))?.pausedAt;
+
+  /** Why the agent a call names may not act, or nothing when it is its actor's, its person a member and it is not paused. */
   async function standing(context: ExecutionContext): Promise<AgentLimit | undefined> {
     const named = context.actor.agent;
     const agent = named && await repository.agent(context.workspace, context.actor.id);
     if (!agent || agent.id !== named!.id) return { access: "off", reason: "This agent does not act for you." };
     if (!await member(context.workspace, context.actor.id)) return { access: "off", reason: "This agent is suspended: its person is not an active member of the organization." };
+    if (await pausedAt(context.workspace, context.actor.id) !== undefined) return { access: "off", reason: "This agent is paused: its person paused it in My agents, and resumes it there." };
     return undefined;
   }
   const prepared = new Map<string, { at: number; refusal?: AgentLimit; limits: Map<string, AgentLimit> }>();
@@ -110,6 +118,7 @@ export function createAgents(options: AgentsOptions) {
 
   return {
     ensure,
+    pausedAt,
     async delegatedResource(context: ExecutionContext, action: "read" | "edit", target?: { person?: string; all?: boolean }) {
       if (!context.delegation || context.actor.kind !== "person") return [];
       // The caller's own grant cannot stand for an administrative selection.

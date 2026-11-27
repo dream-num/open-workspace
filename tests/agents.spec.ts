@@ -7,7 +7,7 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 /*
  * "Connect an AI assistant" (X7, AGF-016, AGT-12): the page in the account menu gives the address an assistant
- * without a shell is given, the scopes it asks for, the command line, and the apps that have access. The address
+ * without a shell is given, the scopes it asks for, the command line, and the way to My agents. The address
  * lists the core tools; the assistant signs in once and makes a document.
  */
 
@@ -150,24 +150,30 @@ test.describe("a workspace with accounts", () => {
       createdId = (JSON.parse(content[0].text) as { id: string }).id;
     } finally { await client.close(); }
 
-    // The page lists the app among those with access, and takes it back.
+    // The page keeps the choice of tools at both widths, and sends her to My agents for what the app may do.
     await visit(grace, "#/files");
     await openConnect(grace);
-    const list = grace.getByRole("list", { name: "Apps with access to your account" });
-    await expect(list.getByText(registered.client_name, { exact: true })).toBeVisible();
     const allTools = grace.getByLabel("Every tool");
     await allTools.check();
-    const revoke = list.getByRole("button", { name: `Remove the access of ${registered.client_name}` });
-    await revoke.focus();
     for (const width of [1440, 390]) {
       await grace.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
       await expect(grace.locator("html")).toHaveAttribute("data-form-factor", width === 390 ? "mobile" : "desktop");
       await expect(allTools).toBeChecked();
-      await expect(revoke).toBeFocused();
-      await test.info().attach(`connected-app-${width}.png`, { body: await list.screenshot(), contentType: "image/png" });
     }
-    await list.getByRole("button", { name: `Remove the access of ${registered.client_name}` }).click();
-    await expect(list.getByText(registered.client_name, { exact: true })).toHaveCount(0);
+    await grace.getByRole("link", { name: "Open My agents", exact: true }).click();
+    await expect(grace.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
+    // My agents lists the app with what it may do, at both widths, and disconnects it.
+    const connected = grace.getByRole("region", { name: registered.client_name, exact: true });
+    await expect(connected.getByText("Everything your account can do, within read and write", { exact: true })).toBeVisible();
+    const disconnect = connected.getByRole("button", { name: `Disconnect ${registered.client_name}`, exact: true });
+    await disconnect.focus();
+    for (const width of [1440, 390]) {
+      await grace.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await expect(disconnect).toBeFocused();
+      await test.info().attach(`connected-app-${width}.png`, { body: await connected.screenshot(), contentType: "image/png" });
+    }
+    await disconnect.click();
+    await expect(connected).toHaveCount(0);
     expect((await grace.request.post(address!, { headers: { Accept: "application/json, text/event-stream", ...as }, data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } })).status()).toBe(401);
     await remove(grace, createdId);
   });

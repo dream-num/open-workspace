@@ -6,7 +6,7 @@ import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@o
 import type { RequestRepository } from "@open-workspace/server-core/requests/repository";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
+  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
   type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
 import { lockResource, repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
@@ -163,9 +163,9 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
   return repositoryOf<AuditRepository>(database, {
     async add(on, record, options) {
       const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
-      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(14)})${conflict}`, auditValues(record));
+      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(auditColumnCount)})${conflict}`, auditValues(record));
     },
-    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) {
+    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       const add = (column: string, value: unknown, operator = "=") => { values.push(value); where.push(`${column} ${operator} $${values.length}`); };
@@ -177,6 +177,11 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       if (resource) add("resource_id", resource);
       if (from !== undefined) add("at", from, ">=");
       if (to !== undefined) add("at", to, "<");
+      if (task) add("activity_task", task);
+      if (operation) add("operation_id", operation);
+      if (grant) add("grant_id", grant);
+      if (agent === true) where.push("agent_id IS NOT NULL");
+      else if (agent) add("agent_id", agent);
       if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM audit_log WHERE id = $${values.length}), 0)`); }
       values.push(limit);
       return (await on.query<AuditRow>(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values)).rows.map(auditRow);

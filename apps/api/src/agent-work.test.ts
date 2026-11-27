@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { authorizationDetailType } from "@open-workspace/core/grant";
+import type { ActivityStep, ActivityTask, AgentList } from "@open-workspace/core/agent-activity";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, almostNothing, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
@@ -33,7 +34,7 @@ const completions = async () => ((await (await fetch(`http://127.0.0.1:${stub.po
 
 const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,todos,models,modelsfixture,copilot";
 interface Proposal { id: string; state: string; capability: string; input: Record<string, unknown>; to: string[]; rule?: { key: string; level: string }; answeredBy?: string; activity?: string }
-interface Activity { id: string; capability: string; outcome: string; undo: { available: boolean; reason?: string }; undoneAt?: number; undoneBy?: string; resource?: { type: string; id: string }; proposal?: string }
+interface Activity { id: string; capability: string; outcome: string; resource?: { type: string; id: string }; proposal?: string }
 interface Status { state: string; reason: string; proactive: { on: boolean }; current: { run: string }[]; budget: { used: number; limit: number }; waiting: number; outputs: Activity[]; failures: object[]; stoppedAt?: number }
 
 async function workspace(context: TestContext, db: Record<string, string>) {
@@ -164,32 +165,66 @@ copilotScenario("Ada undoes the calendar event, folder, document and to-do her a
     { text: "I blocked time, made the folder and document, and added the review task." },
   ]);
   await ok("copilot.agent.wake", { task: "Create a calendar event, a Drive folder, an Office document and a Todos item for the Acme brief." }, ada);
-  const done = await server.until(() => ok<Activity[]>("copilot.activity.list", {}, ada), (found) => found.filter((entry) => entry.outcome === "done").length === 4, "four acts");
+  // What it did is in My agents, the identity module's page, read from the audit record with Copilot's notes: one task
+  // for the run, started by her asking, with a step for each thing it made.
+  const stepsOf = async () => (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks.flatMap((task) => task.steps.map((step) => ({ ...step, task })));
+  const done = await server.until(stepsOf, (found) => found.filter((step) => step.outcome === "done").length === 4, "four acts");
   await server.idle(ada);
   const capabilities = ["calendar.event.create", "drive.folder.create", "office.document.create", "todos.item.create"];
-  const [block, folder, document, todo] = capabilities.map((id) => done.find((entry) => entry.capability === id)!);
-  assert.ok([block, folder, document, todo].every(entry => entry.undo.available));
-  assert.deepEqual([block, folder, document, todo].map(entry => entry.resource?.type), ["calendar.event", "drive.file", "drive.file", "todos.todo"]);
+  const [block, folder, document, todo] = capabilities.map((id) => done.find((step) => step.capability === id)!);
+  assert.ok([block, folder, document, todo].every((step) => step.undo.available), JSON.stringify(done.map((step) => [step.capability, step.undo])));
+  assert.deepEqual([block, folder, document, todo].map((step) => step.resource?.type), ["calendar.event", "drive.folder", "drive.file", "todos.todo"]);
+  const agent = await ok<{ id: string }>("copilot.agent.get", {}, ada);
+  assert.deepEqual([...new Set(done.map((step) => step.task.id))].length, 1, "one run is one task");
+  assert.deepEqual([block.task.agent.kind, block.task.agent.id, block.task.for, block.task.from.kind, block.grant], ["inside", agent.id, "person", "copilot", undefined]);
+  assert.match(block.task.id, /^copilot\.run:/);
+  // The names of what it made are read as Ada, who may see them.
+  assert.deepEqual([folder.resource?.name, document.resource?.name], ["Acme brief draft", "Acme brief"]);
   const status = await ok<Status>("copilot.agent.status", {}, ada);
   assert.deepEqual(status.outputs.map((entry) => entry.capability).sort(), capabilities, "what it made is listed as its outputs");
+  // The same ids are in the organization's audit.
+  const audited = await ok<{ id: string; task?: string; operationId?: string }[]>("admin.audit.list", { operation: block.operation }, ada);
+  assert.deepEqual(audited.map((record) => [record.id, record.task, record.operationId]), [[block.id, block.task.id, block.operation]]);
 
   // The block over HTTP, the folder over MCP by Ada after her assistant is asked for approval.
-  const undone = await ok<Activity>("copilot.activity.undo", { id: block.id }, ada);
-  assert.deepEqual([undone.undoneBy, typeof undone.undoneAt], ["ada", "number"]);
+  const undone = await ok<ActivityStep>("identity.activity.undo", { operation: block.operation }, ada);
+  assert.deepEqual([undone.undo.available, undone.undo.capability, typeof undone.undo.undoneAt], [false, "calendar.event.delete", "number"]);
   assert.equal((await server.capability("calendar.event.get", { event: block.resource!.id }, ada)).status, 404);
   const assistant = await app("Ada's assistant", ada, almostNothing);
-  const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_activity_undo", { id: folder.id }, assistant.headers);
+  const refused = await tool<{ code: string; detail: { resolution: string } }>("identity_activity_undo", { operation: folder.operation }, assistant.headers);
   assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
-  assert.equal((await tool("copilot_activity_undo", { id: folder.id }, ada)).isError, undefined);
-  await ok("copilot.activity.undo", { id: document.id }, ada);
-  await ok("copilot.activity.undo", { id: todo.id }, ada);
+  assert.equal((await tool("identity_activity_undo", { operation: folder.operation }, ada)).isError, undefined);
+  await ok("identity.activity.undo", { operation: document.operation }, ada);
+  await ok("identity.activity.undo", { operation: todo.operation }, ada);
   const files = await ok<{ id: string }[]>("drive.file.list", {}, ada);
   for (const entry of [folder, document]) assert.ok(!files.some(file => file.id === entry.resource!.id));
   assert.equal((await server.capability("todos.item.get", { item: todo.resource!.id }, ada)).status, 404);
-  const after = await ok<Activity[]>("copilot.activity.list", {}, ada);
-  assert.deepEqual(after.filter((entry) => entry.outcome === "done").map((entry) => [entry.capability, entry.undoneBy]).sort(), capabilities.map(id => [id, "ada"]));
-  assert.equal((await server.capability("copilot.activity.undo", { id: block.id }, ada)).status, 409, "undone once");
-  assert.deepEqual((await ok<Status>("copilot.agent.status", {}, ada)).outputs, []);
+  const after = (await stepsOf()).filter((step) => capabilities.includes(step.capability!));
+  assert.deepEqual(after.map((step) => [step.capability, typeof step.undo.undoneAt, step.undo.available]).sort(), capabilities.map(id => [id, "number", false]));
+  assert.equal((await server.capability("identity.activity.undo", { operation: block.operation }, ada)).status, 409, "undone once");
+  // Told of each undo, Copilot no longer lists what was undone among what its agent made.
+  await server.until(() => ok<Status>("copilot.agent.status", {}, ada), (now) => now.outputs.length === 0, "nothing undone is still listed as made");
+});
+
+copilotScenario("Ada pauses her agent in My agents: it is listed with Copilot's rules, does nothing until she resumes it, and says why (AGP-041)", async (context, db) => {
+  const server = await workspace(context, db);
+  const { ok, ada } = server;
+  const agent = await ok<{ id: string; name: string }>("copilot.agent.get", {}, ada);
+  const listed = () => ok<AgentList>("identity.agent.list", {}, ada);
+  const before = await listed();
+  const inside = before.agents.find((entry) => entry.kind === "inside")!;
+  // The agent My agents lists is the account identity keeps of it, with where Copilot says its work stands.
+  assert.deepEqual([inside.id, inside.name, inside.state, inside.pausable, typeof inside.work?.state], [agent.id, agent.name, "active", true, "string"]);
+  // The rules come from Copilot, which keeps them: each with its words and the level that set it (decision 0042, item 5).
+  assert.deepEqual(before.rules.filter((rule) => rule.key === "copilot.agentAutonomy").map((rule) => [rule.label, rule.level]), [["Agent autonomy", "default"]]);
+  assert.equal((await ok<{ state: string }>("identity.agent.pause", {}, ada)).state, "paused");
+  const status = await ok<Status>("copilot.agent.status", {}, ada);
+  assert.equal(status.state, "stopped");
+  assert.match(status.reason, /Paused by its person in My agents/);
+  assert.equal((await server.capability("copilot.agent.wake", { task: "Send the report." }, ada)).status, 409, "a paused agent is not woken");
+  assert.equal((await listed()).agents.find((entry) => entry.kind === "inside")!.state, "paused");
+  assert.equal((await ok<{ state: string }>("identity.agent.resume", {}, ada)).state, "active");
+  assert.notEqual((await ok<Status>("copilot.agent.status", {}, ada)).state, "stopped");
 });
 
 copilotScenario("Ada stops her agent: it is stopped until she resumes it, and an administrator stops another's; a member cannot (WAT-10, WSA-032)", async (context, db) => {

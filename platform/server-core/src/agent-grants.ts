@@ -94,11 +94,11 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
   return items.filter(item => !context[itemCeiling] || context[itemCeiling].includes(item.id));
 }
 
-/** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
+/** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. Answers the items that cover the call. */
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
   acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string,
   audience?: (audience: NonNullable<GrantItem["audience"]>) => Promise<boolean>) {
-  if (!acts.length) return;
+  if (!acts.length) return [];
   if (!store) throw missingGrant(acts[0].act);
   const root = context[receiptRoot];
   // Only a descendant may present the original operation for a different call. Its verified targets must still fit.
@@ -133,4 +133,5 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
     }
   }
   if (consume) await store.consume(context, clock(), used, operation!, receipt);
+  return [...used.keys()];
 }

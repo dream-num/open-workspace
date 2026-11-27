@@ -18,6 +18,8 @@
     "./agent-runs": "./src/agent-runs.ts",
     "./skills": "./src/skills.ts",
     "./audit": "./src/audit.ts",
+    "./undo": "./src/undo.ts",
+    "./agent-feed": "./src/agent-feed.ts",
     "./authorization": "./src/authorization.ts",
     "./browsers": "./src/browsers.ts",
     "./call-permissions": "./src/call-permissions.ts",

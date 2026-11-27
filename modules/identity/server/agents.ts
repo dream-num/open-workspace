@@ -11,16 +11,23 @@ import type { AccountsRepository, StoredAgentAccount } from "./repository.ts";
  * the workspace's own runs, which name it on the actor they act for (`Actor.agent`).
  *
  * Whether it may act is read at every question, never kept: it is active while its person is an active member of the
- * organization, so a person who is removed or suspended takes their agent with them at once (WAT-09).
+ * organization, so a person who is removed or suspended takes their agent with them at once (WAT-09). Its person may
+ * pause it (AGP-041): the account says since when, and whoever runs the agent holds it to that.
  */
 
 export const AGENT_NAME_LIMIT = 40;
 
-export function agentAccounts(repository: AccountsRepository, memberships: Memberships | undefined, now: () => number = Date.now): AgentAccounts {
+/** The accounts as this module itself uses them: with the pause only an agent's person sets, in My agents. */
+export interface OwnAgentAccounts extends AgentAccounts {
+  /** Pauses or resumes the person's agent; answers the agent, or nothing when they have none. */
+  pause(workspace: string, person: string, paused: boolean): Promise<AgentAccount | undefined>;
+}
+
+export function agentAccounts(repository: AccountsRepository, memberships: Memberships | undefined, now: () => number = Date.now): OwnAgentAccounts {
   const member = async (workspace: string, person: string) => !memberships || (await memberships.of(person)).some((entry) => entry.id === workspace);
   const view = async (stored: StoredAgentAccount): Promise<AgentAccount> => ({
     id: stored.id, workspace: stored.workspace, person: stored.person, name: stored.name, label: agentLabel(stored.name, stored.personName ?? stored.person),
-    active: await member(stored.workspace, stored.person), createdAt: stored.createdAt,
+    active: await member(stored.workspace, stored.person), createdAt: stored.createdAt, ...(stored.pausedAt !== undefined ? { pausedAt: stored.pausedAt } : {}),
   });
   async function checkName(workspace: string, name: string) {
     const trimmed = name.trim();
@@ -28,7 +35,7 @@ export function agentAccounts(repository: AccountsRepository, memberships: Membe
     if (await repository.memberNamed(workspace, trimmed)) throw new WorkspaceError("conflict", `${trimmed} is the name of a member of this organization; an agent takes a name of its own.`);
     return trimmed;
   }
-  const service: AgentAccounts = {
+  const service: OwnAgentAccounts = {
     async open(workspace, person, name) {
       const found = await repository.agentAccountOf(workspace, person.id);
       if (found) return view(found);
@@ -57,6 +64,12 @@ export function agentAccounts(repository: AccountsRepository, memberships: Membe
       const renamed = { ...found, name: await checkName(workspace, name), updatedAt: now() };
       if (!await repository.putAgentAccount(renamed)) throw new WorkspaceError("conflict", "The agent changed meanwhile. Try again.");
       return view(renamed);
+    },
+    async pause(workspace, person, paused) {
+      const at = now();
+      await repository.pauseAgentAccount(workspace, person, paused ? at : undefined, at);
+      const found = await repository.agentAccountOf(workspace, person);
+      return found && view(found);
     },
     isMemberName: (workspace, name) => repository.memberNamed(workspace, name.trim()),
     async list(workspace) {

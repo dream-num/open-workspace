@@ -47,4 +47,25 @@ The device and sign-in flows keep the sign-in card's measures.
 | A tool that signs the person in (K8) | "Sign in to {app}" with the account chip, "Choose an account" before it, and what Google will share with the app: name, email address, language preference and profile picture; Continue | "Sign in to {app}", the account chip, "Use another account", the organization the app was added by, which cannot be changed, "Open Workspace will share with {app}:" and a row per detail the administrators allowed (who you are, name and picture, email address, groups), then "Cancel" and "Allow". Allowed once, the page says "Signing you in to {app}…" and asks nothing. A tool that wants a newer sign-in: "{app} asks you to sign in again", Cancel and Next, which signs out and comes back. Not compared side by side |
 | A tool signing the person out (K8) | Not seen: Google signs out of its own account chooser | "Sign out of Open Workspace?", the account chip, a 12px/16px note that only this browser's session ends, "Stay signed in" as a text button and "Sign out" filled ([EndSession.tsx](../../platform/client-core/src/EndSession.tsx)). Shown only when the tool's request did not carry an ID token the workspace issued for the person |
 
-The account menu lists the apps with access to the account ("Apps with access to your account", [AppsWithAccess.tsx](../../platform/client-core/src/AppsWithAccess.tsx)), as Google's account page lists third-party apps: each app, what it may do, when access was given and last used, and "Remove access". Google keeps that list on its account page rather than in the menu; there is no account page here yet.
+## My agents
+
+The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client/AgentsPage.tsx), AGP-040 to AGP-042), where Google's account page has "Your connections to third-party apps & services". It replaces the menu's dialog "Apps with access to your account": the apps a person connected are listed there with every other agent of theirs, and "Remove access" is "Disconnect".
+
+**Not measured.** The batch that built it had no browser and no access to Google's products. The page reuses the account pages' column of cards, whose measures are recorded under [Connect an AI assistant](README.md#connect-an-ai-assistant) (card 688 px at 1440 × 900 and 358 px at 390 × 844, row padding 16 × 24 px, 1 px border, radius 8 px, heading 28/36 px), and the interface pack's tokens for everything else. A reviewer with a browser compares it with Google's page and records what differs here.
+
+| Part | My agents | From |
+| --- | --- | --- |
+| Head | The title 28/36 px centered and a lead 16/24 px, as the account pages | Connect an AI assistant |
+| Tabs | Permissions and Activity, 48 px high, 14/20 px medium, a 3 px underline in the primary color for the selected one; at 600 px and below they share the width | Admin › AI models' tabs |
+| An agent | A card: the icon, the name 22/28 px, "Your Workspace Agent" or "Connected app" with its organization, and a state chip (Active, Paused, Suspended) 12/16 px with radius 8 px | The account pages' card |
+| A permission | A row 16 × 24 px: what it allows in 14/20 px medium, then toward whom, who granted it, when it ends and when it was last used in the variant color; "Narrow" and "Take back" as text buttons, which stack under the text on a phone | AGP-041 |
+| Rules | A card of rows: the rule, its value and who set it, and a lock with "Locked by your organization" where a level above fixed it | Decision 0042, item 5 |
+| A task | A row with one or two sentences ("Today at 10:32, OpenClaw did this for you: Edit Quote A. It is done.") and a state chip; opened, who started it, who did it, for whom, from where and the task's id, then its steps | AGP-042 |
+| A step | What it was, its state chip (Done, Waiting, Refused, Failed, Decided, Undone), why it was refused, the capability, the operation and the grant in a monospace 13/20 px, "Open" where the result lives and "Undo" where its capability declares one; otherwise that it stands as done | AGP-042, AGP-044 |
+
+| What differs | Why |
+| --- | --- |
+| One page for the person's own agent and for outside apps | Google lists third-party connections apart from Gemini's activity; the requirements ask for one place (AGP-040) |
+| Each permission on its own, with Narrow and Take back | Grants are bound to an act on a resource and taken back one at a time (AGP-021); Google removes a connection whole |
+| Ids of the task, the operation and the grant on the page | So that a person and an administrator speak of the same record (AGP-044) |
+| In a workspace without accounts the page shows the person's own agent alone, with a note | Nothing signs in there, so no app is told apart from the person |

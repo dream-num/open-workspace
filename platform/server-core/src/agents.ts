@@ -51,6 +51,8 @@ export interface AgentAccount {
   /** "Mochi · Ada's agent", wherever it is shown. */
   label: string;
   active: boolean;
+  /** When its person paused it in My agents (AGP-041): it does nothing until they resume it, and its history stays. */
+  pausedAt?: number;
   createdAt: number;
 }
 

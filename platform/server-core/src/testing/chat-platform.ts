@@ -80,6 +80,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         // The exchange request carries the credential by design, so only what can be said about it leaves this block.
         exchange: exchange && ("failed" in exchange ? exchange : {
           https: URL.parse(exchange.url)?.protocol === "https:",
+          origin: connector.origin === undefined || URL.parse(exchange.url)?.origin === connector.origin,
           presented: Object.keys(exchange.headers).some(key => key.toLowerCase() === "authorization"),
         }),
         incomplete: connector.sendsWith.map(id => connector.authorize?.(without([id]))),
@@ -182,9 +183,11 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     // The caller adds the bearer, in the header the connector names or in Authorization.
     const bearerHeaders = ["authorization", ...(connector.bearerHeader === undefined ? [] : [connector.bearerHeader.toLowerCase()])];
     if (connector.bearerHeader !== undefined) assert.match(connector.bearerHeader, /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, "the bearer's header is a header name");
+    if (connector.origin !== undefined) assert.equal(URL.parse(connector.origin)?.origin, connector.origin, "the origin is written as a URL's origin");
     for (const request of [value.answer, value.state, ...Object.values(value.operations)]) {
       if (request.kind !== "request") continue;
       assert.equal(request.authorization, "bearer");
+      if (connector.origin !== undefined) assert.equal(URL.parse(request.url)?.origin, connector.origin, "a request goes to the connector's origin");
       assert.ok(Object.keys(request.headers).every(key => !bearerHeaders.includes(key.toLowerCase())));
     }
     if (value.supports.identify) {
@@ -195,7 +198,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     assert.equal(typeof connector.authorize, typeof connector.authorized, "a connector exchanges a credential with both members or neither");
     if (connector.authorize) {
       assert.ok(issued, "a connector that exchanges its credentials supplies the platform's answer");
-      assert.deepEqual(value.exchange, { https: true, presented: false });
+      assert.deepEqual(value.exchange, { https: true, origin: true, presented: false });
       for (const result of value.incomplete) assert.ok(result && "failed" in result && platformSendFailures.includes(result.failed));
       assert.deepEqual(value.issued, { bearer: issued.bearer, expiresIn: issued.expiresIn });
       assert.ok(value.notIssued && "failed" in value.notIssued && platformSendFailures.includes(value.notIssued.failed));

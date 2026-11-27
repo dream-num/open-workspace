@@ -215,6 +215,21 @@ importers:
       '@univerjs-pro/collaboration-transport-node':
         specifier: 1.6.0
         version: 1.6.0
+      '@univerjs-pro/collaboration-worktree-client':
+        specifier: 1.6.0
+        version: 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-worktree-database-postgres':
+        specifier: 1.6.0
+        version: 1.6.0(@univerjs-pro/collaboration-service@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4))(@univerjs-pro/collaboration-worktree-service@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.6.0)(pg@8.23.1)
+      '@univerjs-pro/collaboration-worktree-database-sqlite':
+        specifier: 1.6.0
+        version: 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-worktree-endpoint':
+        specifier: 1.6.0
+        version: 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-worktree-service':
+        specifier: 1.6.0
+        version: 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
       '@univerjs-pro/docs-callout':
         specifier: 1.6.0
         version: 1.6.0(react@19.2.4)(rxjs@7.8.2)
@@ -2272,6 +2287,10 @@ packages:
     resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
     engines: {node: '>= 20.19.0'}
 
+  '@oxc-project/runtime@0.139.0':
+    resolution: {integrity: sha512-WnuGdceWtRdqD7f3alOIDXN6bnGuGtFjtQf/dHjzgn2im7eKaYRJTEl2T1kFEWPhBWCDk+UDYgsTLUE5L6jc0w==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
@@ -3306,6 +3325,28 @@ packages:
 
   '@univerjs-pro/collaboration-transport-node@1.6.0':
     resolution: {integrity: sha512-xOfMdG9+72UEUTJYxzu8npzVUs4niyZZGkSAtRMTXo6JLksZWohCsimFAl22p7Bivw8vU6bssP3zeS4uqod0qw==}
+
+  '@univerjs-pro/collaboration-worktree-client@1.6.0':
+    resolution: {integrity: sha512-8m4fcl5hiCu4lNWi43q+ITxM8E4+Pmd8P5ZZm4DPvaa4qJvzYgca75nxaFCWyhmPY+9rn4TDE/+l60W9Jt5MqA==}
+
+  '@univerjs-pro/collaboration-worktree-database-postgres@1.6.0':
+    resolution: {integrity: sha512-CrPjF1/vAVztsIkllLkgf2GcuUySEIJJ/tHrXhSC+aIAJSosn+0KefWP32G/shxQ5LM7Da+Rmp5rlqQ2kQeEjQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      '@univerjs-pro/collaboration-service': 1.6.0
+      '@univerjs-pro/collaboration-worktree-service': 1.6.0
+      '@univerjs/protocol': 1.6.0
+      pg: ^8.11.0
+
+  '@univerjs-pro/collaboration-worktree-database-sqlite@1.6.0':
+    resolution: {integrity: sha512-h66Se8bVPxHL/jpCRGLIrglMuEtm+xpVLS6vlvhA591OEJ458RE2MWkTpeUwlbmumS5wQrQVBOjoEvlA5nz3WA==}
+    engines: {node: '>=22'}
+
+  '@univerjs-pro/collaboration-worktree-endpoint@1.6.0':
+    resolution: {integrity: sha512-whXZRL0tOouxV4t6GPmUNRrOQXRIWZkxSoPfjzHWP4z1CIF09mA/MlsNBB3lBAA2Fu+ifUVcOApJNLGZUk4Wcw==}
+
+  '@univerjs-pro/collaboration-worktree-service@1.6.0':
+    resolution: {integrity: sha512-agp7THuRvm9r9nbLqUtLXY/urs86gReivoinHmgWlLlIBrQaSZvkTiYZRlqDH4sBgindpbaNtAwziHZF/4ME6g==}
 
   '@univerjs-pro/collaboration@1.6.0':
     resolution: {integrity: sha512-cui1gI9FSv32togOymiyAwhFN3Ny9lqMBmP/yXghsPP64f9yK3tXU74xggxjIAg0gBH7R4wVFhy4JI27AQqzAA==}
@@ -6982,6 +7023,8 @@ snapshots:
 
   '@noble/hashes@2.2.0': {}
 
+  '@oxc-project/runtime@0.139.0': {}
+
   '@pinojs/redact@0.4.0': {}
 
   '@playwright/test@1.58.2':
@@ -8589,6 +8632,65 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@univerjs-pro/collaboration-worktree-client@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@oxc-project/runtime': 0.139.0
+      '@univerjs-pro/collaboration': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-client': 1.6.0(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)
+      '@univerjs-pro/collaboration-worktree-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/core': 1.6.0(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/network': 1.6.0(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.6.0
+    transitivePeerDependencies:
+      - '@univerjs-pro/resources'
+      - react
+      - rxjs
+
+  '@univerjs-pro/collaboration-worktree-database-postgres@1.6.0(@univerjs-pro/collaboration-service@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4))(@univerjs-pro/collaboration-worktree-service@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2))(@univerjs/protocol@1.6.0)(pg@8.23.1)':
+    dependencies:
+      '@msgpack/msgpack': 3.1.3
+      '@univerjs-pro/collaboration-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)
+      '@univerjs-pro/collaboration-worktree-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.6.0
+      pg: 8.23.1
+
+  '@univerjs-pro/collaboration-worktree-database-sqlite@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/collaboration-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)
+      '@univerjs-pro/collaboration-worktree-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.6.0
+      libsql: 0.5.29
+    transitivePeerDependencies:
+      - '@univerjs-pro/resources'
+      - react
+      - rxjs
+
+  '@univerjs-pro/collaboration-worktree-endpoint@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/collaboration-endpoint': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)
+      '@univerjs-pro/collaboration-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)
+      '@univerjs-pro/collaboration-transport-node': 1.6.0
+      '@univerjs-pro/collaboration-worktree-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.6.0
+    transitivePeerDependencies:
+      - '@univerjs-pro/resources'
+      - bufferutil
+      - react
+      - rxjs
+      - utf-8-validate
+
+  '@univerjs-pro/collaboration-worktree-service@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
+    dependencies:
+      '@univerjs-pro/collaboration': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs-pro/collaboration-service': 1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)
+      '@univerjs/core': 1.6.0(react@19.2.4)(rxjs@7.8.2)
+      '@univerjs/protocol': 1.6.0
+    transitivePeerDependencies:
+      - '@univerjs-pro/resources'
+      - react
+      - rxjs
 
   '@univerjs-pro/collaboration@1.6.0(@univerjs-pro/resources@1.6.0(react@19.2.4)(rxjs@7.8.2))(react@19.2.4)(rxjs@7.8.2)':
     dependencies:

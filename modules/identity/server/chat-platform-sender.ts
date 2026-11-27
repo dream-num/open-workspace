@@ -84,7 +84,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     }
     try {
       response = await transport({ method: request.method, url: request.url, body: request.body,
-        headers: { ...request.headers, authorization: `Bearer ${bearer}` }, timeoutMs: ATTEMPT_TIMEOUT });
+        headers: { ...request.headers, authorization: `${platform.authorizationScheme ?? "Bearer"} ${bearer}` }, timeoutMs: ATTEMPT_TIMEOUT });
       result = interpret(response);
     } catch {
       // A transport or parser error may contain the authorization header or the platform's raw response.
@@ -104,6 +104,40 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       throw new WorkspaceError("rate_limited", message);
     }
     return result;
+  }
+
+  /** A send, in the two steps of a platform that opens the conversation first (Discord's private message), or in one. */
+  async function sendSteps(platform: ChatPlatformConnector, request: Extract<PlatformRequest, { kind: "request" }>, credentials: PlatformCredentials) {
+    const next = platform.next;
+    if (request.pending === undefined || !next) return transmit(platform, request, credentials, response => platform.sent(response, request));
+    let following: Extract<PlatformRequest, { kind: "request" }> | undefined;
+    const opened = await transmit(platform, request, credentials, response => {
+      const read = next(response, request);
+      if ("failed" in read) return read;
+      following = read;
+      return { message: "opened" };
+    });
+    if ("failed" in opened) return opened;
+    const second = following!;
+    return transmit(platform, second, credentials, response => platform.sent(response, second));
+  }
+
+  /**
+   * One request a kept connection asks for, such as where Discord's Gateway is, with the installation's bearer: its
+   * answer as the platform gave it, for the connector to read. A refusal is the connector's to read too.
+   */
+  async function fetchFor(row: StoredInstallation, credentials: PlatformCredentials, request: Extract<PlatformRequest, { kind: "request" }>): Promise<PlatformResponse> {
+    const platform = connector(row);
+    const bearer = await bearerFor(platform, credentials);
+    if (typeof bearer !== "string") throw new WorkspaceError(bearer.failed === "rate_limited" ? "rate_limited" : "unavailable", "The chat platform did not issue a bearer.");
+    try {
+      const { status, body } = await transport({ method: request.method, url: request.url, body: request.body,
+        headers: { ...request.headers, authorization: `${platform.authorizationScheme ?? "Bearer"} ${bearer}` }, timeoutMs: ATTEMPT_TIMEOUT });
+      return { status, body };
+    } catch {
+      // A transport error may contain the authorization header.
+      throw new WorkspaceError("unavailable", "The chat platform could not answer the request.");
+    }
   }
 
   function connector(row: StoredInstallation) {
@@ -150,7 +184,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     });
     const platform = connector(row);
     if (!platform.sendsWith.every(id => credentials[id] !== undefined)) throw new WorkspaceError("not_configured", "The installation lacks what it sends with.");
-    const result = await transmit(platform, request, credentials, response => platform.sent(response, request));
+    const result = await sendSteps(platform, request, credentials);
     if ("failed" in result && result.failed === "revoked") {
       await repository.atomically(async store => {
         const current = await store.installation(context.workspace, id);
@@ -199,7 +233,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     },
   });
 
-  return { identify, revoke, connector, sendNow,
+  return { identify, revoke, connector, sendNow, fetchFor,
     retryIdentification(as: ExecutionContext, input: QueuedIdentification, error: RetryLater | WorkspaceError) {
       return tasks.enqueue(identifyTask, input, system(as), { runAfter: now() + (error instanceof RetryLater ? error.afterMs : backoff(1)) });
     },

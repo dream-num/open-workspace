@@ -19,6 +19,7 @@ import type { PlatformGrantRepository } from "./chat-platform-grants-repository.
 import type { AccountsRepository } from "./repository.ts";
 import type { AppsRepository } from "./apps-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
+import type { KeptChat } from "./chat-platform-connections.ts";
 import { enabledState, installationPlaceholder, knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 export interface ChatPlatformServices {
@@ -40,17 +41,21 @@ function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
   }
 }
 
-export function installationCapabilities(chat: ChatPlatformServices & { sender: ChatPlatformSender }, config: ServerContext["config"]): Capability[] {
-  const { repository, platforms, secrets, events, now, sender } = chat;
+export function installationCapabilities(chat: ChatPlatformServices & { sender: ChatPlatformSender; kept?: KeptChat }, config: ServerContext["config"]): Capability[] {
+  const { repository, platforms, secrets, events, now, sender, kept } = chat;
   function view(row: StoredInstallation): ChatInstallation {
-    const origin = config.url && new URL(config.url);
-    const fixture = config.testing && row.platform === "test-chat" && origin && origin.protocol === "http:" && origin.hostname === "127.0.0.1";
-    if (!origin || (origin.protocol !== "https:" && !fixture)) throw new WorkspaceError("not_configured", "Set WORKSPACE_URL to the public HTTPS address for platform events.");
-    // An address is shown only once the installation's id is known, so that nobody copies one that will change.
-    const installation = knownInstallation(row);
-    const requestUrl = installation === undefined ? undefined : new URL(chatEventsPath(row.platform, installation), origin).href;
     const entry = platforms.get(row.platform);
     if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
+    const installation = knownInstallation(row);
+    let requestUrl: string | undefined;
+    // A platform that delivers over a connection the workers keep needs no address, public or not (BRG-061).
+    if (!entry.keep) {
+      const origin = config.url && new URL(config.url);
+      const fixture = config.testing && row.platform === "test-chat" && origin && origin.protocol === "http:" && origin.hostname === "127.0.0.1";
+      if (!origin || (origin.protocol !== "https:" && !fixture)) throw new WorkspaceError("not_configured", "Set WORKSPACE_URL to the public HTTPS address for platform events.");
+      // An address is shown only once the installation's id is known, so that nobody copies one that will change.
+      requestUrl = installation === undefined ? undefined : new URL(chatEventsPath(row.platform, installation), origin).href;
+    }
     const connector = entry.connect();
     return { id: row.id, platform: row.platform, installation, appName: row.appName,
       manifest: connector.manifest({ appName: row.appName, requestUrl }), requestUrl, botUserId: row.botUserId,
@@ -71,9 +76,15 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     if (!row) throw new WorkspaceError("not_found", "There is no such chat installation in this organization.");
     return row;
   }
+  /** The view with where its kept connection stands, on a platform that has one. */
+  async function shown(row: StoredInstallation): Promise<ChatInstallation> {
+    const shownRow = view(row);
+    const connection = await kept?.connectionOf(row);
+    return connection ? { ...shownRow, connection } : shownRow;
+  }
   return [
     admin(ops.platforms, () => platforms.list()),
-    admin(ops.list, async (_input, as) => (await repository.installations(as.workspace)).map(view)),
+    admin(ops.list, async (_input, as) => Promise.all((await repository.installations(as.workspace)).map(shown))),
     admin<{ platform: string; installation?: string; botUserId?: string; appName?: string }>(ops.create, async (input, as) => {
       const entry = platforms.get(input.platform);
       if (!entry) throw new WorkspaceError("not_found", "This chat platform is not registered.");
@@ -89,7 +100,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
       const at = now(), local = randomUUID();
       const row: StoredInstallation = { id: local, workspace: as.workspace, platform: input.platform, installation: input.installation ?? installationPlaceholder(local),
         appName: input.appName ?? "Open Workspace", botUserId: input.botUserId, state: "pending", credentials: {}, createdAt: at, updatedAt: at, createdBy: as.actor.id };
-      const installation = view(row);
+      const installation = await shown(row);
       return repository.atomically(async store => {
         if (!await store.create(row)) throw new WorkspaceError("conflict", "This platform installation is already registered.");
         await provisionPlatformInstallationGrant(chat, row);
@@ -155,7 +166,9 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         }
         if (revoked) {
           await sender.revoke(store, row, as);
-          return view(row);
+          // Checked before the change commits, as the answer is built from it.
+          view(row);
+          return row;
         }
         if (input.state === "on" && row.reason === "revoked") {
           if (!sendable(connector, row)) throw new WorkspaceError("invalid_input", "Replace the refused credentials before turning the installation on.");
@@ -168,8 +181,9 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         await store.update(row);
         await changed(as, row, "updated");
         if (retry && sendable(connector, row)) await sender.retryIdentification(as, { id: row.id, sending: sendingMark(connector, row) }, retry);
-        return view(row);
-      });
+        view(row);
+        return row;
+      }).then(row => shown(row));
     }),
     admin<{ id: string }>(ops.remove, (input, as) => repository.atomically(async store => {
       const row = await existing(store, as, input.id);

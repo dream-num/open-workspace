@@ -104,6 +104,8 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         params: { type: "object", required: ["platform", "installation"], properties: { platform: { type: "string" }, installation: { type: "string" } } } },
     }, async (request, reply) => {
       const { platform, installation } = request.params;
+      // A platform whose deliveries come over a connection the workers keep has no address (BRG-061).
+      if (chat.platforms.get(platform)?.keep) return reply.code(404).send();
       const text = request.body && isUtf8(request.body) ? { headers: request.headers, rawBody: request.body.toString("utf8") } : undefined;
       const result = await receive(platform, installation, text, { channel: "http", requestId: request.id });
       // The address must already exist when the speaker receives it. Network I/O holds no database lock.

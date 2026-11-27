@@ -52,6 +52,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const agentAccounts = database.prepare(`${agentAccountSelect} WHERE a.workspace_id = ? ORDER BY a.created_at, a.id`);
   const addAgentAccount = database.prepare("INSERT INTO agent_accounts (workspace_id, id, person_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const renameAgentAccount = database.prepare("UPDATE agent_accounts SET name = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND person_id = ?");
+  const pauseAgentAccount = database.prepare("UPDATE agent_accounts SET paused_at = ?, updated_at = ? WHERE workspace_id = ? AND person_id = ? AND (paused_at IS NULL) = ?");
   const memberNamed = database.prepare(`SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
     WHERE m.workspace_id = ? AND m.state = 'active' AND (lower(u.name) = lower(?) OR lower(u.name) LIKE lower(?) || ' %') LIMIT 1`);
 
@@ -179,6 +180,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     agentAccounts: (workspace) => (agentAccounts.all(workspace) as AgentAccountRow[]).map(agentAccountRow),
     putAgentAccount: (entry) => addAgentAccount.run(entry.workspace, entry.id, entry.person, entry.name, entry.createdAt, entry.updatedAt).changes > 0
       || renameAgentAccount.run(entry.name, entry.updatedAt, entry.workspace, entry.id, entry.person).changes > 0,
+    pauseAgentAccount: (workspace, person, pausedAt, now) => pauseAgentAccount.run(pausedAt ?? null, now, workspace, person, pausedAt === undefined ? 0 : 1).changes > 0,
     memberNamed: (workspace, name) => Boolean(memberNamed.get(workspace, name, name)),
     sweep(now, attemptsBefore) {
       endedSessions.run(now);

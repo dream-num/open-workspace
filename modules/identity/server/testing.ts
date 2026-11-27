@@ -182,7 +182,14 @@ export function accountsRepositoryContract(name: string, make: () => AccountsRep
     assert.equal(await store.putAgentAccount({ ...account, id: "agent-2" }), false, "a person has one agent");
     assert.equal(await store.putAgentAccount({ ...account, person: "u-grace", name: "Taken" }), false, "an agent is never another person's");
     assert.equal(await store.putAgentAccount({ ...account, name: "Pixel", updatedAt: 20 }), true);
-    const kept = { ...account, name: "Pixel", personName: "Ada", updatedAt: 20 };
+    // Its person pauses and resumes it (AGP-041): the account says since when, and keeps its name.
+    assert.equal(await store.pauseAgentAccount(account.workspace, account.person, 30, 30), true);
+    assert.equal(await store.pauseAgentAccount(account.workspace, account.person, 31, 31), false, "it is paused already");
+    assert.deepEqual([(await store.agentAccountOf(account.workspace, account.person))?.pausedAt, (await store.agentAccount(account.workspace, account.id))?.name], [30, "Pixel"]);
+    assert.equal(await store.pauseAgentAccount(account.workspace, account.person, undefined, 40), true);
+    assert.equal((await store.agentAccountOf(account.workspace, account.person))?.pausedAt, undefined);
+    assert.equal(await store.pauseAgentAccount(account.workspace, "u-nobody", 50, 50), false, "someone without an agent has none to pause");
+    const kept = { ...account, name: "Pixel", personName: "Ada", updatedAt: 40 };
     assert.deepEqual(plain(await store.agentAccount("default", "agent-1")), kept);
     assert.deepEqual(plain(await store.agentAccountOf("default", ada.id)), kept);
     assert.equal(await store.agentAccount("other", "agent-1"), undefined);

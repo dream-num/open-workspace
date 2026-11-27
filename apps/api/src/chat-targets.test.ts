@@ -9,7 +9,10 @@ import { chatPlatformCapabilities as installations } from "@open-workspace/core/
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CHAT_TARGETS, type ChatTargets } from "@open-workspace/server-core/chat-targets";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
+import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -88,12 +91,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const stand = platforms();
       const lines: string[] = [];
       const log = createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } });
+      // Forward's check at sending (BR3) asks the port itself.
+      let port: () => ChatTargets | undefined = () => undefined;
+      const asker: ServerModule = {
+        manifest: { id: "targetsfixture", version: "0.1.0", platform: PLATFORM_API, testing: true, optional: [CHAT_TARGETS] },
+        start(_context, services) { port = () => services.find(CHAT_TARGETS); return {}; },
+      };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,feishu,chatwebhooks", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
         ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-      }, undefined, { log, outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
+      }, [...installed, asker], { log, outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
       const { capability, mcp, person, database } = ws;
       const ada = await person("ada", "owner"), grace = await person("grace", "member"), bob = await person("bob", "member"), hedy = await person("hedy", "guest");
       await database.organization.putGroup({ workspace: "default", id: "sales", name: "Sales", createdAt: 1 });
@@ -193,6 +202,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.deepEqual(names(await outside(bob)), ["Discord · Sales floor", "Google Chat · Sales", "Microsoft Teams · Sales", "Slack · Sales", "Univer Slack · #sales", "Univer Slack · #sales-board"]);
       assert.ok(names(await outside(grace)).includes("Feishu · Sales"));
       assert.ok(!names(await outside(grace)).includes("Lark · Board"), "nobody but rules");
+      const forRule = (await ok<{ results: Recipient[] }>("chat.recipient.search", { kinds: ["target"], purpose: "rule", limit: 50 }, bob)).results;
+      assert.ok(names(forRule).includes("Lark · Board"), "a target kept for rules is offered for a rule");
+      // Sending checks the chosen targets again: those the caller may not use are left out.
+      const context = (actor: string, role: "member" | "guest") => ({ workspace: "default", role, actor: { id: actor, name: actor, kind: "person" as const }, scopes: ["read" as const], channel: "http" as const, requestId: "check" });
+      const checked = await port()!.get(context("bob", "member"), [made.slack.id, made.feishu.id, rules.id, "unknown"], { purpose: "forward" });
+      assert.deepEqual(checked.map(entry => entry.id), [made.slack.id]);
+      assert.deepEqual((await port()!.get(context("grace", "member"), [made.feishu.id, rules.id], { purpose: "rule" })).map(entry => entry.id), [made.feishu.id, rules.id]);
+      assert.deepEqual(await port()!.get(context("hedy", "guest"), [made.slack.id], { purpose: "forward" }), []);
       assert.deepEqual(await outside(hedy), []);
       const searched = (await ok<{ results: Recipient[] }>("chat.recipient.search", { query: "univer", kinds: ["target"] }, bob)).results;
       assert.deepEqual(names(searched), ["Univer Slack · #sales", "Univer Slack · #sales-board"]);

@@ -10,7 +10,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import type { ChatTargetQuery, ChatTargets } from "@open-workspace/server-core/chat-targets";
+import type { ChatTargetQuery, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
@@ -351,13 +351,22 @@ export function chatTargets(chat: ChatTargetServices) {
     if (!platforms.get(row.platform)?.conversations || !row.installation) return false;
     return (await repository.installation(row.workspace, row.installation))?.state === "active";
   }
-  /** Who may send to a target (BRG-006): never a guest, and nobody where only rules may. */
-  async function mayUse(context: ExecutionContext, row: StoredTarget, groups: () => Promise<string[]>) {
+  /**
+   * Who may send to a target for a use (BRG-006): never a guest; a target kept for rules only for a conversation's
+   * rule; one for groups only for their members. Which targets a conversation may reach (BRG-034) is the
+   * organization's policy of BR7, and where a bridged message may go (BRG-014) waits for the sync of BR9: neither
+   * narrows anything yet.
+   */
+  async function mayUse(context: ExecutionContext, row: StoredTarget, use: ChatTargetUse, groups: () => Promise<string[]>) {
     if (context.role === "guest" || context.actor.kind === "system") return false;
+    if (row.audience.who === "rules") return use.purpose === "rule";
     if (row.audience.who === "everyone") return true;
-    if (row.audience.who === "rules") return false;
     const mine = await groups();
     return Boolean(row.audience.groups?.some(group => mine.includes(group)));
+  }
+  function groupsOf(context: ExecutionContext) {
+    let groups: Promise<string[]> | undefined;
+    return () => groups ??= chat.memberships?.groupsOf(context.workspace, context.actor.id) ?? Promise.resolve([]);
   }
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
@@ -369,19 +378,28 @@ export function chatTargets(chat: ChatTargetServices) {
     },
     async conversations(context: ExecutionContext, query: ChatTargetQuery) {
       if (context.role === "guest") return [];
-      let groups: Promise<string[]> | undefined;
-      const groupsOf = () => groups ??= chat.memberships?.groupsOf(context.workspace, context.actor.id) ?? Promise.resolve([]);
+      const groups = groupsOf(context);
       const found: ChatTarget[] = [];
       for (const row of await targets.list(context.workspace)) {
         if (found.length >= query.limit) break;
         const display = displayOf(row);
         if (!matches(query.text, display.conversation, display.workspace, display.platform, targetName(display))) continue;
-        if (await mayUse(context, row, groupsOf) && await usable(row)) found.push(target(row));
+        if (await mayUse(context, row, query, groups) && await usable(row)) found.push(target(row));
       }
       return found;
     },
     async people() {
       return [];
+    },
+    async get(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
+      if (context.role === "guest") return [];
+      const groups = groupsOf(context);
+      const found: ChatTarget[] = [];
+      for (const id of new Set(ids)) {
+        const row = await targets.get(context.workspace, id);
+        if (row && await mayUse(context, row, use, groups) && await usable(row)) found.push(target(row));
+      }
+      return found;
     },
   };
 

@@ -257,7 +257,7 @@ export function accountModules(installation?: InstallationSessions): ServerModul
 }
 
 /** Where nothing connects to chat platforms: no outside place is offered, and nothing fails for it. */
-const noTargets: ChatTargets = { mine: async () => [], conversations: async () => [], people: async () => [] };
+const noTargets: ChatTargets = { mine: async () => [], conversations: async () => [], people: async () => [], get: async () => [] };
 
 /** Where no browser can be kept: none stands, so protected content reaches nobody. */
 const noBrowsers: BrowserKeys = {

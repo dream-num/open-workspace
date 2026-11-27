@@ -54,9 +54,9 @@ function TestLine({ tested }: { tested?: TargetTest }) {
 }
 
 function audienceText(t: T, audience: TargetAudience, groups: Group[]) {
-  if (audience.who !== "groups") return t(audienceLabels[audience.who]);
-  const names = (audience.groups ?? []).map(id => groups.find(group => group.id === id)?.name ?? id);
-  return t("identity.platformTarget.audience.groupsNamed", { groups: names.join(", ") });
+  if (audience.who === "everyone" || !audience.groups?.length) return t(audienceLabels[audience.who]);
+  const names = audience.groups.map(id => groups.find(group => group.id === id)?.name ?? id);
+  return t(audience.who === "groups" ? "identity.platformTarget.audience.groupsNamed" : "identity.platformTarget.audience.rulesNamed", { groups: names.join(", ") });
 }
 
 function useGroups() {
@@ -97,11 +97,17 @@ function AudienceFields({ value, onChange, groups }: { value: TargetAudience; on
   const t = useT();
   return <fieldset className="id-audience"><legend>{t("identity.platformTarget.whoMay")}</legend>
     {targetAudiences.filter(who => who !== "groups" || groups.length > 0).map(who => <label key={who} className="id-choice">
-      <input type="radio" name="audience" value={who} checked={value.who === who} onChange={() => onChange(who === "groups" ? { who, groups: value.groups ?? [] } : { who })}/>
+      <input type="radio" name="audience" value={who} checked={value.who === who} onChange={() => onChange(who === "everyone" ? { who } : { who, groups: [] })}/>
       {t(audienceLabels[who])}</label>)}
-    {value.who === "groups" && <div className="id-groups" role="group" aria-label={t("identity.platformTarget.audience.groups")}>{groups.map(group => <label key={group.id} className="id-choice">
-      <input type="checkbox" checked={value.groups?.includes(group.id) ?? false} onChange={event => onChange({ who: "groups",
-        groups: event.currentTarget.checked ? [...value.groups ?? [], group.id] : (value.groups ?? []).filter(id => id !== group.id) })}/>{group.name}</label>)}</div>}
+    {/* For rules, the groups say who may make a rule to it; with none chosen, every member who manages a space may. */}
+    {value.who !== "everyone" && groups.length > 0 && <div className="id-groups" role="group"
+      aria-label={t(value.who === "groups" ? "identity.platformTarget.audience.groups" : "identity.platformTarget.audience.ruleGroups")}>
+      {value.who === "rules" && <p className="ad-hint">{t("identity.platformTarget.audience.ruleGroups")}</p>}
+      {groups.map(group => <label key={group.id} className="id-choice">
+      <input type="checkbox" checked={value.groups?.includes(group.id) ?? false} onChange={event => {
+        const chosen = event.currentTarget.checked ? [...value.groups ?? [], group.id] : (value.groups ?? []).filter(id => id !== group.id);
+        onChange(value.who === "rules" && !chosen.length ? { who: "rules" } : { who: value.who, groups: chosen });
+      }}/>{group.name}</label>)}</div>}
     <small>{t("identity.platformTarget.guestsNever")}</small>
   </fieldset>;
 }

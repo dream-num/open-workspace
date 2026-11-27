@@ -178,7 +178,18 @@ Each token rotation gets a fresh secret reference and clears the previous one. A
 
 Credential inputs accept replacements and clear on submission. The response supplies the two presence flags, state and bot user ID. Saving a token identifies the bot on platforms that support lookup. Other platforms have a manual bot ID field. The status card distinguishes missing credentials, an active installation awaiting first contact, receiving, and off. A revoked token shows its revocation time. An administrator can turn the installation off or back on. The page reads the list again on an installation change, on a live-channel reset and when the administrator refreshes the status. Removal asks for confirmation before calling the destructive capability.
 
+## The page where a request is decided (AP3)
+
+[`client/RequestsPage.tsx`](client/RequestsPage.tsx) is the app `requests`, without a tile or a menu entry: `#/requests/<id>` is what a notification, a refusal's `detail.request.link` and a link in an outside chat open, after signing in, and `#/requests` lists what waits for the person's decision and what they asked (AGP-030, AGP-033). It reads and decides through `workspace.request.*` and shows only what the server answers to this person.
+
+It is drawn on the sign-in card with the consent page's classes (`consent consent-grants`), which is one column at a phone's width, and adds no style of its own. The title says who asks for what; the facts list the app the asking came through, whom it acts for, the resource, and for a confirmation the recipients, attachments with their versions, guests, audience and target version the approval is bound to, the rule that asks, who decides and until when. The approving button says what it does: "Let Ada edit" for access, "Allow this once, to chen@example.com" for a confirmation. Whoever asked sees where it stands and may take it back.
+
+Those who answer for a service account are deciders of the type `identity.serviceaccount` (`server/index.ts`): a rule a level set to "ask first" asks them before the administrators (requirements, section 13).
+
 ## Open
+
+- The deciding page (AP3) was not compared with a Google screen: Google's consent screen, which the card follows, is recorded in `docs/ui/sign-in.md`, and nothing of Google's asks to confirm one act. It has no entry in the account menu; "My agents" (AP4) is where a waiting step is shown and opened from.
+- The deciding page (AP3) names a decider by kind ("One person", "The shared drive's managers"), not by name: a request carries its deciders' keys, and the names are the directory's.
 
 - AP1 permits the workspace issuer and its canonical MCP URL as RFC 9396 locations. Should other same-workspace resource URLs be registered?
 - A new consent item starts with confirmation off. A person can turn it on by narrowing. Should a future consent policy require it from the start?

@@ -288,6 +288,48 @@ export function confirmedAgentCall(context: ExecutionContext, fingerprint: strin
 export function askedInPerson(context: ExecutionContext, fingerprint: string): ExecutionContext {
   return Object.assign({ ...context }, { [approval]: fingerprint, [inPerson]: true as const });
 }
+
+/** Where a confirmed call carries what it was approved to do, server-side only. */
+const confirmedActKey = Symbol("confirmedAct");
+
+/**
+ * What a call that runs under a person's confirmation was approved to do (AGP-031), as its capability's
+ * `confirmation` resolved it just before the act: the recipients, members, files and versions it may reach and write.
+ * The pipeline compares that with the approval before the capability runs; what the capability reads again while it
+ * runs is not covered by that comparison, so a capability acts on this, or holds what it is about to do to it with
+ * `holdToConfirmed` at the moment it does it. Absent for a call that was not confirmed.
+ */
+export function confirmedActOf(context: ExecutionContext): ConfirmedAct | undefined {
+  return (context as { [confirmedActKey]?: ConfirmedAct })[confirmedActKey];
+}
+
+/** The context as a call that was not confirmed runs with: without the approval of a call that made this one. */
+function withoutConfirmed(context: ExecutionContext, operation: NonNullable<AuditRecord["operation"]>): ExecutionContext {
+  if (!(confirmedActKey in context)) return context;
+  const { [confirmedActKey]: _inherited, ...rest } = context as ExecutionContext & { [confirmedActKey]?: ConfirmedAct };
+  return withAuditNotes(rest, operation);
+}
+
+/** What a capability throws when its act, as it is about to be done, is not the one its person confirmed. */
+export class ConfirmedActChanged extends WorkspaceError {
+  /** The act as it would be done now: what the person is asked about again. */
+  readonly act: ConfirmedAct;
+  constructor(act: ConfirmedAct) {
+    super("forbidden", "What this act would do changed since it was confirmed. Make the call again to be asked about it as it is now.", { retryable: false });
+    this.act = act;
+  }
+}
+
+/**
+ * Refuses, with `ConfirmedActChanged`, unless `act` is what the call was confirmed to do; does nothing for a call that
+ * was not confirmed. Called by a capability with what it is about to send or write, from the very values it then sends
+ * or writes, so that nothing read later can differ from what was approved (issue #479).
+ */
+export function holdToConfirmed(context: ExecutionContext, act: ConfirmedAct): void {
+  const confirmed = confirmedActOf(context);
+  if (confirmed && digestOfConfirmed(confirmed) !== digestOfConfirmed(act)) throw new ConfirmedActChanged(act);
+}
+
 export type { AgentResources, GrantStore } from "./agent-grants.ts";
 export { itemCovers, missingGrant } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
@@ -795,23 +837,30 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     if (!keyed && spent) throw await askAgain!();
     let output: unknown;
+    // An act that would do otherwise than was confirmed asks again; a queued task's step, whose request was used when
+    // it was queued, is refused for it instead.
+    const changed = async (now: ConfirmedAct) => confirmation ? await askAgain!(now) : new WorkspaceError("forbidden", "What this act would do changed since it was confirmed. Make the call again to be asked about it as it is now.", {
+      detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" }, retryable: false,
+    });
     try {
       if (!resumed) await claim();
       // Just before the act: what it would do now must be what was confirmed (AGP-031). A recipient added to the
       // draft since, or a member to the conversation, asks again.
       const bound = (context as GrantContext)[admittedReach]?.confirmedAct;
+      let held: ConfirmedAct | undefined;
       if (bound && capability.confirmation && !resumed && !context.preview) {
         const now = await capability.confirmation(given as Record<string, unknown>, context);
-        if (digestOfConfirmed(now) !== bound) {
-          throw confirmation ? await askAgain!(now) : new WorkspaceError("forbidden", "What this act would do changed since it was confirmed. Make the call again to be asked about it as it is now.", {
-            detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" }, retryable: false,
-          });
-        }
+        if (digestOfConfirmed(now) !== bound) throw await changed(now);
+        held = now;
       }
       if (!resumed && !context.preview) await grantCheck(true);
-      const invoke = () => capability.run(given as Record<string, unknown>, context, signal);
-      output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(context, invoke) : invoke());
-    } catch (error) {
+      // The capability is handed what was confirmed, which equals what it resolves to now, so that it acts on that and
+      // not on what it reads again later (issue #479); a call it makes in turn is not handed this one's.
+      const acting = held ? withAuditNotes(Object.assign({ ...context }, { [confirmedActKey]: held }), operation) : withoutConfirmed(context, operation);
+      const invoke = () => capability.run(given as Record<string, unknown>, acting, signal);
+      output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(acting, invoke) : invoke());
+    } catch (caught) {
+      const error = caught instanceof ConfirmedActChanged ? await changed(caught.act) : caught;
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
       if (error instanceof WorkspaceError) {
         if (error.code === "forbidden" && definition.administrative && !administers(context.role) && !context.scopes.includes("admin") && !error.toBody().detail) {

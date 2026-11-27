@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
+import { askedInPerson, confirmedActOf, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, holdToConfirmed, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -524,6 +524,54 @@ test("an act that asks first is refused with a request, and once approved the sa
   const later = await refused(registry.execute("notes.note.send", quote, app()));
   assert.deepEqual([later.detail.request!.state, later.detail.request!.id === id], ["waiting", false]);
   assert.equal(sent.length, 2);
+});
+
+test("a confirmed act is handed what was approved, and one that changes after the last check asks again and does nothing (issue #479)", async () => {
+  const { registry, requests, app, signedIn, refused } = confirming();
+  // A draft kept on the server: the input names it, the state says whom it reaches.
+  const drafts = new Map<string, string[]>([["d1", ["chen@example.com"]]]);
+  const sent: { to: string[]; confirmed?: unknown }[] = [];
+  const reach = (draft: string) => ({ shown: { recipients: drafts.get(draft) ?? [] }, bound: { draft } });
+  // What lands between the pipeline's last check and the send: a recipient added to the draft.
+  let landing: (() => void) | undefined;
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([
+    note({
+      definition: definition({ id: "notes.draft.send", effect: "external", acts, input: { type: "object", required: ["draft"], properties: { draft: { type: "string" } } } }),
+      confirmation: (input) => reach(String(input.draft)),
+      run: async (input, context) => {
+        landing?.();
+        const draft = String(input.draft);
+        // The send holds the very recipients it sends to against the approval.
+        holdToConfirmed(context, reach(draft));
+        sent.push({ to: drafts.get(draft)!, confirmed: confirmedActOf(context) });
+        // A capability it calls in turn is not handed this one's approval.
+        await registry.execute("notes.note.add", { text: "sent" }, { ...context, idempotencyKey: undefined });
+        return { id: `sent-${sent.length}` };
+      },
+    }),
+    note({ definition: definition({ acts }), run: (_input, context) => { assert.equal(confirmedActOf(context), undefined); return { id: "n1" }; } }),
+  ]);
+  const first = (await refused(registry.execute("notes.draft.send", { draft: "d1" }, app()))).detail.request!.id;
+  assert.deepEqual((await requests.get(signedIn(), first)).shown, { recipients: ["chen@example.com"] });
+  await requests.decide(signedIn(), first, "approve");
+
+  // The draft gains a recipient after the last check and before the send: nothing is sent, and the person is asked
+  // about the act as it would now be.
+  landing = () => { drafts.set("d1", ["chen@example.com", "li@example.com"]); landing = undefined; };
+  const again = await refused(registry.execute("notes.draft.send", { draft: "d1" }, app()));
+  assert.deepEqual([again.code, again.detail.resolution, again.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  assert.notEqual(again.detail.request!.id, first);
+  assert.deepEqual((await requests.get(signedIn(), again.detail.request!.id)).shown, { recipients: ["chen@example.com", "li@example.com"] });
+  assert.equal(sent.length, 0);
+
+  // Approved as it is, it is sent once, and the capability was handed what was approved.
+  await requests.decide(signedIn(), again.detail.request!.id, "approve");
+  assert.deepEqual(await registry.execute("notes.draft.send", { draft: "d1" }, app()), { id: "sent-1" });
+  assert.deepEqual(sent, [{ to: ["chen@example.com", "li@example.com"], confirmed: reach("d1") }]);
+  // A call nobody confirmed is handed nothing, and holding it to nothing refuses nothing.
+  assert.equal(confirmedActOf(app()), undefined);
+  holdToConfirmed(app(), reach("d1"));
 });
 
 test("a declined confirmation refuses the act, and asking again is a new request", async () => {

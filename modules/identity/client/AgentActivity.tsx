@@ -26,7 +26,8 @@ function hrefOf(resource: ActivityStep["resource"]): string | undefined {
 /** A step in words: its acts on what it names, or what was said of it when it names nothing. */
 export function stepPhrase(t: Translate, locale: string, step: Pick<ActivityStep, "acts" | "resource" | "title">): string {
   if (!step.resource || !step.acts.length) return step.title;
-  const resource = step.resource.name ? embedded(step.resource.name) : t("identity.agents.oneOfKind", { kind: step.resource.type });
+  // What cannot be named is never shown by its kind's code: the step's details give the kind and id.
+  const resource = step.resource.name ? embedded(step.resource.name) : t("identity.agents.unnamed");
   const phrases = step.acts.map(({ act }) => {
     const key = `workspace.grantAct.${act}`;
     const text = t(key, { form: "row", resource });
@@ -88,6 +89,7 @@ function Step({ step, undo, busy, onUndo }: { step: ActivityStep; undo: boolean;
     {step.revision !== undefined && <p className="ma-note">{t("identity.agents.step.revision", { revision: step.revision })}</p>}
     <dl className="ma-ids">
       {step.capability && <><dt>{t("identity.agents.step.capability")}</dt><dd><code>{step.capability}</code></dd></>}
+      {step.resource && !step.resource.name && <><dt>{t("identity.agents.step.resource")}</dt><dd><code>{step.resource.type} · {step.resource.id}</code></dd></>}
       <dt>{t("identity.agents.operationId")}</dt><dd><code>{step.operation}</code></dd>
       <dt>{t("identity.agents.grantId")}</dt>
       <dd>{step.grant ? <><code>{step.grant.id}</code> {step.grant.items.length > 0 && <span title={step.grant.items.join(", ")}>{t("identity.agents.grantItems", { count: step.grant.items.length })}</span>}</> : t("identity.agents.underRules")}</dd>

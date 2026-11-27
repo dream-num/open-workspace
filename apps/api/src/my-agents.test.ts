@@ -367,3 +367,37 @@ test("in a workspace without accounts, the one person sees their own agent, what
   const { tasks: [after] } = await call<{ tasks: ActivityTask[] }>("identity.activity.list", { task: task.id });
   assert.equal(typeof after.steps[0].undo.undoneAt, "number");
 });
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: My agents lists every organization's agents, each under its name, and its activity is the organization's (AGP-040)`, { timeout: 120_000 }, async (t) => {
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) t.after(() => pg.stop());
+  const { things } = fixtures();
+  const api = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_DATABASE: engine, ...(pg ? { WORKSPACE_DATABASE_URL: await pg.database() } : {}) }, [...withoutCopilot, things]);
+  await api.organization("acme", "Acme");
+  const hedy = await api.person("hedy", "owner", "default", 600_000);
+  await api.database.organization.putMember("acme", "hedy", "member", "active", "test", Date.now() + 1000);
+  const work = async (workspace: string) => assert.equal((await api.call("PUT", "/workspace-api/session/workspace", { workspace }, hedy)).status, 200);
+  const organizationItem = (id: string) => ({ ...kindGrant("organization.organization", "read"), resource: { kind: "organization.organization", id } });
+  // The same app, connected in each organization, with an item on that organization itself and one to make notes.
+  const first = await api.app("Notes app", hedy, { items: [organizationItem("default"), kindGrant("test.fixture", "create")] });
+  const second = await api.app("Notes app", hedy, { items: [organizationItem("acme"), kindGrant("test.fixture", "create")] }, "acme", first.client);
+  assert.equal((await api.capability("agentfixture.note.create", { text: "In the first" }, first.headers)).status, 200);
+  assert.equal((await api.capability("agentfixture.note.create", { text: "In Acme" }, second.headers)).status, 200);
+
+  for (const [channel, call] of [["HTTP", (id: string, input: object) => api.capability(id, input, hedy).then((answer) => answer.body)],
+    ["MCP", (id: string, input: object) => api.mcp("tools/call", { name: toolName(id), arguments: input }, hedy).then((answer) => JSON.parse(answer.body.result.content[0].text))]] as const) {
+    await work("default");
+    const { agents } = await call("identity.agent.list", {}) as AgentList;
+    const apps = agents.filter((entry) => entry.kind === "app").sort((left, right) => left.workspace.localeCompare(right.workspace));
+    // Both organizations' grants, each under its organization's name, whichever the session works in.
+    assert.deepEqual(apps.map((entry) => [entry.workspace, entry.workspaceName, entry.items.length]), [["acme", "Acme", 2], ["default", "My organization", 2]], channel);
+    // An item on an organization she belongs to is named by the organization's name, in either organization.
+    assert.deepEqual(apps.map((entry) => entry.items.find((item) => item.resource.kind === "organization.organization")?.resourceName), ["Acme", "My organization"], channel);
+    // Activity is the organization's she works in, and the other's once she works there.
+    const texts = async () => ((await call("identity.activity.list", {})) as { tasks: ActivityTask[] }).tasks.map((task) => [task.workspace, task.agent.name]);
+    assert.deepEqual(await texts(), [["default", "Notes app"]], channel);
+    await work("acme");
+    assert.deepEqual(await texts(), [["acme", "Notes app"]], channel);
+    assert.equal(((await call("identity.agent.list", {})) as AgentList).agents.filter((entry) => entry.kind === "app").length, 2, channel);
+  }
+});

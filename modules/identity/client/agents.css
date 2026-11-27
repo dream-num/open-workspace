@@ -27,6 +27,7 @@
 .ma-item-actions .text-button, .ma-actions .text-button { margin: 0; }
 .ma-ended summary { cursor: pointer; font-size: .875rem; line-height: 1.5rem; }
 .ma-ended .ma-item { padding-inline: 0; }
+.ma-item .ma-code { font: .75rem/1rem "Roboto Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
 .ma-locked { display: inline-flex; gap: .375rem; align-items: center; }
 .ma-note { margin: 0; color: var(--ow-color-on-surface-variant, #444746); font-size: .875rem; line-height: 1.25rem; }
 .ph a.ma-link, .ma-link { display: inline-flex; gap: .375rem; align-items: center; min-height: 2.5rem; color: var(--ow-color-primary, #0b57d0); font: 500 .875rem/1.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); text-decoration: none; }

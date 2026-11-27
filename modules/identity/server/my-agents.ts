@@ -110,6 +110,20 @@ export function myAgents(options: MyAgentsOptions) {
     return names;
   }
 
+  /**
+   * The name of something this module knows the person may see, wherever its grant is: an organization they belong to,
+   * by its name, and their own agent there, by its. Drive's names are read as the reader instead (`visibleNames`).
+   */
+  async function ownName(person: string, organizations: { id: string; name: string }[], workspace: string, kind: string, id: string | undefined) {
+    if (!id) return undefined;
+    if (kind === "organization.organization") return organizations.find((entry) => entry.id === id)?.name;
+    if (kind === "copilot.agent" || kind === AGENT_RESOURCE) {
+      const account = await agents.forPerson(workspace, person).catch(() => undefined);
+      return account?.id === id ? account.name : undefined;
+    }
+    return undefined;
+  }
+
   function insideView(account: AgentAccount, workspaceName: string | undefined): AgentView {
     return {
       kind: "inside", id: account.id, name: account.name, workspace: account.workspace, ...(workspaceName ? { workspaceName } : {}),
@@ -143,16 +157,20 @@ export function myAgents(options: MyAgentsOptions) {
     const here = [...items.values()].flat();
     const names = await visibleNames(context, granted.filter(({ grant }) => grant.workspace === context.workspace).flatMap(({ grant }) => items.get(grant.id)!.map((item) => item.resource)));
     const granters = new Map((await memberships.people(context.workspace, [...new Set(here.map((item) => item.grantedBy))])).map((entry) => [entry.id, entry.name]));
+    // Every organization's grants are listed, each under its organization's name (AGP-040, AGF-030). Only the
+    // organization the person works in now can change them: the grant's items are managed in their own organization.
     for (const { grant, client, workspaceName } of granted) {
       const signIn = Boolean(await apps!.ssoApp(client.id));
+      const organizationName = workspaceName ?? organizations.find((entry) => entry.id === grant.workspace)?.name;
       found.push({
-        kind: "app", id: client.id, name: client.name, workspace: grant.workspace, ...(workspaceName ? { workspaceName } : {}), ...(client.uri ? { uri: client.uri } : {}),
+        kind: "app", id: client.id, name: client.name, workspace: grant.workspace, ...(organizationName ? { workspaceName: organizationName } : {}), ...(client.uri ? { uri: client.uri } : {}),
         grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}), state: "active",
-        items: items.get(grant.id)!.map((item) => {
-          const name = grant.workspace === context.workspace && item.resource.id ? names.get(item.resource.id) : undefined;
+        items: await Promise.all(items.get(grant.id)!.map(async (item) => {
+          const name = (grant.workspace === context.workspace && item.resource.id ? names.get(item.resource.id) : undefined)
+            ?? await ownName(person, organizations, grant.workspace, item.resource.kind, item.resource.id);
           const by = item.grantedBy === person ? context.actor.name : granters.get(item.grantedBy);
           return { ...item, ...(name ? { resourceName: name } : {}), ...(by ? { grantedByName: by } : {}) };
-        }),
+        })),
       });
     }
     const rules = await feed?.rules(context).catch(() => undefined) ?? await defaultRules(context);
@@ -252,9 +270,11 @@ export function myAgents(options: MyAgentsOptions) {
     for (const note of notes) if (!matched.has(note.id) && !note.requestId) steps.push(noteStep(note));
     steps.sort((left, right) => left.at - right.at);
     const names = await visibleNames(context, steps.flatMap((step) => step.resource ? [{ kind: step.resource.type, id: step.resource.id }] : []));
+    const organizations = steps.some((step) => step.resource && !names.has(step.resource.id)) ? await memberships.of(context.actor.id).catch(() => []) : [];
     for (const step of steps) {
-      const name = step.resource && step.resource.workspace === context.workspace ? names.get(step.resource.id) : undefined;
-      if (name) step.resource = { ...step.resource!, name };
+      if (!step.resource || step.resource.workspace !== context.workspace) continue;
+      const name = names.get(step.resource.id) ?? await ownName(context.actor.id, organizations, context.workspace, step.resource.type, step.resource.id);
+      if (name) step.resource = { ...step.resource, name };
     }
     const starter = first?.actor ?? context.actor;
     return {

@@ -35,9 +35,10 @@ function itemPhrase(t: Translate, locale: string, item: AgentItemView, writes: b
   if (isScopeWide(item) && item.acts.includes(EVERYTHING)) return t(writes ? "identity.agents.everything" : "identity.agents.everythingRead");
   const { kind, id } = item.resource;
   const every = `workspace.grantEvery.${kind}`;
+  // A resource this page cannot name is never shown by its kind's code: the kind and id are in the row's details.
   const resource = item.resourceName ? embedded(item.resourceName)
-    : id ? t("identity.agents.oneOfKind", { kind })
-    : t(every) !== every ? t(every) : t("identity.agents.resourceOfKind", { kind });
+    : id ? t("identity.agents.unnamed")
+    : t(every) !== every ? t(every) : t("workspace.grantAllResources");
   const phrases = item.acts.map((act) => {
     const key = `workspace.grantAct.${act}`;
     const text = t(key, { form: "row", resource });
@@ -95,7 +96,7 @@ function Narrow({ item, phrase, onClose, onDone }: { item: AgentItemView; phrase
   </Modal>;
 }
 
-function Item({ item, agent, here, onChange, attempt }: { item: AgentItemView; agent: AgentView; here: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
+function Item({ item, agent, here, organization, onChange, attempt }: { item: AgentItemView; agent: AgentView; here: boolean; organization: string; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
   const t = useT();
   const locale = useLocale();
   const [narrowing, setNarrowing] = useState(false);
@@ -112,17 +113,18 @@ function Item({ item, agent, here, onChange, attempt }: { item: AgentItemView; a
       {item.audience && <span>{item.audience === "organization" ? t("identity.agents.toward.organization") : t("identity.agents.toward.recipients", { names: item.audience.map(embedded).join(", ") })}</span>}
       <span>{[granter, ends, item.usedAt ? t("identity.agents.lastUsed", { date: date(item.usedAt) }) : t("identity.agents.neverUsed")].filter(Boolean).join(" · ")}</span>
       {item.confirm && <span>{t("identity.agents.confirms")}</span>}
+      {!item.resourceName && !isScopeWide(item) && <span className="ma-code">{[item.resource.kind, item.resource.id].filter(Boolean).join(" · ")}</span>}
     </div>
     {live && here && <div className="ma-item-actions">
-      <button type="button" className="text-button" aria-label={t("identity.agents.narrowOf", { agent: embedded(agent.name), what: phrase })} onClick={() => setNarrowing(true)}>{t("identity.agents.narrow")}</button>
-      <button type="button" className="text-button" aria-label={t("identity.agents.takeBackOf", { agent: embedded(agent.name), what: phrase })}
+      <button type="button" className="text-button" aria-label={t("identity.agents.narrowOf", { agent: embedded(agent.name), organization, what: phrase })} onClick={() => setNarrowing(true)}>{t("identity.agents.narrow")}</button>
+      <button type="button" className="text-button" aria-label={t("identity.agents.takeBackOf", { agent: embedded(agent.name), organization, what: phrase })}
         onClick={() => attempt(() => callCapability("identity.app.grant.revoke", { id: item.id }))}>{t("identity.agents.takeBack")}</button>
     </div>}
     {narrowing && <Narrow item={item} phrase={phrase} onClose={() => setNarrowing(false)} onDone={() => { setNarrowing(false); onChange(); }}/>}
   </li>;
 }
 
-function AgentCard({ agent, here, twice, onChange, attempt }: { agent: AgentView; here: boolean; twice: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
+function AgentCard({ agent, here, onChange, attempt }: { agent: AgentView; here: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
   const t = useT();
   const locale = useLocale();
   const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
@@ -164,15 +166,15 @@ function AgentCard({ agent, here, twice, onChange, attempt }: { agent: AgentView
         {!agent.signIn && !live.length && <p>{t("identity.agents.noItems")}</p>}
       </div>
       {live.length > 0 && <ul className="ma-items" aria-label={t("identity.agents.itemsOf", { agent: name })}>
-        {live.map((item) => <Item key={item.id} item={item} agent={agent} here={here} onChange={onChange} attempt={attempt}/>)}
+        {live.map((item) => <Item key={item.id} item={item} agent={agent} here={here} organization={organization} onChange={onChange} attempt={attempt}/>)}
       </ul>}
       {ended.length > 0 && <details className="ca-row ma-ended">
         <summary>{t("identity.agents.ended", { count: ended.length })}</summary>
-        <ul className="ma-items">{ended.map((item) => <Item key={item.id} item={item} agent={agent} here={here} onChange={onChange} attempt={attempt}/>)}</ul>
+        <ul className="ma-items">{ended.map((item) => <Item key={item.id} item={item} agent={agent} here={here} organization={organization} onChange={onChange} attempt={attempt}/>)}</ul>
       </details>}
       <div className="ca-row ma-actions">
         {elsewhere}
-        <button type="button" className="text-button" aria-label={t(twice ? "identity.agents.disconnectOfIn" : "identity.agents.disconnectOf", { agent: name, organization })}
+        <button type="button" className="text-button" aria-label={t("identity.agents.disconnectOfIn", { agent: name, organization })}
           onClick={() => attempt(() => callCapability("identity.app.revoke", { grant: agent.grant }))}>{t("identity.agents.disconnect")}</button>
       </div>
     </>}
@@ -237,12 +239,11 @@ export default function AgentsPage({ app, route }: AppPageProps) {
         {tab === "permissions" && <>
           {!list && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
           {list && !agents.length && <p className="ca-row">{t("identity.agents.none")} {withAccounts && <a className="ma-link" href="#/connect">{t("identity.agents.connectOne")}</a>}</p>}
-          {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} here={entry.workspace === current?.id}
-            twice={agents.some((other) => other.id === entry.id && other.workspace !== entry.workspace)} onChange={load} attempt={attempt}/>)}
+          {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} here={entry.workspace === current?.id} onChange={load} attempt={attempt}/>)}
           {list && <Rules rules={list.rules} organization={current?.name ?? ""}/>}
         </>}
         {tab === "activity" && <section className="ca-card" aria-labelledby="ma-activity">
-          <header><History size={24}/><div><h2 id="ma-activity">{t("identity.agents.tab.activity")}</h2></div>
+          <header><History size={24}/><div><h2 id="ma-activity">{t("identity.agents.tab.activity")}</h2><p>{t("identity.agents.activityIn", { organization: current?.name ?? "" })}</p></div>
             <label className="ma-filter">{t("identity.agents.activity.agent")}
               <select value={agent} onChange={(event) => { location.hash = `#/agents/activity${event.target.value ? `/${encodeURIComponent(event.target.value)}` : ""}`; }}>
                 <option value="">{t("identity.agents.activity.all")}</option>

@@ -636,9 +636,9 @@ test("an agent whose person lacks access is refused with a request to whoever ma
   assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_resource_owner", "waiting"]);
   assert.match(first.message, /^You may only read this note\. Request .* waits for a decision\.$/);
   // Where nobody can be asked, the refusal names the way out and carries no request; a person is not asked for either.
-  const hidden = await registry.execute("notes.note.add", { text: "hidden" }, app).catch((error: WorkspaceError) => error.toBody());
-  assert.deepEqual(hidden.detail, { resolution: "ask_resource_owner" });
-  assert.equal((await registry.execute("notes.note.add", { text: "plan" }, person()).catch((error: WorkspaceError) => error.toBody())).detail, undefined);
+  const body = (work: Promise<unknown>) => work.then(() => assert.fail("it was not refused"), (error: WorkspaceError) => error.toBody());
+  assert.deepEqual((await body(registry.execute("notes.note.add", { text: "hidden" }, app))).detail, { resolution: "ask_resource_owner" });
+  assert.equal((await body(registry.execute("notes.note.add", { text: "plan" }, person()))).detail, undefined);
   assert.deepEqual((await registry.check("notes.note.add", { text: "other" }, app)).refusal?.detail, { resolution: "ask_resource_owner" });
   const owner = contextFor({ user: { id: "owen", name: "Owen" }, kind: "person", scopes: ["read", "write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
   assert.deepEqual((await requests.list(owner, { role: "decider" })).map((request) => [request.id, request.action, request.resource]), [[first.detail.request!.id, "edit", { type: "test.fixture", id: "plan", name: "Plan" }]]);

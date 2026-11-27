@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -7,7 +8,8 @@ import { peopleCapabilities, type PeopleSearchInput } from "@open-workspace/core
 import { webhookAbilities, type ChatTarget, type RecipientSearchResult } from "@open-workspace/core/recipient";
 import type { ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { matchesName } from "./recipients.ts";
-import { as, chatFor, people, startHomeserver } from "./testing-setup.ts";
+import { selfKey } from "./rules.ts";
+import { as, chatFor, KEY, people, startHomeserver } from "./testing-setup.ts";
 
 /*
  * The conversation with oneself (BRG-012) and the recipient search the shared picker asks (BRG-011), through Chat's
@@ -109,9 +111,9 @@ test("recipient search offers Me first, then the caller's people and conversatio
 
   const launch = await search({ query: "lau" });
   assert.deepEqual(launch.results.map((entry) => [entry.kind, entry.id ?? null]), [["conversation", space.id]]);
-  // Conversations by their latest activity, then the directory's people.
+  // A group conversation is found by its people, a space by its name; then the directory's people.
   assert.deepEqual((await search({ query: "grace" })).results.map((entry) => [entry.kind, entry.id]),
-    [["conversation", group.id], ["conversation", space.id], ["member", "grace"]]);
+    [["conversation", group.id], ["member", "grace"]]);
   assert.deepEqual((await search({ query: "hed" })).results.map((entry) => [entry.kind, entry.id, entry.external]), [["member", "hedy", true]]);
   setup.settingsValues["chat.guests.allowed"] = false;
   assert.deepEqual((await search({ query: "hed" })).results, [], "a guest is not offered where Chat admits no guests");
@@ -136,9 +138,10 @@ test("outside targets and people come through the port, never to a guest, and ar
   const mine: ChatTarget = { id: "t-me", platform: "feishu", connection: "app", kind: "person", display: { platform: "Feishu", conversation: "Ada" }, can: { ...webhookAbilities, directMessages: true } };
   const asked: string[] = [];
   const targets: ChatTargets = {
-    async mine(context) { asked.push(`mine:${context.actor.id}`); return [mine]; },
-    async conversations(context, query) { asked.push(`conversations:${context.actor.id}:${query.text}`); return [slack]; },
+    async mine(context, use) { asked.push(`mine:${context.actor.id}:${use.purpose}`); return [mine]; },
+    async conversations(context, query) { asked.push(`conversations:${context.actor.id}:${query.text}:${query.purpose}:${query.from ?? ""}:${query.message ?? ""}`); return [slack]; },
     async people() { return [{ id: "p-lin", name: "Lin", account: "lin@partner.example", target: slack }]; },
+    async get() { return []; },
   };
   const setup = withDirectory({}, targets);
   const answer = await setup.call<RecipientSearchResult>("chat.recipient.search", { kinds: ["me", "target", "outsidePerson"] }, as("ada"));
@@ -158,4 +161,68 @@ test("outside targets and people come through the port, never to a guest, and ar
     assert.equal(entry.unavailable?.why, outside ? "encrypted" : undefined, JSON.stringify(entry));
   }
   assert.equal(await refusal(setup.call("chat.recipient.search", { from: own.id }, as("bob"))), "not_found", "the source is one the caller reads");
+  // The port is told what for, from where and which message, so that it applies BRG-006, BRG-014 and BRG-034.
+  await setup.call("chat.recipient.search", { kinds: ["target"], purpose: "forward", from: own.id, message: "m1", query: "s" }, as("ada"));
+  assert.equal(asked.at(-1), `conversations:ada:s:forward:${own.id}:m1`);
+
+  // Where the organization has no message server, the outside sections still answer, and Chat's own are left out.
+  const without = chatFor(homeserver.url, { "chat.matrix.url": "" }, { targets });
+  assert.deepEqual((await without.call<RecipientSearchResult>("chat.recipient.search", {}, as("ada"))).results.map((entry) => [entry.kind, entry.id ?? null]),
+    [["me", "t-me"], ["target", "t-sales"], ["outsidePerson", "p-lin"]]);
+});
+
+test("Me is a forward's and a personal flow's, never a rule's or a shared flow's, and is found by the reader's own word for it (BRG-041)", async () => {
+  const setup = withDirectory();
+  const kinds = async (input: object) => (await setup.call<RecipientSearchResult>("chat.recipient.search", input, as("ada"))).results.filter((entry) => entry.kind === "me").length;
+  assert.equal(await kinds({}), 1);
+  assert.equal(await kinds({ purpose: "flow" }), 1);
+  assert.equal(await kinds({ purpose: "flow", shared: true }), 0);
+  assert.equal(await kinds({ purpose: "rule" }), 0);
+  assert.equal(await kinds({ query: "\u6211" }), 0);
+  assert.equal(await kinds({ query: "\u6211", meName: "\u6211" }), 1);
+  assert.equal(await kinds({ query: "lov" }), 1, "by the person's own name too");
+});
+
+test("nobody can claim a person's own conversation beforehand, and it is never another conversation (BRG-012)", async () => {
+  const setup = withDirectory();
+  // The id Ada's would be made at, as someone who knew the organization's key would work it out.
+  const derived = `self:${createHmac("sha256", KEY).update("chat.self\u0000acme\u0000ada").digest("base64url").slice(0, 32)}`;
+  const direct = await setup.call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"], id: derived }, as("grace"));
+  assert.notEqual(direct.id, derived, "create takes no id of that form");
+  const space = await setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Squat", people: [], id: derived }, as("grace"));
+  assert.notEqual(space.id, derived);
+  const own = await setup.call<ConversationView>("chat.conversation.self", {}, as("ada"));
+  assert.equal(own.id, derived);
+  assert.deepEqual([own.kind, own.people.map((person) => person.id)], ["self", ["ada"]]);
+  await setup.call("chat.message.send", { conversation: own.id, text: "Ada's note" }, as("ada"));
+  assert.equal(await refusal(setup.call("chat.message.list", { conversation: own.id }, as("grace"))), "not_found");
+
+  // A row at someone's key that is not their own conversation is never handed out.
+  const stored = (await setup.repository.conversation("acme", direct.id))!;
+  await setup.repository.putConversation({ ...stored, directKey: selfKey("bob") });
+  assert.equal(await refusal(setup.call("chat.conversation.self", {}, as("bob"))), "unavailable");
+
+  // Two first uses at once make one, and a revived one is not announced as made again.
+  const [first, second] = await Promise.all([setup.call<ConversationView>("chat.conversation.self", {}, as("mei")), setup.call<ConversationView>("chat.conversation.self", {}, as("mei"))]);
+  assert.equal(first.id, second.id);
+  const made = () => setup.of("chat.conversation.created").filter((event) => (event.data as { conversation: string }).conversation === first.id).length;
+  assert.equal(made(), 1);
+  const member = (await setup.repository.member("acme", first.id, "mei"))!;
+  await setup.repository.putMember({ ...member, state: "removed" });
+  assert.equal((await setup.call<ConversationView>("chat.conversation.self", {}, as("mei"))).id, first.id);
+  assert.equal(made(), 1);
+});
+
+test("one's own conversation is kept when its person leaves the organization, and retention treats it as a direct message", async () => {
+  const setup = withDirectory({ "chat.retention.directDays": 30 });
+  const own = await setup.call<ConversationView>("chat.conversation.self", {}, as("ada"));
+  const old = await setup.call<ChatMessage>("chat.message.send", { conversation: own.id, text: "old note" }, as("ada"));
+  await setup.call("chat.message.send", { conversation: own.id, text: "fresh note" }, as("ada"));
+  await setup.chat.forget("acme", "ada", "membership");
+  assert.equal((await setup.repository.member("acme", own.id, "ada"))?.state, "active");
+  const stored = (await setup.repository.message("acme", old.id))!;
+  await setup.repository.atomically("acme", (store) => store.putMessage({ ...stored, sentAt: Date.now() - 31 * 24 * 60 * 60 * 1000 }));
+  assert.equal((await setup.chat.retain("acme")).removed, 1);
+  const left = await setup.call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: own.id }, as("ada"));
+  assert.deepEqual(left.messages.map((message) => message.text), ["fresh note"]);
 });

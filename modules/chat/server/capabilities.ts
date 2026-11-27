@@ -214,8 +214,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["kind", "people"]),
       output: conversation,
     }, (input, context) => chat.create(context, input as never)),
-    // Defined in the core, where the client core's recipient picker reads it from (BRG-011).
-    { definition: recipientCapabilities.search, availability, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
+    // Defined in the core, where the client core's recipient picker reads it from (BRG-011). It answers where Chat has
+    // no message server too: outside targets do not need one, and Chat's own places are then left out.
+    { definition: recipientCapabilities.search, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
     command({
       id: "chat.conversation.self", idempotent: true,
       // Making it adds nobody but the caller, and reading it afterwards asks for the conversation like any other.

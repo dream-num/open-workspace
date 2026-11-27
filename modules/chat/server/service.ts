@@ -548,6 +548,22 @@ export function createChat(deps: ChatDeps) {
     rolesOf,
     people: peopleOf,
 
+    /**
+     * The conversations the caller reads now, as the index keeps them, most recent first: no message is read, so the
+     * recipient picker may ask at every key it is typed (chat.recipient.search).
+     */
+    async places(context: ExecutionContext) {
+      const role = await callerRole(context);
+      const rows: StoredConversation[] = [];
+      for (const member of await repository.memberships(context.workspace, context.actor.id)) {
+        if (member.state !== "active") continue;
+        const conversation = await repository.conversation(context.workspace, member.conversation);
+        if (!conversation || conversation.deletedAt || (role === "guest" && !admitsGuests(conversation))) continue;
+        rows.push(conversation);
+      }
+      return rows.sort((left, right) => right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
+    },
+
     async conversations(context: ExecutionContext, filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) {
       const role = await callerRole(context);
       const memberships = (await repository.memberships(context.workspace, context.actor.id)).filter((member) => member.state === "active");

@@ -48,6 +48,8 @@ import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
 import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { agentAccounts } from "./agents.ts";
+import { myAgentEvents, myAgents } from "./my-agents.ts";
+import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { signInServiceSettings } from "./openid.ts";
 import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -115,10 +117,10 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, INSIDE_AGENT_FEED],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       const catalog = services.find(CAPABILITIES);
@@ -134,8 +136,17 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       // People's approved browsers (EN2): without a store of them, no browser stands and none is approved.
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
-      services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
+      const agents = agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS));
+      services.provide(AGENT_ACCOUNTS, agents);
       const running = signIn.serve(context);
+      // My agents (AGP-040): each person's agents, what each may do and what each did, from the grants and the audit
+      // record kept here. Whoever runs the inside agent adds to it when asked, and is looked up only then.
+      if (catalog) {
+        running.capabilities = [...running.capabilities ?? [], ...myAgents({
+          registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
+          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED),
+        }).capabilities];
+      }
       const platforms = services.find(CHAT_PLATFORMS);
       const secrets = services.find(SECRETS);
       const events = services.find(EVENTS);

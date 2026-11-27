@@ -7,6 +7,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import { finished, type TaskHandle, type TaskPriority, type TaskState, type TaskView } from "@open-workspace/core/task";
 import { admittedReach, approval, boundTargets, itemCeiling, missingGrant, receiptRoot, taskAuthorityLost, taskPrincipal, withinTask, type GrantContext, type TaskReach } from "../agent-grants.ts";
 import { agentCall } from "../agents.ts";
+import { Unrecorded } from "../audit.ts";
 import { productLocalization, subjectOf, type LocalizationResolver } from "../localization.ts";
 import { token, turnedOffReason } from "../module.ts";
 import type { TaskFilter, TaskRecord, TaskRepository } from "./repository.ts";
@@ -319,7 +320,8 @@ export function createTasks(options: TaskOptions): Tasks {
       state.failures += 1;
       if (state.failures >= queue.breaker.failures) state.restingUntil = now() + queue.breaker.cooldownMs;
     }
-    if (final.has(code) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
+    // A change that was made and could not be recorded is not made a second time: the step ends as failed and says so.
+    if (final.has(code) || (error instanceof Unrecorded && error.changed) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
       const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
       await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + pause, error: refusal, waitingFor: message });

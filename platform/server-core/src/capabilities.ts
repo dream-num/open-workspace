@@ -12,7 +12,7 @@ import { admittedReach, approval, boundTargets, checkItems, checkServiceTaskTarg
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
-import type { AuditRecord, AuditRepository } from "./audit.ts";
+import { recordedFirst, Unrecorded, type AuditRecord, type AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
@@ -365,27 +365,38 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
     async execute(id, input, context, signal) {
       const operation: NonNullable<AuditRecord["operation"]> = {};
+      let output: unknown;
       try {
-        const output = await run(id, input, context, operation, signal);
-        await audit(id, context, "done", operation);
-        return output;
+        output = await run(id, input, context, operation, signal);
       } catch (error) {
-        await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", operation);
+        // For a caller whose record comes first, a refusal that cannot be recorded is answered as unavailable too.
+        await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", operation, error instanceof Unrecorded && error.changed);
         throw error;
       }
+      // The result is handed over only after its record: where the record must be written and is not, nothing is.
+      await audit(id, context, "done", operation);
+      return output;
     },
   };
 
-  async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"]) {
+  /** `changed`: a change this call caused was already made, whatever the outcome recorded here. */
+  async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"], changed = false) {
     options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
     const definition = entries.get(id)?.definition;
     if (!options.audit || (outcome === "done" && !context.delegation?.task && definition?.kind !== "command" && !definition?.audited)) return;
     const taskId = context.delegation?.task ?? context.taskId;
-    await options.audit.add({
+    const written = options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(taskId && { taskId }),
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(operation && Object.keys(operation).length && { operation }),
-    }).catch(() => undefined);
+    });
+    // A person's own call is answered whether or not its record could be kept, as before.
+    if (!recordedFirst(context)) return void await written.catch(() => undefined);
+    try {
+      await written;
+    } catch {
+      throw new Unrecorded(changed || (outcome === "done" && definition?.kind === "command"));
+    }
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,

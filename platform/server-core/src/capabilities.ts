@@ -226,6 +226,8 @@ function operationIdOf(context: ExecutionContext, admitted?: TaskReach["operatio
 
 /** How long an idempotency key keeps its answer. */
 export const IDEMPOTENCY_TTL = 24 * 60 * 60 * 1000;
+/** Where a key's receipt is kept: the caller's kind, app, grant and key, and a task's credential its task. The separator is outside the public key alphabet. */
+const receiptKeyOf = (context: ExecutionContext, key: string) => "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, key, ...(context.delegation?.task ? [context.delegation.task] : [])])).digest("hex");
 
 /** One call, as the audit log will keep it. */
 export interface ExecutionRecord {
@@ -534,7 +536,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (!carried && !excepted) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
         if (!carried) asks = ruling;
       }
-      if (ruling.decision === "ask" && !confirmedInput) {
+      // A terminal its person trusts (a device sign-in, requirements-agent-permissions.md section 11, item 23): until
+      // then "ask first" is the person's own asking for the calls through that grant, and the record says it ran so.
+      // A rule that forbids still forbids, above; nothing else is skipped.
+      const trustedUntil = context.delegation?.trustedUntil;
+      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && trustedUntil !== undefined && trustedUntil > now()) {
+        operation.trusted = { rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil };
+      } else if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
         if (own || !options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
         asks = ruling;
@@ -698,8 +706,19 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let confirmation: RequestRecord | undefined;
     let askAgain: ((resolved?: ConfirmedAct) => Promise<WorkspaceError>) | undefined;
     let foreseen: ConfirmedAct | undefined;
+    const callerKey = context.idempotencyKey;
     if (asks && options.requests) {
       const requests = options.requests;
+      // The caller's key already answered a confirmed act with another input: that is a conflict, as for any key,
+      // not a new act to ask about (issue 483).
+      if (callerKey && options.idempotency && definition.kind === "command" && capability.retainResult !== false && !context.preview) {
+        const at = now();
+        const there = await options.idempotency.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKeyOf(context, callerKey), capability: id, fingerprint: fingerprintOf(id, given), createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
+        if (!there) await options.idempotency.release(context.workspace, context.actor.id, receiptKeyOf(context, callerKey));
+        else if (there.capability !== id || there.fingerprint !== fingerprintOf(id, given)) {
+          throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+        }
+      }
       // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
       let unresolved: unknown;
       if (capability.confirmation) {
@@ -731,7 +750,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain };
+    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey };
   }
 
   async function run(id: string, input: unknown, caller: ExecutionContext, recording: Recording, signal?: AbortSignal): Promise<unknown> {
@@ -763,8 +782,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     // A preview changes nothing, so there is nothing for a key to keep from being done twice.
     const keyed = capability.retainResult !== false && options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
-    // The separator is outside the public key alphabet. Older receipts have no grant provenance.
-    const receiptKey = keyed ? "v2|" + createHash("sha256").update(JSON.stringify([context.actor.kind, context.delegation?.client, context.delegation?.grant, context.idempotencyKey, ...(context.delegation?.task ? [context.delegation.task] : [])])).digest("hex") : "";
+    // Older receipts have no grant provenance.
+    const receiptKey = keyed ? receiptKeyOf(context, context.idempotencyKey!) : "";
+    // A confirmed act runs under its confirmation's key; the key its caller gave keeps a receipt of it as well, so that
+    // the same key with another input is refused as a conflict rather than asked about as a new act (issue 483).
+    const callerReceipt = keyed && confirmation && admission.callerKey ? receiptKeyOf(context, admission.callerKey) : undefined;
     const needsResultCheck = context.channel === "mcp" || Boolean(context.delegation);
     let resumed: { output: unknown } | undefined;
     if (keyed) {
@@ -784,8 +806,15 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         await capability.authorizeResult?.(given as Record<string, unknown>, context, resumed.output);
       }
       if (kept && definition.oneTimeResult) throw new WorkspaceError("conflict", "This operation completed and its one-time result was not retained.", { hint: "Check the resource before explicitly requesting a replacement credential.", retryable: false });
+      if (!kept && callerReceipt) {
+        const mine = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: callerReceipt, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
+        if (mine) {
+          await keyed.release(context.workspace, context.actor.id, receiptKey);
+          throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+        }
+      }
       if (kept && !resumed) {
-        if (!kept.output || (needsResultCheck && !capability.authorizeResult)) {
+        if (!kept.output || (needsResultCheck && !capability.authorizeResult && !confirmation)) {
           throw new WorkspaceError("conflict", "This operation completed. Read the resource to see its result.", { detail: { completed: true, retained: false }, retryable: false });
         }
         const { value } = kept.output as { value: unknown };
@@ -813,6 +842,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(context, invoke) : invoke());
     } catch (error) {
       await keyed?.release(context.workspace, context.actor.id, receiptKey);
+      if (callerReceipt) await keyed?.release(context.workspace, context.actor.id, callerReceipt);
       if (error instanceof WorkspaceError) {
         if (error.code === "forbidden" && definition.administrative && !administers(context.role) && !context.scopes.includes("admin") && !error.toBody().detail) {
           throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_admin" } });
@@ -826,8 +856,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (keyed) {
       // Every successful effect completes its receipt. Images, one-time values and results without a
       // delegated read check leave a completion-only receipt and can never re-run the command.
-      const retain = !(output instanceof Picture) && !definition.oneTimeResult && (!needsResultCheck || capability.authorizeResult);
-      await keyed.complete(context.workspace, context.actor.id, receiptKey, retain ? { value: output === undefined ? null : JSON.parse(JSON.stringify(output)) } : null);
+      // A confirmed act keeps its answer too (issue 483): a repeat under its key and input is admitted again as the
+      // first call was, policy, access and the grant's items, and finds the same approval, which binds this input;
+      // what it is answered is what its person approved being done.
+      const retain = !(output instanceof Picture) && !definition.oneTimeResult && (!needsResultCheck || capability.authorizeResult || Boolean(confirmation));
+      const kept = retain ? { value: output === undefined ? null : JSON.parse(JSON.stringify(output)) } : null;
+      await keyed.complete(context.workspace, context.actor.id, receiptKey, kept);
+      if (callerReceipt) await keyed.complete(context.workspace, context.actor.id, callerReceipt, kept);
     }
     if (agentCall(context) && !context.preview && !(output instanceof Picture)) {
       // What the act made is named by its result alone: the record keeps the id, so that it can be opened and undone.

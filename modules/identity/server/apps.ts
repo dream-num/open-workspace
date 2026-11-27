@@ -31,6 +31,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import { taskConsent, taskConsentDigest } from "./task-consent.ts";
 import { mentionGrantDetails } from "@open-workspace/server-core/task-credentials";
 import { taskTokens } from "./task-tokens.ts";
+import { answerTrust, chosenTrust, trustedNow, trustOffer } from "./trust.ts";
 
 /*
  * The workspace as an OAuth 2.1 authorization server for apps and programs (K1; docs/design/clients.md). An app
@@ -281,9 +282,11 @@ export function appsServer(options: AppsOptions) {
     if (!workspace || !(await admitted(grant.workspace, client.id)).ok) return null;
     const scopes: Scope[] = (["read", "write"] as const).filter((scope) => grant.scopes.includes(scope));
     if (grant.scopes.includes("administer") && await accounts.isAdministrator(user.id)) scopes.push("admin");
+    // A terminal its person trusts is read afresh too: "Stop trusting" holds from the next call (trust.ts).
+    const trustedUntil = trustedNow(grant, Date.now());
     return {
       user, kind: "person", scopes, workspace: { ...workspace, role: roleFor(workspace.role, grant.scopes) },
-      via: { client: client.id, name: client.name, grant: grant.id, ...(grant.scopes.includes("administer") ? { administer: true as const } : {}) },
+      via: { client: client.id, name: client.name, grant: grant.id, ...(grant.scopes.includes("administer") ? { administer: true as const } : {}), ...(trustedUntil ? { trustedUntil } : {}) },
     };
   }
 
@@ -318,7 +321,7 @@ export function appsServer(options: AppsOptions) {
    * What the page needs to ask the person, after checking that the request can be answered at all. The grant would
    * be for the organization the person chose on the page, `wanted`, or else the one their session works in.
    */
-  async function described(holder: SessionHolder, asked: { clientId: string; scopes: string[]; details: AuthorizationDetail[] }, wanted?: string, taskClient?: AppClient) {
+  async function described(holder: SessionHolder, asked: { clientId: string; scopes: string[]; details: AuthorizationDetail[]; device?: boolean }, wanted?: string, taskClient?: AppClient) {
     const client = taskClient ?? await appClient(asked.clientId);
     if (!client) throw new OAuthError("invalid_client", "There is no app with this id. Ask its maker to register it again.");
     const workspaces = await memberships.of(holder.user.id);
@@ -333,7 +336,9 @@ export function appsServer(options: AppsOptions) {
     const items = asked.details.length ? await grantOffers(reader, workspace.id, client.id, asked.details) : undefined;
     // A request for scopes alone would be given one item for everything they allow: the page shows it to be unticked.
     const everything = items ? undefined : (await grantOffers(reader, workspace.id, client.id, [scopeWideDetail]))[0];
-    return { client, workspace, workspaces, scopes, items, everything, refusal: admission.ok ? undefined : admission.reason };
+    // Only a program in a terminal, which signs in with a device code, may be trusted; an app in a browser never is.
+    const trust = asked.device ? await trustOffer(reader, workspace.id) : undefined;
+    return { client, workspace, workspaces, scopes, items, everything, trust, refusal: admission.ok ? undefined : admission.reason };
   }
 
   /**
@@ -681,7 +686,7 @@ export function appsServer(options: AppsOptions) {
 
     // The page's own steps: what to ask the person, and their answer. Only the workspace's own page, signed in, takes them.
     // `workspace` is the organization the person chose on the page; `account` is who the page showed as signed in.
-    type Asked = AuthorizationRequest & { userCode?: string; selected?: unknown; approve?: boolean; workspace?: string; account?: string };
+    type Asked = AuthorizationRequest & { userCode?: string; selected?: unknown; approve?: boolean; workspace?: string; account?: string; trust?: unknown };
     const wanted = (body: Asked) => typeof body.workspace === "string" && body.workspace ? body.workspace : undefined;
     const pageRequest = async (raw: IncomingMessage, body: Asked) => {
       const holder = await options.holderOf(raw);
@@ -705,13 +710,13 @@ export function appsServer(options: AppsOptions) {
         if (!code || code.kind !== "device" || code.state !== "pending" || code.expiresAt <= Date.now()) {
           throw new OAuthError("invalid_request", "That code is not waiting for an answer. Check it, or start again in the program.", 404);
         }
-        return { holder, device: code, ...await described(holder, { clientId: code.clientId, scopes: code.scopes, details: requestedDetails(code.authorizationDetails) }, wanted(body)) };
+        return { holder, device: code, ...await described(holder, { clientId: code.clientId, scopes: code.scopes, details: requestedDetails(code.authorizationDetails), device: true }, wanted(body)) };
       }
       const checked = await checkedRequest(body);
       if (checked.app) return { holder, checked, ...await describedSignIn(holder, checked.client, checked.app, checked.scopes, checked.parameters) };
       return { holder, checked, ...await described(holder, { clientId: checked.client.id, scopes: checked.scopes, details: checked.details }, wanted(body)) };
     };
-    type Found = { items?: ConsentRequestView["items"]; everything?: NonNullable<ConsentRequestView["items"]>[number]; client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string; signIn?: true; granted?: boolean; reauthenticate?: boolean };
+    type Found = { items?: ConsentRequestView["items"]; everything?: NonNullable<ConsentRequestView["items"]>[number]; trust?: ConsentRequestView["trust"]; client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string; signIn?: true; granted?: boolean; reauthenticate?: boolean };
     const view = (found: Found, holder: SessionHolder): ConsentRequestView => ({
       app: { id: found.client.id, name: found.client.name, ...(found.client.uri ? { uri: found.client.uri } : {}) },
       workspace: { id: found.workspace.id, name: found.workspace.name },
@@ -719,6 +724,7 @@ export function appsServer(options: AppsOptions) {
       person: { id: holder.user.id, name: holder.user.name, ...(holder.user.email ? { email: holder.user.email } : {}) },
       scopes: found.scopes, ...(found.items ? { items: found.items } : {}),
       ...(found.everything ? { everything: { choices: found.everything.choices, duration: found.everything.duration } } : {}),
+      ...(found.trust ? { trust: found.trust } : {}),
       ...(found.refusal ? { refusal: found.refusal } : {}),
       ...(found.signIn ? { signIn: true, granted: found.granted === true, reauthenticate: found.reauthenticate === true } : {}),
     });
@@ -772,6 +778,8 @@ export function appsServer(options: AppsOptions) {
         const everything = "everything" in found ? found.everything : undefined;
         const items = asksDetails ? approvedItems(found.items!, body.selected)
           : !everything ? [] : body.selected === undefined ? [{ detail: everything.detail, duration: everything.duration }] : approvedItems([everything], body.selected);
+        // Trusting the terminal is offered for a device sign-in alone, within the organization's durations (trust.ts).
+        const trust = device ? chosenTrust("trust" in found ? found.trust : undefined, body.trust) : chosenTrust(undefined, body.trust);
         // Unticked on the page: the person connects the app without it, so one that stood from before ends too.
         const withdrawn = Boolean(everything) && Array.isArray(body.selected) && !items.length;
         const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
@@ -791,6 +799,8 @@ export function appsServer(options: AppsOptions) {
           if ("taskReturn" in found) return { redirect: found.taskReturn };
           if (device) {
             if (!await store.moveCode(device.id, "pending", "approved", grant.id)) throw new OAuthError("invalid_request", "That code was answered already.", 409);
+            // This sign-in's answer decides whether the terminal is trusted, and for how long: a new trust, or none.
+            await answerTrust(store, options.events, context, grant, trust, now);
             return { done: true, approved: true };
           }
           if (!checked) throw new OAuthError("invalid_request", "The request names neither a code nor an app.");

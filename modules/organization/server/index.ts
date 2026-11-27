@@ -15,7 +15,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { DIRECTORY, type AgentSource, type SharedPlaces } from "@open-workspace/server-core/directory";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
-import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { ACCOUNT_ADDRESSES, MEMBERSHIPS, type AccountAddresses, type Memberships } from "@open-workspace/server-core/memberships";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -136,7 +136,9 @@ export async function cancelWaiting(tasks: Tasks, workspace: string, userId: str
   return cancelled;
 }
 
-export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined): Memberships {
+export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined,
+  /** Whose verified address an address is: the accounts module answers it (`ACCOUNT_ADDRESSES`), looked up when used. */
+  addresses: () => AccountAddresses | undefined = () => undefined): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
@@ -153,6 +155,20 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         return new Map(member ? [[user, member.role]] : []);
       }
       return new Map((await repository.activeRoles(workspace, userIds)).map(({ userId, role }) => [userId, role]));
+    },
+    async membersByAddress(workspace, given) {
+      const found = new Map<string, WorkspaceRole>();
+      const asked = [...new Set(given.map((address) => address.trim().toLowerCase()).filter(Boolean))];
+      const accounts = asked.length ? await addresses()?.accountsOf(asked) : undefined;
+      if (!accounts?.size) return found;
+      // Who holds an address is the accounts module's answer; whether they belong here, and how, is this module's.
+      const roles = new Map((await repository.activeRoles(workspace, [...new Set([...accounts.values()].flat())])).map(({ userId, role }) => [userId, role]));
+      for (const [address, holders] of accounts) {
+        const held = holders.map((holder) => roles.get(holder)).filter((role): role is WorkspaceRole => role !== undefined);
+        // An address two accounts hold verified counts as inside only where a member holding it is not a guest.
+        if (held.length) found.set(address, held.find((role) => role !== "guest") ?? held[0]);
+      }
+      return found;
     },
     admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
       const join = async (workspace: string, as: WorkspaceRole, source: string) => {
@@ -587,7 +603,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS],
+    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -624,7 +640,7 @@ export const organization: ServerModule = {
     const page = context.config.url && URL.canParse(context.config.url) ? new URL(context.config.url).origin : undefined;
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
-    services.provide(MEMBERSHIPS, membershipsOf(repository, news));
+    services.provide(MEMBERSHIPS, membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES)));
     // A member suspended or removed takes the work they left waiting with them (ENT-012): conversions, exports and
     // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
     const tasks = services.find(TASKS);

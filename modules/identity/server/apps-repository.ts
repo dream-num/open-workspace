@@ -37,6 +37,11 @@ export interface AppGrant {
   /** When a token of it was last used. */
   usedAt?: number;
   revokedAt?: number;
+  /**
+   * Until when its person trusts the terminal it signed in from, chosen on a device sign-in's consent page: before
+   * then "ask first" is their own asking for calls through it. Ended by "Stop trusting" and by revoking the grant.
+   */
+  trustedUntil?: number;
 }
 
 /**
@@ -225,7 +230,9 @@ export interface AppsRepository {
   grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient; workspaceName?: string }[]>;
   /** Active grants to one app in this organization, ordered by grant ID. Includes former members. */
   grantsIn(workspace: string, app: string, after: string, limit: number): Promise<OrganizationAppGrant[]>;
-  /** Takes the grant back, and every token made from it. */
+  /** Sets until when the person trusts the grant's terminal, or with `undefined` ends the trust. Answers whether the grant stands. */
+  trustGrant(id: string, until: number | undefined): Promise<boolean>;
+  /** Takes the grant back, and every token made from it, and ends any trust in its terminal. */
   revokeGrant(id: string, now: number): Promise<void>;
 
   putCode(code: AppCode): Promise<void>;

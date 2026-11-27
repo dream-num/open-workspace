@@ -79,6 +79,7 @@ function Step({ step, undo, busy, onUndo }: { step: ActivityStep; undo: boolean;
     {step.reason && <p><UserText>{step.reason}</UserText></p>}
     {step.code && !step.resolution && !step.reason && <p>{t("identity.agents.step.code", { code: step.code })}</p>}
     {step.rule && <p className="ma-note">{t("identity.agents.step.rule", { rule: step.rule.key, level: level(step.rule.level) })}</p>}
+    {step.trusted && <p className="ma-note">{t("identity.agents.step.trusted")}</p>}
     {step.request && <p>{t("identity.agents.step.request", { request: step.request })}</p>}
     {step.attempts > 1 && <p>{t("identity.agents.step.attempts", { count: step.attempts })}</p>}
     {step.queued && <p className="ma-note">{step.queued.state ? t("identity.agents.step.queuedState", { task: step.queued.task, state: step.queued.state }) : t("identity.agents.step.queued", { task: step.queued.task })}</p>}

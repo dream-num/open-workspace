@@ -190,4 +190,6 @@ export const appsMigrations: Migration[] = [
   { id: 245, name: "operation receipts for single-use grants", sqlite: grantReceipts, postgres: grantReceipts },
   { id: 246, name: "acts spent by a root task", sqlite: receiptActs, postgres: receiptActs },
   { id: 258, name: "the credential of one mention task: its reference, its bearer and its consent", sqlite: taskCredentials, postgres: taskCredentials },
+  // Until when a person trusts the terminal a device sign-in came from (K1; requirements-agent-permissions.md, section 11, item 23).
+  { id: 262, name: "a terminal its person trusts for a while", sqlite: "ALTER TABLE oauth_grants ADD COLUMN trusted_until INTEGER;", postgres: "ALTER TABLE oauth_grants ADD COLUMN trusted_until BIGINT;" },
 ];

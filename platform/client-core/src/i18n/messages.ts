@@ -563,7 +563,6 @@ export default {
   "workspace.recipients.inside": "People and conversations",
   "workspace.recipients.outsideConversations": "Outside conversations",
   "workspace.recipients.outsidePeople": "Outside people",
-  "workspace.recipients.meHere": "Me",
   "workspace.recipients.meDetail": "{name} · Your own conversation in Chat",
   "workspace.recipients.meOn": "Me on {platform}",
   "workspace.recipients.space": "{count, plural, one {Space · # member} other {Space · # members}}",

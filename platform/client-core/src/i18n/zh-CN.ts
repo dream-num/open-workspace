@@ -565,7 +565,6 @@ export default {
   "workspace.recipients.inside": "人员和对话",
   "workspace.recipients.outsideConversations": "外部对话",
   "workspace.recipients.outsidePeople": "外部人员",
-  "workspace.recipients.meHere": "我",
   "workspace.recipients.meDetail": "{name} · 您在 Chat 中与自己的对话",
   "workspace.recipients.meOn": "我在 {platform} 上",
   "workspace.recipients.space": "聊天室 · {count} 位成员",

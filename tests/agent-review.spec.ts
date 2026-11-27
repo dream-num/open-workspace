@@ -75,7 +75,7 @@ test("the owner turns the setting on, an agent's change is not in the document u
   try {
     // The organization's agent: a service account Hedy lets edit the quote.
     const issued = await call<{ account: { id: string }; credential: { secret: string } }>(hedy, "identity.serviceaccount.create",
-      { name: `Pricing ${stamp}`, purpose: "Keeps the prices of the quotes up to date", responsible: "hedy" });
+      { name: `Pricing ${stamp}`, purpose: "Keeps the prices of the quotes up to date", responsible: (await (await hedy.request.get(api("session"))).json()).principal.user.id });
     await call(hedy, "drive.access.grant", { id: quote, subject: { kind: "user", id: issued.account.id }, role: "editor" });
     const token = await (await hedy.request.post(api("oauth/token"), {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -105,7 +105,8 @@ test("the owner turns the setting on, an agent's change is not in the document u
       const row = dialog.getByRole("row", { name: /Submitted for review/ });
       await expect(row).toContainText(`Pricing ${stamp}`);
       await row.getByRole("button", { name: "Merge", exact: true }).click();
-      await expect(dialog.getByRole("row", { name: /Merged/ })).toContainText("Hedy Lamarr");
+      // The header's "Merged by" column is not the worktree's state: the row is the one that starts with it.
+      await expect(dialog.getByRole("row", { name: /^Merged\b/ })).toContainText("Hedy Lamarr");
       expect(await values()).toContain("Lamp");
     });
   } finally {

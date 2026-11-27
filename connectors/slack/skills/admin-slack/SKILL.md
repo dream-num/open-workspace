@@ -21,7 +21,7 @@ Open Workspace {{version}}. Use this when an administrator wants people to menti
 ## Check first
 
 - `capability:identity.platform.list` lists the chat platforms this server has. Without `slack` in it the Slack connector is not installed: stop, and tell the administrator that the deployment's features decide that.
-- `capability:identity.platform.installation.list` lists the organization's installations: for each its `state` (`pending`, `active`, `off`), `signingSecretSet`, `botTokenSet`, `botUserId`, `verifiedAt` (the first request Slack signed correctly), `reason` and `revokedAt`, its `requestUrl` and its `manifest`. An installation for the same Slack team is continued, never made twice.
+- `capability:identity.platform.installation.list` lists the organization's installations: for each its `state` (`pending`, `active`, `off`), its `credentials` (`signingSecret` and `botToken`, each with whether it is `set`, never its value), `botUserId`, `verifiedAt` (the first request Slack signed correctly), `reason` and `revokedAt`, its `requestUrl` and its `manifest`. An installation for the same Slack team is continued, never made twice.
 - A refusal `not_configured` that names `WORKSPACE_URL` means the workspace has no public HTTPS address: Slack cannot reach it. That is the deployment's variable `WORKSPACE_URL`; the administrator of the server sets it and restarts.
 
 ## Steps
@@ -29,11 +29,11 @@ Open Workspace {{version}}. Use this when an administrator wants people to menti
 1. Ask for the Slack workspace's team ID (it starts with `T`; it is not a secret) and, if they want one, the app's name. Slack shows the ID in the address of the workspace opened in a browser, `app.slack.com/client/T…`.
 2. Create the installation: `capability:identity.platform.installation.create` with `platform` `slack`, `installation` the team ID and `appName`. Give no `botUserId`: Slack names the bot from its token, and a manual one is refused. The answer holds the `manifest` and the `requestUrl`; the installation is `pending`.
 3. The administrator creates the Slack app from that manifest and brings back nothing: they paste the signing secret into Admin themselves (see Outside the workspace, steps 1 to 3).
-4. Read `capability:identity.platform.installation.list` until `signingSecretSet` is true. Then the administrator has Slack verify the request address and installs the app (Outside, steps 4 and 5), and pastes the bot token into Admin (step 6).
+4. Read `capability:identity.platform.installation.list` until the credential `signingSecret` is `set`. Then the administrator has Slack verify the request address and installs the app (Outside, steps 4 and 5), and pastes the bot token into Admin (step 6).
 5. Read the list again. With both secrets set the workspace asks Slack who the bot is: `botUserId` appears and `state` becomes `active`. `verifiedAt` is set by the first request Slack signs correctly.
 6. Tell the administrator how people start: invite the app to a channel (`/invite @<app name>`), mention it, and follow the private reply's link, which works once for `setting:identity.platform.linkLifetimeMinutes` minutes (10 unless changed): they sign in to the workspace, review the two accounts and confirm. From then on their mentions are answered in the thread.
 
-Never call `capability:identity.platform.installation.update` with `signingSecret` or `botToken`: those two fields are the administrator's, in Admin. Use it only for `state`.
+Never call `capability:identity.platform.installation.update` with `credentials`: `signingSecret` and `botToken` are the administrator's, typed into Admin. Use it only for `state`.
 
 ## Outside the workspace
 
@@ -58,7 +58,7 @@ In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps
 | --- | --- |
 | `conflict` on create | That Slack team already has an installation here, in this or another organization. Read the list; continue the one there |
 | `invalid_input`: the platform identifies the bot from its token | A `botUserId` was given. Leave it out |
-| Slack says the Request URL did not answer the challenge | The signing secret is not saved yet or is another app's, the installation is `off`, or Slack cannot reach `WORKSPACE_URL`. Check `signingSecretSet` and `state`, then Retry in Slack |
+| Slack says the Request URL did not answer the challenge | The signing secret is not saved yet or is another app's, the installation is `off`, or Slack cannot reach `WORKSPACE_URL`. Check that `signingSecret` is `set` and the `state`, then Retry in Slack |
 | Saving the token is refused: the platform could not identify a bot | It is not this app's bot token (a user token starts with `xoxp-`). Copy the Bot User OAuth Token again |
 | `state` stays `pending` with both secrets set | Slack was busy when the workspace asked who the bot is; it asks again by itself. Read again in a minute |
 | `reason` `revoked` with a `revokedAt` | Slack said the token is revoked or the app was removed. The administrator installs the app again, pastes the new bot token, then turns the installation on |

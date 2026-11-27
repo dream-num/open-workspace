@@ -22,6 +22,12 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
     assert.equal(await repo.destination("test-chat", "test-team"), undefined);
     assert.equal((await repo.destination("test-chat", "test-public-id"))?.id, "first");
     await repo.update({ ...installation, credentials, updatedAt: 13 });
+    // The platform's organization a first verified post named is kept, and forgotten with the installation's id.
+    assert.equal((await repo.installation("default", "first"))?.tenant, undefined);
+    await repo.update({ ...installation, credentials, tenant: "test-tenant", updatedAt: 13 });
+    assert.equal((await repo.destination("test-chat", "test-team"))?.tenant, "test-tenant");
+    await repo.update({ ...installation, credentials, updatedAt: 13 });
+    assert.equal((await repo.installation("default", "first"))?.tenant, undefined);
     const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "ignored", outcome: "from_a_bot" };
     assert.deepEqual((await Promise.all([repo.claim(row), repo.claim(row)])).sort(), [false, true]);
     assert.ok(await repo.create({ ...installation, id: "second", installation: "another-team" }));

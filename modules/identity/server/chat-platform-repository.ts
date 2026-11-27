@@ -13,6 +13,9 @@ export interface StoredInstallation extends Omit<ChatInstallation, "installation
   installation: string;
   /** By the ids the platform's connector declares. */
   credentials: Record<string, StoredCredential>;
+  /** For a connector with `tenant`: the platform's organization the first verified delivery named, which every later
+   * one must name. It goes with the installation's id: another id is another app, still to be heard from. */
+  tenant?: string;
 }
 
 /**

@@ -101,3 +101,11 @@ const signatures = (time: string) => `
 export const chatPlatformSignaturesMigration: Migration = {
   id: 268, name: "identity: chat platform signatures taken once, for a platform that signs only its time", sqlite: signatures("INTEGER"), postgres: signatures("BIGINT"),
 };
+
+// Such a platform's post also names the organization its robot belongs to (DingTalk's chatbotCorpId), outside what
+// the signature covers. The first one a verified post names is kept with the installation, and another is refused.
+const tenant = "ALTER TABLE chat_platform_installations ADD COLUMN tenant TEXT;";
+
+export const chatPlatformTenantMigration: Migration = {
+  id: 269, name: "identity: the platform organization a chat installation's first verified post named", sqlite: tenant, postgres: tenant,
+};

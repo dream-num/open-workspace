@@ -35,6 +35,8 @@ Open Workspace {{version}}. Use this when an administrator wants people to menti
 
 Never call `capability:identity.platform.installation.update` with `credentials`: `signingSecret` and `botToken` are the administrator's, typed into Admin. Use it only for `state`.
 
+**A weekly report in a channel**, where the organization wants one: `capability:identity.platform.schedule.add` with the installation's id, the `conversation`, `kind` `weekly_report`, the organization's service account that writes it (never a person: scheduled work runs as the organization), the `sourceId` of the Drive folder or shared drive whose weekly changes it reports, which that service account must be able to read, and a `schedule` with its `start` and `recurrence` `FREQ=WEEKLY` (the organization's zone unless `timeZone` names one). `capability:identity.platform.schedule.list` lists an installation's schedules; `capability:identity.platform.schedule.remove` stops one.
+
 ## Outside the workspace
 
 In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps to the Slack workspace:
@@ -72,3 +74,4 @@ Signed deliveries and the text of their mentions are kept `setting:identity.plat
 - Pause: `capability:identity.platform.installation.update` with `state` `off`. Its address stops accepting Slack's requests; credentials and links stay. `state` `on` resumes it.
 - Remove: `capability:identity.platform.installation.remove` deletes the installation, its credentials and its saved deliveries for good. Ask first. The Slack app itself is removed in Slack, under **Basic Information › Delete App**.
 - One person's link: they remove it themselves with `capability:identity.platform.link.remove`; `capability:identity.platform.link.list` shows them their own.
+- A weekly report: `capability:identity.platform.schedule.remove` stops its future occurrences; reports already posted stay. Ask first.

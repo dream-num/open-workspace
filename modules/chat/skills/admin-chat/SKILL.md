@@ -35,7 +35,7 @@ Open Workspace {{version}}. Use this when an organization's Chat says it is not 
 3. **History for whoever is added later**: `setting:chat.history.mode` (nothing, the last messages, or all), `setting:chat.history.count`, `setting:chat.history.maxCount` and `setting:chat.history.locked`; for guests `setting:chat.history.guestMode` (nothing by default), `setting:chat.history.guestCount`, `setting:chat.history.guestMaxCount` and `setting:chat.history.guestLocked`.
 4. **Keeping messages**: `setting:chat.retention.directDays` and `setting:chat.retention.spaceDays`, 0 to keep them. A number removes older messages for everyone: it deletes data, so ask first, say how many days and that it cannot be undone.
 5. **The rest**: `setting:chat.messages.perMinute` (60 a person), `setting:chat.voiceMessages` (their transcripts need a speech model for the use `chat.voiceMessage`, skill `admin-models`), and `setting:chat.notifications.text` (off, a notification says only who wrote where).
-6. **A conversation without its managers**: `capability:chat.admin.conversation.list` lists conversations with their members and roles and never their messages; `capability:chat.admin.manager.add` gives a space a manager from its members who are not guests; `capability:chat.admin.member.remove` removes someone from a space or group conversation.
+6. **A conversation without its managers**: `capability:chat.admin.conversation.list` lists conversations with their members and roles and never their messages; `capability:chat.admin.manager.add` gives a space a manager from its members who are not guests; `capability:chat.admin.member.remove` removes someone from a space or group conversation: ask first, naming the person and the conversation.
 
 ## Outside the workspace
 
@@ -62,4 +62,4 @@ Open Workspace {{version}}. Use this when an organization's Chat says it is not 
 ## Undo
 
 - A setting changed with no `value` takes the default or the level above again; `capability:admin.setting.history` has the value before.
-- Messages removed by retention, a member removed and `capability:chat.admin.conversation.delete` (a space and its messages, for everyone) cannot be brought back. Ask first. Files sent in a deleted space stay in their owners' Drives.
+- A member removed can be added again by the conversation's managers. Messages removed by retention and a space deleted with `capability:chat.admin.conversation.delete` (its messages, for everyone) cannot be brought back. Ask first. Files sent in a deleted space stay in their owners' Drives.

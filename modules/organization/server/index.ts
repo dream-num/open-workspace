@@ -18,6 +18,7 @@ import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS, type AccountAddresses, type Memberships } from "@open-workspace/server-core/memberships";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
@@ -603,7 +604,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES],
+    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -636,6 +637,8 @@ export const organization: ServerModule = {
     ],
   },
   start(context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("organization", new URL("../skills/", import.meta.url));
     const repository = services.get(ORGANIZATION_REPOSITORY);
     const page = context.config.url && URL.canParse(context.config.url) ? new URL(context.config.url).origin : undefined;
     const events = services.find(EVENTS);

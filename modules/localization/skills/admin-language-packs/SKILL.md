@@ -20,7 +20,7 @@ Open Workspace {{version}}. Use this when an organization's people should start 
 
 ## Check first
 
-- `capability:admin.setting.list` with scope `organization`: `setting:localization.uiLocale`, `setting:localization.formatLocale`, `setting:localization.timeZone`, `setting:localization.followDevice` and `setting:localization.allowedUiLocales`, each with its value, its lock and its version. With scope `deployment`: `setting:localization.fallbackUiLocale` and `setting:localization.catalogMode`, which are the deployment's.
+- `capability:admin.setting.list` with scope `organization`: `setting:localization.uiLocale`, `setting:localization.formatLocale`, `setting:localization.timeZone`, `setting:localization.followDevice` and `setting:localization.allowedUiLocales`, each with its value, its lock and its version. With scope `deployment`, which only the deployment's administrators may read: `setting:localization.fallbackUiLocale` and `setting:localization.catalogMode`. An organization's administrator does not see those two; `capability:localization.catalog.list` tells them how the deployment provides packs.
 - `capability:localization.catalog.list`: each interface language, whether the release translates it completely, partly or not yet, how the deployment provides packs, and the organization's current pack of each with its version.
 - `capability:localization.catalog.get` with a `locale`: the pack's texts at its current version, or a `version` asked for, and every published version.
 
@@ -50,9 +50,9 @@ The texts are the administrator's or their translators' to write; you may draft,
 | `conflict` on publish | Someone published since it was read: read the new version and start from it |
 | A text shows the release's words | Its `source` is no longer the release's English, which changed: translate the new source |
 | A language cannot be chosen by people | It is not in `setting:localization.allowedUiLocales`, or the release does not translate it yet |
-| `forbidden` | The caller is not an owner or administrator of the organization |
+| `forbidden` | The caller is not an owner or administrator of the organization; or, for scope `deployment`, not an administrator of the deployment |
 
 ## Undo
 
-- `capability:localization.catalog.rollback` with an earlier `version` and `expectedVersion` the current one publishes that version's texts again as a new version. Nothing published is lost.
+- `capability:localization.catalog.rollback` with the `locale`, an earlier `version` and `expectedVersion` the current one publishes that version's texts again as a new version. Nothing published is lost.
 - A default changed with no `value` takes the deployment's again; `capability:admin.setting.history` has the value before.

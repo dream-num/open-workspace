@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
-import { checkSkills, serviceVariables } from "./skills.mjs";
+import { checkSkills, EXEMPTIONS, serviceVariables } from "./skills.mjs";
 
 /** The ways in a capability is served on, or names why not. */
 export const CHANNELS = ["http", "mcp", "cli", "automation"];
@@ -217,7 +217,7 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);
     return 1;
   }
-  console.log(`Every skill names capabilities and settings there are, and every part with something to configure has a runbook: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
+  console.log(`Every skill names capabilities and settings there are, and a runbook for administrators names every setting and administrative capability but ${Object.values(EXEMPTIONS).reduce((count, items) => count + Object.keys(items).length, 0)} exempted with their reasons: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
   return exitCode;
 }
 

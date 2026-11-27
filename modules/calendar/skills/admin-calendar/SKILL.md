@@ -16,7 +16,7 @@ Open Workspace {{version}}. Use this when an administrator wants the workspace t
 2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes.
 3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
 4. **Read, then change.** Read the state first, and change a setting from the version it was read at: `capability:admin.setting.list` with scope `organization` answers each setting's value in effect, where it comes from and its version (a secret only as set or not), and `capability:admin.setting.change` takes the key, the value and that `expectedVersion`. A setting of the deployment alone is not changed there: it is a `WORKSPACE_` variable of the server, set on its machine and read at the next start.
-5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so: Admin has no page for business calendars, so the administrator runs the same steps themselves from the command line (`open-workspace calendar businesscalendar save` and the others) or over HTTP, with the rules you wrote.
 
 ## Check first
 
@@ -48,7 +48,7 @@ Invitations reach people's mailboxes only where the organization's own mail leav
 | --- | --- |
 | `conflict` on save | Someone saved a version since it was read: read it again, compare again, save from the new version |
 | `invalid_input` | A date, a time or a zone is not in its form, or a new calendar has no name: the message says which |
-| The save is not among your tools | It is served over HTTP and the command line and over MCP only where administration is opened to programs; it is not a step of flows |
+| The save is not among your tools | It is served over HTTP and the command line, and over MCP only where administration is opened to programs; it is not a step of flows. See rule 5 |
 | `forbidden` | The caller is not an owner or administrator of the organization |
 
 ## Undo

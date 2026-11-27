@@ -8,7 +8,7 @@ metadata:
 
 # Notifications and push to phones
 
-Open Workspace {{version}}. Use this when people's phones get no notifications, when the organization's mobile apps are set up, or when an administrator wants to change what reaches people by mail or how long their notifications are kept. Every notification shows in the person's list behind the bell; besides, it goes to their phones through each phone's push service, and by mail where the app asks for it. A push service sends only for the organization's own mobile app, with the keys that app's developer account issued: each service's keys are settings of the organization, in Admin › Apps › Notifications. Sending notices to people is Directory › Notices.
+Open Workspace {{version}}. Use this when people's phones get no notifications, when the organization's mobile apps are set up, or when an administrator wants to change what reaches people by mail or how long their notifications are kept. Every notification shows in the person's list behind the bell; besides, it goes to their phones through each phone's push service, and by mail where the app asks for it. A push service sends only for the organization's own mobile app, with the keys that app's developer account issued: each service's keys are settings of the organization, in Admin › Apps › Notifications. Sending notices to people is Admin › Directory › Notices.
 
 ## Rules
 

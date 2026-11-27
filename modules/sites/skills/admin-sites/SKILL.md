@@ -20,7 +20,7 @@ Open Workspace {{version}}. Use this when Sites keep drafts but nothing is previ
 
 ## Check first
 
-- `capability:admin.setting.list` with scope `deployment` for `setting:sites.origin`, and with scope `organization` for `setting:sites.draftMegabytes`, `setting:sites.draftFiles`, `setting:sites.programsPublish`, `setting:sites.home.landing` and `setting:sites.home.logoKilobytes`, each with its value and version.
+- `capability:admin.setting.list` with scope `deployment` for `setting:sites.origin`: only the deployment's administrators may read that scope, and an organization's administrator is refused with `forbidden` and does not see the origin with scope `organization` either; for them, whether a draft's preview opens (`capability:sites.preview.create`) is how to tell it is set. With scope `organization`, any of the organization's administrators reads `setting:sites.draftMegabytes`, `setting:sites.draftFiles`, `setting:sites.programsPublish`, `setting:sites.home.landing` and `setting:sites.home.logoKilobytes`, each with its value and version.
 - `capability:sites.home.settings.get`: the company home as it is set, the Site and the shared drive that holds it, its name, logo, colors and navigation, its audience and publishers, whether people land on it, its latest release, and the version a change names.
 
 ## Steps
@@ -53,7 +53,7 @@ At the DNS host of the Sites domain, a record pointing the origin at the server,
 | A logo is refused | It is larger than `setting:sites.home.logoKilobytes`, or not one of the four image types |
 | A program's publish is refused | `setting:sites.programsPublish` is off: people publish from the Sites page |
 | `conflict` | Someone changed the company home since it was read: read again |
-| `forbidden` | The caller is not an owner or administrator of the organization |
+| `forbidden` | The caller is not an owner or administrator of the organization; or, for scope `deployment` and `setting:sites.origin`, not an administrator of the deployment, whose setting it is |
 
 ## Undo
 

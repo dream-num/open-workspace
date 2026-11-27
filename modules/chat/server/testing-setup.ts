@@ -9,6 +9,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { ChatTargets } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { ChatCalls } from "./calls.ts";
@@ -16,6 +17,7 @@ import { chatCapabilities } from "./capabilities.ts";
 import { startConsumer } from "./consumer.ts";
 import { insideTransaction, memoryChat } from "./memory.ts";
 import { matrixProvider } from "./providers/matrix.ts";
+import { chatRecipients } from "./recipients.ts";
 import { chatSearch } from "./search.ts";
 import { createChat } from "./service.ts";
 import { chatSettingsOf } from "./settings.ts";
@@ -125,7 +127,7 @@ export function fakeEvents() {
 }
 
 /** Chat put together around a homeserver at `url`. `values` are the organization's settings. */
-export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls } = {}) {
+export function chatFor(url: string, values: Record<string, unknown> = {}, options: { now?: () => number; roles?: Map<string, WorkspaceRole>; models?: ModelService; calls?: ChatCalls; targets?: ChatTargets } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
   const settings = chatSettingsOf({
@@ -148,7 +150,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   });
   drive.follow(async (conversation) => (await repository.members("acme", conversation)).filter((member) => member.state === "active").map((member) => member.user));
   const search = chatSearch(chat, repository, provider);
-  registry.register(chatCapabilities(chat, { search, settings, provider, repository, calls: options.calls }));
+  const recipients = chatRecipients({ chat, settings, registry, targets: () => options.targets });
+  registry.register(chatCapabilities(chat, { search, recipients, settings, provider, repository, calls: options.calls }));
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
   return { chat, call, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry };

@@ -5,6 +5,7 @@ import {
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
+import { recipientCapabilities, type RecipientSearchInput, type RecipientSearchResult } from "@open-workspace/core/recipient";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -102,7 +103,8 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
 type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
-export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
+export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
+  recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
   // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
   const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
@@ -212,6 +214,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["kind", "people"]),
       output: conversation,
     }, (input, context) => chat.create(context, input as never)),
+    // Defined in the core, where the client core's recipient picker reads it from (BRG-011).
+    { definition: recipientCapabilities.search, availability, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
     command({
       id: "chat.conversation.self", idempotent: true,
       // Making it adds nobody but the caller, and reading it afterwards asks for the conversation like any other.

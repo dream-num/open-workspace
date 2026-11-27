@@ -1,0 +1,15 @@
+{
+  "name": "@open-workspace/connector-feishu",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Signed and encrypted Feishu and Lark mentions, card reply requests and the app's configuration",
+  "exports": {
+    ".": "./index.ts",
+    "./testing": "./fixtures.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  }
+}

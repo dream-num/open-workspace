@@ -819,6 +819,15 @@ importers:
         specifier: workspace:*
         version: link:../../modules/sites/client
 
+  connectors/feishu:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
   connectors/nextcloud:
     dependencies:
       '@open-workspace/core':

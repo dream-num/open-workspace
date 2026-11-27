@@ -19,8 +19,9 @@
    most of the window, as Google Docs' review of suggested edits keeps the document in view beside its list; the
    column beside the editor is 360px, the width of the workspace's side panel beside an editor (docs/ui/copilot.md). Its
    size includes its padding: the workspace's dialogs leave theirs outside, which here would put a phone's beyond the
-   window. */
-.app-dialog.app-dialog.office-merge { box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; inline-size: min(1200px, calc(100vw - 32px)); block-size: min(840px, calc(100vh - 32px)); overflow: hidden; }
+   window. `.app-dialog.office-merge` weighs as much as the skin's own rule for dialogs and comes after it, since this
+   stylesheet loads with the dialog. */
+.app-dialog.office-merge { box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; inline-size: min(1200px, calc(100vw - 32px)); block-size: min(840px, calc(100vh - 32px)); overflow: hidden; }
 .office-merge-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; min-block-size: 0; }
 .office-merge-result { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-block-size: 0; }
 .office-merge h3 { font-size: var(--ow-font-size-14); font-weight: 500; margin-block: 0; }
@@ -30,7 +31,7 @@
 .office-merge .dialog-actions { margin-block-start: 16px; }
 /* On a phone the result stands above the list, and the dialog takes the window. */
 @media (max-width: 599px) {
-  .app-dialog.app-dialog.office-merge { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 16px); padding: 16px; }
+  .app-dialog.office-merge { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 16px); padding: 16px; }
   .office-merge-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 1fr) auto; gap: 16px; overflow: auto; }
   .office-merge-side { overflow: visible; }
 }

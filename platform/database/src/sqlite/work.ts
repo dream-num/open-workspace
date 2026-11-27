@@ -5,7 +5,7 @@ import type { OutboxRepository } from "@open-workspace/server-core/events/reposi
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+  auditColumnCount, auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
 } from "../schema/work.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -110,12 +110,12 @@ export function sqliteOutbox(database: SqliteDatabase): OutboxRepository {
 }
 
 export function sqliteAudit(database: SqliteDatabase): AuditRepository {
-  const insert = `INSERT INTO audit_log (${auditColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const insert = `INSERT INTO audit_log (${auditColumns}) VALUES (${Array(auditColumnCount).fill("?").join(", ")})`;
   const add = database.prepare(insert);
   const addOnce = database.prepare(`${insert} ON CONFLICT(id) DO NOTHING`);
   return repositoryOf<AuditRepository>(database, {
     add: (record, options) => void (options?.ifAbsent ? addOnce : add).run(...auditValues(record)),
-    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) => {
+    list: ({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (actor) { where.push("actor_id = ?"); values.push(actor); }
@@ -126,6 +126,11 @@ export function sqliteAudit(database: SqliteDatabase): AuditRepository {
       if (resource) { where.push("resource_id = ?"); values.push(resource); }
       if (from !== undefined) { where.push("at >= ?"); values.push(from); }
       if (to !== undefined) { where.push("at < ?"); values.push(to); }
+      if (task) { where.push("activity_task = ?"); values.push(task); }
+      if (operation) { where.push("operation_id = ?"); values.push(operation); }
+      if (grant) { where.push("grant_id = ?"); values.push(grant); }
+      if (agent === true) where.push("agent_id IS NOT NULL");
+      else if (agent) { where.push("agent_id = ?"); values.push(agent); }
       if (before !== undefined) { where.push("seq < COALESCE((SELECT seq FROM audit_log WHERE id = ?), 0)"); values.push(before); }
       return (database.prepare(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...values, limit) as AuditRow[]).map(auditRow);
     },

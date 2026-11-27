@@ -2,7 +2,8 @@ import type { Delegation } from "@open-workspace/core/api";
 import type { Actor } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
-import type { AuditRecord } from "@open-workspace/server-core/audit";
+import { activityTaskOf } from "@open-workspace/core/agent-activity";
+import { auditAgentOf, type AuditRecord } from "@open-workspace/server-core/audit";
 import type { IdempotencyEntry } from "@open-workspace/server-core/idempotency";
 import type { TaskRecord } from "@open-workspace/server-core/tasks/repository";
 import type { Migration } from "./migration.ts";
@@ -115,6 +116,40 @@ export const workMigrations: Migration[] = [{
     CREATE INDEX audit_log_resource ON audit_log (workspace_id, resource_id, seq);
     CREATE INDEX audit_log_at ON audit_log (workspace_id, at);
   `,
+}, {
+  // AGP-044: a person's activity and the administrators' audit name the same task, operation and grant. Each is kept in
+  // a column of its own, with the agent or app a record was made through, so that a person's tasks are read without
+  // opening every record's JSON. The records already there get what their JSON says.
+  id: 253,
+  name: "the audit's task, operation, grant and agent",
+  sqlite: `
+    ALTER TABLE audit_log ADD COLUMN activity_task TEXT;
+    ALTER TABLE audit_log ADD COLUMN operation_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_items TEXT;
+    ALTER TABLE audit_log ADD COLUMN agent_id TEXT;
+    UPDATE audit_log SET
+      activity_task = COALESCE(json_extract(delegation, '$.task'), correlation_id, request_id),
+      grant_id = json_extract(delegation, '$.grant'),
+      agent_id = COALESCE(json_extract(delegation, '$.client'), json_extract(actor, '$.agent.id'),
+        CASE WHEN json_extract(actor, '$.kind') IN ('service', 'agent') THEN actor_id END);
+    CREATE INDEX audit_log_agent ON audit_log (workspace_id, actor_id, seq) WHERE agent_id IS NOT NULL;
+    CREATE INDEX audit_log_task ON audit_log (workspace_id, activity_task);
+  `,
+  postgres: `
+    ALTER TABLE audit_log ADD COLUMN activity_task TEXT;
+    ALTER TABLE audit_log ADD COLUMN operation_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_items TEXT;
+    ALTER TABLE audit_log ADD COLUMN agent_id TEXT;
+    UPDATE audit_log SET
+      activity_task = COALESCE(delegation::json ->> 'task', correlation_id, request_id),
+      grant_id = delegation::json ->> 'grant',
+      agent_id = COALESCE(delegation::json ->> 'client', actor::json -> 'agent' ->> 'id',
+        CASE WHEN actor::json ->> 'kind' IN ('service', 'agent') THEN actor_id END);
+    CREATE INDEX audit_log_agent ON audit_log (workspace_id, actor_id, seq) WHERE agent_id IS NOT NULL;
+    CREATE INDEX audit_log_task ON audit_log (workspace_id, activity_task);
+  `,
 }];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -156,14 +191,21 @@ export const envelopeOf = (row: { envelope: string }) => JSON.parse(row.envelope
 export interface AuditRow {
   id: string; workspace_id: string; at: number; actor: string; channel: string; capability: string; outcome: string; request_id: string;
   correlation_id: string | null; task_id: string | null; delegation?: string | null; operation: string | null;
+  activity_task?: string | null; operation_id?: string | null; grant_items?: string | null;
 }
-export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation, resource_id";
+export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation, resource_id, activity_task, operation_id, grant_id, grant_items, agent_id";
+/** How many columns a record is written to. */
+export const auditColumnCount = auditColumns.split(",").length;
 export const auditValues = (record: AuditRecord) => [record.id, record.workspace, record.at, record.actor.id, json(record.actor), record.channel, record.capability,
-  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null];
+  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null,
+  // A record a module writes itself names no task: it gets the one its request and chain say (AGP-044).
+  record.task ?? activityTaskOf(record), record.operationId ?? null, record.delegation?.grant ?? null, json(record.grantItems), auditAgentOf(record) ?? null];
 export const auditRow = (row: AuditRow): AuditRecord => ({
   id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
   capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,
   ...(row.correlation_id !== null ? { correlationId: row.correlation_id } : {}), ...(row.task_id !== null ? { taskId: row.task_id } : {}),
+  ...(row.activity_task ? { task: row.activity_task } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}),
+  ...(row.grant_items ? { grantItems: JSON.parse(row.grant_items) as string[] } : {}),
   ...(row.operation ? { operation: JSON.parse(row.operation) as AuditRecord["operation"] } : {}),
   ...(row.delegation ? { delegation: JSON.parse(row.delegation) as Delegation } : {}),
 });

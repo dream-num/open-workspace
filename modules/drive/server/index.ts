@@ -21,7 +21,7 @@ import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
-import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
+import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -301,11 +301,25 @@ export const files: ServerModule = {
 
       uploadRoutesOf(scope, uploads, allow, me);
 
-      scope.get(routes.files, { preHandler: allow("read"), schema: { summary: "The caller's file catalog", tags } },
+      /*
+       * What these routes are for a program (AGP-070, `ProgramRoute`). Bytes go in and out here, and the command
+       * line works through them, so each of those stands for the capability that does the same and is decided as
+       * that capability is: the list as drive.file.list, one file and its content as drive.file.read, saving content
+       * as drive.file.update, a new upload and its bytes as drive.upload.start. The rest are the page's, and name
+       * the capability a program calls instead.
+       */
+      const forNewEntry: ProgramRoute = {
+        // An upload is made here and its bytes sent next; folders and editors' files have capabilities of their own.
+        capability: (request) => (request.body as { kind?: string } | undefined)?.kind === "upload" ? "drive.upload.start" : undefined,
+        input: (request) => { const folder = (request.body as { parentId?: string | null }).parentId; return typeof folder === "string" ? { folder } : {}; },
+        instead: "drive.folder.create",
+      };
+
+      scope.get(routes.files, { preHandler: allow("read", { capability: "drive.file.list" }), schema: { summary: "The caller's file catalog", tags } },
         async (request, reply) => reply.header("Cache-Control", PRIVATE).send((await access.visible(me(request))).views));
 
       scope.post<{ Body: Omit<NewFile, "id"> }>(routes.files, {
-        preHandler: allow("write"),
+        preHandler: allow("write", forNewEntry),
         schema: {
           summary: "Add a file, a folder or a shared drive", description: "A file that has bytes, such as an upload, gets them next with PUT on its bytes.", tags,
           body: {
@@ -324,7 +338,7 @@ export const files: ServerModule = {
       });
 
       scope.put<WithId & { Body: Readable }>(routes.fileBytes(":id"), {
-        preHandler: allow("write"),
+        preHandler: allow("write", { capability: "drive.upload.start", input: (request) => ({ file: (request.params as { id: string }).id }) }),
         schema: { summary: "Store the bytes of a file", description: "The body is the file, sent as application/octet-stream. It becomes the content of an entry that was added before: an upload, or an editor file waiting to convert an Office file.", tags, params: idParams },
       }, async (request, reply) => {
         const caller = me(request);
@@ -378,7 +392,7 @@ export const files: ServerModule = {
 
       // One file as the caller may see it: what an open editor asks every few seconds, to follow its access (W8).
       scope.get<WithId>(routes.file(":id"), {
-        preHandler: allow("read"),
+        preHandler: allow("read", { capability: "drive.file.read", input: (request) => ({ id: (request.params as { id: string }).id }) }),
         schema: { summary: "Read one file's entry", description: "The file as the caller sees it, with their role and what they may do. 404 for one they have no role on.", tags, params: idParams },
       }, async (request, reply) => {
         const view = await access.view(me(request), request.params.id);
@@ -386,7 +400,7 @@ export const files: ServerModule = {
       });
 
       scope.patch<WithId & { Body: Record<string, unknown> }>(routes.file(":id"), {
-        preHandler: allow("write"),
+        preHandler: allow("write", { instead: "drive.file.update" }),
         schema: {
           summary: "Rename, move, star, trash or restore a file", description: "A field set to null is cleared.", tags, params: idParams,
           body: {
@@ -406,7 +420,7 @@ export const files: ServerModule = {
       });
 
       scope.delete<WithId>(routes.file(":id"), {
-        preHandler: allow("write"), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
+        preHandler: allow("write", { instead: "drive.file.trash" }), schema: { summary: "Delete a file in Trash for good, with everything inside it", tags, params: idParams },
       }, async (request, reply) => {
         const caller = me(request);
         const { workspace } = caller;
@@ -422,7 +436,7 @@ export const files: ServerModule = {
       });
 
       scope.get<WithId>(routes.fileContent(":id"), {
-        preHandler: allow("read"),
+        preHandler: allow("read", { capability: "drive.file.read", input: (request) => ({ id: (request.params as { id: string }).id }) }),
         schema: { summary: "A file's content", description: `The ${CONTENT_KIND} header says what it is: an editor's snapshot as JSON, or the bytes of an uploaded file. A file with nothing saved yet answers 204.`, tags, params: idParams },
       }, async (request, reply) => {
         const caller = me(request);
@@ -467,7 +481,7 @@ export const files: ServerModule = {
       });
 
       scope.put<WithId & { Body: { content: unknown; preview: string; base?: number } }>(routes.fileContent(":id"), {
-        preHandler: allow("write"), bodyLimit: WHOLE_FILE,
+        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({ id: (request.params as { id: string }).id }) }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
           body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
@@ -490,7 +504,7 @@ export const files: ServerModule = {
       });
 
       scope.post<WithId & { Body: { name: string } }>(routes.fileCopy(":id"), {
-        preHandler: allow("write"),
+        preHandler: allow("write", { instead: "drive.file.copy" }),
         schema: { summary: "Copy a file and its content", tags, params: idParams, body: { type: "object", required: ["name"], properties: { name: { type: "string", minLength: 1 } } } },
       }, async (request, reply) => {
         const caller = me(request);

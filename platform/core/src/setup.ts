@@ -71,7 +71,8 @@ export const setupRoutes = {
   state: `${API}/setup`,
   /**
    * POST `{ token }`: takes the link the server printed, once, and starts the session of the person who makes the
-   * administrator. 204 with the session's cookie; 404 with an `AccountError` for a link used, withdrawn or ended.
+   * administrator. 200 with `{ step: "done" }` and the session's cookie; 404 with an `AccountError` for a link used,
+   * withdrawn or ended. Only from the workspace's own page, or a program that names its origin.
    */
   begin: `${API}/setup/begin`,
 };

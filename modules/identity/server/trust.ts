@@ -27,7 +27,8 @@ import type { AppClient, AppGrant, AppsRepository, TerminalTrust } from "./apps-
  * code alone. Work queued by a trusted call keeps the trust's id and reads it again at each step.
  *
  * It holds until the end the person chose, cut at each call to its start plus the organization's longest as it is
- * then: an administrator who shortens the longest, or turns it off, shortens or ends every trust at its next call.
+ * then: an administrator who shortens the longest shortens every trust from its next call, and while it is off no
+ * terminal is trusted.
  * Another device sign-in of the same app ends the trust that stood, with or without a new one; so do "Stop trusting"
  * (identity.app.trust.end) and revoking the grant. Starting and ending are events and audit records.
  *
@@ -44,7 +45,7 @@ export const trustSettings: ServerConfigDefinition[] = [
   { ...setting, key: DEFAULT_KEY, type: "enum", options: [...trustDurations], default: "PT8H", label: "Trusting a terminal: default",
     description: "The duration first offered when a person trusts a terminal they sign a program in from: PT1H, PT8H, P1D or P7D. While trusted, what asks first does not ask; what is forbidden stays forbidden." },
   { ...setting, key: MAXIMUM_KEY, type: "enum", options: [...trustMaximums], default: "P7D", label: "Trusting a terminal: longest",
-    description: "The longest a person may trust a terminal for, counted from when they trusted it: PT1H, PT8H, P1D or P7D, or off to offer no trust. Shortened or turned off, it shortens or ends the trusts that stand at their next call, and a shorter longest also shortens the default." },
+    description: "The longest a person may trust a terminal for, counted from when they trusted it: PT1H, PT8H, P1D or P7D, or off to offer none. Shortened, it shortens the trusts that stand from their next call; off, no terminal is trusted while it is. A shorter longest also shortens the default." },
 ];
 
 /** The audit's name for a person trusting a terminal on its device sign-in, which no capability does. */

@@ -14,6 +14,9 @@ export const trustDurations = ["PT1H", "PT8H", "P1D", "P7D"] as const;
 export type TrustDuration = typeof trustDurations[number];
 const HOUR = 60 * 60 * 1000;
 export const trustDurationMs: Record<TrustDuration, number> = { PT1H: HOUR, PT8H: 8 * HOUR, P1D: 24 * HOUR, P7D: 7 * 24 * HOUR };
+/** The organization's longest trust: one of the durations, or `off`, which offers none and ends every trust at its next call. */
+export const trustMaximums = ["off", ...trustDurations] as const;
+export type TrustMaximum = typeof trustMaximums[number];
 
 // Grants pair an act with a resource kind (AGP-021, AGP-025). Reuse the same act across kinds.
 export const grantActs = [

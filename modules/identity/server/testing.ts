@@ -275,29 +275,34 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     assert.equal((await apps.token("t-refresh"))?.revokedAt, 7);
   });
 
-  test(`${name}: a grant's terminal is trusted until a time, kept apart from the grant, and the trust ends with it`, async () => {
+  test(`${name}: a terminal's trust is kept for one device sign-in and carried by the tokens issued for it alone`, async () => {
     const { apps, accounts } = await make();
     await accounts.putUser(ada, 1);
     await apps.putClient(app);
     const grant = { id: "g-trust", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read", "write"], createdAt: 2 };
     await apps.putGrant(grant);
-    assert.equal(await apps.trustGrant(grant.id, 500), true);
-    assert.equal((await apps.grant(grant.id))?.trustedUntil, 500);
-    assert.equal((await apps.grantOf("default", ada.id, app.id))?.trustedUntil, 500);
-    await apps.putToken("t-trust", grant.id, "access", 3, 100);
-    assert.equal((await apps.token("t-trust"))?.grant.trustedUntil, 500);
-    assert.equal((await apps.grantsOf(ada.id)).find((entry) => entry.grant.id === grant.id)?.grant.trustedUntil, 500);
-    // Writing the grant again, as approving more scopes does, keeps the trust; stopping it ends it.
+    const trust = { id: "tr-1", grant: grant.id, startedAt: 3, until: 500 };
+    await apps.putTrust(trust, "code-1");
+    assert.deepEqual(await apps.trustOfCode("code-1"), trust);
+    assert.deepEqual(await apps.trust("tr-1"), trust);
+    assert.equal(await apps.trustOfCode("code-2"), undefined);
+    // A token issued under it carries it; another token of the same grant does not.
+    await apps.putToken("t-trusted", grant.id, "access", 3, 100, undefined, trust.id);
+    await apps.putToken("t-plain", grant.id, "access", 3, 100);
+    assert.deepEqual((await apps.token("t-trusted"))?.trust, trust);
+    assert.equal((await apps.token("t-plain"))?.trust, undefined);
+    assert.deepEqual((await apps.grantsOf(ada.id)).find((entry) => entry.grant.id === grant.id)?.trust, trust);
+    // Writing the grant again, as approving more scopes does, keeps the trust; ending it answers what stood.
     await apps.putGrant({ ...grant, scopes: ["read"] });
-    assert.equal((await apps.grant(grant.id))?.trustedUntil, 500);
-    assert.equal(await apps.trustGrant(grant.id, undefined), true);
-    assert.equal((await apps.grant(grant.id))?.trustedUntil, undefined);
-    // Revoked, the grant is trusted no more, and cannot be trusted again until it is given again.
-    await apps.trustGrant(grant.id, 900);
-    await apps.revokeGrant(grant.id, 4);
-    assert.equal((await apps.grant(grant.id))?.trustedUntil, undefined);
-    assert.equal(await apps.trustGrant(grant.id, 900), false);
-    assert.equal(await apps.trustGrant("nobody", 900), false);
+    assert.deepEqual(await apps.trust("tr-1"), trust);
+    assert.deepEqual(await apps.endTrusts(grant.id, 7), [trust]);
+    assert.deepEqual(await apps.endTrusts(grant.id, 8), []);
+    assert.deepEqual((await apps.token("t-trusted"))?.trust, { ...trust, endedAt: 7 });
+    assert.equal((await apps.grantsOf(ada.id)).find((entry) => entry.grant.id === grant.id)?.trust, undefined);
+    // Revoked, the grant's trusts end with it.
+    await apps.putTrust({ id: "tr-2", grant: grant.id, startedAt: 9, until: 900 }, "code-2");
+    await apps.revokeGrant(grant.id, 10);
+    assert.equal((await apps.trust("tr-2"))?.endedAt, 10);
   });
 
   test(`${name}: a code changes state once, from the state it is expected in, and runs out`, async () => {

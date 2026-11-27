@@ -574,6 +574,42 @@ test("a confirmed act is handed what was approved, and one that changes after th
   holdToConfirmed(app(), reach("d1"));
 });
 
+test("a key whose confirmed act ran answers what it answered, without asking again, and only for the app that gave it (issue 483)", async () => {
+  const { registry, requests, sent, app, signedIn, refused } = confirming();
+  // What the act resolves to can change after it ran, as a draft's recipients can: the same key is still that act.
+  let recipients = ["chen@example.com"];
+  registry.register([note({ definition: definition({ id: "notes.draft.send", effect: "external", acts: [{ act: "read", resource: "office.input" }], input: { type: "object", properties: { draft: { type: "string" } } }, channels: ["http", "mcp"] }),
+    confirmation: () => ({ shown: { recipients: [...recipients] } }), run: (given) => { sent.push(given); return { id: `draft-${sent.length}` }; } })]);
+  const keyed = { ...app(), idempotencyKey: "send-once" };
+  const asked = (await refused(registry.execute("notes.draft.send", { draft: "d1" }, keyed))).detail.request!;
+  await requests.decide(signedIn(), asked.id, "approve");
+  assert.deepEqual(await registry.execute("notes.draft.send", { draft: "d1" }, keyed), { id: "draft-1" });
+  recipients = ["chen@example.com", "li@example.com"];
+  const waiting = async () => (await requests.list(signedIn(), { role: "decider" })).filter((request) => request.state === "waiting").length;
+  const before = await waiting();
+  for (let retry = 0; retry < 2; retry++) assert.deepEqual(await registry.execute("notes.draft.send", { draft: "d1" }, keyed), { id: "draft-1" });
+  assert.equal(await waiting(), before, "no new request for an act that already ran");
+  // The key with another input is a conflict, not a new act to ask about.
+  assert.equal((await refused(registry.execute("notes.draft.send", { draft: "d2" }, keyed))).code, "conflict");
+  // Another app's same key and input is its own call: it is asked about, never answered the first app's result.
+  const other = { ...keyed, delegation: { grant: "other-grant", client: "other", name: "Other" } };
+  const theirs = await refused(registry.execute("notes.draft.send", { draft: "d1" }, other));
+  assert.deepEqual([theirs.code, theirs.detail.request?.state], ["forbidden", "waiting"]);
+  assert.equal(sent.length, 1);
+});
+
+test("a trusted terminal's call runs without asking first, and a task's credential is never trusted (K1)", async () => {
+  const { registry, sent, app, refused } = confirming();
+  const trusted = (extra: object = {}): ExecutionContext => ({ ...app(), delegation: { ...app().delegation!, trust: "trust-1", trustedUntil: Number.MAX_SAFE_INTEGER, ...extra } });
+  assert.deepEqual(await registry.execute("notes.note.send", { to: ["chen@example.com"] }, trusted()), { id: "sent-1" });
+  // Run out, or carried by a mention task's credential, it asks as any app's call does.
+  for (const extra of [{ trustedUntil: 1 }, { task: "mention-task" }]) {
+    const asked = await refused(registry.execute("notes.note.send", { to: ["li@example.com"] }, trusted(extra)));
+    assert.equal(asked.code, "forbidden", JSON.stringify(extra));
+  }
+  assert.equal(sent.length, 1);
+});
+
 test("a declined confirmation refuses the act, and asking again is a new request", async () => {
   const { registry, requests, sent, app, signedIn, refused } = confirming();
   const quote = { to: ["chen@example.com"] };

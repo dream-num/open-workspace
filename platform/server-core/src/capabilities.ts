@@ -15,7 +15,7 @@ import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
 import { recordedFirst, Unrecorded, withAuditNotes, type AuditRecord, type AuditRepository } from "./audit.ts";
 import { actedResource, reversibleAct } from "./undo.ts";
-import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
+import { fingerprintOf, type IdempotencyEntry, type IdempotencyRepository } from "./idempotency.ts";
 import type { RequestRecord } from "./requests/repository.ts";
 import { digestOfConfirmed, refusalWith, type Requests } from "./requests/service.ts";
 import type { ConfirmedAct } from "@open-workspace/core/request";
@@ -223,6 +223,9 @@ function operationIdOf(context: ExecutionContext, admitted?: TaskReach["operatio
   if (key) return "op-" + createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, context.delegation?.client, context.delegation?.grant, key])).digest("hex").slice(0, 32);
   return admitted?.key ?? randomUUID();
 }
+
+/** That a call ran without asking under a rule that says ask first, because its terminal is trusted, as the audit keeps it. */
+type Trusted = NonNullable<NonNullable<AuditRecord["operation"]>["trusted"]>;
 
 /** How long an idempotency key keeps its answer. */
 export const IDEMPOTENCY_TTL = 24 * 60 * 60 * 1000;
@@ -556,7 +559,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
-    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string): Promise<AgentDecision | undefined> {
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string, trusting?: (trusted: Trusted) => void): Promise<AgentDecision | undefined> {
     const { id } = definition;
     /** The rule whose asking waits for the act to be known: a confirmation, or an exception to a rule that forbids. */
     let asks: AgentDecision | undefined;
@@ -579,11 +582,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (!carried) asks = ruling;
       }
       // A terminal its person trusts (a device sign-in, requirements-agent-permissions.md section 11, item 23): until
-      // then "ask first" is the person's own asking for the calls through that grant, and the record says it ran so.
-      // A rule that forbids still forbids, above; nothing else is skipped.
+      // then "ask first" is the person's own asking for the calls made with that sign-in's tokens. The record says it
+      // ran so once the call goes on (`trusted` in run). A rule that forbids still forbids, above; nothing else is
+      // skipped. A task's credential (a mention's) and a service account are never trusted.
       const trustedUntil = context.delegation?.trustedUntil;
-      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && trustedUntil !== undefined && trustedUntil > now()) {
-        operation.trusted = { rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil };
+      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
+        trusting?.({ rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil });
       } else if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
         if (own || !options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
@@ -649,7 +653,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const answered = (!context.delegation && context.actor.kind !== "service") || context[inPerson] === true
       || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
     let confirmedInput = shown && answered ? shown : undefined;
-    const asks = await checkCaller(capability, definition, context, operation, confirmedInput);
+    let trusted: Trusted | undefined;
+    const asks = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; });
     let given = input ?? {};
     // A route checks its own request; of the capability's input it gives what names the resources.
     if (!fromRoute && !validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
@@ -753,12 +758,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const requests = options.requests;
       // The caller's key already answered a confirmed act with another input: that is a conflict, as for any key,
       // not a new act to ask about (issue 483).
+      // The same key and input after the act ran is answered what it answered, without asking about it again.
       if (callerKey && options.idempotency && definition.kind === "command" && capability.retainResult !== false && !context.preview) {
         const at = now();
         const there = await options.idempotency.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKeyOf(context, callerKey), capability: id, fingerprint: fingerprintOf(id, given), createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
         if (!there) await options.idempotency.release(context.workspace, context.actor.id, receiptKeyOf(context, callerKey));
-        else if (there.capability !== id || there.fingerprint !== fingerprintOf(id, given)) {
-          throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+        else {
+          const answered = await keptAnswer(there, id, given, capability, context);
+          return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, answered };
         }
       }
       // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
@@ -790,15 +797,33 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // What was confirmed the act would do, which it is held to when it runs, here or as a queued task's step.
       const confirmedAct = confirmation && foreseen ? digestOfConfirmed(foreseen) : confirmedInput && context.taskId ? carried?.confirmedAct : undefined;
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),
+        // Work queued by a call from a trusted terminal reads that trust again at each step, never a copy of it.
+        ...(context.delegation?.trust && { trust: context.delegation.trust }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey };
+    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, answered: undefined as { value: unknown } | undefined };
+  }
+
+  /**
+   * What a key already answered, for the same key with the same input (issue 483): its kept result, read as the caller
+   * may read it. Another input under the key is a conflict; one still running, or one whose result was not kept, too.
+   */
+  async function keptAnswer(kept: IdempotencyEntry, id: string, given: unknown, capability: Capability, context: ExecutionContext): Promise<{ value: unknown }> {
+    if (kept.capability !== id || kept.fingerprint !== fingerprintOf(id, given)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+    if (kept.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+    if (!kept.output) throw new WorkspaceError("conflict", "This operation completed. Read the resource to see its result.", { detail: { completed: true, retained: false }, retryable: false });
+    const { value } = kept.output as { value: unknown };
+    await capability.authorizeResult?.(given as Record<string, unknown>, context, value);
+    return { value };
   }
 
   async function run(id: string, input: unknown, caller: ExecutionContext, recording: Recording, signal?: AbortSignal): Promise<unknown> {
     const { operation } = recording;
     const admission = await admitted(id, input, caller, recording);
+    if (admission.answered) return admission.answered.value;
     const { entry, capability, definition, given, callback, grantCheck, selected, confirmation, askAgain } = admission;
+    // Asking first was answered by a trusted terminal: the record says so once the call goes on, not before.
+    const goesOn = () => { if (admission.trusted) operation.trusted = admission.trusted; };
     // A capability may add identifiers to its own record: what it made, whom it reached (`noteAudit`).
     const context = withAuditNotes(admission.context, operation);
     const pointedAt = operation.resource;
@@ -817,6 +842,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) {
       await claim();
+      goesOn();
       const handle = await options.defer(id, given, context, callback ? { callback } : {});
       const queued = handle && typeof handle === "object" ? (handle as { task?: unknown }).task : undefined;
       if (typeof queued === "string") operation.queued = queued;
@@ -851,8 +877,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (!kept && callerReceipt) {
         const mine = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: callerReceipt, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
         if (mine) {
+          // The caller's key answered while this was asked about: that answer, not a second act (issue 483).
           await keyed.release(context.workspace, context.actor.id, receiptKey);
-          throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+          return (await keptAnswer(mine, id, given, capability, context)).value;
         }
       }
       if (kept && !resumed) {
@@ -865,6 +892,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
     }
     if (!keyed && spent) throw await askAgain!();
+    goesOn();
     let output: unknown;
     // An act that would do otherwise than was confirmed asks again; a queued task's step, whose request was used when
     // it was queued, is refused for it instead.

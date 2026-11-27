@@ -38,9 +38,8 @@ interface Progress {
  * delivery and nothing else; the run is the person's own asking (requirements-agent-permissions 13.1, AGP-090), which
  * their agent's rules and their access decide, as a mention in the workspace's Chat is.
  */
-function ownContext(context: ExecutionContext): ExecutionContext {
-  // Only the named fields: what the queue admitted the app's task with is kept under symbols, and stays with it.
-  const { delegation: _delegation, ...person } = Object.fromEntries(Object.entries(context)) as unknown as ExecutionContext;
+function ownContext({ delegation: _delegation, ...person }: ExecutionContext): ExecutionContext {
+  // startOwnRun passes on the named fields alone, so the app task's admitted reach does not follow.
   return person;
 }
 
@@ -134,17 +133,14 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
   if (first) await run.saveCheckpoint(progress);
   // Resume committed sends after a lost lease or a release.
   else await deliver();
-  // A provider follows a run again by its task id once it reported that the run waits on its person (AP6). Before
-  // that, starting it again after a lost lease could repeat what it already did, so the task ends instead.
-  if (!progress.ending && (first || progress.follow)) {
-    const expired = progress.waitingSince !== undefined && now() - progress.waitingSince >= waitLimitMs;
+  async function follow(stop = false) {
     let refusal: void | { reason: AgentRunStartReason } = undefined;
     let reports = Promise.resolve();
     const inOrder = (notice: AgentRunUpdate) => (reports = reports.then(() => report(notice)));
     try {
-      // Nobody answered in time: the run is stopped as a cancellation, which it reports.
+      // A stop is a cancellation the run reports, as the queue's own cancellation is.
       refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own" }, ownContext(context), inOrder,
-        expired ? AbortSignal.abort(new Error("cancelled")) : signal) : { reason: noModel };
+        stop ? AbortSignal.abort(new Error("cancelled")) : signal) : { reason: noModel };
     } catch {
       signal.throwIfAborted();
     }
@@ -156,6 +152,22 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       throw new WorkspaceError("precondition_failed", "The chat platform could not deliver the agent update.");
     }
     if (refusal?.reason === noModel) await update([{ state: "no_model" }], "no_model");
+  }
+
+  // A provider follows a run again by its task id once it reported that the run waits on its person (AP6). Before
+  // that, starting it again after a lost lease could repeat what it already did, so the task ends instead.
+  if (!progress.ending && (first || progress.follow)) {
+    // Follow until the run ends, or until it still waits on the approval it waited on before this look: an answer
+    // given while this attempt was posting the waiting state, before it could be woken, is found here.
+    for (let looks = 0; looks < 10 && !progress.ending; looks++) {
+      const asked = progress.ask;
+      await follow();
+      if (progress.ask === undefined || progress.ask === asked) break;
+    }
+    // The wait is over and nobody answered: the run, still waiting on the same approval, is stopped.
+    if (!progress.ending && progress.ask !== undefined && progress.waitingSince !== undefined && now() - progress.waitingSince >= waitLimitMs) {
+      await follow(true);
+    }
   }
 
   // The run waits on its person's decision: the attempt gives its worker back until the page wakes it, or until the

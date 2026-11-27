@@ -203,6 +203,15 @@ Each secret that is entered gets a fresh secret reference and clears the previou
 
 Two steps exist for [Feishu](../../connectors/feishu/DESIGN.md) and are taken for any connector that has the interface's optional members. After `verify`, the receiver calls the connector's `open` with the same credentials and reads the delivery it returns; one they do not open is answered 401. Before a request, the sender calls `authorize` with the credentials, sends that exchange directly through the guarded transport and never queues it, and presents the bearer `authorized` returns. A connector without `authorize` names one credential in `sendsWith`, and that one is the bearer. An issued bearer is kept in the process, under a digest of what it was issued for, until a minute before it ends, and is dropped when a request fails as `unknown` or `revoked`. An exchange refused as `revoked` turns the installation off as a revoked token does. `sent` is given the request beside the response.
 
+### Google Chat on BR4's additions (BR5)
+
+[Google Chat](../../connectors/google-chat/DESIGN.md) (BR5) uses each of the interface's additions of Microsoft Teams' connector (BR4, PR #512, merged into BR5's branch), as the two sections below describe them:
+
+- **Published keys**: the certificates of `chat@system.gserviceaccount.com`.
+- **A bot named by a credential**: the app is `users/app`, and the service account's key is exchanged once when it is entered.
+- **A speaker the message does not prove** (`speakerSigned: false`): Google Chat's token binds the issuer, the project and a time, not the body. The membership is asked with `spaces.members.get` and counts only when it is `JOINED` and names the speaker's own `users/{id}`. The answer kept for the person by item 28 is a message only they see in the space (`privateMessageViewer`); where Google refuses one, the thread gets Google Chat's own notice, `identity.platformLink.privateRefused.googlechat`, which says to write to the app in a direct message.
+- **Where requests go**: `chat.googleapis.com`, and `oauth2.googleapis.com` for the assertion.
+
 ### Credentials by the ids a connector declares (AP9)
 
 A connector declares what an installation keeps: an ordered list of `{ id, secret }`, and in `sendsWith` the ids requests are sent with. Slack declares `signingSecret` and `botToken`; Feishu and Lark declare `appId`, which is no secret, `appSecret`, `verificationToken` and `encryptKey`. Identity keeps nothing else and knows no platform's fields. `identity.platform.list` answers each platform's declaration, `identity.platform.installation.update` takes `credentials` as a map by those ids and refuses an id the platform does not declare, and a view lists every declared credential with `set`, and with `value` only where it is no secret.
@@ -219,7 +228,7 @@ Teams has no lookup of its bot either: the bot is `28:` and the Microsoft App ID
 
 ### A speaker the message does not prove (BR4, the owner on 2026-11-28, items 27 and 28)
 
-A connector that declares `speakerSigned: false` (Teams) delivers a speaker's statement that does not cover the message: a token captured from one message can carry another body naming another person. For such a platform:
+A connector that declares `speakerSigned: false` (Teams, Google Chat) delivers a speaker's statement that does not cover the message: a token captured from one message can carry another body naming another person. For such a platform:
 
 - Before a mention is handed over or a link offered, [the receiver](server/chat-platform-receiver.ts) ends its transaction without a claim, asks the platform with the bot's bearer whether the speaker is a member of the conversation (`membership`, `member`, through the sender), and runs the transaction again with the answer. A speaker who is not a member is kept as `not_a_member`; no answer is a 503 and nothing is kept.
 - [The run](server/chat-platform-agent-updates.ts) starts the person's own agent with `confirmChanges`, and Copilot has the pipeline ask every call that writes, sends or deletes, or reads through an outside service, and that their rules would allow (`askFirst`): a request for that person's confirmation, decided on the private task page (`#/platform-task/<id>`) or the request's own page; a rule that forbids still forbids. Reading and the answer in the thread do not wait (requirements-agent-permissions, section 11 items 27 and 28 and 13.1).

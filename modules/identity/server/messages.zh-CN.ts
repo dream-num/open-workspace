@@ -7,6 +7,7 @@ export default {
   "identity.platformSchedule.refused": "此服务账号没有读取每周报告的权限。",
   "identity.platformLink.invitation": "将聊天账号关联到 Open Workspace 后即可使用提及功能。请打开此链接查看并确认关联：{url}",
   "identity.platformLink.privateRefused": "机器人无法私下给你发送关联账号的消息。请先允许该机器人给你发私信（在 Teams 中需为自己添加它的应用），然后再次提及它。",
+  "identity.platformLink.privateRefused.googlechat": "应用无法私下给你发送关联账号的消息。请在与该应用的私信中给它发消息，然后再次提及它。",
   "identity.platformAgent.queued": "你的工作区智能助理正在排队。",
   "identity.platformAgent.running": "你的工作区智能助理正在处理。",
   "identity.platformAgent.waiting": "你的工作区智能助理正在等待你在 Open Workspace 中回复。 {url}",

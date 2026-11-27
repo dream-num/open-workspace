@@ -12,6 +12,7 @@
     "@open-workspace/chat-server": "workspace:*",
     "@open-workspace/connector-discord": "workspace:*",
     "@open-workspace/connector-feishu": "workspace:*",
+    "@open-workspace/connector-google-chat": "workspace:*",
     "@open-workspace/connector-nextcloud": "workspace:*",
     "@open-workspace/connector-slack": "workspace:*",
     "@open-workspace/connector-storage": "workspace:*",

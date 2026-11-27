@@ -40,7 +40,9 @@ export async function privateLinkRequest(store: ChatPlatformRepository, grants: 
   }
   await grants.bindAddress(hash, installation.id);
   // Where the platform will not let the bot write to the person alone, the thread is told what to do: no link in it.
-  return { request, notice: connector.answer({ ...target, text: catalog["identity.platformLink.privateRefused"] }) };
+  // What to do depends on the platform, so a platform's own words come first.
+  const refused = (catalog as Record<string, string>)[`identity.platformLink.privateRefused.${connector.platform}`] ?? catalog["identity.platformLink.privateRefused"];
+  return { request, notice: connector.answer({ ...target, text: refused }) };
 }
 
 export function linkCapabilities(chat: ChatPlatformServices): Capability[] {

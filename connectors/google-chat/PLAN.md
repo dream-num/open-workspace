@@ -12,6 +12,8 @@ The [work package](https://github.com/dream-num/open-workspace/issues/504) bring
 - [x] Write the configuration: the Chat API's configuration, the service account, and where each credential is read (AGP-091).
 - [x] Register `googlechat`, name its fields on the Admin page in English and Chinese, and add the runbook `admin-google-chat`.
 - [x] Run AGP-AT-09 through the composed server on SQLite and PostgreSQL against stand-ins: an installation made, a refused key, refused deliveries, a speaker outside the space, an unlinked speaker invited, two speakers linked, a mention taken once and handed over, a state, its update and an answer sent; and a body forged under a captured token, whose change waits for its person's yes.
+- [x] Take #512's reviewed mechanism by merging its branch, in place of the copies first taken: `speakerSigned` declared `false` as the now required boolean, open-world reads asked, the asked call's input shown, and an answer that used the person's data kept for them alone (requirements-agent-permissions, section 11 items 27 and 28). Hold a membership to the speaker's own `users/{id}`.
+- [x] Run the private-first answer through the composed server on SQLite and PostgreSQL with the real Copilot: a body forged under a captured token names Bob, his agent reads his files, nothing of it reaches the space, Bob gets it privately, Ada can neither read nor post it, and Bob's own post reaches the thread once.
 - [ ] A space's incoming webhook as a send-only target, in BR2's target model.
 - [ ] Ordinary messages of a space by a Google Workspace Events subscription (BR9).
 - [ ] Run against a real Google Workspace, and settle each point under [Open](DESIGN.md#open).

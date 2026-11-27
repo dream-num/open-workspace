@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | BRG-050, BRG-051 ([chat bridges](../../docs/requirements-chat-bridges.md)), AGP-089 to AGP-091, with AGP-060 for the speaker |
 | Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md), [decision 0071](../../docs/decisions/0071-chat-bridges.md), [Feishu's connector](../feishu/README.md), which this one follows |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the registry and the contract tests |
-| Today | The connector registers the platform `googlechat` with the server. Identity reads the certificates Google Chat's issuer publishes through it, verifies each event's token, keeps a mention once, asks the space whether the speaker is a member, names the app `users/app`, exchanges the service account's signed assertion with Google for the Chat API's bearer and sends the connector's requests. Everything is exercised against tokens signed with a key made for the tests and stand-ins for Google's certificates, token endpoint and Chat API; no real Google Workspace has been used. |
+| Today | The connector registers the platform `googlechat` with the server. Identity reads the certificates Google Chat's issuer publishes through it, verifies each event's token, keeps a mention once, asks the space whether the speaker is a member, names the app `users/app`, exchanges the service account's signed assertion with Google for the Chat API's bearer and sends the connector's requests. A mention's changes and open-world reads wait for its person's yes, and an answer that used their data reaches them alone until they post it (section 11 items 27 and 28). Everything is exercised against tokens signed with a key made for the tests and stand-ins for Google's certificates, token endpoint and Chat API; no real Google Workspace has been used. |
 
 ## Owns
 
@@ -34,7 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 Only the company's own people are served: a person must be of the installation's Google Workspace domain, and a space that admits people from outside the company (`externalUserAllowed`) is refused whole, as Slack's connector refuses Slack Connect. Every message says it is written in Chat's own syntax (`markupSyntax`), so a new app's Markdown default cannot make a disguised link.
 
-The token on an event does not cover its body, so it does not prove who wrote the message (`speakerSigned` is false). By the owner's answer of 2026-11-28, a mention in Google Chat may be read and answered, but every change the person's agent would make for it waits for that person's own yes in the workspace, and a speaker Google Chat does not place in the space makes nothing.
+The token on an event does not cover its body, so it does not prove who wrote the message (`speakerSigned` is false). By the owner's answers of 2026-11-28 (requirements-agent-permissions, section 11 items 27 and 28), a mention in Google Chat may be read and answered, but every change the person's agent would make for it, and every read that sends their data out, waits for that person's own yes in the workspace, showing what the call would be made with; a speaker Google Chat does not place in the space makes nothing; and an answer that used the person's data goes to them alone, in a message only they see in the space and on their task page, while the thread shows only that it was answered privately, until they post it with "Post to the conversation" (`identity.platform.task.post`).
 
 A space's incoming webhook, which posts to one space without an app, is a send-only target of BR2's target model; it is not part of this connector yet. Ordinary messages of a space, which reach an app only through a Google Workspace Events subscription on Cloud Pub/Sub, are BR9's.
 
@@ -60,6 +60,7 @@ An administrator's agent sets it up by the runbook [`admin-google-chat`](skills/
 | --- | --- | --- |
 | BR5.1 | The interface's additions from PR #512 (published keys, a bot named by a credential, an unsigned speaker and its membership), the connector, its contract tests with tokens signed by a test key | done |
 | BR5.2 | Registration, the Admin labels, the runbook, AGP-AT-09 and the forged body through the composed server against stand-ins for Google | done on SQLite and PostgreSQL |
+| BR5.2a | #512's reviewed mechanism merged in: `speakerSigned` required, open-world reads asked, the asked call's input shown, the answer with a person's data kept for them (items 27 and 28); the membership held to the speaker's own; the private-first answer through the composed server ([test](../../apps/api/src/chat-platform-google-chat-runs.test.ts)) | done on SQLite and PostgreSQL |
 | BR5.3 | A space's incoming webhook as a send-only target | waits for BR2's targets |
 | BR5.4 | Ordinary messages of a space, by a Google Workspace Events subscription on Cloud Pub/Sub | BR9 |
 | BR5.5 | A run against a real Google Workspace, and the answers to what is [open](DESIGN.md#open) | the owner's |

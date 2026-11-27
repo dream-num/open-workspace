@@ -366,6 +366,15 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal((await raw("GET", root, assistant.headers)).status, 200);
     const stranger = await raw("GET", root, carol);
     assert.notEqual(stranger.status, 200, JSON.stringify(stranger.body));
+    // An editor that only shows the document, as the reviewer's preview of a merge, is held as a viewer's: it looks,
+    // copies and prints, and neither edits nor comments, whatever its person may do in the document (AGP-052).
+    const asking = { requests: [{ unitID: quote, objectID: quote, actions: [0, 1, 5, 6] }] };
+    const actions = (answer: { body: any }) => (answer.body.objectActions[0].actions as { allowed: boolean }[]).map((entry) => entry.allowed);
+    assert.deepEqual(actions(await raw("POST", "/universer-api/authz/-/object/-/batch_allowed", ada, asking)), [true, true, true, true]);
+    assert.deepEqual(actions(await raw("POST", "/universer-api/authz/view/-/object/-/batch_allowed", ada, asking)), [true, false, false, true]);
+    const one = await raw("POST", `/universer-api/authz/view/1/object/${quote}/allowed`, ada, { unitID: quote, objectID: quote, actions: [0, 1] });
+    assert.deepEqual((one.body.actions as { allowed: boolean }[]).map((entry) => entry.allowed), [true, false]);
+    assert.deepEqual(actions(await raw("POST", "/universer-api/authz/view/-/object/-/batch_allowed", carol, asking)), [false, false, false, false], "and nothing for who may not read it");
     // Nobody makes, submits, merges or discards a worktree there: those are the workspace's capabilities.
     for (const [path, payload] of [["/universer-api/worktrees", { worktreeID: "elsewhere", units: [quote] }], [`${root}/ready`, {}], [`${root}/merge`, {}], [`${root}/discard`, {}]] as const) {
       const refused = await raw("POST", path, ada, payload);
@@ -409,6 +418,15 @@ for (const kind of ["sqlite", "postgres"] as const) {
     // Someone the document was not shared with is not let into the room.
     const outside = await session(carol);
     assert.ok(!outside.joined || /PERMISSION_DENIED|do not have access/.test(JSON.stringify(outside.joined)), JSON.stringify(outside.received));
+
+    // Submitted, its merge is evaluated in the reviewer's page by the SDK's Worktree client at the worktree's own
+    // route, which answers the result's snapshot to who may read the document, and to nobody else (AGP-052).
+    assert.equal((await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers)).refused, false);
+    await ok("office.sheet.write", { id: quote, cell: "A5", rows: [["Chair 70"]] }, ada);
+    const evaluated = await raw("GET", `${root}/units/${quote}/merge-preview`, ada);
+    assert.equal(evaluated.status, 200, JSON.stringify(evaluated.body).slice(0, 500));
+    assert.deepEqual([evaluated.body.evaluation.status, evaluated.body.evaluation.preview.snapshot.unitID], ["preview", quote]);
+    assert.notEqual((await raw("GET", `${root}/units/${quote}/merge-preview`, carol)).status, 200);
   });
 
   scenario(kind, "AGP-070, AGP-071: an app's session on the collaboration routes is decided by its grant at each call, and reaches only its own worktree", async (context, variables) => {
@@ -489,8 +507,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal((await tool("office.worktree.submit", { id: file, worktree: mine.id }, assistant.headers)).output.state, "submitted");
       assert.equal((await tool("office.worktree.merge", { id: file, worktree: mine.id }, assistant.headers)).refused, true, "an agent does not merge its own");
       assert.doesNotMatch(await content(), /Lamp/);
-      assert.equal((await ok("office.worktree.preview", { id: file, worktree: mine.id }, ada) as WorktreePreview).status, "fits");
-      assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id }, ada) as DocumentWorktree).state, "merged");
+      // The reviewer reads the document as merging would leave it before merging: the SDK's preview, over the main
+      // document that moved since, with the agent's lamp beside the person's chair (AGP-052).
+      const looked = await ok("office.worktree.preview", { id: file, worktree: mine.id, content: true }, ada) as WorktreePreview;
+      assert.deepEqual([looked.status, looked.behind], ["fits", true]);
+      for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(JSON.stringify(looked.content), new RegExp(text), `${text} in the preview`);
+      assert.equal((await ok("office.worktree.preview", { id: file, worktree: mine.id }, ada) as WorktreePreview).content, undefined, "only when asked");
+      assert.doesNotMatch(await content(), /Lamp/, "looking changes nothing");
+      assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id, expectedRevision: looked.revision }, ada) as DocumentWorktree).state, "merged");
       const after = await content();
       for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(after, new RegExp(text), `${text} after the merge`);
 
@@ -499,6 +523,10 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.doesNotMatch(await content(), /Rug/);
       const theirs = (await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[]).find((entry) => entry.written.by.kind === "service")!;
       await ok("office.worktree.submit", { id: file, worktree: theirs.id }, pricing.headers);
+      // Nothing moved since it was made: the result is the frozen draft, over MCP too.
+      const unmoved = await tool("office.worktree.preview", { id: file, worktree: theirs.id, content: true }, ada);
+      assert.deepEqual([unmoved.refused, unmoved.output.status, unmoved.output.behind], [false, "fits", false]);
+      assert.match(JSON.stringify(unmoved.output.content), /Rug 80/);
       assert.equal((await ok("office.worktree.merge", { id: file, worktree: theirs.id }, pricing.headers).catch(() => "refused")), "refused");
       const merged = await tool("office.worktree.merge", { id: file, worktree: theirs.id }, ada);
       assert.deepEqual([merged.refused, merged.output.state, merged.output.merged?.by.id], [false, "merged", "ada"]);

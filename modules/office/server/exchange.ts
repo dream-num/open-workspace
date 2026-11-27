@@ -250,6 +250,17 @@ export const exchange: ServerModule = {
       const answer = await collaborating.allowed(asked(request), [{ ...request.body, objectID: request.params.objectID }]);
       return { error: answer.error, actions: answer.objectActions[0]?.actions ?? [] };
     });
+    // The same for an editor that only shows a document, as a reviewer's preview of a worktree's merge does (AP5): the
+    // SDK's permission points then hold its canvas as they hold a viewer's, whatever else the caller may do.
+    app.post<{ Body: { requests?: { unitID: string; objectID: string; actions: UnitAction[] }[] } }>("/universer-api/authz/view/-/object/-/batch_allowed", {
+      preHandler: allow("read"), schema: { hide: true },
+    }, async (request) => collaborating.allowed(asked(request), request.body?.requests ?? [], true));
+    app.post<{ Params: { objectID: string }; Body: { unitID: string; objectID: string; actions: UnitAction[] } }>("/universer-api/authz/view/:objectType/object/:objectID/allowed", {
+      preHandler: allow("read"), schema: { hide: true },
+    }, async (request) => {
+      const answer = await collaborating.allowed(asked(request), [{ ...request.body, objectID: request.params.objectID }], true);
+      return { error: answer.error, actions: answer.objectActions[0]?.actions ?? [] };
+    });
     // The people named beside comments, as their organization shows them.
     app.get<{ Querystring: { userIDs?: string | string[] } }>("/universer-api/user/list", { preHandler: allow("read"), schema: { hide: true } }, async (request) => {
       const ids = [request.query.userIDs ?? []].flat().flatMap((value) => value.split(",")).filter(Boolean);

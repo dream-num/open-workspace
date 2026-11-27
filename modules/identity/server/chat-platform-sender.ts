@@ -37,6 +37,16 @@ export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: str
   return tasks.enqueue(platformSendTask, { id, request, deliveryId }, as);
 }
 
+/**
+ * A request is sent with a credential only to the origin its connector declares. A queued request is stored, so one
+ * changed while it waited, or a connector's mistake, would otherwise carry the bearer to another host.
+ */
+function requireOrigin(platform: ChatPlatformConnector, url: string) {
+  if (platform.origin !== undefined && URL.parse(url)?.origin !== platform.origin) {
+    throw new WorkspaceError("forbidden", "The request is not addressed to the chat platform.");
+  }
+}
+
 interface QueuedIdentification {
   id: string;
   /** The mark of what requests were sent with when this was queued. It names references, never a secret. */
@@ -59,6 +69,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     issued.delete(key);
     const exchange = platform.authorize(credentials);
     if ("failed" in exchange) return exchange;
+    requireOrigin(platform, exchange.url);
     let result;
     try {
       result = platform.authorized(await transport({ ...exchange, timeoutMs: ATTEMPT_TIMEOUT }));
@@ -77,6 +88,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     credentials: PlatformCredentials, interpret: (response: PlatformResponse) => T): Promise<T | PlatformFailure> {
     let response;
     let result: T | PlatformFailure;
+    requireOrigin(platform, request.url);
     const bearer = await bearerFor(platform, credentials);
     if (typeof bearer !== "string") {
       if (bearer.failed === "rate_limited") throw new WorkspaceError("rate_limited", "The chat platform asked to retry later.");

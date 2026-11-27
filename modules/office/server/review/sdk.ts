@@ -138,7 +138,14 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
     if (!ctx.customData.trusted) await allowed(ctx, "read", "You do not have access to this worktree's document.");
     await next();
   };
-  worktrees.use("readWorktreeData", reading);
+  worktrees.use("readWorktreeData", async (ctx, next) => {
+    // Every HTTP request reaches the service with the caller's context, which the transport sets or else refuses the
+    // request. A read of a worktree's state with none is the endpoint's own, made for a session it is admitting:
+    // that session's ticket was asked with a context, and its join is checked with it (`joins`, below). It reads the
+    // worktree's state and units, never content.
+    if (!ctx.customData.trusted && ctx.customData.context) await allowed(ctx, "read", "You do not have access to this worktree's document.");
+    await next();
+  });
   worktrees.use("readUnitData", reading);
   worktrees.use("submitChangeset", async (ctx, next) => {
     if (!ctx.customData.trusted) {
@@ -156,4 +163,13 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
   for (const action of ["createWorktree", "addWorktreeUnit", "createWorktreeUnit", "setWorktreeUnitRemoved", "markWorktreeReady", "reopenWorktree", "discardWorktree", "mergeWorktree"] as const) {
     worktrees.use(action, workspaceOnly);
   }
+  return {
+    /** Whether a session may join a worktree's room of a document: it is the worktree's document, and the session's caller may read it. */
+    async joins(customData: CustomData | undefined, worktreeID: string, unitID: string) {
+      try {
+        const { kept } = await allowed({ customData: customData ?? {}, request: { worktreeID } }, "read", "");
+        return kept.file === unitID;
+      } catch { return false; }
+    },
+  };
 }

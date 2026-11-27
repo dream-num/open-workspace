@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -265,6 +267,87 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const gone = await ok("office.worktree.discard", { id: quote, worktree: theirs.id }, grace) as DocumentWorktree;
     assert.deepEqual([gone.state, gone.discarded?.by.id], ["discarded", "grace"]);
     assert.equal((await capability("office.worktree.submit", { id: quote, worktree: theirs.id }, pricing.headers)).status, 409, "what is discarded is over");
+  });
+
+  scenario(kind, "AGP-051, AGP-053: a person joins an agent's worktree in a session, and the Worktree endpoint keeps the workspace's rules", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    const carol = await person("carol", "member");
+    const assistant = await app("Ada's assistant", ada);
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
+    // The agent's session is answered its worktree before it edits, as office.worktree.open says.
+    const mine = (await tool("office.worktree.open", { id: quote }, assistant.headers)).output as DocumentWorktree;
+    assert.equal(mine.state, "written");
+
+    // The SDK's routes are on the HTTP server itself.
+    await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (server.server.app.server.address() as AddressInfo).port;
+    const raw = (method: string, path: string, who: Headers, payload?: object) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const sent = httpRequest({ host: "127.0.0.1", port, method, path, headers: { host: "127.0.0.1:4999", ...(payload ? { "content-type": "application/json" } : {}), ...who } }, (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => { text += chunk; });
+        response.on("end", () => { let body: unknown = text; try { body = JSON.parse(text); } catch { /* Not JSON. */ } resolve({ status: response.statusCode ?? 0, body }); });
+      });
+      sent.on("error", reject);
+      sent.end(payload ? JSON.stringify(payload) : undefined);
+    });
+    const root = `/universer-api/worktrees/${mine.id}`;
+
+    // Who may read the document reads the worktree; a member it was not shared with does not.
+    const read = await raw("GET", root, ada);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.match(JSON.stringify(read.body), /"draft"/);
+    assert.equal((await raw("GET", root, assistant.headers)).status, 200);
+    const stranger = await raw("GET", root, carol);
+    assert.notEqual(stranger.status, 200, JSON.stringify(stranger.body));
+    // Nobody makes, submits, merges or discards a worktree there: those are the workspace's capabilities.
+    for (const [path, payload] of [["/universer-api/worktrees", { worktreeID: "elsewhere", units: [quote] }], [`${root}/ready`, {}], [`${root}/merge`, {}], [`${root}/discard`, {}]] as const) {
+      const refused = await raw("POST", path, ada, payload);
+      assert.notEqual(refused.status, 200, `${path}: ${JSON.stringify(refused.body)}`);
+      assert.match(JSON.stringify(refused.body), /through the workspace's capabilities/, path);
+    }
+    assert.equal(((await ok("office.worktree.get", { id: quote, worktree: mine.id }, ada)) as DocumentWorktree).state, "written", "and nothing changed its state");
+
+    /** A session in the worktree, as the editors' client opens it: its ticket, the WebSocket, HELLO, then JOIN of the document. */
+    async function session(who: Headers) {
+      const asked = await raw("GET", `/universer-api/user/session-ticket?unitID=${quote}`, who);
+      assert.equal(asked.status, 200, JSON.stringify(asked.body));
+      const sessionTicket = (asked.body?.ticket ?? asked.body?.sessionTicket ?? asked.body?.data?.ticket) as string;
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${root}/comb/connect?unitID=${quote}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
+      const received: any[] = [];
+      socket.onmessage = (message) => { received.push(JSON.parse(String(message.data))); };
+      await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The worktree session did not open.")); });
+      context.after(() => socket.close());
+      const until = async (what: string, found: () => boolean) => {
+        const end = Date.now() + 5_000;
+        while (!found()) {
+          if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      };
+      socket.send(JSON.stringify({ cmd: 1, routeKey: "" }));
+      await until("HELLO", () => received.some((message) => message.cmd === 1));
+      socket.send(JSON.stringify({ cmd: 2, routeKey: quote, joinReq: { rooms: [{ roomID: quote, args: "" }] } }));
+      await until("an answer to JOIN", () => received.some((message) => message.cmd === 2) || socket.readyState === WebSocket.CLOSED);
+      return { received, until, joined: received.find((message) => message.cmd === 2) };
+    }
+    // The owner joins the agent's worktree and hears what the agent writes there as it is committed (AGP-051).
+    const joined = await session(ada);
+    assert.ok(joined.joined && !JSON.stringify(joined.joined).includes("PERMISSION_DENIED"), JSON.stringify(joined.joined));
+    assert.equal((await tool("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp 40"]] }, assistant.headers)).refused, false);
+    await joined.until("the agent's change in the worktree's session", () => joined.received.some((message) => message.cmd === 6 && message.collaMsg?.newCsEvent?.cs));
+    assert.doesNotMatch(JSON.stringify((await ok("office.sheet.read", { id: quote }, ada)).values), /Lamp/, "which is still not in the main document");
+    // A session opened with the app's token joins its own worktree: that is where a delegated session writes (AGP-053).
+    const delegated = await session(assistant.headers);
+    assert.ok(delegated.joined && !JSON.stringify(delegated.joined).includes("PERMISSION_DENIED"), JSON.stringify(delegated.joined));
+    // Someone the document was not shared with is not let into the room.
+    const outside = await session(carol);
+    assert.ok(!outside.joined || /PERMISSION_DENIED|do not have access/.test(JSON.stringify(outside.joined)), JSON.stringify(outside.received));
   });
 
   for (const fileKind of Object.keys(kinds)) {

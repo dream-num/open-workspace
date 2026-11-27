@@ -105,6 +105,8 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
   const catalog = await call("GET", "/workspace-api/capabilities");
   assert.deepEqual(catalog.body.map((entry: { id: string; availability: { state: string } }) => `${entry.id} ${entry.availability.state}`),
     ["workspace.status.get ready", "workspace.module.list ready", "workspace.eventtype.list ready", "workspace.module.turn ready", "workspace.embed.issue not_enabled", "workspace.task.get ready", "workspace.task.list ready", "workspace.task.cancel ready",
+      // Requests and their decisions are the host's, beside the tasks that wait for them (AP3).
+      ...["list", "get", "cancel", "decide"].map((id) => `workspace.request.${id} ready`),
       // Outside subscriptions are the host's, as tasks are (X1).
       ...["subscription.create", "subscription.list", "subscription.get", "subscription.update", "subscription.delete", "subscription.rotate", "subscription.test",
         "delivery.list", "event.list"].map((id) => `workspace.${id} ready`),

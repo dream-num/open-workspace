@@ -385,6 +385,8 @@ export default {
   "admin.setting.workspace.embedOrigins.description": "允许嵌入本组织的文件选择器和编辑器的 HTTPS 来源。仅在本机开发时可使用环回地址的 HTTP 来源。",
   "admin.setting.workspace.mcpAdministration.description": "被授予管理权限的应用能否通过 MCP 管理组织：更改组织的设置、成员以及应用可以做什么。关闭时，管理功能完全不向 MCP 客户端提供。",
   "admin.setting.workspace.mcpAdministration.label": "通过 MCP 管理",
+  "admin.setting.workspace.requestLifeDays.label": "申请的有效期",
+  "admin.setting.workspace.requestLifeDays.description": "一项关于授权、确认、访问权限或例外的申请等待其决定人的天数，到期后会转给下一批决定人或失效。这是申请本身的期限，与所申请内容的有效时长无关（AGP-032）。",
   "admin.setting.workspace.modules.description": "此服务器加载的模块；不设置则全部加载，none 表示一个都不加载。",
   "admin.setting.workspace.modules.label": "模块",
   "admin.setting.workspace.oidc.clientId.description": "工作区在身份提供方处的 ID。",

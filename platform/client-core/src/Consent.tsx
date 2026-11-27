@@ -75,7 +75,10 @@ export default function Consent({ route, user }: { route: string; user: User }) 
     setAsked(undefined);
     void post<Asked>(routes.oauthRequest, { ...request, ...(organization ? { workspace: organization } : {}) }).then((answer) => {
       if (live) {
-        setSelected(answer.items?.map(() => undefined) ?? []);
+        // An app's own request starts with every box empty, as Google's does. A mention's task asks for exactly what
+        // its author chose by mentioning it there with those files: its items are offered ticked, to untick (AGP-083).
+        const task = "response_type" in request && request.response_type === "task_consent";
+        setSelected(answer.items?.map((item) => task ? item.duration : undefined) ?? []);
         // The one box that starts ticked: without it an app that names no item could do nothing once allowed.
         setEverything(answer.everything?.duration);
         setAsked(answer);

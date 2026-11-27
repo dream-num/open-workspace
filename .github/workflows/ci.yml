@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
+    inputs:
+      local:
+        description: "Run the unit tests on the project's own Linux machines (ow-linux)"
+        type: boolean
+        default: false
 
 # A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
@@ -126,16 +131,17 @@ jobs:
   # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
   # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on GitHub's
   # machines as four shards. The repository variable OW_CI_LOCAL=true sends them to the project's own Linux machines
-  # (label ow-linux) as two shards instead, for when those machines are faster than four of GitHub's.
+  # (label ow-linux) as two shards instead, for when those machines are faster than four of GitHub's; a run started by
+  # hand may ask for them too.
   unit:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.OW_CI_LOCAL == 'true' && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(vars.OW_CI_LOCAL == 'true' && '[1, 2]' || '[1, 2, 3, 4]') }}
+        shard: ${{ fromJSON((vars.OW_CI_LOCAL == 'true' || inputs.local) && '[1, 2]' || '[1, 2, 3, 4]') }}
     services:
       postgres:
         image: postgres:15

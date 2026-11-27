@@ -24,7 +24,13 @@ export interface CapabilityAct {
   target?: string;
   reaches?: ("people" | "outside")[];
   undo?: string;
+  /** Input property that selects the entry when given (not absent, not `false`). */
   when?: string;
+  /**
+   * Input property that removes the entry when given: an act on the whole that a narrower entry stands for once the
+   * property names a part, as reading a conversation becomes reading one thread of it (AGP-085).
+   */
+  unless?: string;
 }
 export const capabilityActsSchema = {
   type: "array", minItems: 1,
@@ -34,15 +40,19 @@ export const capabilityActsSchema = {
       act: { type: "string", minLength: 1, pattern: "\\S" }, resource: { type: "string", minLength: 1, pattern: "\\S" },
       target: { type: "string" },
       reaches: { type: "array", uniqueItems: true, items: { enum: ["people", "outside"] } },
-      undo: { type: "string", pattern: CAPABILITY_ID.source }, when: { type: "string" },
+      undo: { type: "string", pattern: CAPABILITY_ID.source }, when: { type: "string" }, unless: { type: "string" },
     },
   },
 };
 
 /** The schema checks each entry's shape. Its condition must also refer to the capability's own input. */
 export function actConditionProblems(acts: readonly CapabilityAct[], input: JsonSchema): string[] {
-  return acts.flatMap(({ when }) => when !== undefined && !Object.hasOwn(input?.properties ?? {}, when)
-    ? [`acts.when "${when}" must name a declared input property`] : []);
+  const declared = (name: string | undefined) => name === undefined || Object.hasOwn(input?.properties ?? {}, name);
+  return acts.flatMap(({ when, unless }) => [
+    ...declared(when) ? [] : [`acts.when "${when}" must name a declared input property`],
+    ...declared(unless) ? [] : [`acts.unless "${unless}" must name a declared input property`],
+    ...when !== undefined && when === unless ? [`acts.when and acts.unless cannot name the same property "${when}"`] : [],
+  ]);
 }
 
 function allowsOnlyStrings(schema: unknown): boolean {
@@ -65,12 +75,19 @@ export function actTargetProblems(acts: readonly CapabilityAct[], input: JsonSch
   });
 }
 
+/** Whether the caller gave the property: present with any value but `false` (issue 453). */
+export function actConditionGiven(input: Readonly<Record<string, unknown>>, name: string): boolean {
+  const value = Object.hasOwn(input, name) ? input[name] : undefined;
+  return value !== undefined && value !== false;
+}
+
+/** The key under which a task's reach records whether an entry's condition held: `when`'s property, or `!` and `unless`'s. */
+export function actConditionKey(act: Pick<CapabilityAct, "when" | "unless">): string | undefined {
+  return act.when ?? (act.unless === undefined ? undefined : "!" + act.unless);
+}
+
 export function selectCapabilityActs(acts: readonly CapabilityAct[] | undefined, input: Readonly<Record<string, unknown>>): CapabilityAct[] {
-  return (acts ?? []).filter(({ when }) => {
-    if (when === undefined) return true;
-    const value = Object.hasOwn(input, when) ? input[when] : undefined;
-    return value !== undefined && value !== false;
-  });
+  return (acts ?? []).filter(({ when, unless }) => (when === undefined || actConditionGiven(input, when)) && (unless === undefined || !actConditionGiven(input, unless)));
 }
 
 export function capabilityActTargets(acts: readonly CapabilityAct[], input: Readonly<Record<string, unknown>>): { act: string; resource: string; id?: string }[] {

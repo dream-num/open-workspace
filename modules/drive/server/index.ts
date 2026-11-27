@@ -16,7 +16,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
-import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
@@ -135,16 +135,22 @@ export const files: ServerModule = {
     /**
      * Records that a copy of a file's content left the workspace (ENT-013): a download of its bytes on the page, or its
      * content read by a program. A copy taken cannot be taken back, so an administrator must at least know which left.
-     * A record that cannot be written does not stop the download, as the pipeline's own records do not.
+     * For a person's own download, a record that cannot be written does not stop it, as the pipeline's own records do
+     * not. An app acting for a person, a task's credential and a service account are given the content only after
+     * the record is written, and nothing where it cannot be (AGP-043, AGP-070, `recordedFirst`).
      */
     const taken = async (caller: Caller, file: string) => {
       const context = caller.context;
       if (!audit || !context) return;
-      await audit.add({
+      // A task's credential names its task on the delegation; the record names it as the pipeline's own records do.
+      const taskId = context.delegation?.task ?? context.taskId;
+      const written = audit.add({
         id: randomUUID(), workspace: caller.workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability: DOWNLOAD, outcome: "done",
-        requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
+        requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(taskId ? { taskId } : {}),
         ...(context.delegation ? { delegation: context.delegation } : {}), operation: { resource: fileRef(caller.workspace, file) },
-      }).catch((error: unknown) => app.log.warn({ err: error }, "A download could not be recorded in the audit log."));
+      });
+      if (recordedFirst(context)) return written.catch(() => { throw new Unrecorded(); });
+      await written.catch((error: unknown) => app.log.warn({ err: error }, "A download could not be recorded in the audit log."));
     };
     // The outside sources connectors register while they start, after this module (sources.ts).
     const sources = driveSources();
@@ -440,7 +446,12 @@ export const files: ServerModule = {
         if (!stored) return reply.code(204).send();
         if (file.driveId) await access.check(caller, file.id, "download");
         reply.header(CONTENT_KIND, stored.kind);
-        if (stored.kind === "snapshot") return reply.type("application/json").send(stored.body);
+        if (stored.kind === "snapshot") {
+          // The page opens a snapshot in its editor, which is no copy taken. A program that asks this route for one
+          // takes a copy, as drive.file.read gives it: recorded first, and withheld where it cannot be.
+          if (caller.context && recordedFirst(caller.context)) await taken(caller, file.id);
+          return reply.type("application/json").send(stored.body);
+        }
         // Bytes are read from the store of bytes, whole or in the one range asked for, as a player seeking in a video asks.
         const key = blobOf(file.id, stored)!;
         const size = stored.size ?? (await blobs.stat(key))?.size;

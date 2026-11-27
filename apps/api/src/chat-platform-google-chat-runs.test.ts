@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { bearer, chatCertificates, customerId, mention, privateKey, projectNumber, published, serviceAccountEmail, signed, space, speaker } from "@open-workspace/connector-google-chat/testing";
+import { bearer, chatCertificates, customerId, domainId, mention, privateKey, projectNumber, published, serviceAccountEmail, signed, space, speaker } from "@open-workspace/connector-google-chat/testing";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities } from "@open-workspace/core/chat-platform-installations";
@@ -89,11 +89,11 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Google 
 
   const created = await ok<{ installation: { id: string } }>(chatPlatformCapabilities.create.id, { platform: "googlechat", appName: "Workspace bot" }, admin);
   const configured = await ok<{ state: string; requestUrl: string }>(chatPlatformCapabilities.update.id,
-    { id: created.installation.id, credentials: { projectNumber, serviceAccountEmail, privateKey, customerId } }, admin);
+    { id: created.installation.id, credentials: { projectNumber, serviceAccountEmail, privateKey, customerId, domainId } }, admin);
   assert.equal(configured.state, "active");
   const path = new URL(configured.requestUrl).pathname;
   const event = (id: string, user: string, text: string) => ({ ...mention, eventTime: new Date().toISOString(), user: { ...mention.user, name: user },
-    message: { ...mention.message, name: `${space}/messages/${id}`, createTime: new Date().toISOString(), sender: { name: user, type: "HUMAN" }, text: "@Workspace " + text, argumentText: " " + text } });
+    message: { ...mention.message, name: `${space}/messages/${id}`, createTime: new Date().toISOString(), sender: { name: user, type: "HUMAN", domainId }, text: "@Workspace " + text, argumentText: " " + text } });
   const post = async (delivery: { headers: Record<string, unknown>; rawBody: string }) => {
     const response = await ws.call("POST", path, delivery.rawBody, { "content-type": "application/json", ...delivery.headers as Headers });
     assert.equal(response.status, 200);

@@ -23,7 +23,9 @@ const engines = ["sqlite", "postgres"] as const;
 /** People of the company: who is a member of the space. */
 const colleague = "users/200000000000000000002";
 const stranger = "users/200000000000000000003";
-const members = [speaker, colleague];
+/** A member of the space whom Google will not write to privately. */
+const unreachable = "users/200000000000000000004";
+const members = [speaker, colleague, unreachable];
 
 /** What must stay inside the installation: the service account's key and the bearer Google issues for it. */
 function noCredentials(value: unknown) {
@@ -83,6 +85,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
     }
     const body = JSON.parse(request.body);
     requests.push({ method: request.method, url: request.url, body });
+    if (body.privateMessageViewer?.name === unreachable) return { status: 403, body: JSON.stringify({ error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }) };
     if (request.method === "PATCH") return { status: 200, body: JSON.stringify({ name: decodeURIComponent(new URL(request.url).pathname.slice("/v1/".length)), text: body.text }) };
     return { status: 200, body: JSON.stringify({ name: `${space}/messages/reply-${requests.length}`, text: body.text }) };
   };
@@ -123,7 +126,8 @@ for (const engine of engines) {
     const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object; credentials: object[]; installationFrom?: string }[];
     const entry = platforms.find(listed => listed.platform === "googlechat");
     assert.deepEqual(entry?.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
-    assert.deepEqual(entry.credentials, [{ id: "projectNumber", secret: false }, { id: "serviceAccountEmail", secret: false }, { id: "privateKey", secret: true }, { id: "customerId", secret: false }]);
+    assert.deepEqual(entry.credentials, [{ id: "projectNumber", secret: false }, { id: "serviceAccountEmail", secret: false }, { id: "privateKey", secret: true },
+      { id: "customerId", secret: false }, { id: "domainId", secret: false }]);
     assert.equal(entry.installationFrom, "projectNumber");
     // The app is named from the credentials, so no bot id is entered by hand, and the project number is no installation id given on creating.
     assert.equal((await call(ops.create.id, { platform: "googlechat", appName: "Workspace", botUserId: "users/app" })).status, 400);
@@ -134,7 +138,7 @@ for (const engine of engines) {
     assert.equal(created.body.requestUrl, undefined);
     assert.equal(created.body.manifest.googleCloud.chatApiConfiguration.buildAsWorkspaceAddOn, false);
     assert.deepEqual(created.body.manifest.googleCloud.chatApiConfiguration.connection, { authenticationAudience: "Project Number" });
-    const named = await call(ops.update.id, { id, credentials: { projectNumber, customerId } });
+    const named = await call(ops.update.id, { id, credentials: { projectNumber, customerId, domainId } });
     assert.equal(named.body.installation, projectNumber);
     const requestUrl = named.body.requestUrl as string, path = new URL(requestUrl).pathname;
     assert.equal(requestUrl, `${page}/workspace-api/chat-platforms/googlechat/${projectNumber}/events`);
@@ -167,7 +171,7 @@ for (const engine of engines) {
     assert.equal(ws.exchanges(), 2);
     assert.deepEqual(active.body.credentials, [{ id: "projectNumber", secret: false, set: true, value: projectNumber },
       { id: "serviceAccountEmail", secret: false, set: true, value: serviceAccountEmail }, { id: "privateKey", secret: true, set: true },
-      { id: "customerId", secret: false, set: true, value: customerId }]);
+      { id: "customerId", secret: false, set: true, value: customerId }, { id: "domainId", secret: false, set: true, value: domainId }]);
 
     // An event without Google Chat's valid token, for another project or customer, or older than its token, makes nothing.
     const unsigned = { headers: {}, rawBody: JSON.stringify(event()) };
@@ -177,7 +181,12 @@ for (const engine of engines) {
     const otherIssuer = signed(event(), at(), { iss: "someone@example-project.iam.gserviceaccount.com" });
     const otherCustomer = signed(event({ space: { customer: "customers/C0other99" } }), at());
     const replayed = { headers: signed(event(), at()).headers, rawBody: JSON.stringify({ ...event(), eventTime: new Date(at() - 3 * 3600_000).toISOString() }) };
-    for (const refused of [unsigned, expired, otherSigner, otherProject, otherIssuer, otherCustomer, replayed]) assert.equal((await post(refused)).status, 401);
+    // Someone of another company: in a space of ours, and in a direct message with the app, where no customer is named.
+    const outsider = { name: "users/400000000000000000001", type: "HUMAN", domainId: "other-company" };
+    const otherDomain = signed(event({ user: outsider, message: { name: message("outsider.1"), sender: outsider } }), at());
+    const otherDomainDirect = signed(event({ space: { spaceType: "DIRECT_MESSAGE", singleUserBotDm: true, customer: undefined }, user: outsider,
+      message: { name: message("outsider.2"), sender: outsider, annotations: [] } }), at());
+    for (const refused of [unsigned, expired, otherSigner, otherProject, otherIssuer, otherCustomer, replayed, otherDomain, otherDomainDirect]) assert.equal((await post(refused)).status, 401);
     assert.equal(await saved(mention.message.name), undefined);
     assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
     assert.equal((await listed()).verifiedAt, undefined);
@@ -185,6 +194,10 @@ for (const engine of engines) {
     assert.deepEqual(ws.reads, { certificates: 1 });
     assert.equal(ws.requests.length, 0);
 
+    // A space that admits other companies' people is refused whole, even for our own people: nothing is kept but the reason, and nobody is asked or told.
+    assert.equal((await post(signed(event({ space: { externalUserAllowed: true }, message: { name: message("external.1") } }), at()))).status, 200);
+    assert.equal((await saved(message("external.1")))?.outcome, "outside_installation");
+    assert.deepEqual(ws.lookups, []);
     // Someone Google Chat says is not in the space makes nothing, and is told nothing.
     const notMember = event({ user: { name: stranger }, message: { name: message("stranger.1"), sender: { name: stranger, type: "HUMAN" } } });
     assert.equal((await post(signed(notMember, at()))).status, 200);
@@ -202,6 +215,7 @@ for (const engine of engines) {
     assert.deepEqual([invitation.method, invitation.url], ["POST", `${api}${space}/messages?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD`]);
     assert.deepEqual(invitation.body.privateMessageViewer, { name: speaker });
     assert.deepEqual(invitation.body.thread, { name: thread });
+    assert.equal(invitation.body.markupSyntax, "MARKUP_SYNTAX_CHAT");
     const link = async (body: Record<string, any>, who: Headers) => {
       const address = (body.text as string).match(/#\/platform-link\/([\w-]{43})$/)?.[1];
       assert.ok(address, "the private message carries the workspace's link address");
@@ -245,6 +259,14 @@ for (const engine of engines) {
     // A message in a space that does not mention the app is taken once too, with its reason.
     assert.equal((await post(signed(event({ message: { name: message("plain.1"), annotations: [] } }), at()))).status, 200);
     assert.equal((await saved(message("plain.1")))?.outcome, "not_a_mention");
+    // Where Google will not write to someone privately, the thread is told in Google Chat's words, without the link.
+    const beforeNotice = ws.requests.length;
+    assert.equal((await post(signed(event({ user: { name: unreachable }, message: { name: message("unreachable.1"), sender: { name: unreachable, type: "HUMAN", domainId } } }), at()))).status, 200);
+    const [refusedPrivate, notice] = ws.requests.slice(beforeNotice);
+    assert.deepEqual(refusedPrivate.body.privateMessageViewer, { name: unreachable });
+    assert.equal(notice.body.privateMessageViewer, undefined);
+    assert.equal(notice.body.text, "The app could not write to you privately to link your account. Write to the app in a direct message, then mention it again.");
+    assert.ok(!JSON.stringify(notice.body).includes("platform-link"));
     const invitations = ws.requests.length;
 
     // A first state and the answer reply in the thread that asked, and the next state updates the first in place.

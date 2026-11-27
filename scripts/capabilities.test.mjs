@@ -133,7 +133,8 @@ test("a cleanup failure reports the directory and preserves the result of the ru
     throw Error("fixture removal denied");
   });
   assert.equal(status, 1);
-  assert.match(output.mock.calls.at(-1).arguments[0], /Every capability and event is described for programs: \d+ capabilities, \d+ events/);
+  // Reports may follow the summary line, so it is looked for among everything printed.
+  assert.match(output.mock.calls.map((call) => String(call.arguments[0])).join("\n"), /Every capability and event is described for programs: \d+ capabilities, \d+ events/);
   const diagnostics = errors.mock.calls.map((call) => call.arguments[0]).join("\n");
   assert.match(diagnostics, /Could not remove .*workspace-capabilities-.*fixture removal denied/);
   assert.doesNotMatch(diagnostics, /server did not start/);

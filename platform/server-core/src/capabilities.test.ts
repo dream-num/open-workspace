@@ -802,6 +802,8 @@ test("an agent's call is recorded as the act its capability narrowed it to, not 
   assert.deepEqual(plain.operation?.acts, [{ act: "edit", resource: "test.fixture" }]);
   assert.equal(plain.operation?.reaches, undefined);
   assert.deepEqual([held.operation?.acts, held.operation?.reaches], [[{ act: "write_worktree", resource: "test.fixture" }], ["people"]]);
+});
+
 test("one test of an item for every way it is asked: act, end, organization, audience and placement", async () => {
   const item = { id: "item", grant: "grant", acts: ["read"], resource: { kind: "chat.thread", id: "root" }, confirm: false, source: "consent" as const, grantedBy: "ada", createdAt: 0 };
   const target = { workspace: "org", type: "chat.thread", id: "root" };

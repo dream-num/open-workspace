@@ -133,6 +133,10 @@ export interface ChatPlatformConnector {
    * enters it once, as that credential, and a mention's `installation` is its value. Absent where the administrator
    * names the installation when creating it. The credential is not a secret, since it is part of an address. */
   readonly installationFrom?: string;
+  /** Where a platform does not read `Authorization: Bearer`: the header that carries the bearer as it is, with no
+   * scheme (DingTalk's `x-acs-dingtalk-access-token`). Absent, the caller sends `Authorization: Bearer`. A request the
+   * connector builds names neither header. */
+  readonly bearerHeader?: string;
   /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
    * Credentials that lack what the check needs verify nothing. */
   verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;
@@ -140,6 +144,11 @@ export interface ChatPlatformConnector {
    * body, which deliveryId, read and the registry's installation then take, or nothing when the credentials do
    * not open it. A connector without it is given the delivery as it arrived. */
   open?(delivery: PlatformDelivery, credentials: PlatformCredentials): PlatformDelivery | undefined;
+  /** Present where the platform's signature covers its time and not the body (DingTalk signs its timestamp alone).
+   * After verification it returns an id of the signature, which the caller accepts with one delivery per
+   * installation: a second delivery under the same signature makes nothing, whatever its body, so headers seen
+   * elsewhere cannot carry another body. Nothing where the delivery has no signature to take. */
+  signatureId?(delivery: PlatformDelivery): string | undefined;
   /** After verification, use this id to claim a delivery once per installation. Challenges may have no id. */
   deliveryId(delivery: PlatformDelivery): string | undefined;
   /** The caller must verify this delivery before interpreting it or answering its challenge. */
@@ -149,8 +158,12 @@ export interface ChatPlatformConnector {
   authorize?(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure;
   /** Reads the answer to authorize. `revoked` means the credential no longer works, not only the bearer. */
   authorized?(response: PlatformResponse): PlatformBearer;
-  identify(): PlatformRequest;
-  identified(response: PlatformResponse): PlatformIdentified;
+  /** `credentials` are the installation's credentials that are no secret, for a platform whose call names one of
+   * them (DingTalk's robot code). Without them the request may be `unsupported`; `supports.identify` says whether the
+   * platform identifies the bot at all. */
+  identify(credentials?: PlatformCredentials): PlatformRequest;
+  /** The caller also passes the request it sent, for a platform whose answer does not repeat the bot's id. */
+  identified(response: PlatformResponse, request?: Extract<PlatformRequest, { kind: "request" }>): PlatformIdentified;
   private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
   /** Non-HTTPS links and links on a platform without link support return unsupported. */
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;

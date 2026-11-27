@@ -37,6 +37,7 @@ test("DingTalk states what this connector does, what it keeps and where it sends
   assert.deepEqual(connector.sendsWith, ["clientId", "clientSecret", "robotCode"]);
   assert.equal(connector.installationFrom, "robotCode");
   assert.equal(connector.bearerHeader, "x-acs-dingtalk-access-token");
+  assert.equal(connector.origin, "https://api.dingtalk.com");
   assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: false, editAnswer: false, states: true, directMessages: true, files: false, links: false });
   const identify = connector.identify({ robotCode });
   assert.equal(identify.kind, "request");

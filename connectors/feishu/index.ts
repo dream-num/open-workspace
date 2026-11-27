@@ -1,6 +1,6 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { openFeishu } from "./encryption.ts";
-import type { FeishuPlatform } from "./hosts.ts";
+import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
 import { feishuManifest } from "./manifest.ts";
 import { feishuDeliveryId, readFeishu } from "./receive.ts";
 import { feishuAuthorized, feishuIdentified, feishuRequests, feishuSent } from "./requests.ts";
@@ -26,6 +26,8 @@ export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "
     sendsWith: ["appId", "appSecret"],
     // Every event names the app it was sent to, and the developer console shows the same App ID.
     installationFrom: "appId",
+    // Feishu's host or Lark's: the sender refuses a request to any other before it adds the tenant access token.
+    origin: feishuHosts[platform],
     verify: validFeishuDelivery,
     open: openFeishu,
     deliveryId: feishuDeliveryId,

@@ -1,7 +1,7 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { dingtalkManifest } from "./manifest.ts";
 import { dingtalkDeliveryId, readDingtalk } from "./receive.ts";
-import { dingtalkAuthorized, dingtalkIdentified, dingtalkRequests, dingtalkSent } from "./requests.ts";
+import { dingtalkAuthorized, dingtalkHost, dingtalkIdentified, dingtalkRequests, dingtalkSent } from "./requests.ts";
 import { dingtalkSignatureId, validDingtalkDelivery } from "./signature.ts";
 
 export { dingtalkHost } from "./requests.ts";
@@ -27,6 +27,8 @@ export function dingtalkConnector(botUserId?: string): ChatPlatformConnector {
     // Every message names the robot it was sent to, and the developer console shows the same RobotCode.
     installationFrom: "robotCode",
     bearerHeader: "x-acs-dingtalk-access-token",
+    // The sender refuses a request to any other host before it adds the access token.
+    origin: dingtalkHost,
     verify: validDingtalkDelivery,
     signatureId: dingtalkSignatureId,
     deliveryId: dingtalkDeliveryId,

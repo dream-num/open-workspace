@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatPlatformConnector, PlatformResponse } from "@open-workspace/core/chat-platform";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
-import { keysRefreshAfterMs, publishedKeys } from "./chat-platform-keys.ts";
+import { keysRefreshAfterMs, keysRetryAfterMs, publishedKeys } from "./chat-platform-keys.ts";
 
 /** A platform whose keys are behind two documents, as Bot Framework's are. */
 const signer = { platform: "signed-chat", signingKeys(answers: readonly PlatformResponse[]) {
@@ -52,14 +52,20 @@ test("a refused delivery reads the keys again only when what is kept is five min
   assert.equal(reads.length, 4);
 });
 
-test("when the platform does not answer, nothing new is kept and the next delivery asks again", async () => {
+test("when the platform does not answer, nothing new is kept and a delivery a minute later asks again", async () => {
   const { keys, reads, fail, tick } = stand();
   fail(true);
   assert.equal(await keys.current(signer), undefined);
   fail(false);
+  // A failed reading is not tried again for a minute, whatever arrives meanwhile.
+  assert.equal(await keys.current(signer), undefined);
+  assert.equal(reads.length, 1);
+  tick(keysRetryAfterMs);
   assert.equal(await keys.current(signer), "keys-1");
   tick(3600_000);
   fail(true);
   assert.equal(await keys.current(signer), undefined);
+  assert.equal(reads.length, 4);
+  assert.equal(await keys.refreshed(signer), undefined);
   assert.equal(reads.length, 4);
 });

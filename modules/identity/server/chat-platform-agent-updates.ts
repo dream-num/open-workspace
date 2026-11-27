@@ -139,7 +139,9 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     const inOrder = (notice: AgentRunUpdate) => (reports = reports.then(() => report(notice)));
     try {
       // A stop is a cancellation the run reports, as the queue's own cancellation is.
-      refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own" }, ownContext(context), inOrder,
+      refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own",
+        // A platform that does not prove the speaker with the message: every change waits for the person's own yes.
+        ...(connector.speakerSigned === false ? { confirmChanges: true as const } : {}) }, ownContext(context), inOrder,
         stop ? AbortSignal.abort(new Error("cancelled")) : signal) : { reason: noModel };
     } catch {
       signal.throwIfAborted();

@@ -6,6 +6,7 @@ export default {
   "identity.platformSchedule.stillPresent": "本报告仅列出该周新增或修改且仍在此处的文件。",
   "identity.platformSchedule.refused": "此服务账号没有读取每周报告的权限。",
   "identity.platformLink.invitation": "将聊天账号关联到 Open Workspace 后即可使用提及功能。请打开此链接查看并确认关联：{url}",
+  "identity.platformLink.privateRefused": "机器人无法私下给你发送关联账号的消息。请先为自己添加该机器人的应用，然后再次提及它。",
   "identity.platformAgent.queued": "你的工作区智能助理正在排队。",
   "identity.platformAgent.running": "你的工作区智能助理正在处理。",
   "identity.platformAgent.waiting": "你的工作区智能助理正在等待你在 Open Workspace 中回复。 {url}",

@@ -97,6 +97,8 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         identifyFailure: connector.identified(refusal, operations.identify.kind === "request" ? operations.identify : undefined),
         // Where the signature covers the time alone, a changed body verifies and is refused by the signature it carries.
         signatures: connector.signatureId && [mention, altered, otherMention].map(delivery => connector.signatureId!(delivery)),
+        // Every valid delivery is for the fixture's one installation, so it names one organization.
+        tenants: connector.tenant && [mention, retry, otherMention].map(opened).map(delivery => connector.tenant!(delivery)),
         spellings: connector.signatureId && respelled?.map(delivery => ({
           verified: connector.verify(delivery, credentials, now), id: connector.signatureId!(delivery),
         })),
@@ -142,6 +144,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       }
       assert.deepEqual(value.verified.filter((_, index) => index !== 4), [true, false, false, true, false]);
     } else assert.deepEqual(value.verified, [true, false, false, true, false, false]);
+    if (value.tenants) {
+      assert.ok(value.tenants[0], "a delivery names the organization its installation is pinned to");
+      assert.ok(value.tenants.every(tenant => tenant === value.tenants![0]), "one installation's deliveries name one organization");
+    }
     const [first, repeated, retried, other] = value.deliveries;
     for (const { id, event } of value.deliveries) {
       assert.ok(id);

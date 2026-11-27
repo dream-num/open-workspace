@@ -20,12 +20,22 @@ export interface ChatPlatformFixture {
   stateText(body: string): string;
   /** Read only native link elements, in display order. */
   renderedLinks?(body: string): NonNullable<PlatformAnswer["links"]>;
+  /** For a connector with `authorize`: a credential in the platform's form, and the platform's answer that issues a bearer for it. */
+  credential?: { value: string; issued: PlatformResponse; bearer: string; expiresIn: number };
+  /** For a platform whose answer to an edit names no message: that answer, read together with the edit's request. */
+  edited?: PlatformResponse;
 }
 
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, secret, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks } = make();
+    const { connector, secret, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, credential, edited } = make();
+    // A connector that encrypts is read as its caller reads it: verified, then opened with the same secret.
+    const opened = (delivery: PlatformDelivery) => {
+      const plain = connector.open ? connector.open(delivery, secret) : delivery;
+      if (!plain) throw new Error("The valid fixtures must open with their secret.");
+      return plain;
+    };
     const shown = { state: "running", text: 'Processing "Quarterly report"' } as const;
     const links = [{ text: "*Budget* <@someone> & <!channel>", url: "https://workspace.example.test/d/budget" },
       { text: "Schedule", url: "https://workspace.example.test/d/schedule" }];
@@ -35,7 +45,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         connector.verify(old.delivery, secret, now), connector.verify(old.delivery, secret, old.signedAt),
         connector.verify({ ...mention, rawBody: mention.rawBody + " " }, secret, now),
       ];
-      const deliveries = [mention, mention, retry, otherMention].map(delivery => ({
+      const deliveries = [mention, mention, retry, otherMention].map(opened).map(delivery => ({
         id: connector.deliveryId(delivery), event: connector.read(delivery),
       }));
       const first = deliveries[0].event;
@@ -52,8 +62,19 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         files: connector.answer({ ...reply, files: ["file"] }),
         links: connector.answer({ ...reply, links }),
       };
+      const exchange = credential && connector.authorize?.(credential.value);
       return {
-        platform: connector.platform, supports: connector.supports, verified, deliveries, operations, ignored: connector.read(ignored),
+        platform: connector.platform, supports: connector.supports, verified, deliveries, operations, ignored: connector.read(opened(ignored)),
+        // The exchange request carries the credential by design, so only what can be said about it leaves this block.
+        exchange: exchange && ("failed" in exchange ? exchange : {
+          https: URL.parse(exchange.url)?.protocol === "https:",
+          presented: Object.keys(exchange.headers).some(key => key.toLowerCase() === "authorization"),
+        }),
+        malformedCredential: connector.authorize?.(""),
+        issued: credential && connector.authorized?.(credential.issued), notIssued: connector.authorized?.(refusal),
+        unreadableIssue: connector.authorized?.({ status: 200, body: "{}" }),
+        foreign: connector.open?.(wrongSignature, secret),
+        edit: edited && operations.editAnswer.kind === "request" ? connector.sent(edited, operations.editAnswer) : undefined,
         secondSpeaker, secondReply: connector.private(reply, secondSpeaker, shown.text),
         answer: connector.answer(reply), state: connector.state(reply, shown, success.message),
         invalidLinks: ["http://workspace.example.test/d/budget", "/relative", "mailto:budget@example.test"].map(url =>
@@ -67,6 +88,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     // Assert on booleans so that even a failing connector cannot print the secret in an assertion diff.
     assert.ok(!stdout.includes(secret) && !stderr.includes(secret), "a connector wrote the signing secret");
     assert.ok(!JSON.stringify(value).includes(secret), "a connector returned the signing secret");
+    if (credential) {
+      const leaked = [stdout, stderr, JSON.stringify(value)].some(text => text.includes(credential.value));
+      assert.ok(!leaked, "a connector wrote or returned the bot credential");
+    }
     assert.deepEqual(value.verified, [true, false, false, true, false]);
     const [first, repeated, retried, other] = value.deliveries;
     for (const { id, event } of value.deliveries) {
@@ -116,6 +141,17 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.deepEqual(value.identified, { botUserId: identity.botUserId });
       assert.ok("failed" in value.identifyFailure && platformSendFailures.includes(value.identifyFailure.failed));
     }
+    assert.equal(typeof connector.authorize, typeof connector.authorized, "a connector exchanges a credential with both members or neither");
+    if (connector.authorize) {
+      assert.ok(credential, "a connector that exchanges its credential supplies one");
+      assert.deepEqual(value.exchange, { https: true, presented: false });
+      assert.ok(value.malformedCredential && "failed" in value.malformedCredential && platformSendFailures.includes(value.malformedCredential.failed));
+      assert.deepEqual(value.issued, { bearer: credential.bearer, expiresIn: credential.expiresIn });
+      assert.ok(value.notIssued && "failed" in value.notIssued && platformSendFailures.includes(value.notIssued.failed));
+      assert.deepEqual(value.unreadableIssue, { failed: "unknown" });
+    }
+    if (connector.open) assert.equal(value.foreign, undefined, "a delivery sealed with another secret was opened");
+    if (edited && value.supports.editAnswer) assert.deepEqual(value.edit, { message: success.message });
     assert.deepEqual(value.success, { message: success.message });
     assert.ok("failed" in value.refusal && platformSendFailures.includes(value.refusal.failed));
     assert.deepEqual(value.refusal, { failed: value.refusal.failed });

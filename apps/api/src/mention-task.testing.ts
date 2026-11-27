@@ -361,6 +361,11 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
           assert.equal(refused.failed, true, capability);
           assert.equal(refused.body.code, "forbidden", capability);
         }
+        // An empty thread root names no thread: it neither reads the timeline nor replies in it.
+        for (const [capability, input] of [["chat.message.list", { conversation, thread: "" }], ["chat.message.send", { conversation, thread: "", text: "In no thread" }]] as const) {
+          const refused = await call(capability, input, access);
+          assert.deepEqual([refused.failed, refused.body.code], [true, "invalid_input"], capability);
+        }
       } finally { stub.finish(true); }
       assert.equal((await state(entry.task, "completed")).answer, answer);
       const read = await eventually(async () => (await api.database.automation.mentionTask("default", entry.task))?.reads, "The task kept no record of its reads");

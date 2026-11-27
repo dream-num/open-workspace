@@ -53,7 +53,7 @@ export function skillCapabilities(skills: ServerSkills, version: string): Capabi
     audience: { enum: ["everyone", "administrators"], description: "Who it is for. A skill for administrators is listed only for a caller who may administer." },
   } } as const;
   const summaryOf = ({ name, description, audience }: ServerSkill) => ({ name, description, version, uri: skillUri(name), audience });
-  const reader = (context: SkillReader): SkillReader => ({ scopes: context.scopes, ...(context.role ? { role: context.role } : {}) });
+  const reader = (context: SkillReader): SkillReader => ({ scopes: context.scopes, ...(context.role ? { role: context.role } : {}), ...(context.delegation ? { delegation: context.delegation } : {}) });
   return [{
     definition: {
       ...base, id: "workspace.skills.list", acts: [{ act: "read", resource: "workspace.skill" }],

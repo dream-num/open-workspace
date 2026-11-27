@@ -264,7 +264,7 @@ export function appsServer(options: AppsOptions) {
     if (grant.scopes.includes("administer") && await accounts.isAdministrator(user.id)) scopes.push("admin");
     return {
       user, kind: "person", scopes, workspace: { ...workspace, role: roleFor(workspace.role, grant.scopes) },
-      via: { client: client.id, name: client.name, grant: grant.id },
+      via: { client: client.id, name: client.name, grant: grant.id, ...(grant.scopes.includes("administer") ? { administer: true as const } : {}) },
     };
   }
 

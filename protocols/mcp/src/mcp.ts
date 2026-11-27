@@ -122,7 +122,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         if (error instanceof UnknownToolset) return reply.code(400).send(failure(error.message, message.id ?? null, -32602));
         throw error;
       }
-      const skills = skillsFor({ scopes: principal.scopes, role: principal.workspace.role });
+      const skills = skillsFor({ scopes: principal.scopes, role: principal.workspace.role, ...(principal.via ? { delegation: principal.via } : {}) });
       // The skills extension's methods, which the SDK does not know: answered here, as the extension defines them.
       if (message.method === "skills/list") {
         return reply.send({ jsonrpc: "2.0", id: message.id ?? null, result: { skills: skills.map(({ entry }) => entry) } });

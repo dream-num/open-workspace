@@ -42,11 +42,15 @@ export interface ServerSkill {
   text: string;
 }
 
-/** What says whether a caller may be told of a skill: a context has it, and so has a principal's organization. */
-export type SkillReader = Pick<ExecutionContext, "role" | "scopes">;
+/** What says whether a caller may be told of a skill: a context has it, and so has a principal with its organization. */
+export type SkillReader = Pick<ExecutionContext, "role" | "scopes" | "delegation">;
 
-/** Whether the caller may administer: by their role in the organization, or the scope a deployment's administrator has. */
-export const mayAdminister = (reader: SkillReader) => administers(reader.role) || reader.scopes.includes("admin");
+/**
+ * Whether the caller may administer: by their role in the organization, or the scope a deployment's administrator has.
+ * An app acting for someone may only when its grant gives it `administer`: its person's role alone is not the app's.
+ */
+export const mayAdminister = (reader: SkillReader) => (!reader.delegation || reader.delegation.administer === true)
+  && (administers(reader.role) || reader.scopes.includes("admin"));
 
 /** The frontmatter of a SKILL.md: plain `key: value` lines, and one level of nested keys, as the skills here write it. */
 export function frontmatterOf(text: string): Record<string, unknown> {

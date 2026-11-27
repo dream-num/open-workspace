@@ -49,6 +49,15 @@ test("a skill for administrators is told only to an owner or admin, or a caller 
     assert.deepEqual(skills.for(reader).map((each) => each.name), ["admin-models", "core"]);
     assert.equal(skills.find("admin-models", reader)?.name, "admin-models");
   }
+  // An app acting for an owner or an administrator stands as one only when its grant gives it administration.
+  const through = { client: "assistant", name: "Assistant", grant: "g1" };
+  for (const reader of [{ ...admin, delegation: through }, { role: "owner" as const, scopes: [], delegation: through }, { ...deployment, delegation: through }]) {
+    assert.equal(mayAdminister(reader), false);
+    assert.deepEqual(skills.for(reader).map((each) => each.name), ["core"]);
+    assert.equal(skills.find("admin-models", reader), undefined);
+    assert.ok(mayAdminister({ ...reader, delegation: { ...through, administer: true } }));
+  }
+  assert.equal(mayAdminister({ ...member, delegation: { ...through, administer: true } }), false, "the grant gives what its person may, and no more");
 });
 
 test("a skill whose frontmatter is not complete, or whose name another part has, stops the server with the reason", (context) => {

@@ -175,3 +175,46 @@ test("LAT-11: a to-do is made from the terminal as Grace with todos item create 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("Grace trusts the terminal for a day when she confirms its sign-in: what asked her first runs at once until she stops trusting it in My agents (K1)", async () => {
+  test.setTimeout(120_000);
+  const [, page] = accounts;
+  const home = mkdtempSync(join(tmpdir(), "workspace-cli-"));
+  try {
+    installCli(home);
+    await signInCli(home, page, "1 day");
+    // The terminal says until when it is trusted.
+    const status = cli(home, "status");
+    expect(await status.ended, status.errors()).toBe(0);
+    expect(status.output()).toContain("through Open Workspace CLI.");
+    expect(status.output()).toMatch(/This terminal is trusted until \d{4}-\d{2}-\d{2}T/);
+    // Deleting cannot be undone: trusted, the terminal is not asked to wait for her, and it is done once.
+    const made = cli(home, "todos", "item", "create", "--title", `Trusted ${Date.now()}`);
+    expect(await made.ended, made.errors()).toBe(0);
+    const todo = JSON.parse(made.output()) as { id: string };
+    const removed = cli(home, "todos", "item", "delete", todo.id);
+    expect(await removed.ended, removed.errors()).toBe(0);
+    expect(JSON.parse(removed.output())).toEqual({ item: todo.id, deleted: true });
+
+    // My agents shows the trust on the command line's card, and she stops it there.
+    await visit(page, "#/agents");
+    const card = page.getByRole("region", { name: "Open Workspace CLI", exact: true }).filter({ hasText: "Trusted until" });
+    await expect(card).toHaveCount(1);
+    await expect(card.getByText(/^Trusted until /)).toBeVisible();
+    await card.getByRole("button", { name: /^Stop trusting Open Workspace CLI's terminal in / }).click();
+    await expect(page.getByRole("region", { name: "Open Workspace CLI", exact: true }).filter({ hasText: "Trusted until" })).toHaveCount(0);
+
+    // From the next call it asks her first again.
+    const again = cli(home, "todos", "item", "create", "--title", `Untrusted ${Date.now()}`);
+    expect(await again.ended, again.errors()).toBe(0);
+    const asked = cli(home, "todos", "item", "delete", (JSON.parse(again.output()) as { id: string }).id);
+    expect(await asked.ended, asked.errors()).toBe(16);
+    const untrusted = cli(home, "status");
+    expect(await untrusted.ended, untrusted.errors()).toBe(0);
+    expect(untrusted.output()).toContain("Not trusted:");
+    const logout = cli(home, "logout");
+    expect(await logout.ended, logout.errors()).toBe(0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

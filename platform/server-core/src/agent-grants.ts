@@ -93,6 +93,22 @@ export async function currentItems(store: GrantStore, context: GrantContext, at:
   return items.filter(item => !context[itemCeiling] || context[itemCeiling].includes(item.id));
 }
 
+/**
+ * Whether one item lets this act on this target: not to be confirmed, the act on the kind, in force at `now`, in the
+ * organization, within an audience `audience` accepts, and on the target itself or on what holds it (`covers`, by
+ * placement). The one test of an item: the pipeline's check of a call, Identity's first consent of a mention and
+ * Automation's dispatch of it all ask it, so that they cannot differ (AGP-021, AGP-022).
+ */
+export async function itemCovers(item: GrantItem, act: string, kind: string, target: ResourceRef | undefined, check: {
+  now: number; workspace: string; audience(audience: NonNullable<GrantItem["audience"]>): boolean | Promise<boolean>;
+  covers?(item: GrantItem, act: string, target: ResourceRef): Promise<boolean>;
+}): Promise<boolean> {
+  if (item.confirm || !itemAllows(item, act, kind) || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= check.now)) return false;
+  if (item.audience !== undefined && !await check.audience(item.audience)) return false;
+  if (target && target.workspace !== check.workspace) return false;
+  return item.resource.id === undefined || Boolean(target && (item.resource.id === target.id || await check.covers?.(item, act, target)));
+}
+
 /** Every target must be covered. A check, preview, saved result or enqueue never consumes a single use. */
 export async function checkItems(store: GrantStore | undefined, covers: AgentResources["covers"] | undefined, context: GrantContext,
   acts: readonly CapabilityAct[], targets: ResourceRef[], clock: () => number, consume: boolean, operation?: string,
@@ -116,11 +132,10 @@ export async function checkItems(store: GrantStore | undefined, covers: AgentRes
     for (const target of matching.length ? matching : [undefined]) {
       let found: GrantItem | undefined;
       for (const item of items) {
-        if (item.confirm || !itemAllows(item, act, resource)
-          || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= clock())) continue;
-        if (item.audience !== undefined && (!reaches?.includes("people") || !await audience?.(item.audience))) continue;
-        if (target && target.workspace !== context.workspace) continue;
-        if (item.resource.id === undefined || (target && (item.resource.id === target.id || await covers?.(context, item, context.workspace, act, target)))) {
+        // An item limited to an audience covers an act that reaches people, and only those it names.
+        if (await itemCovers(item, act, resource, target, { now: clock(), workspace: context.workspace,
+          audience: async limit => Boolean(reaches?.includes("people") && await audience?.(limit)),
+          covers: covers && ((each, act, target) => covers(context, each, context.workspace, act, target)) })) {
           found = item;
           break;
         }

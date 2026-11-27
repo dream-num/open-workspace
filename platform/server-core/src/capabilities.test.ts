@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit } from "./audit.ts";
-import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
+import { contextFor, createRegistry, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryTasks } from "./tasks/memory.ts";
 import { createTasks } from "./tasks/queue.ts";
@@ -506,4 +506,19 @@ test("transient input requires policy but no stored consent or item lookup", asy
     assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
     return true;
   });
+});
+
+test("one test of an item for every way it is asked: act, end, organization, audience and placement", async () => {
+  const item = { id: "item", grant: "grant", acts: ["read"], resource: { kind: "chat.thread", id: "root" }, confirm: false, source: "consent" as const, grantedBy: "ada", createdAt: 0 };
+  const target = { workspace: "org", type: "chat.thread", id: "root" };
+  const check = { now: 10, workspace: "org", audience: () => true };
+  assert.equal(await itemCovers(item, "read", "chat.thread", target, check), true);
+  assert.equal(await itemCovers(item, "reply", "chat.thread", target, check), false);
+  assert.equal(await itemCovers({ ...item, expiresAt: 10 }, "read", "chat.thread", target, check), false);
+  assert.equal(await itemCovers({ ...item, confirm: true }, "read", "chat.thread", target, check), false);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, workspace: "other" }, check), false);
+  assert.equal(await itemCovers({ ...item, audience: "organization" }, "read", "chat.thread", target, { ...check, audience: () => false }), false);
+  assert.equal(await itemCovers({ ...item, resource: { kind: "chat.thread" } }, "read", "chat.thread", { ...target, id: "other" }, check), true);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, check), false);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, { ...check, covers: async () => true }), true);
 });

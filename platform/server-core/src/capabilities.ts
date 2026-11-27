@@ -235,7 +235,7 @@ export function confirmedAgentCall(context: ExecutionContext, fingerprint: strin
   return Object.assign({ ...context }, { [approval]: fingerprint });
 }
 export type { AgentResources, GrantStore } from "./agent-grants.ts";
-export { missingGrant } from "./agent-grants.ts";
+export { itemCovers, missingGrant } from "./agent-grants.ts";
 export { fingerprintOf } from "./idempotency.ts";
 
 export function createRegistry(options: RegistryOptions = {}): CapabilityRegistry {

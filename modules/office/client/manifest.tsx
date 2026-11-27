@@ -4,6 +4,7 @@ import { FileAppHome } from "@open-workspace/client-core/home";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { SmartDoc, Whiteboard } from "./glyphs";
 import { officeKinds, type OfficeKind } from "./kinds";
+import { takeAgentToken } from "./agent-page";
 import { templates } from "./templates";
 import { Thumbnail } from "./Thumbnail";
 
@@ -48,6 +49,9 @@ const products: Record<OfficeKind, Product> = {
   },
   pdf: { name: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025", icon: FileType, converts: ["pdf"], mountCapabilities: ["canEdit", "canPrint"] },
 };
+
+// A browser agent's page carries the app's token in its address: it is taken out before the page draws (AGP-053).
+if (typeof window !== "undefined") takeAgentToken(window.location, window.history);
 
 // The editors share one set of messages under `office.*`: the names of the apps, their files and templates, and
 // what the editors say. The menus' translations are a set of their own, which the editors load when one opens.

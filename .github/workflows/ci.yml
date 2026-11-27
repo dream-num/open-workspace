@@ -124,16 +124,18 @@ jobs:
           if-no-files-found: error
 
   # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
-  # are those of `pnpm test:unit`; a test file must not depend on another having run before it.
+  # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on the
+  # project's own Linux machines (label ow-linux), which have more cores than GitHub's, as two shards; the repository
+  # variable OW_CI_HOSTED=true sends them back to GitHub's machines as four, for when those machines are away.
   unit:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OW_CI_HOSTED == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted", "ow-linux"]') }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(vars.OW_CI_HOSTED == 'true' && '[1, 2, 3, 4]' || '[1, 2]') }}
     services:
       postgres:
         image: postgres:15
@@ -162,8 +164,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
-      - name: Unit and API tests, shard ${{ matrix.shard }} of 4
-        run: node --experimental-strip-types --test --test-shard=${{ matrix.shard }}/4 "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+      - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
+        run: node --experimental-strip-types --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333

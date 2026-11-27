@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a throwaway S3 gateway on the GitHub Actions runner for the storage tests.
+# Start a throwaway S3 gateway on the Actions runner for the storage tests. The runner ends it with the job.
 set -euo pipefail
 
 work=$(mktemp -d)
@@ -12,10 +12,14 @@ export AWS_ACCESS_KEY_ID=workspace AWS_SECRET_ACCESS_KEY=workspace-test-only AWS
 "$work/weed" mini -dir="$work/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -admin.ui=false -webdav=false \
   -bucket=workspace-contract,workspace-e2e,workspace-e2e-accounts >"$work/gateway.log" 2>&1 &
 gateway=$!
+# Asked with the S3 client the workspace installs, so that the machine needs no AWS command line (the project's own
+# runners have none); it is run from the repository, after `pnpm install`.
 buckets_ready() {
-  for bucket in workspace-contract workspace-e2e workspace-e2e-accounts; do
-    aws --endpoint-url http://127.0.0.1:8333 s3api head-bucket --bucket "$bucket" 2>/dev/null || return 1
-  done
+  node --input-type=module -e '
+    import { S3Client, HeadBucketCommand } from "@aws-sdk/client-s3";
+    const s3 = new S3Client({ endpoint: "http://127.0.0.1:8333", region: "us-east-1", forcePathStyle: true });
+    for (const bucket of ["workspace-contract", "workspace-e2e", "workspace-e2e-accounts"]) await s3.send(new HeadBucketCommand({ Bucket: bucket }));
+  ' 2>/dev/null
 }
 for attempt in {1..30}; do
   if buckets_ready; then

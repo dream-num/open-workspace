@@ -150,6 +150,33 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a Slack m
     const again = channel === "http" ? await ws.capability(taskOps.answer.id, { id: task.id, ask: waiting.ask, allow }, ada) : undefined;
     if (again) assert.equal(again.status, 409);
   });
+  for (const [channel, how] of [["http", "the task page"], ["mcp", "the task list"]] as const) await t.test(`${channel}: cancelled from ${how} while it waits`, async () => {
+    await fetch(modelBase + "/stub/reset", { method: "POST" });
+    await script([{ toolCalls: [{ name: toolName("drive.folder.create"), arguments: { name: "Never made " + channel } }] }, { text: "Never posted." }]);
+    const before = sent.length, delivery = "Ev0STOP" + channel.toUpperCase();
+    await post(delivery, "<@U0E2EBOT> make another folder");
+    const task = await until(async () => (await ws.database.work.tasks.list({ workspace: "default", actor: "ada", limit: 100 }))
+      .find(entry => entry.kind === platformAgentRunTask && (entry.input as { deliveryId: string }).deliveryId === delivery), "no task for the mention");
+    await until(async () => (await ws.database.work.tasks.get(task.id))?.state === "waiting" || undefined, "the task did not give its worker back");
+    assert.ok((await ws.database.copilot.run("default", task.id))?.endedAt === undefined, "the run waits on Ada");
+    if (channel === "http") {
+      const stopping = await ok<PlatformTaskView>(taskOps.cancel.id, { id: task.id }, ada);
+      assert.ok(["cancelling", "cancelled"].includes(stopping.state));
+    } else {
+      const reply = await ws.mcp("tools/call", { name: toolName("workspace.task.cancel"), arguments: { id: task.id } }, ada);
+      assert.ok(!reply.body.result.isError, JSON.stringify(reply.body.result));
+    }
+    await until(async () => (await ws.database.work.tasks.get(task.id))?.state === "cancelled" || undefined, "the task was not cancelled");
+    const stopped = await until(async () => {
+      const run = await ws.database.copilot.run("default", task.id);
+      return run?.endedAt !== undefined ? run : undefined;
+    }, "Copilot's run was not stopped");
+    assert.equal(stopped.state, "cancelled");
+    assert.deepEqual(await folders(), ["Quarterly review http"]);
+    const states = sent.slice(before).filter(message => message.method === "/api/chat.update").map(message => message.text);
+    // From the task page the bot's task shows the cancellation in the thread; from the task list the task ends at once.
+    assert.equal(states.at(-1) === "Your Workspace Agent task was cancelled.", channel === "http", JSON.stringify(states));
+  });
   const serialized = JSON.stringify([sent, await ws.database.work.tasks.list({ workspace: "default", limit: 200 }), await ws.database.work.audit.list({ workspace: "default", limit: 200 })]);
   assert.ok(!serialized.includes(botToken) && !serialized.includes(testSecret), "a Slack credential escaped");
 });

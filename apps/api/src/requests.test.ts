@@ -1,0 +1,289 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
+import { DAY_MS, type WorkspaceRequest } from "@open-workspace/core/request";
+import type { TaskView } from "@open-workspace/core/task";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { REQUESTS, type Requests } from "@open-workspace/server-core/requests";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { installed } from "./modules.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
+
+/*
+ * Requests and confirmations (AP3), through HTTP and MCP on both databases:
+ *
+ * - AGP-AT-02: a member grants an assistant editing the sales folder and internal mail. Editing a sheet and an internal
+ *   mail are done at once. The first quote to a customer asks for confirmation by policy, and once approved is sent
+ *   once, even when approved twice and retried. After the mail grant is revoked, the assistant still edits the sheet
+ *   and cannot send.
+ * - AGP-AT-05: an agent of a person without access to a file in a shared drive is refused with `ask_resource_owner` and
+ *   a request id; a manager of the drive approves it; the agent's task resumes and the act runs once; a request not
+ *   decided within its life lapses and says so.
+ */
+
+interface Refusal { code: string; message: string; detail?: { resolution?: string; act?: string; request?: { id: string; state: string; link: string; expiresAt?: number } } }
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests and confirmations`, async (t) => {
+  const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
+  let tasks: Tasks;
+  let requests: Requests;
+  const mails: { kind: string; to: string[] }[] = [];
+  const renames: string[] = [];
+  const mailInput = {
+    type: "object" as const, required: ["mailbox", "to"], additionalProperties: false,
+    properties: {
+      mailbox: { type: "string" }, to: { type: "array", items: { type: "string" } }, subject: { type: "string" },
+      attachments: { type: "array", items: { type: "object", properties: { id: { type: "string" }, version: { type: "string" } } } },
+    },
+  };
+  const sent = { type: "object" as const, required: ["sent"], properties: { sent: { type: "integer" } } };
+  // A mailbox and a piece of queued work, as a module would offer them: an internal mail changes the workspace, a
+  // quote to a customer leaves it, and the work renames a file as a step of its task.
+  const fixture: ServerModule = {
+    manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, REQUESTS] },
+    start(_context, services) {
+      const registry = services.get(CAPABILITIES);
+      tasks = services.get(TASKS);
+      requests = services.get(REQUESTS);
+      tasks.defineQueue({ name: "apfixture", concurrency: 2, timeoutMs: 30_000, maxWaiting: 20, maxWaitingPerOrganization: 20, organizationShare: 2 });
+      tasks.define({
+        kind: "apfixture.file.rename", queue: "apfixture", description: "Renames a file as a step of queued work.",
+        async run({ id, name }: { id: string; name: string }, { context }) {
+          await registry.execute("drive.file.update", { id, name }, context);
+          renames.push(name);
+          return { renamed: name };
+        },
+      });
+      const mailbox = (input: Record<string, unknown>, workspace: string) => ({ targets: [{ workspace, type: "test.fixture", id: String(input.mailbox) }], uses: [] });
+      const send = (kind: string, effect: "write" | "external") => ({
+        definition: {
+          id: `apfixture.${kind}.send`, module: "apfixture", version: 1, kind: "command" as const, effect, execution: "inline" as const, idempotent: false, openWorld: effect === "external",
+          description: kind === "mail" ? "Sends a mail to people of the organization, from the mailbox named." : "Sends a quote to a customer outside the organization, from the mailbox named.",
+          channels: ["http", "mcp"] as const, requires: { scopes: ["write"] as const },
+          acts: [{ act: "send_as", resource: "test.fixture", target: "mailbox" }], input: mailInput, output: sent,
+        },
+        resources: (input: Record<string, unknown>, context: { workspace: string }) => mailbox(input, context.workspace),
+        run(input: Record<string, unknown>) {
+          mails.push({ kind, to: input.to as string[] });
+          return { sent: mails.filter((mail) => mail.kind === kind).length };
+        },
+      });
+      return { capabilities: [send("mail", "write"), send("quote", "external"), {
+        definition: {
+          id: "apfixture.file.work", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "inline", idempotent: false, openWorld: false,
+          description: "Queues work on a file, which renames it as one of its steps and answers with the task to follow.",
+          channels: ["http", "mcp"], requires: { scopes: ["write"] }, acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+          input: { type: "object", required: ["id", "name"], additionalProperties: false, properties: { id: { type: "string" }, name: { type: "string" } } },
+          output: { type: "object", required: ["task"], properties: { task: { type: "string" } } },
+        },
+        // The step checks the access when it runs; here the file is only named, so that the app's item is asked for it.
+        resources: (input, context) => ({ targets: [{ workspace: context.workspace, type: "drive.file", id: String(input.id) }], uses: [] }),
+        async run(input, context) {
+          return { task: (await tasks.enqueue("apfixture.file.rename", input, context)).id };
+        },
+      }] };
+    },
+  };
+  try {
+    const api = await accountsServer(t, {
+      WORKSPACE_DATABASE: engine, ...(postgres ? { WORKSPACE_DATABASE_URL: await postgres.database() } : {}),
+      WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,models,copilot,notifications,apfixture",
+    }, [...installed, fixture]);
+    const owner = await api.person("owner", "owner", "default", 600_000);
+    const member = await api.person("member", "member", "default", 600_000);
+    const grace = await api.person("grace", "member", "default", 600_000);
+    const ivan = await api.person("ivan", "member", "default", 600_000);
+
+    const ok = async <T>(id: string, input: object, who: Headers): Promise<T> => {
+      const response = await api.capability(id, input, who);
+      assert.equal(response.status, 200, `${id}: ${JSON.stringify(response.body)}`);
+      return response.body as T;
+    };
+    const item = (kind: string, id: string | undefined, ...actions: string[]): AuthorizationDetail =>
+      ({ type: authorizationDetailType, actions, resource: { kind, ...(id ? { id } : {}) } });
+    const turn = async () => { await tasks.tick(); await tasks.idle(); };
+
+    for (const channel of ["http", "mcp"] as const) {
+      const call = async (id: string, input: object, who: Headers, key?: string): Promise<{ ok: true; value: any } | { ok: false; value: Refusal }> => {
+        if (channel === "http") {
+          const response = await api.call("POST", `/workspace-api/capabilities/${id}`, input, { ...who, ...(key ? { "idempotency-key": key } : {}) });
+          return { ok: response.status === 200, value: response.body };
+        }
+        const response = await api.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: { ...input, ...(key ? { idempotencyKey: key } : {}) } }, who);
+        if (response.status !== 200 || !response.body.result) return { ok: false, value: response.body.error?.data ?? { code: "unsupported", message: JSON.stringify(response.body) } };
+        const result = response.body.result;
+        if (result.isError) return { ok: false, value: result.structuredContent };
+        let value = result.content[0].text;
+        try { value = JSON.parse(value); } catch { /* Text stays text. */ }
+        return { ok: true, value };
+      };
+      const refused = async (id: string, input: object, who: Headers, resolution: string): Promise<Refusal> => {
+        const answer = await call(id, input, who);
+        assert.equal(answer.ok, false, `${id} was not refused: ${JSON.stringify(answer.value)}`);
+        assert.deepEqual([(answer.value as Refusal).code, (answer.value as Refusal).detail?.resolution], ["forbidden", resolution], JSON.stringify(answer.value));
+        return answer.value as Refusal;
+      };
+      const done = async (id: string, input: object, who: Headers, key?: string) => {
+        const answer = await call(id, input, who, key);
+        assert.equal(answer.ok, true, `${id}: ${JSON.stringify(answer.value)}`);
+        return answer.value;
+      };
+
+      await t.test(`${channel}: a grant, a confirmation and a revocation (AGP-AT-02)`, async () => {
+        const folder = (await ok<{ id: string }>("drive.folder.create", { name: `Sales ${channel}` }, member)).id;
+        const sheet = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Quote", folder }, member)).id;
+        const mailbox = `sales-${channel}`;
+        // The member grants the assistant editing the sales folder and mail from the sales mailbox, item by item.
+        const assistant = await api.app(`Assistant ${channel}`, member, { items: [
+          item("drive.file", folder, "edit", "read"), item("test.fixture", mailbox, "send_as"), kindGrant("workspace.request", "read"),
+        ] });
+        assert.ok(assistant.tokens.access_token, JSON.stringify(assistant.tokens));
+        const before = mails.length;
+
+        // Within what was granted, work is done at once: the sheet in the folder, and an internal mail.
+        tasks.start(25);
+        try {
+          const written = await done("office.sheet.write", { id: sheet, rows: [["Item", "Price"], ["Pump", 1200]] }, assistant.headers);
+          assert.equal(written.values[1][1], 1200);
+        } finally { await tasks.stop(); await tasks.idle(); }
+        assert.deepEqual(await done("apfixture.mail.send", { mailbox, to: ["grace"], subject: "Draft quote" }, assistant.headers), { sent: mails.filter((mail) => mail.kind === "mail").length });
+        assert.equal(mails.length, before + 1);
+
+        // The first quote to a customer leaves the workspace: by policy it asks first, and nothing is sent.
+        const quote = { mailbox, to: ["chen@customer.example"], subject: "Quote", attachments: [{ id: sheet, version: "1" }] };
+        const first = await refused("apfixture.quote.send", quote, assistant.headers, "approve_yourself");
+        const asked = first.detail!.request!;
+        assert.deepEqual([asked.state, asked.link], ["waiting", `/#/requests/${asked.id}`]);
+        assert.equal(asked.expiresAt! > Date.now() + 6 * DAY_MS, true, "it waits for the request's own life, 7 days");
+        assert.equal((await refused("apfixture.quote.send", quote, assistant.headers, "approve_yourself")).detail!.request!.id, asked.id, "asked again, it is the same request");
+        assert.equal(mails.length, before + 1);
+
+        // The request shows what is about to happen, to the member alone, who is told with the link that decides it.
+        const shown = await ok<WorkspaceRequest>("workspace.request.get", { id: asked.id }, member);
+        assert.deepEqual([shown.kind, shown.state, shown.capability, shown.mayDecide, shown.app?.name, shown.asker.id, shown.deciders],
+          ["confirmation", "waiting", "apfixture.quote.send", true, `Assistant ${channel}`, "member", [{ kind: "person", id: "member" }]]);
+        assert.deepEqual(shown.shown, { recipients: ["chen@customer.example"], attachments: [{ id: sheet, version: "1" }] });
+        assert.deepEqual(shown.resource, { type: "test.fixture", id: mailbox });
+        assert.ok((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, member)).some((request) => request.id === asked.id));
+        assert.deepEqual(await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, ivan), []);
+        assert.equal((await api.capability("workspace.request.get", { id: asked.id }, ivan)).status, 404);
+        const told = await ok<{ notifications: { app: string; link?: string; title: string }[] }>("notifications.notification.list", { app: "requests" }, member);
+        assert.ok(told.notifications.some((entry) => entry.link === asked.link && entry.title.includes(`Assistant ${channel}`)), JSON.stringify(told));
+        // The assistant follows its request, and cannot answer it: deciding is not served to programs.
+        assert.equal((await done("workspace.request.get", { id: asked.id }, assistant.headers)).state, "waiting");
+        assert.equal((await call("workspace.request.decide", { id: asked.id, decision: "approve" }, assistant.headers)).ok, false);
+        assert.equal((await api.capability("workspace.request.decide", { id: asked.id, decision: "approve" }, assistant.headers)).status, 403);
+        assert.equal((await api.capability("workspace.request.decide", { id: asked.id, decision: "approve" }, ivan)).status, 404);
+
+        // Approved twice and retried, the quote is sent once.
+        for (let again = 0; again < 2; again++) assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: asked.id, decision: "approve" }, member)).state, "approved");
+        const quotes = () => mails.filter((mail) => mail.kind === "quote").length;
+        const sentBefore = quotes();
+        assert.deepEqual(await done("apfixture.quote.send", quote, assistant.headers), { sent: sentBefore + 1 });
+        for (const key of [undefined, "retry-1"]) {
+          const retried = await call("apfixture.quote.send", quote, assistant.headers, key);
+          assert.ok(retried.ok ? retried.value.sent === sentBefore + 1 : retried.value.code === "conflict", JSON.stringify(retried.value));
+        }
+        assert.equal(quotes(), sentBefore + 1);
+        assert.ok((await ok<WorkspaceRequest>("workspace.request.get", { id: asked.id }, member)).usedAt);
+        // Another recipient, or another version of the attachment, is another act: it asks again.
+        for (const changed of [{ ...quote, to: ["li@customer.example"] }, { ...quote, attachments: [{ id: sheet, version: "2" }] }]) {
+          const other = (await refused("apfixture.quote.send", changed, assistant.headers, "approve_yourself")).detail!.request!;
+          assert.deepEqual([other.state, other.id === asked.id], ["waiting", false]);
+        }
+        assert.equal(quotes(), sentBefore + 1);
+
+        // The mail grant is taken back alone: the assistant still edits the sheet and cannot send.
+        const items = await ok<GrantItem[]>("identity.app.grant.list", { app: assistant.client }, member);
+        const mail = items.find((entry) => entry.resource.kind === "test.fixture" && entry.resource.id === mailbox)!;
+        assert.deepEqual(await ok("identity.app.grant.revoke", { id: mail.id }, member), { revoked: true });
+        assert.equal((await done("drive.file.update", { id: sheet, name: "Quote for Chen" }, assistant.headers)).name, "Quote for Chen");
+        assert.equal((await refused("apfixture.mail.send", { mailbox, to: ["grace"], subject: "Again" }, assistant.headers, "approve_yourself")).detail!.act, "send_as");
+        assert.equal((await refused("apfixture.quote.send", quote, assistant.headers, "approve_yourself")).detail!.request, undefined, "without the grant nobody is asked to confirm");
+        assert.equal(mails.length, before + 2);
+      });
+
+      await t.test(`${channel}: a request routed and kept (AGP-AT-05)`, async () => {
+        // A shared drive the owner and Grace manage; the member only reads it.
+        const drive = (await ok<{ id: string }>("drive.drive.create", { name: `Sales drive ${channel}` }, owner)).id;
+        await ok("drive.drive.member.add", { id: drive, userId: "grace", role: "manager" }, owner);
+        await ok("drive.drive.member.add", { id: drive, userId: "member", role: "viewer" }, owner);
+        await ok("drive.drive.member.add", { id: drive, userId: "ivan", role: "contributor" }, owner);
+        const file = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Prices", folder: drive }, owner)).id;
+        const other = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Costs", folder: drive }, owner)).id;
+        const third = (await ok<{ id: string }>("office.document.create", { kind: "sheet", name: "Margins", folder: drive }, owner)).id;
+        const agent = await api.app(`Agent ${channel}`, member, { items: [item("drive.file", drive, "edit", "read"), kindGrant("workspace.task", "read"), kindGrant("workspace.request", "read")] });
+
+        // The agent's call its person's access falls short of is refused with the way out and a request.
+        const first = await refused("drive.file.update", { id: file, name: `Prices 2027 ${channel}` }, agent.headers, "ask_resource_owner");
+        const asked = first.detail!.request!;
+        assert.deepEqual([asked.state, asked.link], ["waiting", `/#/requests/${asked.id}`]);
+        // Its queued work is refused at the same step, waits for the same request, and renames nothing.
+        const work = (await done("apfixture.file.work", { id: file, name: `Prices 2027 ${channel}` }, agent.headers)).task as string;
+        await turn();
+        await turn();
+        const waiting = await done("workspace.task.get", { id: work }, agent.headers) as TaskView;
+        assert.deepEqual([waiting.state, waiting.waitingFor], ["waiting", `A decision on request ${asked.id}.`]);
+        assert.equal(renames.includes(`Prices 2027 ${channel}`), false);
+
+        // Any one of the drive's managers decides, and only they see it: not a contributor, not an administrator yet.
+        for (const manager of [owner, grace]) {
+          const seen = (await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, manager)).find((request) => request.id === asked.id);
+          assert.deepEqual([seen?.kind, seen?.action, seen?.resource, seen?.asker.id, seen?.mayDecide, seen?.deciders],
+            ["access", "edit", { type: "drive.file", id: file, name: "Prices" }, "member", true, [{ kind: "managers", type: "drive.drive", id: drive }]]);
+        }
+        assert.deepEqual(await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, ivan), []);
+        assert.equal((await api.capability("workspace.request.decide", { id: asked.id, decision: "approve" }, ivan)).status, 404);
+        assert.equal((await api.capability("workspace.request.decide", { id: asked.id, decision: "approve" }, member)).status, 404, "nobody grants themselves");
+        const told = await ok<{ notifications: { link?: string }[] }>("notifications.notification.list", { app: "requests" }, grace);
+        assert.ok(told.notifications.some((entry) => entry.link === asked.link), "the manager is told, with the link that decides it");
+        const mine = await ok<WorkspaceRequest>("workspace.request.get", { id: asked.id }, member);
+        assert.deepEqual([mine.mayDecide, mine.resource], [false, { type: "drive.file", id: file }]);
+
+        // Grace approves, as she would from her phone: the file is shared by Drive's own sharing, and the task goes on.
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: asked.id, decision: "approve" }, grace)).state, "approved");
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.decide", { id: asked.id, decision: "approve" }, grace)).state, "approved");
+        const access = await ok<{ grants: { subject: { kind: string; id?: string }; role: string }[] }>("drive.access.get", { id: file }, owner);
+        assert.ok(access.grants.some((grant) => grant.subject.id === "member" && grant.role === "editor"), JSON.stringify(access.grants));
+        await turn();
+        await turn();
+        const ended = await done("workspace.task.get", { id: work }, agent.headers) as TaskView;
+        assert.deepEqual([ended.state, ended.output], ["done", { renamed: `Prices 2027 ${channel}` }]);
+        assert.equal(renames.filter((name) => name === `Prices 2027 ${channel}`).length, 1, "the act ran once");
+        assert.equal((await done("drive.file.update", { id: file, name: `Prices 2027 final ${channel}` }, agent.headers)).name, `Prices 2027 final ${channel}`);
+        // The approval gave that file, not the drive.
+        await refused("drive.file.update", { id: other, name: `Costs 2027 ${channel}` }, agent.headers, "ask_resource_owner");
+
+        // A person asks for themselves the same way, in the page; what they have they are not asked for again.
+        const own = await ok<WorkspaceRequest>("drive.access.request", { id: third, role: "editor", message: "For the yearly costs" }, member);
+        assert.deepEqual([own.kind, own.state, own.action, own.message, own.resource], ["access", "waiting", "edit", "For the yearly costs", { type: "drive.file", id: third }]);
+        assert.equal((await api.capability("drive.access.request", { id: file, role: "editor" }, member)).status, 409);
+        assert.equal((await api.capability("drive.access.request", { id: "no-such-file" }, member)).status, 404);
+
+        // A request nobody decides within its life passes to the administrators, and after them lapses and says so.
+        const late = (await done("apfixture.file.work", { id: third, name: `Margins 2027 ${channel}` }, agent.headers)).task as string;
+        await turn();
+        await turn();
+        assert.equal(((await done("workspace.task.get", { id: late }, agent.headers)) as TaskView).waitingFor, `A decision on request ${own.id}.`);
+        // The clean-up is the worker's, once an hour; here it is run as of a week from now, and then a week later.
+        assert.ok((await requests.sweep(Date.now() + 7 * DAY_MS + 1000)).escalated >= 1);
+        const passed = await ok<WorkspaceRequest>("workspace.request.get", { id: own.id }, member);
+        assert.deepEqual([passed.state, passed.stage, passed.deciders], ["waiting", 1, [{ kind: "administrators" }]]);
+        assert.ok((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, owner)).some((request) => request.id === own.id), "the organization's owner administers it");
+        assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, grace)).some((request) => request.id === own.id), false, "the managers' turn is over");
+        assert.ok((await requests.sweep(Date.now() + 14 * DAY_MS + 2000)).lapsed >= 1);
+        assert.equal((await done("workspace.request.get", { id: own.id }, agent.headers)).state, "lapsed");
+        await turn();
+        await turn();
+        const failed = await done("workspace.task.get", { id: late }, agent.headers) as TaskView;
+        assert.deepEqual([failed.state, failed.error?.code, failed.error?.message], ["failed", "forbidden", `Request ${own.id} lapsed: nobody decided it within its life.`]);
+        assert.equal(renames.includes(`Margins 2027 ${channel}`), false);
+        assert.equal((await api.capability("workspace.request.decide", { id: own.id, decision: "approve" }, owner)).status, 404, "a lapsed request is decided by nobody");
+      });
+    }
+  } finally {
+    if (postgres) t.after(() => postgres.stop());
+  }
+});

@@ -47,7 +47,7 @@ import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-
 import { PLATFORM_SCHEDULE_REPOSITORY } from "@open-workspace/identity-server/chat-platform-schedules-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
-import { KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
+import { guardOutsideSocket, KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
 import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
@@ -456,7 +456,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(FILES_REPOSITORY, database.files)
     .bind(OUTSIDE_TRANSPORT, outside)
     .bind(KEPT_CONNECTIONS, keptOpen)
-    .bind(OUTSIDE_SOCKET, machine.outsideSocket ?? openPublicSocket)
+    .bind(OUTSIDE_SOCKET, machine.outsideSocket ? guardOutsideSocket(machine.outsideSocket) : openPublicSocket)
     .bind(CHAT_PLATFORMS, platforms)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
@@ -843,7 +843,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
     void keptOpen.stop();
     void worker?.stop();
     log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
-  }, (error) => log.error("The machine's heartbeat failed.", errorFields(error)), (state) => { machineDraining = state === "draining"; }, measures).catch(async (error: unknown) => {
+  }, (error) => log.error("The machine's heartbeat failed.", errorFields(error)), (state) => {
+    machineDraining = state === "draining";
+    // A machine that leaves its cluster hands its kept connections over at once, as a clean stop does.
+    if (machineDraining) void keptOpen.stop();
+  }, measures).catch(async (error: unknown) => {
     await live.close();
     await keptOpen.stop();
     await worker?.stop();

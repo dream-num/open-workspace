@@ -22,7 +22,8 @@ import { taskStates, type TaskState } from "./task.ts";
 /**
  * The task a recorded call belongs to: the task of a mention when the credential was made for one, else the chain of
  * work it is part of (a run of the inside agent, a flow's run, a queued task and the call that asked for it), else the
- * request alone. The audit keeps it on every record it writes; this derives it for a record written before that.
+ * request alone. The pipeline writes it on every record, and names a lone call its caller keyed by its operation, so
+ * that a retry of it is the same task; this derives it for a record a module wrote itself, which names none.
  */
 export function activityTaskOf(record: { requestId: string; correlationId?: string; delegation?: { task?: string } }): string {
   return record.delegation?.task ?? record.correlationId ?? record.requestId;
@@ -97,7 +98,7 @@ export interface ActivitySource { kind: ActivitySourceKind; name?: string }
 
 /** One act of a task: a capability called, on what, under which grant, and how it ended. */
 export interface ActivityStep {
-  /** The audit record of its latest attempt, the same id Admin's audit shows; for a note of the agent's module, the note's. */
+  /** The audit record that says how it ended, by the id Admin's audit shows: the attempt that did it, else the latest. For a note of the agent's module, the note's. */
   id: string;
   /** The operation, shared with the audit. */
   operation: string;
@@ -188,7 +189,7 @@ const named = { ...resourceRefSchema, additionalProperties: true };
 export const activityStepSchema: JsonSchema = {
   type: "object", required: ["id", "operation", "at", "title", "acts", "outcome", "channel", "attempts", "records", "undo"],
   properties: {
-    id: { ...text, description: "The audit record of the latest attempt." }, operation: { ...text, description: "One act: a retry carries the same operation." },
+    id: { ...text, description: "The audit record that says how it ended." }, operation: { ...text, description: "One act: a retry carries the same operation." },
     at: time, capability: text, title: text,
     acts: { type: "array", items: { type: "object", required: ["act", "resource"], properties: { act: text, resource: text } } },
     reaches: { type: "array", items: { enum: ["people", "outside"] } },

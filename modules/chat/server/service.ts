@@ -736,6 +736,15 @@ export function createChat(deps: ChatDeps) {
       return { conversation: id, member: false };
     },
 
+    /**
+     * Whom a post in the conversation reaches now, by user id, sorted: its active members, the very rows the projection
+     * gives a message to (projection.ts), for a confirmation to show and bind (AGP-031).
+     */
+    async audience(context: ExecutionContext, id: string) {
+      const { conversation } = await within(context, id);
+      return (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user).sort();
+    },
+
     async members(context: ExecutionContext, id: string) {
       const { conversation } = await within(context, id);
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active");

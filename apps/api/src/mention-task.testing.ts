@@ -338,6 +338,32 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.equal(restricted.read, undefined);
       assert.equal(sends().filter(row => row.params.message?.parts.some(part => part.data?.task === entry.task)).length, 2);
     });
+    await t.test("the agent reads its own thread through Chat's acts and its answer is posted there (AGP-085, AGP-087)", async () => {
+      stub.finish(false);
+      const entry = await waiting();
+      await entry.approve();
+      const request = await sent(entry.task);
+      const access = await redeem(request.params.message!.parts.find(part => part.data)!.data!.credential.reference);
+      try {
+        // Its thread, by Chat's own acts: read on chat.thread[thread], which the author's item covers.
+        const thread = await call("chat.message.list", { conversation, thread: entry.id }, access);
+        assert.equal(thread.failed, false, thread.body?.message);
+        assert.equal(thread.body.root.id, entry.id);
+        // Nothing else of the conversation: its timeline, another thread, one message by its id.
+        const other = (await ok("chat.message.send", { conversation, text: "Another thread" })).id;
+        for (const [capability, input] of [["chat.message.list", { conversation }], ["chat.message.list", { conversation, thread: other }],
+          ["chat.message.get", { conversation, message: entry.id }]] as const) {
+          const refused = await call(capability, input, access);
+          assert.equal(refused.failed, true, capability);
+          assert.equal(refused.body.code, "forbidden", capability);
+        }
+      } finally { stub.finish(true); }
+      assert.equal((await state(entry.task, "completed")).answer, answer);
+      const read = await eventually(async () => (await api.database.automation.mentionTask("default", entry.task))?.reads, "The task kept no record of its reads");
+      assert.deepEqual(read.resources, [{ workspace: "default", type: "chat.thread", id: entry.id }]);
+      const posted = await eventually(async () => (await replies(entry.id, bob)).find(row => row.text === answer), "The answer made from its own thread was not posted");
+      assert.equal(posted.sender.kind, "app");
+    });
     await t.test("a first grant that reaches seven days expires and ends in the thread (AGP-032)", async () => {
       const entry = await waiting();
       const task = await api.database.automation.mentionTask("default", entry.task);

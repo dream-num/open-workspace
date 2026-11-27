@@ -51,6 +51,8 @@ export async function canReadAnswer(registry: CapabilityRegistry, task: StoredMe
   // When a task credential could have read a file without leaving a receipt, its author still needs access.
   const files = new Set(reads.incomplete && task.grant ? task.files : []);
   for (const ref of reads.resources) {
+    // The task's own thread is read by whoever sees the thread the answer goes to: it keeps nothing back (AGP-087).
+    if (!ref.source && ref.type === "chat.thread" && ref.workspace === task.workspace && ref.id === task.thread) continue;
     if (!ref.source && ref.type === "drive.file" && ref.workspace === task.workspace) files.add(ref.id);
     else if (!requester) return false;
   }

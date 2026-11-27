@@ -4,18 +4,22 @@ import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { readCredentials } from "./chat-platform-credentials.ts";
 import { knownInstallation } from "./chat-platform-repository.ts";
 import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
 import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
+import { publishedKeys } from "./chat-platform-keys.ts";
 
 // Same limit as the automation callback (modules/automation/server/connections.ts).
 const bodyLimit = 1024 * 1024;
 
 export function serveChatPlatformEvents({ app, config }: ServerContext, chat: ChatPlatformServices,
-  send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService) {
+  send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService, transport?: GuardedOutsideTransport) {
   const { platforms, repository, events, secrets, now } = chat;
+  // A platform that signs with keys it publishes (Teams) is checked against those keys, read outside any transaction.
+  const published = transport && publishedKeys(transport, now);
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
@@ -29,7 +33,9 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
       const { platform, installation } = request.params;
       const registered = platforms.get(platform);
       if (!registered) return reply.code(404).send();
-      const result = await repository.atomically(async store => {
+      const signer = registered.connect();
+      const signed = signer.signingKeys !== undefined;
+      const receive = (keys: string | undefined) => repository.atomically(async store => {
         const row = await store.destination(platform, installation);
         // An installation whose id is not known yet has no address, whatever its placeholder is.
         if (!row || row.state === "off" || knownInstallation(row) === undefined) return { status: 404 };
@@ -39,8 +45,10 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         const connector = registered.connect(row.botUserId);
         const credentials = await readCredentials(secrets, connector, row);
         const at = now();
+        // Without the platform's keys nothing can be told apart. Answering 503 lets the platform send it again.
+        if (signed && keys === undefined) return { status: 503 };
         // An installation whose credentials were not entered yet verifies nothing.
-        if (!connector.verify(received, credentials, at)) return { status: 401 };
+        if (!connector.verify(received, credentials, at, keys)) return { status: 401, refused: true };
         // A platform that encrypts its deliveries is read from the plain body the same credentials open.
         const delivery = connector.open ? connector.open(received, credentials) : received;
         if (!delivery) return { status: 401 };
@@ -79,12 +87,19 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         }
         return { status: 200 };
       });
+      let keys = signed ? await published?.current(signer) : undefined;
+      let result: Awaited<ReturnType<typeof receive>> = await receive(keys);
+      // The platform may have started signing with a key it added since the keys were read. Read them once more.
+      if (signed && keys !== undefined && "refused" in result) {
+        const fresher = await published?.refreshed(signer);
+        if (fresher !== undefined && fresher !== keys) result = await receive(keys = fresher);
+      }
       // The address must already exist when the speaker receives it. Network I/O holds no database lock.
-      if (result.privateRequest) {
-        try { await send(result.row, result.privateRequest, request.id); }
+      if ("privateRequest" in result && result.privateRequest) {
+        try { await send(result.row!, result.privateRequest, request.id); }
         catch { /* Acknowledge the committed receipt. A fresh mention can request another address. */ }
       }
-      return reply.code(result.status).send(result.body);
+      return reply.code(result.status).send("body" in result ? result.body : undefined);
     });
   });
 }

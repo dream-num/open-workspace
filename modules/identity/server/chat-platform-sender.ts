@@ -167,8 +167,18 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     },
   });
 
-  async function identify(row: StoredInstallation, credentials: PlatformCredentials) {
+  async function identify(row: StoredInstallation, credentials: PlatformCredentials): Promise<PlatformIdentified | PlatformFailure | Extract<PlatformRequest, { kind: "unsupported" }>> {
     const platform = connector(row);
+    if (platform.bot) {
+      // Nothing to look up: the bot follows from a credential. Exchanging the credentials still proves them now.
+      const bearer = await bearerFor(platform, credentials);
+      if (typeof bearer !== "string") {
+        if (bearer.failed === "rate_limited") throw new WorkspaceError("rate_limited", "The chat platform asked to retry later.");
+        return bearer;
+      }
+      const bot = platform.bot(credentials);
+      return bot ? { botUserId: bot } : { failed: "unknown" };
+    }
     const request = platform.identify();
     if (request.kind === "unsupported") return request;
     return transmit(platform, request, credentials, response => platform.identified(response));

@@ -63,6 +63,7 @@ Needs: AP2.
 10. The page a browser agent works in with its app's token, which `office.worktree.open` answers as `page` (done)
 11. File › Agent changes disabled with the reason where the organization does not offer worktrees, and offered on a phone (done)
 12. A Copilot run through the review: its edit in its agent's worktree, submitted by it, merged by the person (done)
+13. The merge's result, in the review and from `office.worktree.preview` with `content` and the SDK's merge-preview route, only for those who may review or merge the worktree and for the agent that wrote it (the owner, 2026-11-28); `canPreview` on each worktree, and Review changes disabled with the reason for other readers (done)
 
 Proves: AGP-AT-04 in `apps/api/src/agent-review.test.ts` for each of sheet, doc, smartdoc, slide, base and board, through HTTP and MCP on SQLite and PostgreSQL, and with Copilot in `apps/api/src/agent-review-copilot.test.ts`; `tests/agent-review.spec.ts` at 1440×900 and 390×844.
 

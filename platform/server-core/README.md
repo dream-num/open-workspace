@@ -24,7 +24,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-- The [chat platform contract kit](src/testing/chat-platform.ts) (AP8, AGP-089). Each server-side connector supplies signed fixtures. Keeping the Node test runner here follows the other server testing entries and keeps the interface in core portable. A connector with the interface's optional members is also checked for them: an encrypted delivery is opened before it is read, a credential exchange carries no bearer and reads its answer, and an edit's answer without an id still names the message (AP9).
+- The [chat platform contract kit](src/testing/chat-platform.ts) (AP8, AGP-089). Each server-side connector supplies signed fixtures. Keeping the Node test runner here follows the other server testing entries and keeps the interface in core portable. A connector with the interface's optional members is also checked for them: an encrypted delivery is opened before it is read, a credential exchange carries no bearer and reads its answer, and an edit's answer without an id still names the message (AP9). Every connector's declaration of credentials is checked too: distinct ids, a fixture value for exactly those, sending with declared ones of which one is a secret, and nothing verified without them. The registry lists each platform with its declaration.
 
 - `registerModule`, the registries, `ExecutionContext` construction, `IConfigService`, `ISecretStore`, the event bus
 - `createLiveHub` for whatever serves the live channel, and `acceptWebSocket` for a module that upgrades a connection

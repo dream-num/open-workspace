@@ -239,7 +239,10 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   }))).json() as { access_token: string };
   const asApp = async () => (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${tokens.access_token}` } })).request;
   const app = await asApp();
-  expect((await app.get(api("files"))).status()).toBe(200);
+  // The token is taken; the list of files is not what Grace allowed, so the pipeline refuses it and says how to ask.
+  const listing = await app.get(api("files"));
+  expect(listing.status()).toBe(403);
+  expect((await listing.json()).detail.resolution).toBe("approve_yourself");
 
   await grace.setViewportSize({ width: 1440, height: 900 });
   // In her account menu she finds the app and removes its access; its next call is refused.
@@ -274,7 +277,8 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
 
   // Hedy, an administrator, blocks the program in Admin: its token stops at once.
   const program = await (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${polled.access_token}` } })).request;
-  expect((await program.get(api("files"))).status()).toBe(200);
+  // Its token is taken; it was allowed to read the organization, not to list files, and is told so (403, not 401).
+  expect((await program.get(api("files"))).status()).toBe(403);
   await visit(hedy, "#/admin");
   await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "App access control", exact: true }).click();
   await hedy.getByRole("combobox", { name: `Access of Workspace CLI ${stamp}`, exact: true }).selectOption("blocked");

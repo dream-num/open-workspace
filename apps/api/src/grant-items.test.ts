@@ -103,7 +103,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource 
       assert.deepEqual(await ok("identity.app.grant.revoke", { id: items[0].id }), { revoked: true });
       assert.deepEqual((await asked.items()).filter(item => !item.revokedAt), [items[1]]);
       assert.equal((await invoke(list, {}, bearer(tokens.body.access_token))).error.code, "forbidden");
-      assert.equal((await api.call("GET", "/workspace-api/files", undefined, bearer(tokens.body.access_token))).status, 200);
+      // Taking back one item changes no token: it is still taken, and refused only for the want of an item to list with.
+      assert.equal((await api.call("GET", "/workspace-api/files", undefined, bearer(tokens.body.access_token))).status, 403);
       for (const [type, ids] of [["created", items.map(item => item.id)], ["revoked", [items[0].id]]] as const) {
         const events = await ok("admin.event.list", { type: `identity.grant.item.${type}` });
         assert.deepEqual(events.filter((e: { data: { grant: string } }) => e.data.grant === items[0].grant)

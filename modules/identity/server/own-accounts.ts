@@ -9,8 +9,10 @@ import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configu
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import { localizationSettingKeys } from "@open-workspace/core/localization-settings";
+import { setupCapabilities, setupLink as setupAddress, setupRoutes } from "@open-workspace/core/setup";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
@@ -85,6 +87,8 @@ export interface OwnAccountsOptions {
   audit?: AuditRepository;
   /** The name of the company's provider offered beside, if any. */
   providerName?: string;
+  /** The capabilities, through which the first administrator's step names the organization and sets its language (FR1). */
+  catalog?: CapabilityRegistry;
   holderOf(request: FastifyRequest["raw"]): Promise<(SessionHolder & { token: string }) | undefined>;
   principalOf(holder: SessionHolder): Promise<{ principal: Principal }>;
   /** Starts a session: answers its cookie and the session's id. */
@@ -409,6 +413,28 @@ export function ownAccounts(options: OwnAccountsOptions) {
         return { kind: "recovery", name: user.name } satisfies LinkSummary;
       });
 
+    route<{ token?: unknown }>("POST", setupRoutes.begin, "Open the set-up link",
+      "Takes the link the server printed while the deployment has no administrator, once, and starts the session of the person who makes the administrator with identity.setup.administrator (FR1).",
+      async (request, reply, now) => {
+        const named = `link:${addressKey(request.ip)}`;
+        await admit([named, addressKey(request.ip)], now);
+        const link = await linkOf(request.body?.token, now);
+        if (link?.own?.kind !== "install" || !link.own.userId || (await repository.administrators()).length) {
+          await limits.fail(named, request.ip, now);
+          throw USED();
+        }
+        const taken = await repository.takeAccountLink(link.hash, now);
+        if (!taken?.userId) throw USED();
+        // The link's holder will be the administrator: the owner of the first organization while it has none.
+        const user: User = { id: taken.userId, name: SETUP_NAME };
+        await memberships.admit({ user, emailVerified: false, administrator: true }, now);
+        const session = await options.startSession(user.id, now);
+        const workspace = (await memberships.of(user.id))[0]?.id;
+        if (workspace) await options.setSessionWorkspace(session.id, workspace);
+        reply.header("Set-Cookie", session.cookie);
+        return { step: "done" } satisfies AccountStep;
+      });
+
     route<{ token?: unknown }>("POST", accountRoutes.linkSignIn, "Sign in with a recovery link",
       "Uses a recovery link once and starts a session; a mailed link asks for the second step when it is on. Every other session of the account ends.",
       async (request, reply, now) => {
@@ -644,6 +670,44 @@ export function ownAccounts(options: OwnAccountsOptions) {
     return Boolean(there.confirmedAt);
   };
 
+  /** Names the organization and sets its language, formats and time zone, as Admin's pages would (FR1, SET-010). */
+  async function organized(input: AdministratorInput, context: ExecutionContext) {
+    const catalog = options.catalog;
+    const offered = new Set(catalog?.definitions().map((definition) => definition.id) ?? []);
+    let organization = { id: context.workspace, name: input.organization.trim() };
+    if (catalog && offered.has("organization.organization.update")) {
+      const renamed = await catalog.execute("organization.organization.update", { name: organization.name }, context) as { id?: string; name?: string };
+      organization = { id: renamed.id ?? organization.id, name: renamed.name ?? organization.name };
+    }
+    const wanted = ([["uiLocale", input.uiLocale], ["formatLocale", input.formatLocale], ["timeZone", input.timeZone]] as const)
+      .filter((entry): entry is readonly [typeof entry[0], string] => typeof entry[1] === "string" && entry[1].trim() !== "");
+    if (catalog && wanted.length && offered.has("admin.setting.change")) {
+      const listed = await catalog.execute("admin.setting.list", { scope: "organization" }, context) as { key: string; own?: { version: number } }[];
+      for (const [field, value] of wanted) {
+        const key = localizationSettingKeys[field];
+        const own = listed.find((entry) => entry.key === key)?.own;
+        await catalog.execute("admin.setting.change", { key, value: value.trim(), expectedVersion: own?.version ?? 0 }, context);
+      }
+    }
+    return organization;
+  }
+
+  /**
+   * The link the server prints while the deployment has no administrator (FR1): for the local person, the one every
+   * first account takes over, and replacing any link printed before. `undefined` once there is an administrator.
+   */
+  async function installLink(): Promise<string | undefined> {
+    const now = clock();
+    if ((await repository.administrators()).length || await repository.ownAccountOf(LOCAL_USER)) return undefined;
+    const token = random();
+    await repository.atomically(async (store) => {
+      if (!(await store.hasUser(LOCAL_USER))) await store.putUser({ id: LOCAL_USER, name: SETUP_NAME }, now);
+      for (const before of await store.openAccountLinks("install", { userId: LOCAL_USER }, now)) await store.takeAccountLink(before.id, now);
+      await store.putAccountLink({ id: sha256(token), kind: "install", userId: LOCAL_USER, issuedBy: "machine", createdAt: now, expiresAt: now + SETUP_LINK_LIFE });
+    });
+    return setupAddress(page.origin, token);
+  }
+
   const capabilities: Capability[] = [
     capability<Record<string, never>>(accountCapabilities.get, async (_input, context) => waysIn(personally(context))),
     capability<{ id: string; name: string }>(accountCapabilities.renamePasskey, async ({ id, name }, context) => {
@@ -675,6 +739,42 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const user = personally(context);
       if (await forgetSecondStep(user)) await changed(context, user, "secondstep.disabled");
       return waysIn(user);
+    }),
+    capability<AdministratorInput>(setupCapabilities.administrator, async (input, context) => {
+      if (context.delegation || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "The administrator is made on the set-up page, or with its link from a terminal.");
+      if ((await repository.administrators()).length) throw new WorkspaceError("conflict", "This workspace has its administrator already. Others are added in Admin.");
+      if (context.actor.id !== LOCAL_USER || await repository.ownAccountOf(LOCAL_USER)) {
+        throw new WorkspaceError("forbidden", "Only the session the set-up link started makes the first administrator. Open the link the server printed.");
+      }
+      const name = input.name.trim().slice(0, 100);
+      const email = input.email.trim().toLowerCase();
+      if (!name) throw new WorkspaceError("invalid_input", "Enter your name.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new WorkspaceError("invalid_input", `"${input.email}" is not an address to sign in with.`);
+      if ((input.password === undefined) === (input.passkey !== true)) throw new WorkspaceError("invalid_input", "Choose a password, or a passkey to add next.");
+      if (input.password !== undefined) {
+        const problem = passwordProblem(input.password, { email, name });
+        if (problem) throw new WorkspaceError("invalid_input", problemText[problem]);
+      }
+      if (await repository.ownAccount(email)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
+      // The organization's name and language go first, through the capabilities Admin's pages call, as the caller,
+      // who owns the first organization: a value either refuses stops the step before any account is made.
+      const organization = await organized(input, context);
+      const now = clock();
+      const hash = input.password !== undefined ? await hashPassword(input.password) : undefined;
+      const user: User = { id: LOCAL_USER, name, email };
+      await repository.atomically(async (store) => {
+        // The server's machine printed the link, and its holder gives the address: it is taken as theirs.
+        await store.putUser(user, now, true);
+        if (!await store.createOwnAccount(email, LOCAL_USER, now)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
+        if (hash) await store.putPassword(LOCAL_USER, hash, now);
+        await store.addAdministrator(email, now);
+        await store.claimAdministrator(email, LOCAL_USER);
+        // Every set-up link left stops working: the workspace has its administrator.
+        for (const left of await store.openAccountLinks("install", { userId: LOCAL_USER }, now)) await store.takeAccountLink(left.id, now);
+      });
+      await memberships.admit({ user, emailVerified: true, administrator: true }, now);
+      await events?.publish(context, accountEvents.created.type, { account: LOCAL_USER, way: hash ? "password" : "passkey" }, { subject: LOCAL_USER });
+      return { account: LOCAL_USER, email, organization, waysIn: hash ? "password" : "passkey" };
     }),
     capability<{ userId: string }>(accountCapabilities.recoveryLink, async ({ userId }, context) => {
       if (context.delegation || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A recovery link is issued by an administrator on the workspace's own page.");
@@ -722,8 +822,13 @@ export function ownAccounts(options: OwnAccountsOptions) {
     }
   }
 
-  return { serve, capabilities, bindable, bound };
+  return { serve, capabilities, bindable, bound, installLink };
 }
+
+/** Who opened the set-up link, until they give their name. */
+const SETUP_NAME = "Set-up";
+
+interface AdministratorInput { name: string; email: string; password?: string; passkey?: boolean; organization: string; uiLocale?: string; formatLocale?: string; timeZone?: string }
 
 const problemText: Record<string, string> = {
   short: "Use at least 12 characters. A few words together are easy to remember.",

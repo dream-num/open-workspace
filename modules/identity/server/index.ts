@@ -1,5 +1,7 @@
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { SETUP_PROBES } from "@open-workspace/server-core/setup";
+import type { SetupStepDeclaration } from "@open-workspace/core/setup";
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
@@ -116,6 +118,14 @@ class Refused extends Error {
   }
 }
 
+/** The first step of the set-up (FR1, SET-010): nobody but the link's holder gets in until it is done. */
+export const administratorStep: SetupStepDeclaration = {
+  id: "identity.administrator", order: 10, required: true,
+  title: "The administrator and the organization",
+  description: "Who administers the workspace and how they sign in, the organization's name, and its language, formats and time zone.",
+  capabilities: ["identity.setup.administrator"],
+};
+
 /**
  * Accounts as a module: it needs the store of accounts and provides who is asking. The server entry loads it
  * when WORKSPACE_AUTH asks for accounts, and binds the local person otherwise. Which organizations someone belongs
@@ -125,14 +135,26 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
+      setup: [administratorStep],
       events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
       services.find(SERVER_SKILLS)?.add("identity", new URL("../skills/", import.meta.url));
+      // The administrator's step is done once an administrator of the deployment can sign in: with an account of the
+      // workspace's own that has a way in, or through the company's provider (FR1).
+      const store = services.get(ACCOUNTS_REPOSITORY);
+      services.find(SETUP_PROBES)?.derive(administratorStep.id, async () => {
+        for (const { userId } of await store.administrators()) {
+          if (!userId) continue;
+          if (!(await store.ownAccountOf(userId))) return true;
+          if ((await store.password(userId)) || (await store.passkeys(userId)).length) return true;
+        }
+        return false;
+      });
       const catalog = services.find(CAPABILITIES);
       const apps = services.find(APPS_REPOSITORY);
       const repository = services.find(CHAT_PLATFORM_REPOSITORY);
@@ -421,7 +443,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
   const selfKept = own ? ownAccounts({
     page, repository, apps: extra.apps!, memberships, configuration: extra.configuration, secrets: extra.secrets, mail: extra.mail, events: extra.events, audit: extra.audit,
-    providerName: providers[0]?.name, holderOf, principalOf, startSession, sessionId,
+    providerName: providers[0]?.name, catalog: extra.catalog, holderOf, principalOf, startSession, sessionId,
     setSessionWorkspace: (id, workspace) => repository.setSessionWorkspace(id, workspace),
   }) : undefined;
 
@@ -604,11 +626,17 @@ export function accounts(config: Config, repository: AccountsRepository, members
           ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
         ],
-        notes: () => installation ? [] : [
-          ...(own ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
+        notes: async () => {
+          if (installation) return [];
+          // While nobody administers the deployment, the set-up pages open from a link only this machine is told (FR1).
+          const link = await selfKept?.installLink();
+          return [
+          ...(link ? [`Set up the workspace: ${link}`, "The link works once, within 24 hours. Starting the server again prints a new one until the administrator is made."]
+            : own && !(await repository.administrators()).length ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
           ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),
           ...(providers.some((entry) => entry.logout) ? [`To sign people out when they are disabled at the provider, give it the back-channel logout address ${page.origin}${backChannelLogout(providers[0].id)}`] : []),
-        ],
+          ];
+        },
       };
     },
   };

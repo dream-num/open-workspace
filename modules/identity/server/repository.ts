@@ -61,7 +61,8 @@ export interface StoredSecondStep { secret: string; confirmedAt?: number; lastSt
 /** A link that signs in or makes an account once, kept by the SHA-256 of its token. */
 export interface StoredLink {
   id: string;
-  kind: "setup" | "recovery";
+  /** `install`: the set-up link the server prints while the deployment has no administrator (FR1), for the local person. */
+  kind: "setup" | "recovery" | "install";
   /** The account a recovery link is for. */
   userId?: string;
   /** The address a set-up link makes an account for. */

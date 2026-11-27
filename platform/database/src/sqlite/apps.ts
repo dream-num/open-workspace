@@ -2,7 +2,7 @@ import type { GrantItem } from "@open-workspace/core/grant";
 import type { OrganizationAppGrant } from "@open-workspace/core/developer";
 import type {
   AppClient, AppCode, AppGrant, AppPolicy, AppsRepository, CredentialAttempts, ServiceAccountEntry, SsoAppEntry, StoredServiceAccount, StoredServiceCredential,
-  StoredSigningKey, StoredSsoApp, TokenHolder,
+  StoredSigningKey, StoredSsoApp, TerminalTrust, TokenHolder,
 } from "@open-workspace/identity-server/apps-repository";
 import { platformAppMethods } from "../chat-platform-grants.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -23,7 +23,7 @@ export const itemColumns = "id,grant_id,acts,resource_kind,resource_id,audience,
 export const itemValues = (item: GrantItem, once = false) => [item.id, item.grant, JSON.stringify(item.acts), item.resource.kind, item.resource.id ?? null,
   item.audience ? JSON.stringify(item.audience) : null, item.expiresAt ?? null, Number(item.confirm), Number(once), item.source, item.grantedBy,
   item.createdAt, item.usedAt ?? null, item.revokedAt ?? null];
-interface GrantRow { id: string; workspace_id: string; user_id: string; client_id: string; scopes: string; created_at: number; used_at: number | null; revoked_at: number | null; trusted_until?: number | null }
+interface GrantRow { id: string; workspace_id: string; user_id: string; client_id: string; scopes: string; created_at: number; used_at: number | null; revoked_at: number | null }
 interface CodeRow {
   authorization_details: string | null;
   id: string; kind: string; client_id: string; scopes: string; user_code: string | null; redirect_uri: string | null; challenge: string | null;
@@ -36,7 +36,6 @@ export const clientOf = (row: ClientRow): AppClient => ({
 export const grantOf = (row: GrantRow): AppGrant => ({
   id: row.id, workspace: row.workspace_id, userId: row.user_id, clientId: row.client_id, scopes: row.scopes.split(" ").filter(Boolean),
   createdAt: Number(row.created_at), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}), ...(row.revoked_at !== null ? { revokedAt: Number(row.revoked_at) } : {}),
-  ...(row.trusted_until !== null && row.trusted_until !== undefined ? { trustedUntil: Number(row.trusted_until) } : {}),
 });
 export const codeOf = (row: CodeRow): AppCode => ({
   id: row.id, kind: row.kind as AppCode["kind"], clientId: row.client_id, scopes: row.scopes.split(" ").filter(Boolean), state: row.state as AppCode["state"],
@@ -49,7 +48,7 @@ export const codeOf = (row: CodeRow): AppCode => ({
 /** A code's columns in the order putCode writes them, the same on both databases. */
 export const codeColumns = (entry: AppCode) => [entry.id, entry.kind, entry.clientId, entry.scopes.join(" "), entry.userCode ?? null, entry.redirectUri ?? null,
   entry.challenge ?? null, entry.state, entry.grantId ?? null, entry.createdAt, entry.expiresAt, entry.polledAt ?? null, entry.nonce ?? null, entry.authTime ?? null, entry.authorizationDetails ? JSON.stringify(entry.authorizationDetails) : null];
-const grantColumns = "oauth_grants.id, oauth_grants.workspace_id, oauth_grants.user_id, oauth_grants.client_id, oauth_grants.scopes, oauth_grants.created_at, oauth_grants.used_at, oauth_grants.revoked_at, oauth_grants.trusted_until";
+const grantColumns = "oauth_grants.id, oauth_grants.workspace_id, oauth_grants.user_id, oauth_grants.client_id, oauth_grants.scopes, oauth_grants.created_at, oauth_grants.used_at, oauth_grants.revoked_at";
 const clientColumns = "oauth_clients.id AS c_id, oauth_clients.name AS c_name, oauth_clients.redirect_uris AS c_redirect_uris, oauth_clients.uri AS c_uri, oauth_clients.created_at AS c_created_at, oauth_clients.task_only AS c_task_only";
 type Joined = GrantRow & { c_id: string; c_name: string; c_redirect_uris: string; c_uri: string | null; c_created_at: number; c_task_only: number };
 export const joinedClient = (row: Joined) => clientOf({ id: row.c_id, name: row.c_name, redirect_uris: row.c_redirect_uris, uri: row.c_uri, created_at: row.c_created_at, task_only: row.c_task_only });
@@ -59,17 +58,30 @@ export const taskReferenceQuery = (values: string) => `INSERT INTO oauth_tokens 
     ON CONFLICT (grant_id, task_id) WHERE task_nonce IS NOT NULL DO UPDATE SET
       id = excluded.id, task_nonce = excluded.task_nonce, created_at = excluded.created_at, expires_at = excluded.expires_at
     WHERE oauth_tokens.task_recipient = excluded.task_recipient AND oauth_tokens.kind = 'task-reference' AND oauth_tokens.revoked_at IS NULL AND oauth_tokens.expires_at <= excluded.created_at`;
+/* ---- a terminal its person trusts (K1), the same statements on both databases but for the placeholders ---- */
+
+export const trustColumns = "oauth_trusts.id AS tr_id, oauth_trusts.grant_id AS tr_grant, oauth_trusts.started_at AS tr_started_at, oauth_trusts.chosen_until AS tr_until, oauth_trusts.ended_at AS tr_ended_at";
+export interface TrustRow { tr_id: string | null; tr_grant: string | null; tr_started_at: number | null; tr_until: number | null; tr_ended_at: number | null }
+export const trustOf = (row: TrustRow): TerminalTrust | undefined => row.tr_id === null || row.tr_grant === null ? undefined : {
+  id: row.tr_id, grant: row.tr_grant, startedAt: Number(row.tr_started_at), until: Number(row.tr_until), ...(row.tr_ended_at !== null ? { endedAt: Number(row.tr_ended_at) } : {}),
+};
+const trustField = (row: TrustRow) => { const trust = trustOf(row); return trust ? { trust } : {}; };
+export const trustQuery = (where: string) => `SELECT ${trustColumns} FROM oauth_trusts WHERE ${where}`;
+/** The trusts of a grant that have not ended, which ending them answers. */
+export const standingTrustsQuery = (placeholder: string) => trustQuery(`grant_id = ${placeholder} AND ended_at IS NULL ORDER BY started_at, id`);
+
 /** The query that answers what a token stands for, the same on both databases but for the placeholder. */
 export const tokenQuery = (placeholder: string) => `
   SELECT oauth_tokens.kind AS t_kind, oauth_tokens.task_id, oauth_tokens.task_scopes, oauth_tokens.task_recipient, oauth_tokens.expires_at AS t_expires_at, oauth_tokens.revoked_at AS t_revoked_at, ${grantColumns}, ${clientColumns},
     users.name AS u_name, users.email AS u_email, users.picture AS u_picture, users.email_verified AS u_email_verified,
-    service_accounts.state AS s_state, workspaces.name AS s_workspace_name, sso_apps.id AS o_id
+    service_accounts.state AS s_state, workspaces.name AS s_workspace_name, sso_apps.id AS o_id, ${trustColumns}
   FROM oauth_tokens JOIN oauth_grants ON oauth_grants.id = oauth_tokens.grant_id JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
   JOIN users ON users.id = oauth_grants.user_id
+  LEFT JOIN oauth_trusts ON oauth_trusts.id = oauth_tokens.trust_id AND oauth_trusts.grant_id = oauth_tokens.grant_id
   LEFT JOIN service_accounts ON service_accounts.grant_id = oauth_grants.id LEFT JOIN workspaces ON workspaces.id = service_accounts.workspace_id
   LEFT JOIN sso_apps ON sso_apps.id = oauth_grants.client_id
   WHERE oauth_tokens.id = ${placeholder}`;
-export type TokenRow = Joined & {
+export type TokenRow = Joined & TrustRow & {
   t_kind: string; task_recipient: string | null; task_scopes: string | null; task_id: string | null; t_expires_at: number; t_revoked_at: number | null; u_name: string; u_email: string | null; u_picture: string | null;
   s_state: string | null; s_workspace_name: string | null; u_email_verified: number | null; o_id: string | null;
 };
@@ -78,6 +90,7 @@ export const holderOf = (row: TokenRow): TokenHolder => ({
   ...(row.task_recipient ? { taskRecipient: row.task_recipient } : {}),
   ...(row.task_scopes != null ? { taskScopes: row.task_scopes.split(" ").filter(Boolean) } : {}),
   ...(row.task_id !== null ? { task: row.task_id } : {}),
+  ...trustField(row),
   grant: grantOf(row), client: joinedClient(row),
   user: { id: row.user_id, name: row.u_name, ...(row.u_email ? { email: row.u_email } : {}), ...(row.u_picture ? { picture: row.u_picture } : {}) },
   ...(row.s_state ? { service: { state: row.s_state as StoredServiceAccount["state"], workspaceName: row.s_workspace_name ?? "" } } : {}),
@@ -107,15 +120,19 @@ export const grantsInQuery = (backend: "sqlite" | "postgres") => {
     ORDER BY g.id LIMIT ${limit}`;
 };
 
-/** A person's grants with the organization each is for. A service account's own grant is not a person's and is left out. */
+/**
+ * A person's grants with the organization each is for, and the latest trust of each that has not ended. A service
+ * account's own grant is not a person's and is left out.
+ */
 export const grantsOfQuery = (placeholder: string) => `
-  SELECT ${grantColumns}, ${clientColumns}, workspaces.name AS w_name FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
+  SELECT ${grantColumns}, ${clientColumns}, workspaces.name AS w_name, ${trustColumns} FROM oauth_grants JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id
   LEFT JOIN workspaces ON workspaces.id = oauth_grants.workspace_id
+  LEFT JOIN oauth_trusts ON oauth_trusts.id = (SELECT id FROM oauth_trusts WHERE oauth_trusts.grant_id = oauth_grants.id AND oauth_trusts.ended_at IS NULL ORDER BY started_at DESC, id LIMIT 1)
   WHERE oauth_grants.user_id = ${placeholder} AND oauth_grants.revoked_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM service_accounts WHERE service_accounts.grant_id = oauth_grants.id)
   ORDER BY oauth_clients.name, oauth_grants.workspace_id`;
-export type GrantsOfRow = Joined & { w_name: string | null };
-export const grantsOfEntry = (row: GrantsOfRow) => ({ grant: grantOf(row), client: joinedClient(row), ...(row.w_name ? { workspaceName: row.w_name } : {}) });
+export type GrantsOfRow = Joined & TrustRow & { w_name: string | null };
+export const grantsOfEntry = (row: GrantsOfRow) => ({ grant: grantOf(row), client: joinedClient(row), ...(row.w_name ? { workspaceName: row.w_name } : {}), ...trustField(row) });
 
 /* ---- service accounts (K6): the same statements on both databases but for the placeholders ---- */
 
@@ -205,8 +222,14 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     ON CONFLICT (id) DO UPDATE SET scopes = excluded.scopes, created_at = excluded.created_at, used_at = excluded.used_at, revoked_at = excluded.revoked_at`);
   const grantsOf = database.prepare(grantsOfQuery("?"));
   const grantsIn = database.prepare(grantsInQuery("sqlite"));
-  const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ?, trusted_until = NULL WHERE id = ? AND revoked_at IS NULL");
-  const trustGrant = database.prepare("UPDATE oauth_grants SET trusted_until = ? WHERE id = ? AND revoked_at IS NULL");
+  const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
+  const putTrust = database.prepare("INSERT INTO oauth_trusts (id, grant_id, code_id, started_at, chosen_until) VALUES (?, ?, ?, ?, ?)");
+  const trustOfCode = database.prepare(trustQuery("code_id = ?"));
+  const trustById = database.prepare(trustQuery("id = ?"));
+  const standingTrusts = database.prepare(standingTrustsQuery("?"));
+  const endTrusts = database.prepare("UPDATE oauth_trusts SET ended_at = ? WHERE grant_id = ? AND ended_at IS NULL");
+  // A trust that ended, or ran out by its person's choice, is kept a day and then forgotten, as an ended token is.
+  const oldTrusts = database.prepare("DELETE FROM oauth_trusts WHERE ended_at <= ?1 OR chosen_until <= ?1");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
   const putCode = database.prepare(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at,
     nonce, auth_time, authorization_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -214,7 +237,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const codeByUserCode = database.prepare("SELECT * FROM oauth_codes WHERE user_code = ?");
   const moveCode = database.prepare("UPDATE oauth_codes SET state = ?, grant_id = COALESCE(?, grant_id) WHERE id = ? AND state = ?");
   const pollCode = database.prepare("UPDATE oauth_codes SET polled_at = ? WHERE id = ?");
-  const putToken = database.prepare("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id) VALUES (?, ?, ?, ?, ?, ?)");
+  const putToken = database.prepare("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id, trust_id) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const token = database.prepare(tokenQuery("?"));
   const decision = database.prepare("SELECT decision FROM oauth_task_decisions WHERE workspace_id = ? AND task_id = ?");
   const approveTask = database.prepare("INSERT INTO oauth_task_decisions VALUES (?, ?, 'approved') ON CONFLICT DO NOTHING");
@@ -310,9 +333,17 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     putGrant: (entry) => void putGrant.run(entry.id, entry.workspace, entry.userId, entry.clientId, entry.scopes.join(" "), entry.createdAt, entry.usedAt ?? null, entry.revokedAt ?? null),
     grantsOf: (userId) => (grantsOf.all(userId) as GrantsOfRow[]).map(grantsOfEntry),
     grantsIn: (workspace, app, after, limit) => (grantsIn.all(workspace, app, after, limit) as OrganizationGrantRow[]).map(organizationGrantOf),
-    trustGrant: (id, until) => trustGrant.run(until ?? null, id).changes === 1,
+    putTrust: (trust, code) => void putTrust.run(trust.id, trust.grant, code, trust.startedAt, trust.until),
+    trustOfCode: (code) => trustOf((trustOfCode.get(code) ?? { tr_id: null }) as TrustRow),
+    trust: (id) => trustOf((trustById.get(id) ?? { tr_id: null }) as TrustRow),
+    endTrusts(grantId, now) {
+      const standing = (standingTrusts.all(grantId) as unknown as TrustRow[]).map((row) => trustOf(row)!);
+      endTrusts.run(now, grantId);
+      return standing;
+    },
     revokeGrant(id, now) {
       revokeGrant.run(now, id);
+      endTrusts.run(now, id);
       endItems.run(now, id);
       revokeTokensOf.run(now, id);
     },
@@ -321,7 +352,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     codeByUserCode: (userCode) => { const row = codeByUserCode.get(userCode) as CodeRow | undefined; return row && codeOf(row); },
     moveCode: (id, from, to, grantId) => moveCode.run(to, grantId ?? null, id, from).changes > 0,
     pollCode: (id, now) => void pollCode.run(now, id),
-    putToken: (id, grantId, kind, now, expiresAt, credentialId) => void putToken.run(id, grantId, kind, now, expiresAt, credentialId ?? null),
+    putToken: (id, grantId, kind, now, expiresAt, credentialId, trust) => void putToken.run(id, grantId, kind, now, expiresAt, credentialId ?? null, trust ?? null),
     taskDecision: (workspace, task) => (decision.get(workspace, task) as { decision: "approved" | "ended" } | undefined)?.decision,
     approveTaskOnce: (workspace, task) => approveTask.run(workspace, task).changes === 1,
     putTaskReference(id, grant, task, now, expiresAt, nonce, recipient) {
@@ -412,6 +443,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       oldCodes.run(now);
       // An ended token is kept a day, so that one used again after it ended is still told apart from one never made.
       oldTokens.run(now - 24 * 60 * 60 * 1000);
+      oldTrusts.run(now - 24 * 60 * 60 * 1000);
       // A count of failed attempts is kept a day past its last failure and its block.
       oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
       oldAssertions.run(now);

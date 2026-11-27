@@ -170,7 +170,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (catalog) {
         running.capabilities = [...running.capabilities ?? [], ...myAgents({
           registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
-          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED),
+          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED), configuration: services.find(CONFIGURATION),
         }).capabilities];
       }
       const platforms = services.find(CHAT_PLATFORMS);
@@ -452,7 +452,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const { principal, workspaces } = await principalOf(holder);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },
-    ...(apps ? { delegation: (grant: string, user: User) => apps.delegation(grant, user) } : {}),
+    ...(apps ? { delegation: (grant: string, user: User, trust?: string) => apps.delegation(grant, user, trust) } : {}),
   };
 
   const signIn = {
@@ -598,7 +598,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       browserSide?.serve(app);
       return {
         capabilities: [
-          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
         ],
         notes: () => installation ? [] : [

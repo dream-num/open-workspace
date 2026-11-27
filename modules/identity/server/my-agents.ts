@@ -19,7 +19,9 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { inverseCall, reversibleAct } from "@open-workspace/server-core/undo";
 import type { OwnAgentAccounts } from "./agents.ts";
-import type { AppsRepository } from "./apps-repository.ts";
+import type { AppClient, AppsRepository, TerminalTrust } from "./apps-repository.ts";
+import type { ConfigReader } from "@open-workspace/server-core/config/service";
+import { heldUntil, mayBeTrusted, trustLongest } from "./trust.ts";
 
 /*
  * "My agents" (AP4; AGP-003, AGP-040 to AGP-044; decision 0069, item 7): each person's agents, what each may do and
@@ -66,6 +68,8 @@ export interface MyAgentsOptions {
   events?: Events;
   /** Looked up at each call: the module that runs the inside agent starts after this one, and may be absent. */
   feed(): InsideAgentFeed | undefined;
+  /** The settings, for the organization's longest trust in a terminal, which cuts the trust shown (trust.ts). */
+  configuration?: ConfigReader;
   now?(): number;
 }
 
@@ -93,6 +97,13 @@ export function myAgents(options: MyAgentsOptions) {
     // What a person's agents may do, and taking it back, is the person's own to decide: never an agent's or an app's.
     if (context.delegation || context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", `Only a person themselves can ${what}.`, { detail: { resolution: "sign_in" } });
     return context.actor.id;
+  }
+
+  /** Until when the person trusts a terminal of the app now, as its tokens' calls are trusted (trust.ts). */
+  async function trustShown(client: AppClient, trust: TerminalTrust | undefined, workspace: string): Promise<{ trustedUntil?: number }> {
+    if (!trust || !mayBeTrusted(client)) return {};
+    const until = heldUntil(trust, await trustLongest(options.configuration, workspace), now());
+    return until ? { trustedUntil: until } : {};
   }
 
   /** The names of the Drive files and folders among these that the reader may see now, read as the reader. */
@@ -159,13 +170,13 @@ export function myAgents(options: MyAgentsOptions) {
     const granters = new Map((await memberships.people(context.workspace, [...new Set(here.map((item) => item.grantedBy))])).map((entry) => [entry.id, entry.name]));
     // Every organization's grants are listed, each under its organization's name (AGP-040, AGF-030). Only the
     // organization the person works in now can change them: the grant's items are managed in their own organization.
-    for (const { grant, client, workspaceName } of granted) {
+    for (const { grant, client, workspaceName, trust } of granted) {
       const signIn = Boolean(await apps!.ssoApp(client.id));
       const organizationName = workspaceName ?? organizations.find((entry) => entry.id === grant.workspace)?.name;
       found.push({
         kind: "app", id: client.id, name: client.name, workspace: grant.workspace, ...(organizationName ? { workspaceName: organizationName } : {}), ...(client.uri ? { uri: client.uri } : {}),
         grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
-        ...(grant.trustedUntil !== undefined && grant.trustedUntil > now() ? { trustedUntil: grant.trustedUntil } : {}), state: "active",
+        ...await trustShown(client, trust, grant.workspace), state: "active",
         items: await Promise.all(items.get(grant.id)!.map(async (item) => {
           const name = (grant.workspace === context.workspace && item.resource.id ? names.get(item.resource.id) : undefined)
             ?? await ownName(person, organizations, grant.workspace, item.resource.kind, item.resource.id);

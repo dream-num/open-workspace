@@ -30,7 +30,7 @@ import { CircleAlert, Info, ShieldCheck } from "./ui/icons";
  * asked again; a tool that wants a sign-in newer than the session's has the person sign in again first.
  *
  * An app that asks for scopes alone names no item, and is given one for everything its scopes allow (section 13,
- * item 1 of requirements-agent-permissions.md, an arrangement the owner has yet to confirm). The page shows that
+ * item 1 of requirements-agent-permissions.md, confirmed by the owner on 2026-11-27). The page shows that
  * item under the scopes as a box of its own, ticked, with how wide it is and how long it lasts. Unticked, the app is
  * connected with no item, and each of its calls is told to ask the person.
  */

@@ -58,6 +58,24 @@ export const discordRequests = {
 
 /** Where the Gateway is, for the bot's token, and how many sessions it may still start. */
 export const gatewayRequest = () => request("GET", "/gateway/bot");
+/** The application of the bot's token, which says whether anyone may add the bot to a server (`bot_public`). */
+export const applicationRequest = () => request("GET", "/applications/@me");
+/** Whether a person is a member of a server: Get Guild Member needs no privileged intent. */
+export const memberRequest = (guild: string, user: string) => request("GET", `/guilds/${segment(guild)}/members/${segment(user)}`);
+
+/** `true` where anyone may add the bot, `false` where only its owner may, nothing where the answer says neither. */
+export function publicBot(response: PlatformResponse): boolean | undefined {
+  if (response.status !== 200) return undefined;
+  const value = json(response)?.bot_public;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+/** A member (200), not one (404: unknown member or server), or not known now (anything else). */
+export function membership(response: PlatformResponse): boolean | undefined {
+  if (response.status === 200) return true;
+  if (response.status === 404) return false;
+  return undefined;
+}
 
 function json(response: PlatformResponse): Record<string, unknown> | undefined {
   try {

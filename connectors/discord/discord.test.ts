@@ -4,8 +4,8 @@ import { chatPlatformContract } from "@open-workspace/server-core/chat-platform/
 import { contentLimit, gatewayHost, intentValue, permissionValue } from "./api.ts";
 import { applicationId, botUserId, channelId, dmChannelId, frame, messageCreate, now, sealed, speakerId, testCredentials } from "./fixtures.ts";
 import { discordConnector } from "./index.ts";
-import { sealDelivery } from "./receive.ts";
-import { gatewayAnswer, literal } from "./requests.ts";
+import { guildsOf, sealDelivery } from "./receive.ts";
+import { gatewayAnswer, literal, membership, publicBot } from "./requests.ts";
 
 const content = (body: string) => JSON.parse(body).content as string;
 /** The links of an answer as Discord shows them: each a line of its own after the text, the label written literally. */
@@ -38,7 +38,7 @@ chatPlatformContract("Discord", () => {
 test("Discord states what this connector does, and asks for no privileged intent", () => {
   const connector = discordConnector(botUserId);
   assert.equal(connector.platform, "discord");
-  assert.deepEqual(connector.credentials, [{ id: "applicationId", secret: false }, { id: "botToken", secret: true }]);
+  assert.deepEqual(connector.credentials, [{ id: "applicationId", secret: false }, { id: "botToken", secret: true }, { id: "guildIds", secret: false }]);
   assert.deepEqual(connector.sendsWith, ["botToken"]);
   assert.equal(connector.installationFrom, "applicationId");
   assert.equal(connector.authorizationScheme, "Bot");
@@ -72,6 +72,12 @@ test("Discord reads a mention, a direct message and what is not for the bot", ()
   assert.deepEqual(read({ id: "1400000000000000005", type: 7 }), { kind: "ignored", reason: "not_a_mention" });
   assert.deepEqual(connector.read(sealDelivery(frame({}, 3, "TYPING_START"), testCredentials, now)), { kind: "ignored", reason: "not_a_mention" });
   assert.deepEqual(connector.read(sealDelivery("not json", testCredentials, now)), { kind: "ignored", reason: "unreadable" });
+  // A mention in a server that is not the installation's is outside it; a direct message from someone of none of its
+  // servers is heard only from a linked speaker.
+  assert.deepEqual(connector.read(sealed({ id: "1400000000000000007", guild: "1300000000000000007" }, now, 7, "outside")), { kind: "ignored", reason: "outside_installation" });
+  const stranger = connector.read(sealed({ id: "1400000000000000008", guild: null, channel: dmChannelId, content: "hi" }, now, 7, "unknown"));
+  assert.equal(stranger.kind === "mention" && stranger.mention.outside, true);
+  assert.equal(direct.kind === "mention" && direct.mention.outside, undefined);
   // Without the bot's id nothing in a server reads as a mention of it.
   assert.deepEqual(discordConnector().read(sealed({ id: "1400000000000000006" })), { kind: "ignored", reason: "not_a_mention" });
 });
@@ -83,6 +89,10 @@ test("Discord's seal names the application, and one sealed for another applicati
   assert.equal(connector.verify(delivery, { ...testCredentials, applicationId: "1300000000000000999" }, now), false);
   assert.equal(connector.verify({ ...delivery, headers: { ...delivery.headers, "X-Discord-Gateway-Application": applicationId } }, testCredentials, now), false, "a header named twice");
   assert.equal(connector.verify({ headers: {}, rawBody: delivery.rawBody }, testCredentials, now), false);
+  // The scope is sealed too: a message the connection placed outside cannot be passed off as inside.
+  const outside = sealed({ id: "1400000000000000001" }, now, 7, "outside");
+  assert.equal(connector.verify({ ...outside, headers: { ...outside.headers, "x-discord-gateway-scope": "inside" } }, testCredentials, now), false);
+  assert.deepEqual(guildsOf({ guildIds: " 1300000000000000004, 1300000000000000007\nnot-an-id " }), ["1300000000000000004", "1300000000000000007"]);
 });
 
 test("Discord's requests: a reply where the message was, an edit, a private message in two steps, and its refusals", () => {
@@ -128,4 +138,13 @@ test("Discord's Gateway is reached at Discord's own hosts alone", () => {
   assert.deepEqual(gatewayAnswer({ status: 200, body: JSON.stringify({ url: "wss://gateway.discord.gg", shards: 1,
     session_start_limit: { total: 1000, remaining: 999, reset_after: 14_400_000, max_concurrency: 1 } }) }), { url: "wss://gateway.discord.gg", remaining: 999, resetAfter: 14_400_000 });
   assert.deepEqual(gatewayAnswer({ status: 401, body: "{}" }), { failed: "revoked" });
+});
+
+test("Discord says whether anyone may add the bot, and whether a person is a member of a server", () => {
+  assert.equal(publicBot({ status: 200, body: JSON.stringify({ id: applicationId, bot_public: true }) }), true);
+  assert.equal(publicBot({ status: 200, body: JSON.stringify({ id: applicationId, bot_public: false }) }), false);
+  assert.equal(publicBot({ status: 401, body: "{}" }), undefined);
+  assert.equal(membership({ status: 200, body: "{}" }), true);
+  assert.equal(membership({ status: 404, body: JSON.stringify({ code: 10007, message: "Unknown Member" }) }), false);
+  assert.equal(membership({ status: 429, body: "{}" }), undefined);
 });

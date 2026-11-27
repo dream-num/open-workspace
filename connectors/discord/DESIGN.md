@@ -35,6 +35,7 @@ Each read on docs.discord.com, in its Markdown form where it has one.
 | --- | --- | --- |
 | `applicationId` | no | The seal and `verify`, READY's check, and the installation's id (`installationFrom`) |
 | `botToken` | yes | Identify and Resume, the seal and `verify`, and as the bearer of every request (`sendsWith`) |
+| `guildIds` | no | The connection: which servers are the installation's, and whose direct messages come from a member of one of them |
 
 No public key is kept. It checks the signature of interactions Discord sends to an address, which this connector does not take: everything arrives over the Gateway.
 
@@ -42,12 +43,13 @@ No public key is kept. It checks the signature of interactions Discord sends to 
 
 [`discordGateway.hold`](gateway.ts) runs one connection until it ends or the worker lets go of it.
 
-1. **Where.** With nothing to resume from, `GET /gateway/bot` names the address and how many sessions may still start today; with none left it waits `reset_after`. With a resume point it connects to READY's `resume_gateway_url`. Either way `?v=10&encoding=json` is added, and only `wss:` addresses of `discord.gg` and its subdomains are opened, whatever an answer names.
+0. **What Discord says of the app.** `GET /applications/@me` reads `bot_public`; a public bot is shown in Admin (`notes: ["public_bot"]`), since anyone with its address may then add it to a server.
+1. **Where.** With nothing to resume from, `GET /gateway/bot` names the address and how many sessions may still start today; with none left it waits `reset_after`. With a resume point it connects to READY's `resume_gateway_url`; a stored one that is not Discord's starts a new session at once. Either way `?v=10&encoding=json` is added, and only `wss:` addresses of `discord.gg` and its subdomains are opened, which server-core's `OUTSIDE_SOCKET` enforces for the hosts the connector names.
 2. **Hello.** The first heartbeat waits a random part of `heartbeat_interval`, then one goes every interval with the last sequence number received. A heartbeat Discord asks for (op 1) is sent at once. One not acknowledged (op 11) before the next is due makes the connection a zombie: closed and resumed.
 3. **Identify or Resume.** A new session identifies with the token, the intents GUILDS (1 << 0), GUILD_MESSAGES (1 << 9) and DIRECT_MESSAGES (1 << 12), and `properties`. A resumed one sends the session id and the sequence number of the last message the receiver took.
 4. **READY** must name the installation's application (`application.id`); another one ends the session with `another_application`. Its session id and resume address become the resume point.
-5. **Dispatches** are handled one at a time, in order. A `MESSAGE_CREATE` is handed to identity sealed (below), with the resume point of its own sequence number; the receiver writes that point in the transaction that takes the message. Any other dispatch moves the point in memory only. A message the receiver could not take closes the connection, which resumes from the last one taken and so gets it again.
-6. **Ending.** This side closes with 4000, never 1000 or 1001, so the session stays resumable for whichever process holds the connection next. Reconnect (op 7) resumes. Invalid Session (op 9) waits one to five seconds and resumes where `d` is true, identifies anew where it is false. A resume that could not even connect identifies anew, as the page says.
+5. **Dispatches** are handled one at a time, in order. Only a `MESSAGE_CREATE` for the bot reaches the receiver: one in a server that mentions the bot (by the id READY names) and one without a server, a direct message, not written by a bot. It is sealed (below) with where the connection placed it: `inside` one of `guildIds`, `outside` in another server, or, for a direct message, `inside` when Get Guild Member finds its author in one of those servers (remembered ten minutes) and `unknown` otherwise. It goes with the resume point of its own sequence number, which the receiver writes in the transaction that takes it. Everything else moves the point in memory, and a heartbeat's acknowledgement writes it (`progress`), as does the end of the connection, so that a resume does not replay all of it. A message the receiver could not take, or answered with anything but 200 or 404, closes the connection, which resumes from the last one taken and so gets it again.
+6. **Ending.** This side closes with 4000, never 1000 or 1001, so the session stays resumable for whichever process holds the connection next. Only when the installation is no longer wanted (turned off, removed, other credentials) does it close with 1000, ending the session, and clear the resume point. Reconnect (op 7) resumes. Invalid Session (op 9) waits one to five seconds and resumes where `d` is true, identifies anew where it is false. A resume that could not even connect identifies anew, as the page says.
 
 | Close code | Becomes |
 | --- | --- |
@@ -62,7 +64,9 @@ The worker's kept connections wait the longer of that and their backoff before t
 
 ## Receiving a delivery
 
-**The seal.** Nothing comes to an address, so nothing is signed by Discord. The connection is the proof: it was opened with this installation's token, over TLS, to Discord's host. So that the receiver keeps one rule for every platform, verify then read, the connection seals each message it hands on: `x-discord-gateway-application` (the Application ID), `x-discord-gateway-time` (milliseconds) and `x-discord-gateway-seal`, the HMAC-SHA256 with the bot token of `v1:<time>:<application>:` and the frame as it came. `verify` recomputes it in constant time, refuses another application, a header given twice, and a time more than five minutes from the receiver's clock. A message that did not come over a connection opened with this installation's token does not verify.
+**The seal.** Nothing comes to an address, so nothing is signed by Discord. The connection is the proof: it was opened with this installation's token, over TLS, to Discord's host. So that the receiver keeps one rule for every platform, verify then read, the connection seals each message it hands on: `x-discord-gateway-application` (the Application ID), `x-discord-gateway-time` (milliseconds), `x-discord-gateway-scope` and `x-discord-gateway-seal`, the HMAC-SHA256 with the bot token of `v1:<time>:<application>:<scope>:` and the frame as it came. `verify` recomputes it in constant time, refuses another application, a header given twice, and a time more than five minutes from the receiver's clock.
+
+The seal is a consistency check inside one process, between the connection and the receiver it calls directly: it proves nothing to anyone else, and authenticates nothing that Discord said. Nothing sealed crosses a network or is stored, and the HTTP route answers 404 for Discord, so no delivery comes in any other way.
 
 **Reading** a `MESSAGE_CREATE`:
 
@@ -78,7 +82,7 @@ The worker's kept connections wait the longer of that and their backoff before t
 | `text` | `content`, each `<@id>` and `<@!id>` of `mentions` shown as `@` and the display name, or the username where none is set |
 | `directMessage` | true where the message has no `guild_id` |
 
-In a server the message is a mention only when `mentions` names the bot. A message without a server is written to the bot directly and needs none. An author that is a bot, the bot itself, and a webhook's message read as `from_a_bot`; a type other than DEFAULT and REPLY, and any other dispatch, as `not_a_mention`. Edits (`MESSAGE_UPDATE`) are not handed on.
+In a server the message is a mention only when `mentions` names the bot, and one in a server sealed `outside` reads as `outside_installation`. A message without a server is written to the bot directly and needs none; sealed `unknown`, its mention says `outside`, and identity hands it over only from a linked speaker, keeping it as `outside_installation` otherwise and inviting nobody. An author that is a bot, the bot itself, and a webhook's message read as `from_a_bot`; a type other than DEFAULT and REPLY, and any other dispatch, as `not_a_mention`. Edits (`MESSAGE_UPDATE`) are not handed on.
 
 **Taken once.** The delivery id is the message's id, which a replay after a resume repeats.
 
@@ -100,11 +104,11 @@ Nobody is pinged by what the bot writes. Each link of an answer is a line after 
 
 ## Setting up the application
 
-The portal takes no file, so [`manifest`](manifest.ts) is what an administrator sets there: the portal's address, the application's name, the bot with Public Bot off and the three privileged intents off, the Gateway intents, and the install address with the scope `bot` and the permissions `274877975552` (View Channel, Send Messages, Read Message History, Send Messages in Threads), with `{applicationId}` to replace. The Admin page labels the two credentials Application ID and Bot token and says there is no request address.
+The portal takes no file, so [`manifest`](manifest.ts) is what an administrator sets there: the portal's address, the application's name, the bot with Public Bot off and the three privileged intents off, the Gateway intents, and the install address with the scope `bot` and the permissions `274877975552` (View Channel, Send Messages, Read Message History, Send Messages in Threads), with `{applicationId}` to replace. The Admin page labels the three credentials Application ID, Bot token and Server IDs, says there is no request address, and shows a public bot.
 
 ## Not done
 
-- A channel webhook as a send-only target: it waits for BR2's targets.
+- A channel webhook as a send-only target: it waits for BR2's targets, which are not built yet.
 - Files in an answer.
 - Ordinary messages for sync (BR9), which need the privileged MESSAGE_CONTENT intent.
 - Sharding: one connection serves an installation, which Discord requires to shard past 2,500 servers (close code 4011 ends it as `rejected`).
@@ -116,4 +120,4 @@ What the pages leave unsaid, with what is built until a real Discord server or t
 - **Resuming on another machine.** The pages say a session stays resumable for a few minutes after a connection drops without 1000 or 1001, and do not say whether the resume may come from another address. It is built so, and the stand-in allows it; if Discord refuses, Invalid Session makes a new session, and what came between is lost.
 - **The resume point after a message taken.** The point written with a message is its own sequence number; a dispatch the receiver did not take moves it in memory only, so a process taking over may replay some dispatches it then passes over.
 - **A guild mention from an unlinked speaker** gets the link by direct message, which fails where the person does not accept direct messages from the server's members; nothing is said in the channel.
-- **Where the bot may be added.** Only the application's owner adds a private bot, so the installation accepts mentions from any server the bot is in. Whether an organization should name its servers is for BR2.
+- **Membership for direct messages.** Get Guild Member is documented without a privileged intent and without the answer for someone who is not a member; a 404 (10007, 10004) is read as not a member, anything else as not known, which is not a member for that message.

@@ -22,6 +22,6 @@ export function discordManifest({ appName }: PlatformManifestOptions): Record<st
       scopes: ["bot"], permissions: Object.keys(permissions), value: permissionValue,
       url: `https://discord.com/oauth2/authorize?client_id={applicationId}&scope=bot&permissions=${permissionValue}`,
     },
-    credentials: { applicationId: "General Information › Application ID", botToken: "Bot › Token" },
+    credentials: { applicationId: "General Information › Application ID", botToken: "Bot › Token", guildIds: "The company's servers: Developer Mode, then Copy Server ID" },
   };
 }

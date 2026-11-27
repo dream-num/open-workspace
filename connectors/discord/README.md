@@ -7,17 +7,17 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | | |
 | --- | --- |
 | Work package | BR6 in the [roadmap](../../docs/roadmap.md) |
-| Requirements | BRG-050 and BRG-061 of the requirements on chat platforms and forwarding, with AGP-060 for the speaker and AGP-089 to AGP-091 for the interface |
-| Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md), [Slack's connector](../slack/README.md) and [Feishu's](../feishu/README.md), which this one follows |
+| Requirements | BRG-050 and BRG-061 of the [requirements on chat platforms and forwarding](../../docs/requirements-chat-bridges.md), with AGP-060 for the speaker and AGP-089 to AGP-091 for the interface |
+| Read first | [Decision 0071](../../docs/decisions/0071-chat-bridges.md), [decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md), [Slack's connector](../slack/README.md) and [Feishu's](../feishu/README.md), which this one follows |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the registry, its `keep`, the kept connections and the contract tests |
-| Today | The connector registers `discord` with the server, with its Gateway as the connection the workers keep (BRG-061). A mention of the bot in a server's channel or thread, and a direct message to it, are handed to identity's receiver sealed with the installation's credentials, taken once by the message's id, and answered as a reply to the message that asked; a private message opens the direct conversation first. Everything is exercised against a stand-in for the Gateway and for the REST API; no real Discord server has been used. |
+| Today | The connector registers `discord` with the server, with its Gateway as the connection the workers keep (BRG-061). Only a mention of the bot and a direct message to it reach identity's receiver, sealed with the installation's credentials and taken once by the message's id; a mention in a server that is not one of the installation's is kept as outside it, and a direct message from someone of none of its servers is heard only from a linked speaker. Answers are replies to the message that asked; a private message opens the direct conversation first. Admin says whether the bot is public. Everything is exercised against a stand-in for the Gateway and for the REST API; no real Discord server has been used. |
 
 ## Owns
 
 - The Gateway: Hello, heartbeats and their acknowledgements, Identify with three intents, READY, Resume at READY's address with the last sequence number taken, Reconnect, Invalid Session, and the close codes that end a session
 - Sealing what the Gateway delivers with the installation's credentials, and reading `MESSAGE_CREATE` as a mention or a direct message
 - The requests for the bot's identity, where the Gateway is, a reply, an edit, and a private message in two steps, and the reading of Discord's answers
-- The two credentials an installation keeps, and what an administrator sets in the Developer Portal
+- The three credentials an installation keeps, and what an administrator sets in the Developer Portal
 
 ## Offers to others
 
@@ -42,6 +42,7 @@ An administrator creates the installation with an app name alone. The workspace 
 | --- | --- | --- | --- |
 | `applicationId` | General Information › Application ID | no | The installation's id; READY must name it |
 | `botToken` | Bot › Token | yes | Identify and Resume on the Gateway, and every request as `Authorization: Bot …` |
+| `guildIds` | The company's server ids (Developer Mode › Copy Server ID), separated by commas | no | The only servers the installation answers in; a direct message is heard from a member of one of them |
 
 There is no request address. Once both are entered and the bot identified, the installation is active and a worker opens the connection; Admin shows it as connected, or why it is reconnecting.
 
@@ -53,6 +54,7 @@ An administrator's agent sets it up by the runbook [`admin-discord`](skills/admi
 | --- | --- | --- |
 | BR6.1 | The connector, its contract tests, the Gateway against a stand-in: a mention and a direct message once, resume, reconnect, zombie connections, refusals | done |
 | BR6.2 | Registration with the Gateway as the kept connection; AGP-AT-09 and BAT-09 over HTTP and MCP on SQLite and PostgreSQL; BAT-11 on PostgreSQL | done |
+| BR6.2b | After review: fenced holders that never reopen past their lease, the Gateway's filter and resume points, servers pinned by `guildIds`, the public bot shown, sessions ended when an installation is turned off | done |
 | BR6.3 | A channel webhook as a send-only target | waits for BR2's targets |
 | BR6.4 | A run against a real Discord server, and the answers to what is [open](DESIGN.md#open) | the owner's |
 

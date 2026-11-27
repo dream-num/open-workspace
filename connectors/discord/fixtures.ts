@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
 import type { OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
 import { acceptWebSocket, type WebSocketConnection } from "@open-workspace/server-core/websocket";
-import { sealDelivery } from "./receive.ts";
+import { sealDelivery, type DeliveryScope } from "./receive.ts";
 
 /*
  * Test data and a stand-in for Discord's Gateway. Its frames are those of docs.discord.com's "Gateway" and "Gateway
@@ -19,7 +19,8 @@ export const guildId = "1300000000000000004";
 export const channelId = "1300000000000000005";
 export const dmChannelId = "1300000000000000006";
 export const botToken = "test-discord-bot-token";
-export const testCredentials = { applicationId, botToken };
+export const otherGuildId = "1300000000000000007";
+export const testCredentials = { applicationId, botToken, guildIds: guildId };
 export const now = 1_800_000_000_000;
 
 export interface MessageFixture {
@@ -47,7 +48,8 @@ export function messageCreate(message: MessageFixture) {
 
 export const frame = (d: object, s = 7, t = "MESSAGE_CREATE") => JSON.stringify({ op: 0, s, t, d });
 /** A message as the connection hands it on, sealed with the test credentials at `at`. */
-export const sealed = (message: MessageFixture, at = now, s = 7): PlatformDelivery => sealDelivery(frame(messageCreate(message), s), testCredentials, at);
+export const sealed = (message: MessageFixture, at = now, s = 7, scope: DeliveryScope = "inside"): PlatformDelivery =>
+  sealDelivery(frame(messageCreate(message), s), testCredentials, at, scope);
 
 /** The Gateway's own addresses, which the stand-in answers in place of Discord. */
 export const gatewayUrl = "wss://gateway.discord.gg";
@@ -65,6 +67,8 @@ export async function gatewayStandIn(options: { token?: string; application?: st
   const sessions = new Map<string, StandInSession>();
   const connections = new Set<WebSocketConnection>();
   const counts = { identified: 0, resumed: 0, invalid: 0, heartbeats: 0, opened: 0 };
+  /** The close codes clients closed with, in order. A client's 1000 or 1001 ends its session, as Discord's does. */
+  const closes: number[] = [];
   let acknowledge = true;
   let latest: StandInSession | undefined;
   const server: Server = createServer((_request, response) => { response.statusCode = 404; response.end(); });
@@ -75,9 +79,11 @@ export async function gatewayStandIn(options: { token?: string; application?: st
     connections.add(connection);
     let session: StandInSession | undefined;
     const send = (payload: object) => connection.send(JSON.stringify(payload));
-    connection.on("close", () => {
+    connection.on("close", (code) => {
       connections.delete(connection);
+      closes.push(code);
       if (session?.connection === connection) session.connection = undefined;
+      if (session && (code === 1000 || code === 1001)) sessions.delete(session.id);
     });
     connection.on("message", (text) => {
       const { op, d } = JSON.parse(text) as { op: number; d: Record<string, unknown> | number | null };
@@ -133,7 +139,7 @@ export async function gatewayStandIn(options: { token?: string; application?: st
     return { send: (text) => { if (client.readyState === WebSocket.OPEN) client.send(text); }, close: (code, reason) => client.close(code, reason) };
   };
   return {
-    socket, opened, counts,
+    socket, opened, counts, closes,
     /** Dispatches a message to the latest session, at once if a connection holds it, or at its next resume. */
     message(message: MessageFixture) {
       if (!latest) throw new Error("No session was identified yet.");

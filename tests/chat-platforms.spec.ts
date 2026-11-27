@@ -126,7 +126,7 @@ for (const viewport of chatViewports) {
   });
 }
 
-test("AGP-091: Feishu and Lark are offered with what they support, and their setup asks for the App ID only with the credentials", async ({ browser }) => {
+test("AGP-091: Slack, Feishu and Lark are offered with what they support and the credentials each declares, and Feishu's setup asks for the App ID only with them", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const [page] = pages;
   try {
@@ -136,7 +136,14 @@ test("AGP-091: Feishu and Lark are offered with what they support, and their set
     await visit(page, "#/admin");
     await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
     const main = page.getByRole("main");
-    for (const name of ["feishu", "lark"]) {
+    // Each card names what the platform's connector declares, in its order and with the labels of the installation's form.
+    for (const [name, credentials] of [["Slack", [["Signing secret", true], ["Bot token", true]]],
+      ...["Feishu", "Lark"].map(name => [name, [["App ID", false], ["App Secret", true], ["Verification Token", true], ["Encrypt Key", true]]] as const)] as const) {
+      const declared = main.getByLabel(`Credentials ${name} issues`, { exact: true });
+      await expect(declared.locator("dt")).toHaveText(credentials.map(([label]) => label));
+      await expect(declared.locator("dd")).toHaveText(credentials.map(([, secret]) => secret ? "Secret, never shown again" : "Shown once entered"));
+    }
+    for (const name of ["Feishu", "Lark"]) {
       const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
       for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
         ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
@@ -144,8 +151,8 @@ test("AGP-091: Feishu and Lark are offered with what they support, and their set
           .toHaveText(supported ? "Supported" : "Not supported");
       }
     }
-    await main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "feishu", exact: true }) }).getByRole("link", { name: "Set up" }).click();
-    await expect(main.getByRole("heading", { name: "Set up feishu" })).toBeVisible();
+    await main.getByRole("link", { name: "Set up Feishu", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Set up Feishu" })).toBeVisible();
     await expect(main.getByLabel("App name")).toBeVisible();
     // The App ID is the installation's id, entered once with the credentials after the configuration is generated.
     await expect(main.getByText("You enter the App ID with the credentials, after the configuration is generated.")).toBeVisible();

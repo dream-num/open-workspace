@@ -93,6 +93,11 @@ export interface AccountsRepository {
    * the provider vouched for the address at this sign-in.
    */
   putUser(user: User, now: number, emailVerified?: boolean): Promise<void>;
+  /**
+   * The accounts that hold each of these addresses verified, by the address in lower case; an address none holds
+   * verified is left out. Whose an address is, for a grant limited to the organization (`ACCOUNT_ADDRESSES`).
+   */
+  verifiedAccounts(addresses: string[]): Promise<Map<string, string[]>>;
   /** Says that an identity is this user. */
   link(issuer: string, subject: string, userId: string): Promise<void>;
 

@@ -59,3 +59,47 @@ test("Matrix returns the committed draft on retry and authenticates picks and ap
   assert.equal(copy.message.picked, undefined);
   assert.equal(copy.message.app, undefined);
 });
+
+test("Matrix takes a confirmed message's audience only as the workspace signed it (issue #479)", async (context) => {
+  const homeserver = await startHomeserver();
+  context.after(() => homeserver.stop());
+  const { provider } = chatFor(homeserver.url);
+  context.after(() => provider.close());
+  const room = await provider.createRoom("acme", { id: "plans", kind: "space", name: "Plans" }, [
+    { user: "ada", name: "Ada", role: "manager" }, { user: "bob", name: "Bob", role: "member" },
+  ]);
+  const { next } = await provider.sync("acme", undefined, 0);
+  const draft: ProviderMessage = { id: "confirmed-post", text: "For the two of us", everyone: false, files: [], mentions: [], audience: ["bob", "ada"] };
+  const sent = await provider.send("acme", room, "ada", draft, draft.id);
+  assert.deepEqual(sent.message.audience, ["bob", "ada"]);
+
+  // Anyone in the room can write a record: one that narrows the audience, or names one without the workspace's proof,
+  // is read without an audience.
+  const fetch = globalThis.fetch;
+  context.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const response = await fetch(...args);
+    if (!response.url.includes("/sync?")) return response;
+    type Event = { event_id: string; content: { [RECORD]: { id: string; audience?: string[]; audienceProof?: string } } };
+    const sync = await response.json() as { rooms: { join: Record<string, { timeline: { events: Event[] } }> } };
+    const events = sync.rooms.join[room].timeline.events;
+    const source = events.find(event => event.event_id === sent.eventId)!;
+    const narrowed = structuredClone(source);
+    narrowed.event_id = "$narrowed";
+    narrowed.content[RECORD].audience = [];
+    const unsigned = structuredClone(source);
+    unsigned.event_id = "$unsigned";
+    unsigned.content[RECORD].id = "unsigned-post";
+    delete unsigned.content[RECORD].audienceProof;
+    events.push(narrowed, unsigned);
+    return Response.json(sync);
+  });
+  const recovered = (await provider.sync("acme", next, 0)).events;
+  const message = (eventId: string) => {
+    const found = recovered.find(event => event.eventId === eventId);
+    assert.ok(found?.type === "message", eventId);
+    return found.message;
+  };
+  assert.deepEqual(message(sent.eventId).audience, ["bob", "ada"]);
+  assert.equal(message("$narrowed").audience, undefined);
+  assert.equal(message("$unsigned").audience, undefined);
+});

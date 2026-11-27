@@ -18,6 +18,7 @@ import { CALL_EVENTS } from "@open-workspace/server-core/calls";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { calendarAccess } from "./access.ts";
@@ -346,10 +347,12 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
     events: [businessCalendarUpdated, ...Object.values(calendarEvents)],
   },
   start(_context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("calendar", new URL("../skills/", import.meta.url));
     const time = services.find(TIME) ?? createTimeService();
     const repository = services.get(CALENDAR_REPOSITORY);
     const memberships = services.find(MEMBERSHIPS);

@@ -21,6 +21,7 @@
 //
 // It is strict where the provider could go wrong: who may do what by power level and membership, what a member may
 // read by history visibility, the same transaction id answered with the same event. It is not for any other use.
+// In a test's own process, createHomeserver({ beforeSend }) is awaited before each event is sent.
 // Settings: PORT, MATRIX_SERVER_NAME, MATRIX_JWT_KEY, MATRIX_JWT_ISSUER, MATRIX_JWT_AUDIENCE, MATRIX_DATA (a file
 // the state is kept in across restarts).
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -436,6 +437,8 @@ export function createHomeserver(options = {}) {
       return Object.values(target.state).map(client);
     }
     if ((found = match(/^\/_matrix\/client\/v3\/rooms\/([^/]+)\/send\/([^/]+)\/([^/]+)$/)) && method === "PUT") {
+      // A test may hold a send back while something else happens, as a slow homeserver would.
+      await options.beforeSend?.({ room: found[0], type: found[1], content: body });
       return sendEvent(caller, found[0], found[1], found[2], body);
     }
     if ((found = match(/^\/_matrix\/client\/v3\/rooms\/([^/]+)\/redact\/([^/]+)\/([^/]+)$/)) && method === "PUT") {

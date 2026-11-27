@@ -15,6 +15,7 @@ import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { chatPosts } from "./app-posts.ts";
 import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
@@ -41,7 +42,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS],
+    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -67,6 +68,8 @@ export const chat: ServerModule = {
     }],
   },
   async start({ config, app, isOn }, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("chat", new URL("../skills/", import.meta.url));
     const repository = services.get(CHAT_REPOSITORY);
     const settings = chatSettingsOf(services.get(CONFIGURATION));
     const events = services.find(EVENTS);

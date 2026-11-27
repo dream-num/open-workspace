@@ -15,6 +15,12 @@ export interface ProviderMessage {
   mentions: Mention[];
   /** Only Chat marks a new, validated pick as eligible to publish a mention. */
   picked?: true;
+  /**
+   * The members a person confirmed the message for, when an app or a service account sent it under a confirmation
+   * (AGP-031, issue #479). Whoever projects it gives the conversation to anyone added since, with no earlier history,
+   * from after this message, and tells nobody outside it: the message reaches those approved and no one added meanwhile.
+   */
+  audience?: string[];
   /** An app posts through the workspace service account and never holds a Matrix session. */
   app?: { connector: string; name: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number; kept?: AnswerKept };
   everyone: boolean;

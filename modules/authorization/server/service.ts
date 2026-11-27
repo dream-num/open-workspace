@@ -190,9 +190,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
   }
 
   /** What is needed to decide about some resources: their grants and settings, and those of every folder above them. */
-  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>, matchGrantedSubjects = false) {
-    const ids = [...new Set([...placements.keys(), ...[...placements.values()].flatMap((placement) => placement.parents)])];
-    const defaultIds = [...new Set([...placements.values()].flatMap(({ boundary }) =>
+  async function loaded(context: ExecutionContext, type: string, placements: Map<string, Placement>, matchGrantedSubjects = false,
+    /** Other places of the same resources, read with them: where a move would put one. */
+    also: Placement[] = []) {
+    const all = [...placements.values(), ...also];
+    const ids = [...new Set([...placements.keys(), ...all.flatMap((placement) => placement.parents)])];
+    const defaultIds = [...new Set(all.flatMap(({ boundary }) =>
       boundary?.creatorsManage ? boundary.creators?.map(({ resource }) => resource) ?? [] : []))];
     const grantsForResources = repository.grants(context.workspace, type, ids);
     // An ordinary read only needs memberships for subjects named on this resource or one of its parents.
@@ -220,6 +223,22 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
     if (explicit.some((grant) => sameSubject(subject, grant.subject)) ||
         data.removed.get(id)?.some((grant) => sameSubject(subject, grant.subject))) return explicit;
     return [...explicit, { type: data.type, resource: id, subject, role: "manager", grantedBy: creator.user, grantedAt: creator.createdAt }];
+  }
+
+  /**
+   * Everyone a resource at a placement gives a role, by subject: its owner outside a container, the container's members,
+   * and the grants on it and the folders above it, each subject at the highest role it is given.
+   */
+  async function audienceAt(id: string, placement: Placement, data: Loaded) {
+    const audience = new Map<string, { subject: Subject; role: Role }>();
+    const add = (subject: Subject, role: Role) => {
+      const key = subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
+      if (rank(role) > rank(audience.get(key)?.role)) audience.set(key, { subject, role });
+    };
+    if (!placement.boundary) add({ kind: "user", id: placement.owner }, "manager");
+    for (const member of await placement.boundary?.members?.() ?? []) add(member.subject, member.role);
+    for (const on of [id, ...placement.parents]) for (const grant of grantsAt(on, placement, data)) add(grant.subject, grant.role);
+    return audience;
   }
 
   function roleOf(context: ExecutionContext, id: string, placement: Placement, data: Loaded) {
@@ -455,6 +474,21 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!decision.role) throw unknown();
       if (!decision.answers.list_access.allowed) throw refusal("list_access", decision.answers.list_access.limitedBy!, data);
       return accessList(context, resource, placement, data);
+    },
+    async gains(context, resource, before, after) {
+      if (resource.workspace !== context.workspace) throw unknown();
+      const data = await loaded(context, resource.type, new Map([[resource.id, before]]), false, [after]);
+      // Who has access is told only to whoever may list it, where the resource is and where it would be.
+      for (const placement of [before, after]) {
+        const { role, answers } = decide(context, resource.id, placement, data);
+        if (!role) throw unknown();
+        if (!answers.list_access.allowed) throw refusal("list_access", answers.list_access.limitedBy!, data);
+      }
+      const [had, has] = [await audienceAt(resource.id, before, data), await audienceAt(resource.id, after, data)];
+      // The caller's own person is not shared with by their own move.
+      return [...has].filter(([key, { role }]) => key !== `user:${context.actor.id}` && rank(role) > rank(had.get(key)?.role))
+        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+        .map(([key, { subject, role }]) => ({ subject, role, ...(had.has(key) ? { had: had.get(key)!.role } : {}) }));
     },
     async checkPublication(context, source, audiences) {
       const from = await one(context, source);

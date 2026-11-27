@@ -34,7 +34,11 @@ export function cli(home: string, ...args: string[]) {
   return { output: () => out, errors: () => err, ended };
 }
 
-export async function signInCli(home: string, page: Page) {
+/**
+ * Signs the command line in with a code Grace confirms on the page. `trust` ticks "Trust this terminal" and chooses its
+ * duration by the words the page shows ("1 day"); left out, the box stays as it starts, empty.
+ */
+export async function signInCli(home: string, page: Page, trust?: string) {
   const login = cli(home, "login");
   await expect.poll(() => /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())?.[1], { timeout: 20_000 }).toBeTruthy();
   const code = /enter the code ([A-Z]{4}-[A-Z]{4})/.exec(login.output())![1];
@@ -43,6 +47,12 @@ export async function signInCli(home: string, page: Page) {
   await page.getByLabel("Enter the code shown on your device").fill(code);
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Open Workspace CLI wants to access your Open Workspace account" })).toBeVisible();
+  const trusting = page.getByRole("checkbox", { name: "Trust this terminal", exact: true });
+  await expect(trusting).not.toBeChecked();
+  if (trust) {
+    await trusting.check();
+    await page.locator(".consent-trust select").selectOption({ label: trust });
+  }
   await page.getByRole("button", { name: /^Allow everything these permissions cover / }).click();
   await expect(page.getByRole("heading", { name: "You're signed in" })).toBeVisible();
   expect(await login.ended, login.errors()).toBe(0);

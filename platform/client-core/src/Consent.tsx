@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { routes } from "@open-workspace/core/api";
 import type { User } from "@open-workspace/core/api";
-import type { GrantDuration } from "@open-workspace/core/grant";
+import type { GrantDuration, TrustDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
 import { homeApp } from "./apps";
-import { ConsentEverything, ConsentEverythingAction, ConsentItems, ConsentPrimaryAction } from "./ConsentItems";
+import { ConsentEverything, ConsentEverythingAction, ConsentItems, ConsentPrimaryAction, ConsentTrust } from "./ConsentItems";
 import { translateParts, useT } from "./i18n";
 import { ProductIcon } from "./shell";
 import { UserText } from "./text";
@@ -33,6 +33,11 @@ import { CircleAlert, Info, ShieldCheck } from "./ui/icons";
  * item 1 of requirements-agent-permissions.md, confirmed by the owner on 2026-11-27). The page shows that
  * item under the scopes as a box of its own, ticked, with how wide it is and how long it lasts. Unticked, the app is
  * connected with no item, and each of its calls is told to ask the person.
+ *
+ * Boxes (section 11, item 24): an app's own request starts with its items unticked, as Google's selection screen does;
+ * the first consent a mention asks for (`response_type=task_consent`) starts with them ticked. A program signed in with
+ * a code, a terminal, is also offered "Trust this terminal" (item 23), unticked: while trusted, what would ask the
+ * person first runs without asking, and what is forbidden stays forbidden. An app in a browser is never offered it.
  */
 
 type Asked = ConsentRequestView;
@@ -60,6 +65,8 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   const [selected, setSelected] = useState<(GrantDuration | undefined)[]>([]);
   // The scope-wide item of a request for scopes alone: its duration while ticked, nothing once unticked.
   const [everything, setEverything] = useState<GrantDuration>();
+  // Trusting the terminal of a device sign-in: a duration once ticked, nothing until then.
+  const [trust, setTrust] = useState<TrustDuration>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<"approved" | "declined">();
@@ -81,6 +88,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
         setSelected(answer.items?.map((item) => task ? item.duration : undefined) ?? []);
         // The one box that starts ticked: without it an app that names no item could do nothing once allowed.
         setEverything(answer.everything?.duration);
+        setTrust(undefined);
         setAsked(answer);
       }
     })
@@ -101,6 +109,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
         ...request, approve, account: asked.person.id, workspace: asked.workspace.id,
         ...(asked.items ? { selected: selected.flatMap((duration, index) => duration ? [{ index, duration }] : []) }
           : asked.everything ? { selected: everything ? [{ index: 0, duration: everything }] : [] } : {}),
+        ...(asked.trust && trust ? { trust } : {}),
       });
       if (done.redirect) {
         window.location.assign(done.redirect);
@@ -184,6 +193,7 @@ export default function Consent({ route, user }: { route: string; user: User }) 
               {asked.everything && <ConsentEverything app={asked.app.name} organization={asked.workspace.name} choices={asked.everything.choices}
                 initial={asked.everything.duration} selected={everything} onChange={setEverything} busy={busy}/>}
             </>}
+            {asked.trust && <ConsentTrust app={asked.app.name} choices={asked.trust.choices} initial={asked.trust.duration} selected={trust} onChange={setTrust} busy={busy}/>}
             <p className="consent-note">{t("workspace.consentTrust", { app: asked.app.name })}</p>
           </>}
           <div className="consent-actions">

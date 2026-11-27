@@ -1,7 +1,7 @@
 import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import {
   itemColumns, itemValues, itemOf, type ItemRow, attemptsOf, clientOf, codeColumns, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
-  serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery,
+  serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery, trustOf, trustQuery, standingTrustsQuery, standingTrustsInQuery, endTrustsInStatement, type TrustRow,
   type AttemptsRow, type ClientsInRow, type GrantsOfRow, type ServiceAccountRow, type ServiceCredentialRow, type TokenRow,
 } from "../sqlite/apps.ts";
 import { platformAppMethods } from "../chat-platform-grants.ts";
@@ -65,9 +65,24 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     },
     grantsOf: async (on, userId) => (await on.query<GrantsOfRow>(grantsOfQuery("$1"), [userId])).rows.map(grantsOfEntry),
     grantsIn: async (on, workspace, app, after, limit) => (await on.query<OrganizationGrantRow>(grantsInQuery("postgres"), [workspace, app, after, limit])).rows.map(organizationGrantOf),
+    putTrust: async (on, trust, code) => void await on.query("INSERT INTO oauth_trusts (id, grant_id, code_id, started_at, chosen_until) VALUES ($1, $2, $3, $4, $5)",
+      [trust.id, trust.grant, code, trust.startedAt, trust.until]),
+    trustOfCode: async (on, code) => trustOf((await on.query<TrustRow>(trustQuery("code_id = $1"), [code])).rows[0] ?? { tr_id: null } as TrustRow),
+    trust: async (on, id) => trustOf((await on.query<TrustRow>(trustQuery("id = $1"), [id])).rows[0] ?? { tr_id: null } as TrustRow),
+    async endTrusts(on, grantId, now) {
+      const standing = (await on.query<TrustRow>(`${standingTrustsQuery("$1")} FOR UPDATE`, [grantId])).rows.map((row) => trustOf(row)!);
+      await on.query("UPDATE oauth_trusts SET ended_at = $1 WHERE grant_id = $2 AND ended_at IS NULL", [now, grantId]);
+      return standing;
+    },
+    async endTrustsIn(on, workspace, now) {
+      const standing = (await on.query<TrustRow & { tr_app: string }>(standingTrustsInQuery("$1"), [workspace])).rows.map((row) => ({ ...trustOf(row)!, app: row.tr_app }));
+      await on.query(endTrustsInStatement("$1", "$2"), [now, workspace]);
+      return standing;
+    },
     async revokeGrant(on, id, now) {
       await on.query(`UPDATE oauth_grant_items SET revoked_at = $1, use_operation = NULL, use_task = NULL, use_acts = NULL WHERE grant_id = $2 AND (revoked_at IS NULL OR use_operation IS NOT NULL)`, [now, id]);
       await on.query("UPDATE oauth_grants SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [now, id]);
+      await on.query("UPDATE oauth_trusts SET ended_at = $1 WHERE grant_id = $2 AND ended_at IS NULL", [now, id]);
       await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE grant_id = $2 AND revoked_at IS NULL", [now, id]);
     },
     async putCode(on, entry) {
@@ -79,9 +94,9 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     moveCode: async (on, id, from, to, grantId) => (await on.query("UPDATE oauth_codes SET state = $1, grant_id = COALESCE($2, grant_id) WHERE id = $3 AND state = $4",
       [to, grantId ?? null, id, from])).rowCount! > 0,
     async pollCode(on, id, now) { await on.query("UPDATE oauth_codes SET polled_at = $1 WHERE id = $2", [now, id]); },
-    async putToken(on, id, grantId, kind, now, expiresAt, credentialId) {
-      await on.query("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id) VALUES ($1, $2, $3, $4, $5, $6)",
-        [id, grantId, kind, now, expiresAt, credentialId ?? null]);
+    async putToken(on, id, grantId, kind, now, expiresAt, credentialId, trust) {
+      await on.query("INSERT INTO oauth_tokens (id, grant_id, kind, created_at, expires_at, credential_id, trust_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [id, grantId, kind, now, expiresAt, credentialId ?? null, trust ?? null]);
     },
     async token(on, id) { const [row] = (await on.query(tokenQuery("$1"), [id])).rows as TokenRow[]; return row && holderOf(row); },
     async taskDecision(on, workspace, task) {
@@ -203,8 +218,9 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
     async sweep(on, now) {
       await on.query("DELETE FROM oauth_codes WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM oauth_tokens WHERE expires_at <= $1", [now - 24 * 60 * 60 * 1000]);
+      await on.query("DELETE FROM oauth_trusts WHERE ended_at <= $1 OR chosen_until <= $1", [now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM credential_attempts WHERE blocked_until <= $1 AND last_at <= $2", [now, now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: platformAppMethods });
+  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"] });
 }

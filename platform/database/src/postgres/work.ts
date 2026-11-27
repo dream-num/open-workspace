@@ -205,6 +205,10 @@ export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepo
       const { rows } = await on.query("SELECT output FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND capability = $4 AND expires_at > $5", [workspace, actor, key, temporaryResultKind, now]);
       return rows[0]?.output as string | undefined;
     },
+    async get(on, workspace, actor, key, now) {
+      const there = (await on.query<IdempotencyRow>("SELECT * FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND expires_at > $4", [workspace, actor, key, now])).rows[0];
+      return there && idempotencyRow(there);
+    },
     async active(on, workspace, actor, key, now) {
       const result = await on.query("SELECT 1 FROM idempotency_keys WHERE workspace_id = $1 AND actor_id = $2 AND key = $3 AND expires_at > $4", [workspace, actor, key, now]);
       return result.rows.length > 0;

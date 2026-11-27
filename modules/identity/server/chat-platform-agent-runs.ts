@@ -10,17 +10,19 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import type { RunningModule, ServerContext, Services } from "@open-workspace/server-core/module";
-import { TASKS } from "@open-workspace/server-core/tasks";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { reportPlatformRun } from "./chat-platform-agent-updates.ts";
 import { holdsReply, platformRunId, replyDestination } from "./chat-platform-deliveries.ts";
 import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
 import { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
-import { CHAT_PLATFORM_REPOSITORY } from "./chat-platform-repository.ts";
+import { CHAT_PLATFORM_REPOSITORY, platformTaskInputHours } from "./chat-platform-repository.ts";
+import { stopWaitingRun } from "./chat-platform-task-page.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
-export const platformAgentRunServices = [AGENT_RUNS, MEMBERSHIPS];
+export const platformAgentRunServices = [AGENT_RUNS, MEMBERSHIPS, CONFIGURATION];
 const verifiedMention = Symbol("received platform mention");
 const signedOnly = "Only Identity's signed mention hand-over can start this task.";
 
@@ -31,7 +33,7 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
   const grants = services.find(PLATFORM_GRANT_REPOSITORY);
   if (!store || !grants || !platforms || !events || !tasks || !registry) return;
 
-  const clock = services.find(TIME), sendPrivate = services.find(CHAT_PRIVATE_SEND);
+  const clock = services.find(TIME), sendPrivate = services.find(CHAT_PRIVATE_SEND), settings = services.find(CONFIGURATION);
   const now = clock ? () => Date.parse(clock.now()) : Date.now;
 
   // The pipeline captures the speaker's grant ceiling at enqueue and rechecks it for each worker attempt.
@@ -79,8 +81,25 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
     },
   });
 
+  // A task that ended while it had given its worker back, cancelled from the task list, refused when it was woken or
+  // out of attempts, leaves the run it followed waiting on its question: it is stopped here, as its person.
+  events.subscribe({
+    name: "identity.platform.agentEnd", types: ["workspace.task.failed", "workspace.task.cancelled"],
+    wants: event => (event.data as { kind?: string }).kind === platformAgentRunTask,
+    async handle(event) {
+      const { id } = event.data as { id: string };
+      const ended = await tasks.get(id);
+      if (!ended || ended.kind !== platformAgentRunTask || ended.workspace !== event.workspace || ended.actor.kind !== "person") return;
+      const person: ExecutionContext = { workspace: ended.workspace, actor: { id: ended.actor.id, name: ended.actor.name, kind: "person" },
+        scopes: ["read", "write"], channel: "automation", requestId: event.id, taskId: id };
+      await stopWaitingRun(runs, id, person);
+    },
+  });
+
   tasks.define({
     kind: platformAgentRunTask, queue: "capabilities", description: "Run the speaker's Workspace Agent and deliver its updates to the original thread.",
+    // Each question the agent asks its person gives the attempt back while it waits, and counts as one.
+    maxAttempts: 100,
     async run(input: PlatformAgentRunTask, run) {
       const { context } = run;
       if (!context.delegation || run.task.id !== platformRunId(input.installationId, input.deliveryId)) throw new WorkspaceError("forbidden", signedOnly);
@@ -88,10 +107,11 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
       if (!original || !holdsReply(original.item, input.installationId, now(), run.task.id)) throw new WorkspaceError("forbidden", "This mention no longer has a linked speaker and active installation.");
       const connector = platforms.get(original.row.platform)?.connect(original.row.botUserId);
       if (!connector) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
+      const hours = await settings?.value<number>(platformTaskInputHours.key, { organization: context.workspace }) ?? platformTaskInputHours.default;
       try {
-        await reportPlatformRun(runs, run, tasks, store, grants, now, original.row.id, connector, original.mention, server.config.url);
+        await reportPlatformRun(runs, run, tasks, store, grants, now, original.row.id, connector, original.mention, server.config.url, hours * 3_600_000);
       } catch (error) {
-        if (!sendPrivate || !connector.supports.privateReplies) throw error;
+        if (error instanceof RetryLater || !sendPrivate || !connector.supports.privateReplies) throw error;
         // Only a still-linked speaker whose item ended during this run receives a private consent notice.
         const notify = await store.atomically(async tx => {
           const current = await replyDestination(tx, grants, context, input.installationId, input.deliveryId);

@@ -13,6 +13,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { LOCALIZATION, subjectOf } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { manageGlossaries } from "./glossaries.ts";
 import { currentPacks, manageCatalogs } from "./packs.ts";
 import { createPreferences, defaultLanguage, offeredLanguages, places } from "./preferences.ts";
@@ -29,10 +30,12 @@ function person(context: ExecutionContext, input: LocalizationPreferencesInput) 
 export const localization: ServerModule = {
   manifest: {
     id: "localization", version: "0.1.0", platform: PLATFORM_API, essential: true,
-    requires: [CONFIGURATION, EVENTS, GLOSSARY_REPOSITORY, LANGUAGE_PACK_REPOSITORY], provides: [LOCALIZATION, GLOSSARIES], configuration: settings,
+    requires: [CONFIGURATION, EVENTS, GLOSSARY_REPOSITORY, LANGUAGE_PACK_REPOSITORY], optional: [SERVER_SKILLS], provides: [LOCALIZATION, GLOSSARIES], configuration: settings,
     events: [changed, glossaryChanged, catalogPublished],
   },
   async start(_context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("localization", new URL("../skills/", import.meta.url));
     const configuration = services.get(CONFIGURATION);
     const events = services.get(EVENTS);
     const glossaries = services.get(GLOSSARY_REPOSITORY);

@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AGP-060, AGP-061, AGP-089 to AGP-091 |
 | Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md) |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the contract tests |
-| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. Its runbook for an administrator's agent, `skills/admin-slack`, is added to the server's skills as it starts (X9). |
+| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. A linked speaker's mention reaches their own Workspace Agent, whose states, link to the private task page and answer come back in the thread, and an organization's weekly report posts to a channel as its service account. Its runbook for an administrator's agent, `skills/admin-slack`, is added to the server's skills as it starts (X9). |
 ## Owns
 
 - Slack signature verification, installation-scoped delivery ids, the speaker's own team and user id, and the thread to reply to
@@ -34,7 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | AP8.1 | Connector, shared contract tests and manifest | done against signed fixtures |
 | AP8.2 | Register Slack for identity's installation capabilities and signed receiver | done against signed HTTP fixtures |
 | AP8.3 | Bot identification, private account linking and Admin setup | implemented and tested with signed fixtures |
-| AP8 integration | Delegated task handoff, Slack answers and scheduled work | planned |
+| AP8 integration | Delegated task handoff, Slack answers and scheduled work | done against signed fixtures and a stand-in of Slack's Web API: a linked speaker's mention runs their own agent with the real Copilot, its approval is decided on the workspace's private task page, the answer is posted in the thread, and the weekly report posts as the service account (`apps/api/src/chat-platform-slack.test.ts`, `chat-platform-schedules.test.ts`, both databases). A real Slack workspace has not been used: that run is the owner's |
 
 ## Rules here
 

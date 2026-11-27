@@ -14,6 +14,15 @@ const ada: User = { id: "u-ada", name: "Ada", email: "ada@example.com" };
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value ?? null));
 
 export function accountsRepositoryContract(name: string, make: () => AccountsRepository | Promise<AccountsRepository>) {
+  test(`${name}: an address is answered with the accounts that hold it verified, whatever its letter case`, async () => {
+    const store = await make();
+    await store.putUser({ id: "u-addr-1", name: "Grace", email: "Grace@Example.com" }, 1, true);
+    await store.putUser({ id: "u-addr-2", name: "Unproved", email: "mallory@example.com" }, 1, false);
+    await store.putUser({ id: "u-addr-3", name: "Grace again", email: "grace@example.com" }, 1, true);
+    const found = await store.verifiedAccounts(["GRACE@example.com", "mallory@example.com", "nobody@example.com", " grace@example.com "]);
+    assert.deepEqual([...found.entries()], [["grace@example.com", ["u-addr-1", "u-addr-3"]]]);
+    assert.deepEqual([...(await store.verifiedAccounts([])).entries()], []);
+  });
   test(`${name}: an account of the workspace's own has one address, a password hash, passkeys and a second step (K7)`, async () => {
     const store = await make();
     await store.putUser(ada, 1);
@@ -264,6 +273,42 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     await apps.putToken("t-refresh", grant.id, "refresh", 6, 200);
     await apps.revokeToken("t-refresh", 7);
     assert.equal((await apps.token("t-refresh"))?.revokedAt, 7);
+  });
+
+  test(`${name}: a terminal's trust is kept for one device sign-in and carried by the tokens issued for it alone`, async () => {
+    const { apps, accounts } = await make();
+    await accounts.putUser(ada, 1);
+    await apps.putClient(app);
+    const grant = { id: "g-trust", workspace: "default", userId: ada.id, clientId: app.id, scopes: ["read", "write"], createdAt: 2 };
+    await apps.putGrant(grant);
+    const trust = { id: "tr-1", grant: grant.id, startedAt: 3, until: 500 };
+    await apps.putTrust(trust, "code-1");
+    assert.deepEqual(await apps.trustOfCode("code-1"), trust);
+    assert.deepEqual(await apps.trust("tr-1"), trust);
+    assert.equal(await apps.trustOfCode("code-2"), undefined);
+    // A token issued under it carries it; another token of the same grant does not.
+    await apps.putToken("t-trusted", grant.id, "access", 3, 100, undefined, trust.id);
+    await apps.putToken("t-plain", grant.id, "access", 3, 100);
+    assert.deepEqual((await apps.token("t-trusted"))?.trust, trust);
+    assert.equal((await apps.token("t-plain"))?.trust, undefined);
+    assert.deepEqual((await apps.grantsOf(ada.id)).find((entry) => entry.grant.id === grant.id)?.trust, trust);
+    // Writing the grant again, as approving more scopes does, keeps the trust; ending it answers what stood.
+    await apps.putGrant({ ...grant, scopes: ["read"] });
+    assert.deepEqual(await apps.trust("tr-1"), trust);
+    assert.deepEqual(await apps.endTrusts(grant.id, 7), [trust]);
+    assert.deepEqual(await apps.endTrusts(grant.id, 8), []);
+    assert.deepEqual((await apps.token("t-trusted"))?.trust, { ...trust, endedAt: 7 });
+    assert.equal((await apps.grantsOf(ada.id)).find((entry) => entry.grant.id === grant.id)?.trust, undefined);
+    // Ended for the whole organization, as turning trust off does, only that organization's are.
+    await apps.putTrust({ id: "tr-3", grant: grant.id, startedAt: 8, until: 800 }, "code-3");
+    assert.deepEqual(await apps.endTrustsIn("elsewhere", 9), []);
+    assert.deepEqual(await apps.endTrustsIn("default", 9), [{ id: "tr-3", grant: grant.id, startedAt: 8, until: 800, app: app.id }]);
+    assert.equal((await apps.trust("tr-3"))?.endedAt, 9);
+    assert.deepEqual(await apps.endTrustsIn("default", 9), []);
+    // Revoked, the grant's trusts end with it.
+    await apps.putTrust({ id: "tr-2", grant: grant.id, startedAt: 9, until: 900 }, "code-2");
+    await apps.revokeGrant(grant.id, 10);
+    assert.equal((await apps.trust("tr-2"))?.endedAt, 10);
   });
 
   test(`${name}: a code changes state once, from the state it is expected in, and runs out`, async () => {

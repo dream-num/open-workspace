@@ -1,0 +1,59 @@
+---
+name: admin-groups
+description: Administering an organization's groups and, for the deployment's administrators, its organizations - making, renaming and deleting groups, adding and removing people and groups, naming a group's own administrators, listing the deployment's organizations and making a new one with its first owner. For an administrator's agent; read it before changing a group or making an organization.
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+
+# Groups and organizations
+
+Open Workspace {{version}}. Use this when an administrator wants people gathered in a group, so that a file, a calendar or a rule can be given to the group at once; wants someone to administer one group without administering the organization; or, as the deployment's administrator, wants a new organization. A group holds people and other groups, never itself; what is shared with a group reaches everyone in it, through the groups it holds too. Groups are in Admin › Directory › Groups; organizations in Admin › Account › Organizations, for the deployment's administrators only.
+
+## Rules
+
+1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.
+2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes.
+3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
+4. **Read, then change.** Read the state first, and change a setting from the version it was read at: `capability:admin.setting.list` with scope `organization` answers each setting's value in effect, where it comes from and its version (a secret only as set or not), and `capability:admin.setting.change` takes the key, the value and that `expectedVersion`. A setting of the deployment alone is not changed there: it is a `WORKSPACE_` variable of the server, set on its machine and read at the next start.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+
+## Check first
+
+- `capability:organization.group.list`: the groups, each with its address, description and how many members it has directly; `capability:organization.group.members` for one group's direct members.
+- `capability:organization.group.admin.list` with a `groupId`: the people who administer that group; `capability:organization.group.admin.groups`: the groups the caller administers.
+- `capability:organization.member.list`: the members, by id, for whom to add.
+- For organizations: `capability:organization.organization.list`, every organization of the deployment with how many active members each has.
+
+## Steps
+
+1. **A group**: `capability:organization.group.save` with its `name` and optionally its `email` and `description` makes one; with its `id`, it changes them.
+2. **Its members**: `capability:organization.group.add` with the group's `id`, `kind` `user` or `group` and the `member`'s id; `capability:organization.group.remove` takes one out and answers the members afterwards. Adding a group gives its members whatever was shared with this one, and taking someone out takes it away: say so, and ask first when the group has files or rules shared with it.
+3. **A group's own administrators**: `capability:organization.group.admin.add` with the `groupId` and an active member's `userId`; `capability:organization.group.admin.remove` takes it back. A group administrator sets the group's own rules where the organization left room (skill `admin-agent-rules`), and administers nothing else.
+4. **Deleting a group**: `capability:organization.group.delete`. Its members stay members of the organization; what was shared with the group is no longer theirs through it. Ask first, and say what was shared with it, from `capability:authorization.grant.list` with the group as the subject.
+5. **A new organization**, for the deployment's administrators: `capability:organization.organization.create` with its `name` and, to invite someone as an owner besides the caller, their address in `owner`. A new organization lets in only those it invites until its administrators verify a domain (skill `admin-sign-in`).
+
+## Outside the workspace
+
+Nothing. Who belongs together, and who administers a group, is the organization's to say.
+
+## Verify
+
+- `capability:organization.group.members`: the members as intended; `capability:organization.group.admin.list`: its administrators.
+- `capability:organization.organization.list`: the new organization. The invited owner joins when they accept the invitation, which only they can.
+
+## When it fails
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| Adding a group is refused | It would come to hold itself, through the groups it holds |
+| A group administrator is refused | The person is not an active member of the organization |
+| A group's members are refused to someone | The organization shows a group's members only to the people in it and to administrators |
+| Making an organization is refused | The caller is not an administrator of the deployment |
+| `forbidden` | The caller is not an owner or administrator of the organization |
+
+## Undo
+
+- A person or a group taken out is added again, and gets back what was shared with the group.
+- A group deleted is not brought back: make it again and share again what was shared with it. Ask first.
+- An organization is not deleted here.

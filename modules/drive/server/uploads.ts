@@ -368,7 +368,8 @@ export function uploadCapabilities(uploads: Uploads, repository: FilesRepository
   const base = { version: 1, module: "drive", channels: ["http", "mcp", "cli"], leftOut: flowsLeftOut, execution: "inline", openWorld: false } as const;
   const start: CapabilityDefinition = {
     ...base, id: "drive.upload.start", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: [{ act: "create", resource: "drive.upload", undo: "drive.upload.cancel" }],
+    // An upload that names a file replaces that file's bytes when it completes: an edit of it, beside the upload itself.
+    acts: [{ act: "create", resource: "drive.upload", undo: "drive.upload.cancel" }, { act: "edit", resource: "drive.file", target: "file", when: "file" }],
     description: "Starts sending a file in parts, for a file too large for one request or a network that breaks. Give the size and the SHA-256 of the whole file, and either a name and folder for a new file or the id of an uploaded file whose bytes it replaces. Answers the upload: send each part with HTTP PATCH to its url, with the header Upload-Offset and the bytes as application/offset+octet-stream; each part but the last is a multiple of partSize bytes. Each answer says the offset kept; after a break, ask drive.upload.get or HEAD the url for it and go on from there. When the last byte arrives the whole is checked against the size and SHA-256, and becomes the file once. An unfinished upload expires after a week.",
     input: { type: "object", additionalProperties: false, required: ["size", "sha256"], properties: startProperties },
     output: sessionSchema,

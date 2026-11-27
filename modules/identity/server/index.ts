@@ -192,6 +192,25 @@ const platformWork: ServerModule = {
   },
 };
 
+/**
+ * My agents where the workspace has no accounts (AGP-040: "in a deployment of one person"). The accounts module is
+ * not loaded there, so nothing signs in and no app holds a grant; the one person still has an agent of their own
+ * when a module runs one, and reads and undoes what it did. The server entry loads this in its place.
+ */
+export const localAgents: ServerModule = {
+  manifest: { id: "identity", version: "0.1.0", platform: 1, essential: true, optional: [CAPABILITIES, MEMBERSHIPS, EVENTS, AUDIT_LOG, TASKS, INSIDE_AGENT_FEED], events: myAgentEvents },
+  start(_context, services) {
+    const catalog = services.find(CAPABILITIES);
+    if (!catalog) return {};
+    return { capabilities: myAgents({
+      registry: catalog, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, tasks: services.find(TASKS), events: services.find(EVENTS),
+      // No account is kept of anyone here: no agent's, to pause, and no service's.
+      agents: { forPerson: async () => undefined, pause: async () => undefined }, serviceAccounts: { of: async () => undefined, people: async () => [] },
+      feed: () => services.find(INSIDE_AGENT_FEED),
+    }).capabilities };
+  },
+};
+
 export function accountModules(installation?: InstallationSessions): ServerModule[] {
   return [installation ? accountModule(installation) : identity, chatPlatformNotices, platformWork];
 }

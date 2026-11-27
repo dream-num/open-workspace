@@ -25,7 +25,7 @@ const common = { version: 1, module: "agentfixture", channels: ["http", "mcp"], 
 const made = { type: "object", required: ["id"], properties: { id: string } } as const;
 
 /** Notes a test's agents make, and what a module that runs an inside agent would say of its work. */
-function fixtures() {
+function fixtures(own?: { id: string; name: string }) {
   const notes = new Map<string, string>();
   const said: (AgentWorkNote & { person: string })[] = [];
   const things: ServerModule = {
@@ -80,7 +80,7 @@ function fixtures() {
     manifest: { id: "feedfixture", version: "1.0.0", platform: PLATFORM_API, testing: true, provides: [INSIDE_AGENT_FEED] },
     start(_context, services) {
       services.provide(INSIDE_AGENT_FEED, {
-        work: async () => ({ state: "idle", reason: "Waiting for something to do." }),
+        work: async () => ({ state: "idle", reason: "Waiting for something to do.", ...(own ? { agent: own } : {}) }),
         rules: async () => [
           { key: "copilot.agentExternalActions", label: "Agent actions outside the workspace", value: "ask", level: "organization", locked: { level: "organization", reason: "Company policy." } },
           { key: "copilot.agentWriteActions", label: "Agent changes", value: "allowed", level: "default" },
@@ -340,4 +340,30 @@ test("a person's tasks are listed in pages, each task once, the latest first", a
   assert.deepEqual(second.tasks.map((task) => task.steps[0].resource?.id), [ids[2], ids[1]]);
   const third = await page({ limit: 2, before: second.next });
   assert.deepEqual([third.tasks.map((task) => task.steps[0].resource?.id), third.next], [[ids[0]], undefined]);
+});
+
+test("in a workspace without accounts, the one person sees their own agent, what it did, and undoes it (AGP-040)", async (t) => {
+  const { notes, things, feed } = fixtures({ id: "local-agent", name: "Mochi" });
+  const api = await accountsServer(t, { WORKSPACE_AUTH: "local", WORKSPACE_TESTING: "1" }, [...withoutCopilot, things, feed]);
+  const call = async <Value>(id: string, input: object = {}) => {
+    const answer = await api.capability(id, input, {});
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as Value;
+  };
+  // Nothing signs in here, and identity's accounts are not loaded: My agents is served all the same.
+  const modules = await call<{ id: string; state: string }[]>("workspace.module.list");
+  assert.equal(modules.find((module) => module.id === "identity")?.state, "running");
+  const { id } = await call<{ id: string }>("agentfixture.agent.act", { agent: "local-agent", run: "r1", capability: "agentfixture.note.create", input: { text: "Brief" } });
+  const { agents, rules } = await call<AgentList>("identity.agent.list");
+  // The agent is the one its module says is there; with no account of it kept, it cannot be paused here.
+  assert.deepEqual(agents.map((entry) => [entry.kind, entry.id, entry.name, entry.workspace, entry.state, entry.pausable, entry.work?.state]), [["inside", "local-agent", "Mochi", "default", "active", undefined, "idle"]]);
+  assert.equal(rules.length, 2);
+  assert.equal((await api.capability("identity.agent.pause", {}, {})).status, 404);
+  const { tasks: [task] } = await call<{ tasks: ActivityTask[] }>("identity.activity.list");
+  assert.deepEqual([task.id, task.agent.kind, task.agent.id, task.from, task.steps[0].outcome, task.steps[0].resource?.id, task.steps[0].undo.available],
+    ["copilot.run:r1", "inside", "local-agent", { kind: "routine", name: "morningBrief" }, "done", id, true]);
+  await call("identity.activity.undo", { operation: task.steps[0].operation });
+  assert.equal(notes.has(id), false);
+  const { tasks: [after] } = await call<{ tasks: ActivityTask[] }>("identity.activity.list", { task: task.id });
+  assert.equal(typeof after.steps[0].undo.undoneAt, "number");
 });

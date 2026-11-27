@@ -51,14 +51,15 @@ export const myAgentEvents: EventDefinition[] = [
     ["agent", "person"], { agent: { ...id, description: "The agent's account." }, person: id }),
   event("identity.agent.resumed", AGENT_RESOURCE, "A person let their paused Workspace Agent work again.", ["agent", "person"], { agent: { ...id, description: "The agent's account." }, person: id }),
   event("identity.activity.undone", ACTIVITY_RESOURCE, "A person undid one act of an agent of theirs from My agents, by the undo its capability declares. Read it with identity.activity.list.",
-    ["operation", "task", "capability"], { operation: { ...id, description: "The operation undone, shared with the audit." }, task: id, capability: { ...id, description: "The capability that was undone." }, by: { ...id, description: "The capability that undid it." } }),
+    ["operation", "task", "capability"], { operation: { ...id, description: "The operation undone, shared with the audit." }, task: id, capability: { ...id, description: "The capability that was undone." }, by: { ...id, description: "The capability that undid it." },
+      resource: { type: "object", required: ["type", "id"], properties: { type: id, id }, description: "What the undone act had made or changed." } }),
 ];
 
 export interface MyAgentsOptions {
   registry: CapabilityRegistry;
   audit?: AuditRepository;
   apps?: AppsRepository;
-  agents: OwnAgentAccounts;
+  agents: Pick<OwnAgentAccounts, "forPerson" | "pause">;
   memberships: Memberships;
   serviceAccounts: ServiceAccounts;
   tasks?: Tasks;
@@ -112,7 +113,7 @@ export function myAgents(options: MyAgentsOptions) {
   function insideView(account: AgentAccount, workspaceName: string | undefined): AgentView {
     return {
       kind: "inside", id: account.id, name: account.name, workspace: account.workspace, ...(workspaceName ? { workspaceName } : {}),
-      state: account.pausedAt !== undefined ? "paused" : account.active ? "active" : "suspended", ...(account.pausedAt !== undefined ? { pausedAt: account.pausedAt } : {}), items: [],
+      state: account.pausedAt !== undefined ? "paused" : account.active ? "active" : "suspended", ...(account.pausedAt !== undefined ? { pausedAt: account.pausedAt } : {}), pausable: true, items: [],
     };
   }
 
@@ -121,13 +122,20 @@ export function myAgents(options: MyAgentsOptions) {
     const found: AgentView[] = [];
     const organizations = await memberships.of(person);
     const feed = options.feed();
+    // Where its work stands is said for the organization the person works in now: the feed answers for a context.
+    const working = await feed?.work(context).catch(() => undefined);
+    const work = working && { state: working.state, reason: working.reason };
     for (const organization of organizations) {
       const account = await agents.forPerson(organization.id, person);
       if (!account) continue;
       const view = insideView(account, organization.name);
-      // Where its work stands is said for the organization the person works in now: the feed answers for a context.
-      const work = organization.id === context.workspace ? await feed?.work(context).catch(() => undefined) : undefined;
-      found.push(work ? { ...view, work } : view);
+      found.push(work && organization.id === context.workspace ? { ...view, work } : view);
+    }
+    // A workspace without accounts keeps none of the agent's either: whoever runs it says it is there. It cannot be
+    // paused here, since there is no account to keep the pause.
+    if (working?.agent && !found.some((entry) => entry.workspace === context.workspace)) {
+      const organization = organizations.find((entry) => entry.id === context.workspace);
+      found.push({ kind: "inside", id: working.agent.id, name: working.agent.name, workspace: context.workspace, ...(organization ? { workspaceName: organization.name } : {}), state: "active", items: [], work: work! });
     }
     const granted = apps ? await apps.grantsOf(person) : [];
     const items = new Map<string, AgentItemView[]>();
@@ -154,7 +162,7 @@ export function myAgents(options: MyAgentsOptions) {
   async function pause(context: ExecutionContext, paused: boolean): Promise<AgentView> {
     const person = personOnly(context, paused ? "pause their agent" : "resume their agent");
     const before = await agents.forPerson(context.workspace, person);
-    if (!before) throw new WorkspaceError("not_found", "You have no Workspace Agent in this organization yet: it is made at your first use of it.");
+    if (!before) throw new WorkspaceError("not_found", "No account is kept here of a Workspace Agent of yours, so there is none to pause: it is made at your first use of it, where the workspace has accounts.");
     const after = await agents.pause(context.workspace, person, paused) ?? before;
     if ((before.pausedAt !== undefined) !== paused) {
       await events?.publish(context, paused ? "identity.agent.paused" : "identity.agent.resumed", { agent: after.id, person }, { subject: after.id });
@@ -186,7 +194,7 @@ export function myAgents(options: MyAgentsOptions) {
     return {
       id: note.id, operation: note.id, at: note.at, ...(note.capability ? { capability: note.capability } : {}), title: note.title, acts: [], outcome: note.outcome,
       ...(note.reason ? { reason: note.reason } : {}), ...(note.rule ? { rule: note.rule } : {}), ...(note.request ? { request: note.request } : {}),
-      ...(note.resource ? { resource: note.resource } : {}), channel: "automation", attempts: 1, records: [],
+      ...(note.resource ? { resource: note.resource } : {}), ...(note.sources?.length ? { sources: note.sources } : {}), channel: "automation", attempts: 1, records: [],
       undo: { available: false, reason: "No capability was called, so there is nothing to undo." },
     };
   }
@@ -234,7 +242,7 @@ export function myAgents(options: MyAgentsOptions) {
         ...(detail.reaches?.length ? { reaches: detail.reaches } : {}), outcome, ...(code ? { code } : {}), ...(resolution ? { resolution } : {}),
         ...(note?.reason ? { reason: note.reason } : {}), ...(detail.rule ?? note?.rule ? { rule: { key: (detail.rule ?? note!.rule!).key, level: (detail.rule ?? note!.rule!).level } } : {}),
         ...(request ? { request } : {}), ...(detail.resource ?? note?.resource ? { resource: detail.resource ?? note!.resource! } : {}),
-        ...(detail.resourceRevision !== undefined ? { revision: detail.resourceRevision } : {}), ...(detail.recipients?.length ? { recipients: detail.recipients } : {}),
+        ...(detail.resourceRevision !== undefined ? { revision: detail.resourceRevision } : {}), ...(note?.sources?.length ? { sources: note.sources } : {}), ...(detail.recipients?.length ? { recipients: detail.recipients } : {}),
         ...(detail.connection ? { outside: detail.connection } : {}),
         ...(latest.delegation ? { grant: { id: latest.delegation.grant, items: [...new Set(attempts.flatMap((record) => record.grantItems ?? []))] } } : {}),
         channel: latest.channel, ...(queued ? { queued: { task: queued.task, ...(queued.state ? { state: queued.state } : {}) } } : {}),
@@ -348,7 +356,8 @@ export function myAgents(options: MyAgentsOptions) {
     const { idempotencyKey: _key, operationId: _operation, ...asPerson } = context;
     await registry.execute(bound.inverse.capability, bound.inverse.input, { ...asPerson, requestId: randomUUID(), correlationId: `identity.undo:${operation}`, causationId: context.requestId });
     noteAudit(context, { undoes: operation, ...(latest.operation?.resource ? { resource: latest.operation.resource } : {}) });
-    await events?.publish(context, "identity.activity.undone", { operation, task, capability: latest.capability, by: bound.inverse.capability }, { subject: operation });
+    const about = latest.operation?.resource;
+    await events?.publish(context, "identity.activity.undone", { operation, task, capability: latest.capability, by: bound.inverse.capability, ...(about ? { resource: { type: about.type, id: about.id } } : {}) }, { subject: operation });
     return { ...step, undo: { available: false, capability: bound.inverse.capability, undoneAt: now(), reason: "It was undone." } };
   }
 

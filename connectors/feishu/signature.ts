@@ -1,7 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
-import { parsed, plainBody } from "./encryption.ts";
-import { signingSecret } from "./secrets.ts";
+import type { PlatformCredentials, PlatformDelivery } from "@open-workspace/core/chat-platform";
+import { entered, parsed, plainBody } from "./encryption.ts";
 
 const names = ["x-lark-request-timestamp", "x-lark-request-nonce", "x-lark-signature"] as const;
 // Feishu publishes no tolerance. Five minutes is Slack's, which the workspace's other signed callbacks also use.
@@ -34,20 +33,21 @@ function milliseconds(timestamp: string): number | undefined {
  * The request that checks the address is not signed. It is the encrypted body alone, and what proves it is that
  * the Encrypt Key opens it and the Verification Token inside is the app's.
  */
-export function validFeishuDelivery(delivery: PlatformDelivery, secret: string, now: number): boolean {
+export function validFeishuDelivery(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean {
   if (typeof delivery?.rawBody !== "string" || !delivery.headers || typeof delivery.headers !== "object" || !Number.isFinite(now)) return false;
-  const keys = signingSecret(secret);
-  if (!keys) return false;
+  const encryptKey = entered(credentials, "encryptKey"), verificationToken = entered(credentials, "verificationToken");
+  if (encryptKey === undefined) return false;
   const [timestamp, nonce, signature] = names.map(name => header(delivery.headers, name));
   if (timestamp === undefined && nonce === undefined && signature === undefined) {
-    const plain = plainBody(delivery.rawBody, keys.encryptKey);
+    if (verificationToken === undefined) return false;
+    const plain = plainBody(delivery.rawBody, encryptKey);
     const challenge = plain === undefined ? undefined : parsed(plain);
-    return challenge?.type === "url_verification" && typeof challenge.token === "string" && same(keys.verificationToken, challenge.token);
+    return challenge?.type === "url_verification" && typeof challenge.token === "string" && same(verificationToken, challenge.token);
   }
   if (!timestamp || !nonce || !signature || !/^[0-9a-fA-F]{64}$/.test(signature)) return false;
   const signedAt = milliseconds(timestamp);
   if (signedAt === undefined || Math.abs(now - signedAt) > window) return false;
-  const digest = createHash("sha256").update(timestamp + nonce + keys.encryptKey, "utf8").update(delivery.rawBody, "utf8").digest();
+  const digest = createHash("sha256").update(timestamp + nonce + encryptKey, "utf8").update(delivery.rawBody, "utf8").digest();
   const received = Buffer.from(signature, "hex");
   return received.length === digest.length && timingSafeEqual(digest, received);
 }

@@ -1,7 +1,6 @@
-import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformFailure, PlatformIdentified, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
-import { parsed } from "./encryption.ts";
+import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
+import { entered, parsed } from "./encryption.ts";
 import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
-import { botCredential } from "./secrets.ts";
 
 type Sendable = Extract<PlatformRequest, { kind: "request" }>;
 type Reason = PlatformFailure["failed"];
@@ -48,11 +47,11 @@ export function feishuRequests(platform: FeishuPlatform) {
     /** The bot's `open_id` is what a mention of it carries. */
     identify: (): PlatformRequest => request("GET", "/open-apis/bot/v3/info"),
 
-    authorize(credential: string): PlatformCredentialRequest | PlatformFailure {
-      const app = botCredential(credential);
-      if (!app) return { failed: "unknown" };
+    authorize(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure {
+      const appId = entered(credentials, "appId"), appSecret = entered(credentials, "appSecret");
+      if (appId === undefined || appSecret === undefined) return { failed: "unknown" };
       return { method: "POST", url: host + "/open-apis/auth/v3/tenant_access_token/internal", headers: json,
-        body: JSON.stringify({ app_id: app.appId, app_secret: app.appSecret }) };
+        body: JSON.stringify({ app_id: appId, app_secret: appSecret }) };
     },
 
     /** A message of the bot's own to the speaker alone, in their conversation with the bot. */

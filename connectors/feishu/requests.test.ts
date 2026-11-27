@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { platformSendFailures, type PlatformRequest } from "@open-workspace/core/chat-platform";
-import { shownLabel, tenantToken, testCredential } from "./fixtures.ts";
+import { shownLabel, tenantToken, testCredentials } from "./fixtures.ts";
 import { cardLabel, feishuAuthorized, feishuIdentified, feishuRequests, feishuSent } from "./requests.ts";
 
 const { identify, authorize, answer, state, private: privately } = feishuRequests("feishu");
@@ -104,13 +104,17 @@ test("the bot is identified by its open id, with the bearer and no body", () => 
 });
 
 test("the app's id and secret are exchanged for a bearer in a request that presents none", () => {
-  assert.deepEqual(authorize(testCredential), { method: "POST", url: "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal", headers,
+  assert.deepEqual(authorize(testCredentials), { method: "POST", url: "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal", headers,
     body: JSON.stringify({ app_id: "cli_test_app", app_secret: "test-app-secret" }) });
-  const lark = feishuRequests("lark").authorize("cli_x:secret:with:colons");
+  const lark = feishuRequests("lark").authorize({ appId: "cli_x", appSecret: "a secret" });
   assert.ok(!("failed" in lark));
   assert.equal(lark.url, "https://open.larksuite.com/open-apis/auth/v3/tenant_access_token/internal");
-  assert.deepEqual(JSON.parse(lark.body), { app_id: "cli_x", app_secret: "secret:with:colons" });
-  for (const credential of ["", "cli_test_app", ":secret", "cli_test_app:"]) assert.deepEqual(authorize(credential), { failed: "unknown" });
+  assert.deepEqual(JSON.parse(lark.body), { app_id: "cli_x", app_secret: "a secret" });
+  // Until both are entered there is nothing to exchange. The keys a delivery is checked with are not sent.
+  for (const other of [{}, { appId: "cli_test_app" }, { appSecret: "test-app-secret" }, { appId: "", appSecret: "test-app-secret" }, { verificationToken: "t", encryptKey: "k" }] as Record<string, string>[]) {
+    assert.deepEqual(authorize(other), { failed: "unknown" });
+  }
+  assert.ok(!JSON.stringify(authorize(testCredentials)).includes(testCredentials.encryptKey));
   assert.deepEqual(feishuAuthorized({ status: 200, body: JSON.stringify({ code: 0, msg: "ok", tenant_access_token: tenantToken, expire: 7200 }) }), { bearer: tenantToken, expiresIn: 7200 });
   for (const body of ['{"code":0,"expire":7200}', `{"code":0,"tenant_access_token":"${tenantToken}"}`, `{"code":0,"tenant_access_token":"${tenantToken}","expire":0}`,
     `{"code":0,"tenant_access_token":"${tenantToken}","expire":"7200"}`, "{}"]) {

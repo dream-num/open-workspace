@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatPlatformContract } from "@open-workspace/server-core/chat-platform/testing";
-import { botUserId, mention, now, shownLabel, signed, tenantToken, testCredential, testSecret } from "./fixtures.ts";
+import { botUserId, mention, now, shownLabel, signed, tenantToken, testCredentials } from "./fixtures.ts";
 import { feishuConnector, feishuHosts } from "./index.ts";
 
 const card = (body: string) => JSON.parse(JSON.parse(body).content);
@@ -13,12 +13,12 @@ for (const platform of ["feishu", "lark"] as const) {
     const event = (message: object, sender: object = {}) => JSON.stringify({ ...mention,
       event: { sender: { ...mention.event.sender, ...sender }, message: { ...mention.event.message, ...message } } });
     return {
-      connector: feishuConnector(botUserId, platform), secret: testSecret, now, mention: signed(body),
+      connector: feishuConnector(botUserId, platform), credentials: testCredentials, now, mention: signed(body),
       // Feishu sends an event again under the same ids. Each sending is encrypted and signed anew.
       retry: signed(body),
       otherMention: signed(event({ message_id: "om_other_message" })),
       ignored: signed(event({}, { sender_type: "bot" })),
-      wrongSignature: signed(body, undefined, "test-other-token:test other key"),
+      wrongSignature: signed(body, undefined, "test other key"),
       old: { delivery: signed(body, String(signedAt / 1000)), signedAt },
       identity: { response: { status: 200, body: JSON.stringify({ code: 0, msg: "ok", bot: { activate_status: 2, app_name: "Workspace", open_id: botUserId } }) }, botUserId },
       privateRecipient: request => JSON.parse(request.body).receive_id,
@@ -27,8 +27,7 @@ for (const platform of ["feishu", "lark"] as const) {
       renderedLinks: body => card(body).elements.filter((element: { tag: string }) => element.tag === "markdown")
         .map((element: { content: string; href: { urlVal: { url: string } } }) => ({ text: shownLabel(element.content), url: element.href.urlVal.url })),
       stateText: body => card(body).elements[0].text.content,
-      credential: { value: testCredential, issued: { status: 200, body: JSON.stringify({ code: 0, msg: "ok", tenant_access_token: tenantToken, expire: 7200 }) },
-        bearer: tenantToken, expiresIn: 7200 },
+      issued: { response: { status: 200, body: JSON.stringify({ code: 0, msg: "ok", tenant_access_token: tenantToken, expire: 7200 }) }, bearer: tenantToken, expiresIn: 7200 },
       edited: { status: 200, body: '{"code":0,"data":{},"msg":"ok"}' },
     };
   });
@@ -36,6 +35,9 @@ for (const platform of ["feishu", "lark"] as const) {
   test(`${platform} states what this connector does and which service it talks to`, () => {
     const connector = feishuConnector(botUserId, platform);
     assert.equal(connector.platform, platform);
+    assert.deepEqual(connector.credentials, [{ id: "appId", secret: false }, { id: "appSecret", secret: true },
+      { id: "verificationToken", secret: true }, { id: "encryptKey", secret: true }]);
+    assert.deepEqual(connector.sendsWith, ["appId", "appSecret"]);
     assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
     const identify = connector.identify();
     assert.equal(identify.kind, "request");

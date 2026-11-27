@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decrypted, openFeishu, plainBody } from "./encryption.ts";
-import { encrypted, mention, signed, testSecret } from "./fixtures.ts";
+import { encrypted, encryptKey, mention, signed, testCredentials } from "./fixtures.ts";
 
 test("Feishu's published example decrypts with its key", () => {
   // The example on Feishu's "Receive events" page: key "test key", plain text "hello world".
@@ -19,28 +19,29 @@ test("an encrypted delivery opens to the event it carried, with its headers kept
   const body = JSON.stringify({ ...mention, note: "☃" }, null, 2);
   const delivery = signed(body);
   assert.notEqual(delivery.rawBody, body);
-  assert.deepEqual(openFeishu(delivery, testSecret), { headers: delivery.headers, rawBody: body });
+  assert.deepEqual(openFeishu(delivery, testCredentials), { headers: delivery.headers, rawBody: body });
 });
 
-test("another key, a body that is not an object and a malformed secret open nothing", () => {
+test("another key, a body that is not an object and credentials without the key open nothing", () => {
   const delivery = signed(JSON.stringify(mention));
-  assert.equal(openFeishu(delivery, "test-verification-token:another key"), undefined);
-  for (const secret of ["", "no-colon", ":key", "token:"]) assert.equal(openFeishu(delivery, secret), undefined);
+  assert.equal(openFeishu(delivery, { encryptKey: "another key" }), undefined);
+  for (const other of [{}, { encryptKey: "" }, { verificationToken: encryptKey }] as Record<string, string>[]) assert.equal(openFeishu(delivery, other), undefined);
   for (const plain of ["hello world", "[]", "null", '"text"']) {
     const rawBody = encrypted(plain);
-    assert.equal(plainBody(rawBody, "test encrypt key"), undefined);
-    assert.equal(openFeishu({ headers: {}, rawBody }, testSecret), undefined);
+    assert.equal(plainBody(rawBody, encryptKey), undefined);
+    assert.equal(openFeishu({ headers: {}, rawBody }, testCredentials), undefined);
   }
-  for (const rawBody of ["{", "[]", '{"encrypt":7}', '{"encrypt":"AAAA"}']) assert.equal(openFeishu({ headers: {}, rawBody }, testSecret), undefined);
+  for (const rawBody of ["{", "[]", '{"encrypt":7}', '{"encrypt":"AAAA"}']) assert.equal(openFeishu({ headers: {}, rawBody }, testCredentials), undefined);
 });
 
 test("a body that carries no encrypted text is returned as it arrived", () => {
   const delivery = { headers: { "X-Lark-Signature": "kept" }, rawBody: JSON.stringify(mention) };
-  assert.equal(openFeishu(delivery, testSecret), delivery);
+  assert.equal(openFeishu(delivery, testCredentials), delivery);
 });
 
-test("an Encrypt Key may contain a colon and spaces", () => {
-  const secret = "token:a key: with colons";
-  const delivery = signed('{"schema":"2.0"}', undefined, secret);
-  assert.equal(openFeishu(delivery, secret)?.rawBody, '{"schema":"2.0"}');
+test("an Encrypt Key is taken as it was typed, with its spaces and punctuation", () => {
+  const key = " a key: with colons ";
+  const delivery = signed('{"schema":"2.0"}', undefined, key);
+  assert.equal(openFeishu(delivery, { encryptKey: key })?.rawBody, '{"schema":"2.0"}');
+  assert.equal(openFeishu(delivery, { encryptKey: key.trim() }), undefined);
 });

@@ -11,11 +11,19 @@ export { feishuHosts, type FeishuPlatform } from "./hosts.ts";
 /** Feishu sends files. This connector does not build them yet. */
 export const feishuSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true } as const;
 
+/** The four values the developer console issues for an app. The App ID is public and is also the installation's id. */
+export const feishuCredentials = [
+  { id: "appId", secret: false }, { id: "appSecret", secret: true }, { id: "verificationToken", secret: true }, { id: "encryptKey", secret: true },
+] as const;
+
 /** `platform` chooses the service: `feishu` for open.feishu.cn, `lark` for open.larksuite.com. */
 export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "feishu"): ChatPlatformConnector {
   return {
     platform,
     supports: feishuSupport,
+    credentials: feishuCredentials,
+    // The tenant access token is issued for the app's id and secret.
+    sendsWith: ["appId", "appSecret"],
     verify: validFeishuDelivery,
     open: openFeishu,
     deliveryId: feishuDeliveryId,

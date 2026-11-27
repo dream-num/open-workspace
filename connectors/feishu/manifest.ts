@@ -7,7 +7,7 @@ export const feishuEvents = ["im.message.receive_v1"] as const;
 
 /**
  * Feishu's developer console takes no file for a whole app, so this is what an administrator enters there, in the
- * console's own order, and which of the values it issues go into which of the installation's two secrets (AGP-091).
+ * console's own order, and under which name the console shows each credential the installation asks for (AGP-091).
  */
 export function feishuManifest(platform: FeishuPlatform, { appName, requestUrl }: PlatformManifestOptions) {
   const url = URL.parse(requestUrl);
@@ -25,6 +25,6 @@ export function feishuManifest(platform: FeishuPlatform, { appName, requestUrl }
     },
     scopes: { tenant: [...feishuScopes] },
     release: "required",
-    credentials: { signingSecret: "<Verification Token>:<Encrypt Key>", botToken: "<App ID>:<App Secret>" },
+    credentials: { appId: "App ID", appSecret: "App Secret", verificationToken: "Verification Token", encryptKey: "Encrypt Key" },
   };
 }

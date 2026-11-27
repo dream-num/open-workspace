@@ -1,9 +1,14 @@
 import { isUtf8 } from "node:buffer";
 import { createDecipheriv, createHash } from "node:crypto";
-import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
-import { signingSecret } from "./secrets.ts";
+import type { PlatformCredentials, PlatformDelivery } from "@open-workspace/core/chat-platform";
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A credential the installation has, or nothing while it was not entered. */
+export const entered = (credentials: PlatformCredentials, id: string): string | undefined => {
+  const value = credentials?.[id];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
 
 export function parsed(text: string): Record<string, unknown> | undefined {
   try {
@@ -40,11 +45,11 @@ export function plainBody(rawBody: string, encryptKey: string): string | undefin
 }
 
 /** After verification. A signed body that carries no `encrypt` is already plain and is returned as it arrived. */
-export function openFeishu(delivery: PlatformDelivery, secret: string): PlatformDelivery | undefined {
-  const keys = signingSecret(secret);
-  const envelope = keys && typeof delivery?.rawBody === "string" ? parsed(delivery.rawBody) : undefined;
-  if (!keys || !envelope) return undefined;
+export function openFeishu(delivery: PlatformDelivery, credentials: PlatformCredentials): PlatformDelivery | undefined {
+  const encryptKey = entered(credentials, "encryptKey");
+  const envelope = encryptKey !== undefined && typeof delivery?.rawBody === "string" ? parsed(delivery.rawBody) : undefined;
+  if (encryptKey === undefined || !envelope) return undefined;
   if (!("encrypt" in envelope)) return delivery;
-  const rawBody = plainBody(delivery.rawBody, keys.encryptKey);
+  const rawBody = plainBody(delivery.rawBody, encryptKey);
   return rawBody === undefined ? undefined : { headers: delivery.headers, rawBody };
 }

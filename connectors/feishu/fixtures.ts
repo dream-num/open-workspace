@@ -3,36 +3,33 @@ import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
 
 export const verificationToken = "test-verification-token";
 export const encryptKey = "test encrypt key";
-/** The installation's signing secret as an administrator enters it. */
-export const testSecret = `${verificationToken}:${encryptKey}`;
 export const appId = "cli_test_app";
-/** The installation's bot credential as an administrator enters it. */
-export const testCredential = `${appId}:test-app-secret`;
+export const appSecret = "test-app-secret";
+/** A value for each credential the connector declares, as an administrator enters them. */
+export const testCredentials = { appId, appSecret, verificationToken, encryptKey };
 export const tenantToken = "t-test-tenant-access";
 export const now = 1_800_000_000_000;
 
-const keyOf = (secret: string) => secret.slice(secret.indexOf(":") + 1);
-
 /** `{"encrypt": …}` as Feishu sends it: base64 of a random IV and the AES-256-CBC text under the SHA-256 of the key. */
-export function encrypted(plain: string, secret = testSecret): string {
+export function encrypted(plain: string, key = encryptKey): string {
   const iv = randomBytes(16);
-  const cipher = createCipheriv("aes-256-cbc", createHash("sha256").update(keyOf(secret)).digest(), iv);
+  const cipher = createCipheriv("aes-256-cbc", createHash("sha256").update(key).digest(), iv);
   return JSON.stringify({ encrypt: Buffer.concat([iv, cipher.update(plain, "utf8"), cipher.final()]).toString("base64") });
 }
 
-export function signature(rawBody: string, timestamp: string, nonce: string, secret = testSecret): string {
-  return createHash("sha256").update(timestamp + nonce + keyOf(secret)).update(rawBody).digest("hex");
+export function signature(rawBody: string, timestamp: string, nonce: string, key = encryptKey): string {
+  return createHash("sha256").update(timestamp + nonce + key).update(rawBody).digest("hex");
 }
 
 /** An event: encrypted, then signed over the encrypted body. Each call has its own IV and nonce, as a retry has. */
-export function signed(plain: string, timestamp = String(now / 1000), secret = testSecret): PlatformDelivery {
-  const rawBody = encrypted(plain, secret), nonce = randomBytes(8).toString("hex");
-  return { headers: { "X-Lark-Request-Timestamp": timestamp, "X-Lark-Request-Nonce": nonce, "X-Lark-Signature": signature(rawBody, timestamp, nonce, secret) }, rawBody };
+export function signed(plain: string, timestamp = String(now / 1000), key = encryptKey): PlatformDelivery {
+  const rawBody = encrypted(plain, key), nonce = randomBytes(8).toString("hex");
+  return { headers: { "X-Lark-Request-Timestamp": timestamp, "X-Lark-Request-Nonce": nonce, "X-Lark-Signature": signature(rawBody, timestamp, nonce, key) }, rawBody };
 }
 
 /** The request that checks the address: encrypted, with the Verification Token inside, and not signed. */
-export function challenge(value: string, secret = testSecret, token = secret.slice(0, secret.indexOf(":"))): PlatformDelivery {
-  return { headers: {}, rawBody: encrypted(JSON.stringify({ challenge: value, token, type: "url_verification" }), secret) };
+export function challenge(value: string, key = encryptKey, token = verificationToken): PlatformDelivery {
+  return { headers: {}, rawBody: encrypted(JSON.stringify({ challenge: value, token, type: "url_verification" }), key) };
 }
 
 export const botUserId = "ou_test_bot";

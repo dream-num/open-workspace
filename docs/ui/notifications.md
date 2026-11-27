@@ -43,7 +43,7 @@ Taken from the workspace's tokens, which hold Google's measured values for the h
 | --- | --- |
 | One bell and one list for every app | The workspace has one notifications module that every app tells through (K3, PEO-006: told once); Google's products each tell on their own |
 | Settings of all apps in one table | The same module keeps every app's choice |
-| Phones listed with notifications, not with the account | A device here is a push registration, removed without signing the app out; signing an app out is under "Apps with access" in the account menu |
+| Phones listed with notifications, not with the account | A device here is a push registration, removed without signing the app out; signing an app out is "Disconnect" in My agents, from the account menu |
 | Desktop notifications also while the window has the focus | As Gmail; Google Chat holds them back while its window is in front. Written under "Open" in the module's design |
 
 ## The references issue #60 asks for

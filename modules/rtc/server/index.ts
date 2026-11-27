@@ -10,6 +10,7 @@ import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/serv
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { rtcCapabilities } from "./capabilities.ts";
 import { createCallService } from "./call-service.ts";
@@ -30,8 +31,10 @@ export const callsTurnedOff = "Your organization has turned calls off: nobody ca
 export function rtcModule(authority?: CallAuthority): ServerModule {
   return {
     manifest: { id: "rtc", version: "0.1.0", platform: PLATFORM_API, configuration: rtcSettings, events: rtcEvents,
-      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS] },
+      requires: [CONFIGURATION, JOIN_GRANT_USES, RTC_REPOSITORY, EVENTS], optional: [MEMBERSHIPS, AUTHORIZATION, REGION_POLICY, SERVER_SKILLS], provides: [RTC_PERMISSIONS, CALLS, CALL_EXITS] },
     start(server, services) {
+      // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+      services.find(SERVER_SKILLS)?.add("rtc", new URL("../skills/", import.meta.url));
       const { app } = server;
       const members = services.find(MEMBERSHIPS);
       const directory = members ?? { async of() { return []; }, async people() { return []; } };

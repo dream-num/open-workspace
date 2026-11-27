@@ -115,7 +115,7 @@ There is no Google page to follow for the Agent page; its lists follow Workspace
 | Its head | The face 56×56, its state following the work; the label 22px/28px/400 in the display family; a chip 24 px high, radius 8 px, 12px/16px/500, filled with the secondary container while working and the error container while stopped, out of budget or not set up, outlined otherwise; the reason in 14px/20px; "Check now", "Stop" or "Resume", and the settings as a 40×40 icon button | Copilot's own chips above |
 | Each section | A heading 16px/24px/500 over rows at least 48 px high, padding 8 px 12 px, radius 8 px, the hover color of the pack, a 1 px divider in the outline variant under the section: Now, Waiting for you (with the count as a 20 px pill in the primary color), Needs your attention, Activity, Made by your agent, Today's budget, Settings | Workspace Studio's Activity, not compared |
 | A proposal | Its title in 14px/20px/500, to whom and why in 12px/16px, Accept (filled) and Decline (outlined) | WSA-012 |
-| An activity | Its title, why in 12px/16px, its outcome as a chip (Done, Not allowed, Proposed, Failed, Undone), the time, Open where it lives and Undo where it can be undone | WSA-013 |
+| Activity | One sentence in 14px/20px, "Everything Mochi did for you, with undo where it can be undone, is in My agents.", and the link "Open its activity in My agents" to `#/agents/activity/<agent>`. The list itself, with its outcome chips and Undo, is the identity module's page since AP4 ([sign-in.md](sign-in.md), "My agents") | WSA-013, AGP-040 |
 | A failure | In the error color with its icon, the sentence the person can act on ("Mochi can no longer read Sales 2026; ask for access"), how many times it failed and whether it is paused, and the button "Ask for access" where there is one | WSA-017, WAT-20 |
 | The budget | "12 of 250 model calls used today" and a meter 8 px high, radius 4 px, the primary color on the surface container | WSA-015 |
 | Above the conversation | While the agent works on its own: a line on the secondary container, radius 8 px, 16 px from the panel's sides, "Mochi is working on: …" 13px/20px/500 as a link to the Agent page, and a 40×40 Stop | WSA-003, WAT-02 |
@@ -140,7 +140,7 @@ With flows (WA4, 2026-11-25), on the same page and with the same tokens, **not m
 
 | Part | Copilot | From |
 | --- | --- | --- |
-| A decision about a flow | An activity row as above, with the outcome chip Decided when the flow does not run now, its reasons after the source ("After a change · Not yet: …"), and "Read 2 sources" as a second 12px/16px line; Open goes to the flow in Flows | WSA-027, WAT-14 |
+| A decision about a flow | A step of the agent's task in My agents since AP4, with the chip Decided when the flow does not run now, its reasons, and "It read 2 sources to decide." | WSA-027, WAT-14 |
 | Work done in a flow's step | The source line says "In a flow" | WSA-028 |
 | Approvals your agent gives for you | Under Settings, a group headed so in 14px/20px, its line in 12px/16px, then checkboxes 14px/20px with 8 px between box and words: "Every flow", then each flow that asked the person, by name | WSA-029 |
 

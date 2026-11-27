@@ -84,12 +84,17 @@ test.describe("The Workspace Agent and flows", () => {
     await expect(decisions.getByText("The customer signed and legal approved.")).toBeVisible();
     await expect(decisions.getByText("Read 1 sources")).toBeVisible();
 
-    // The Agent page: the run waits for Ada, and the activity gives the reason and the sources; nothing ran.
+    // Her activity in My agents says what the agent decided and how much it read to decide; nothing ran.
+    await page.goto("/#/agents/activity");
+    const noted = page.getByRole("list", { name: "Activity", exact: true }).locator(".ma-task").filter({ hasText: "Run Send the signed contract to finance" }).first();
+    await expect(noted.locator("summary")).toContainText("One step waits for an answer.");
+    await noted.locator("summary").click();
+    await expect(noted.getByText("It read 1 source to decide.", { exact: true }).first()).toBeVisible();
+    // The Agent page: the run waits for Ada.
     await page.goto("/#/agent");
     const main = page.getByRole("main", { name: "Agent" });
     const waiting = main.locator("li").filter({ hasText: "Run Send the signed contract to finance" }).first();
     await expect(waiting).toBeVisible();
-    await expect(waiting.getByText("Read 1 sources").or(main.getByText("Read 1 sources")).first()).toBeVisible();
     expect((await capability<unknown[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body).toEqual([]);
     // Her yes starts the run as hers.
     await waiting.getByRole("button", { name: "Accept" }).click();

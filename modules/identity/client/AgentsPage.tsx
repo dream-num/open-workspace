@@ -1,0 +1,259 @@
+import { useCallback, useEffect, useState } from "react";
+import type { AgentItemView, AgentList, AgentRuleView, AgentView } from "@open-workspace/core/agent-activity";
+import { useSession } from "@open-workspace/client-core/account";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { embedded, UserText } from "@open-workspace/client-core/text";
+import { Assistant, CirclePause, History, KeyRound, Lock, Play, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { ActivityList, type ReadTasks } from "./AgentActivity";
+import "./connect.css";
+import "./agents.css";
+
+/*
+ * My agents (AGP-040 to AGP-042), from the account menu: the person's own Workspace Agent and every outside agent or
+ * app they connected, in each organization. Permissions says, for each, what it may do, on which resources and toward
+ * whom, who granted it, when it ends and when it was last used, and which rules the organization locked; the person
+ * narrows a permission, takes one back, disconnects the app, or pauses their own agent. Activity says what each did,
+ * by task (AgentActivity.tsx). The page follows the account pages beside it, after Google Account's "Your connections
+ * to third-party apps & services": a title, a lead, then cards (docs/ui/sign-in.md, "My agents").
+ *
+ * Every action is a capability (modules/identity/server/my-agents.ts and grants.ts), so a program does the same.
+ */
+
+type Translate = ReturnType<typeof useT>;
+// The item an app that asked for scopes alone was given (core/grant.ts, `everything`), told here without loading the
+// grant contract's validator into the page.
+const EVERYTHING = "*";
+const isScopeWide = (item: AgentItemView) => item.resource.kind === EVERYTHING && item.resource.id === undefined;
+
+/** What an item allows, in words: its acts on the resource it names, on every one of a kind, or on everything. */
+function itemPhrase(t: Translate, locale: string, item: AgentItemView, writes: boolean): string {
+  // The item for all a token's scopes cover allows no more than those scopes do.
+  if (isScopeWide(item) && item.acts.includes(EVERYTHING)) return t(writes ? "identity.agents.everything" : "identity.agents.everythingRead");
+  const { kind, id } = item.resource;
+  const every = `workspace.grantEvery.${kind}`;
+  // A resource this page cannot name is never shown by its kind's code: the kind and id are in the row's details.
+  const resource = item.resourceName ? embedded(item.resourceName)
+    : id ? t("identity.agents.unnamed")
+    : t(every) !== every ? t(every) : t("workspace.grantAllResources");
+  const phrases = item.acts.map((act) => {
+    const key = `workspace.grantAct.${act}`;
+    const text = t(key, { form: "row", resource });
+    return text === key ? t("workspace.grantAct.other", { form: "row", resource }) : text;
+  });
+  return new Intl.ListFormat(locale, { type: "conjunction" }).format(phrases);
+}
+
+const standing = (item: AgentItemView, now: number) => item.revokedAt === undefined && (item.expiresAt === undefined || item.expiresAt > now);
+const dayOf = (time: number) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
+
+/** Narrowing one permission: fewer acts, an earlier end, or asking before each use. It can only be made smaller. */
+function Narrow({ item, phrase, onClose, onDone }: { item: AgentItemView; phrase: string; onClose(): void; onDone(): void }) {
+  const t = useT();
+  const [acts, setActs] = useState(item.acts);
+  const [end, setEnd] = useState(item.expiresAt === undefined ? "" : dayOf(item.expiresAt));
+  const [confirm, setConfirm] = useState(item.confirm);
+  const [failure, setFailure] = useState("");
+  const [busy, setBusy] = useState(false);
+  const label = (act: string) => { const key = `workspace.grantAct.${act}`; const text = t(key, { form: "row", resource: "" }).trim(); return text === key ? act : text; };
+  async function save() {
+    setBusy(true);
+    setFailure("");
+    // The end of the chosen day, and never later than the permission already ends.
+    const chosen = end ? new Date(`${end}T23:59:59`).getTime() : undefined;
+    const expiresAt = chosen === undefined ? undefined : item.expiresAt === undefined ? chosen : Math.min(chosen, item.expiresAt);
+    try {
+      await callCapability("identity.app.grant.narrow", {
+        id: item.id, ...(acts.length !== item.acts.length ? { acts } : {}), ...(expiresAt !== undefined && expiresAt !== item.expiresAt ? { expiresAt } : {}), ...(confirm && !item.confirm ? { confirm: true } : {}),
+      });
+      onDone();
+    } catch (error) { setFailure(errorText(error)); setBusy(false); }
+  }
+  return <Modal className="file-dialog ma-dialog" labelledBy="ma-narrow-title" onClose={onClose}>
+    <h2 id="ma-narrow-title">{t("identity.agents.narrowTitle")}</h2>
+    <p><UserText>{phrase}</UserText></p>
+    <p className="ma-note">{t("identity.agents.narrowLead")}</p>
+    {item.acts.length > 1 && <fieldset className="ma-fieldset">
+      <legend>{t("identity.agents.narrowActs")}</legend>
+      {item.acts.map((act) => <label key={act} className="ma-check">
+        <input type="checkbox" checked={acts.includes(act)} disabled={busy || (acts.length === 1 && acts.includes(act))}
+          onChange={(event) => setActs(event.target.checked ? item.acts.filter((each) => each === act || acts.includes(each)) : acts.filter((each) => each !== act))}/>
+        {label(act)}
+      </label>)}
+    </fieldset>}
+    <label className="ma-field">{t("identity.agents.narrowEnd")}
+      <input type="date" value={end} min={dayOf(Date.now())} max={item.expiresAt === undefined ? undefined : dayOf(item.expiresAt)} disabled={busy} onChange={(event) => setEnd(event.target.value)}/>
+    </label>
+    <label className="ma-check"><input type="checkbox" checked={confirm} disabled={busy || item.confirm} onChange={(event) => setConfirm(event.target.checked)}/>{t("identity.agents.narrowConfirm")}</label>
+    {failure && <p className="error" role="alert">{t(failure)}</p>}
+    <div className="dialog-actions">
+      <button type="button" className="text-button" onClick={onClose}>{t("identity.agents.cancel")}</button>
+      <button type="button" className="primary" disabled={busy} onClick={() => void save()}>{t("identity.agents.save")}</button>
+    </div>
+  </Modal>;
+}
+
+function Item({ item, agent, here, organization, onChange, attempt }: { item: AgentItemView; agent: AgentView; here: boolean; organization: string; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const [narrowing, setNarrowing] = useState(false);
+  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  const phrase = itemPhrase(t, locale, item, Boolean(agent.scopes?.includes("write")));
+  const live = standing(item, Date.now());
+  const granter = item.source === "consent" ? item.grantedByName && t("identity.agents.grantedBy", { name: embedded(item.grantedByName) }) : t(`identity.agents.source.${item.source}`);
+  const ends = item.revokedAt !== undefined ? t("identity.agents.takenBack", { date: date(item.revokedAt) })
+    : item.expiresAt === undefined ? t("identity.agents.untilRevoked")
+    : item.expiresAt <= Date.now() ? t("identity.agents.expired", { date: date(item.expiresAt) }) : t("identity.agents.ends", { date: date(item.expiresAt) });
+  return <li className="ma-item">
+    <div>
+      <strong><UserText>{phrase}</UserText></strong>
+      {item.audience && <span>{item.audience === "organization" ? t("identity.agents.toward.organization") : t("identity.agents.toward.recipients", { names: item.audience.map(embedded).join(", ") })}</span>}
+      <span>{[granter, ends, item.usedAt ? t("identity.agents.lastUsed", { date: date(item.usedAt) }) : t("identity.agents.neverUsed")].filter(Boolean).join(" · ")}</span>
+      {item.confirm && <span>{t("identity.agents.confirms")}</span>}
+      {!item.resourceName && !isScopeWide(item) && <span className="ma-code">{[item.resource.kind, item.resource.id].filter(Boolean).join(" · ")}</span>}
+    </div>
+    {live && here && <div className="ma-item-actions">
+      <button type="button" className="text-button" aria-label={t("identity.agents.narrowOf", { agent: embedded(agent.name), organization, what: phrase })} onClick={() => setNarrowing(true)}>{t("identity.agents.narrow")}</button>
+      <button type="button" className="text-button" aria-label={t("identity.agents.takeBackOf", { agent: embedded(agent.name), organization, what: phrase })}
+        onClick={() => attempt(() => callCapability("identity.app.grant.revoke", { id: item.id }))}>{t("identity.agents.takeBack")}</button>
+    </div>}
+    {narrowing && <Narrow item={item} phrase={phrase} onClose={() => setNarrowing(false)} onDone={() => { setNarrowing(false); onChange(); }}/>}
+  </li>;
+}
+
+function AgentCard({ agent, here, onChange, attempt }: { agent: AgentView; here: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
+  const t = useT();
+  const locale = useLocale();
+  const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
+  const title = `ma-${agent.kind}-${agent.grant ?? agent.id}`;
+  const now = Date.now();
+  const live = agent.items.filter((item) => standing(item, now));
+  const ended = agent.items.filter((item) => !standing(item, now));
+  const name = embedded(agent.name);
+  const organization = agent.workspaceName ?? agent.workspace;
+  const kind = agent.kind === "inside" ? "identity.agents.insideKind" : agent.signIn ? "identity.agents.signInKind" : "identity.agents.appKind";
+  const Icon = agent.kind === "inside" ? Assistant : KeyRound;
+  const elsewhere = !here && <p className="ma-note">{t("identity.agents.elsewhere", { organization })}</p>;
+  // A token's coarse scopes, and for a sign-in app the details it was shared: who the person is, the name, the address, the groups.
+  const signInScope: Record<string, string> = { openid: "workspace.appKnowsYou", profile: "workspace.appSeesProfile", email: "workspace.appSeesEmail", groups: "workspace.appSeesGroups" };
+  const scope = (name: string) => t(signInScope[name] ?? (name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister"));
+  return <section className="ca-card ma-agent" aria-labelledby={title}>
+    <header>
+      <Icon size={24}/>
+      <div>
+        <h2 id={title}><UserText>{agent.name}</UserText></h2>
+        <p>{t(kind)} · {t("identity.agents.inOrganization", { organization })}</p>
+      </div>
+      <span className="ma-chip" data-state={agent.state}>{t(`identity.agents.state.${agent.state}`)}</span>
+    </header>
+    {agent.kind === "inside" && <div className="ca-row">
+      <p>{agent.state === "paused" && agent.pausedAt !== undefined ? t("identity.agents.pausedSince", { date: date(agent.pausedAt) }) : agent.state === "suspended" ? t("identity.agents.suspended") : t("identity.agents.insideMay")}</p>
+      {here && agent.pausable && agent.state !== "suspended" && <div className="ma-actions">
+        {agent.state === "paused"
+          ? <button type="button" className="secondary" aria-label={t("identity.agents.resumeOf", { agent: name })} onClick={() => attempt(() => callCapability("identity.agent.resume"))}><Play size={18}/>{t("identity.agents.resume")}</button>
+          : <button type="button" className="secondary" aria-label={t("identity.agents.pauseOf", { agent: name })} onClick={() => attempt(() => callCapability("identity.agent.pause"))}><CirclePause size={18}/>{t("identity.agents.pause")}</button>}
+      </div>}
+      {elsewhere}
+    </div>}
+    {agent.kind === "app" && <>
+      <div className="ca-row">
+        <p className="ma-note">{[agent.grantedAt !== undefined && t("identity.agents.granted", { date: date(agent.grantedAt) }), agent.usedAt ? t("identity.agents.lastUsed", { date: date(agent.usedAt) }) : t("identity.agents.neverUsed")].filter(Boolean).join(" · ")}</p>
+        {agent.scopes?.length ? <p className="ma-note">{t("identity.agents.scopes", { scopes: agent.scopes.map(scope).join(" · ") })}</p> : null}
+        {agent.signIn && <p>{t("identity.agents.signInOnly")}</p>}
+        {!agent.signIn && !live.length && <p>{t("identity.agents.noItems")}</p>}
+      </div>
+      {live.length > 0 && <ul className="ma-items" aria-label={t("identity.agents.itemsOf", { agent: name })}>
+        {live.map((item) => <Item key={item.id} item={item} agent={agent} here={here} organization={organization} onChange={onChange} attempt={attempt}/>)}
+      </ul>}
+      {ended.length > 0 && <details className="ca-row ma-ended">
+        <summary>{t("identity.agents.ended", { count: ended.length })}</summary>
+        <ul className="ma-items">{ended.map((item) => <Item key={item.id} item={item} agent={agent} here={here} organization={organization} onChange={onChange} attempt={attempt}/>)}</ul>
+      </details>}
+      <div className="ca-row ma-actions">
+        {elsewhere}
+        <button type="button" className="text-button" aria-label={t("identity.agents.disconnectOfIn", { agent: name, organization })}
+          onClick={() => attempt(() => callCapability("identity.app.revoke", { grant: agent.grant }))}>{t("identity.agents.disconnect")}</button>
+      </div>
+    </>}
+    {here && <div className="ca-row"><a className="ma-link" href={`#/agents/activity/${encodeURIComponent(agent.id)}`}><History size={18}/>{t("identity.agents.activityOf", { agent: name })}</a></div>}
+  </section>;
+}
+
+function Rules({ rules, organization }: { rules: AgentRuleView[]; organization: string }) {
+  const t = useT();
+  // A value or a level this page has no words for is shown as the rule gives it.
+  const said = (key: string, raw: string) => { const text = t(key); return text === key ? raw : text; };
+  const value = (rule: AgentRuleView) => typeof rule.value === "boolean" ? t(rule.value ? "identity.agents.rule.on" : "identity.agents.rule.off") : said(`identity.agents.rule.${rule.value}`, rule.value);
+  return <section className="ca-card" aria-labelledby="ma-rules">
+    <header><ShieldCheck size={24}/><div><h2 id="ma-rules">{t("identity.agents.rules")}</h2><p>{t("identity.agents.rulesLead", { organization })}</p></div></header>
+    <ul className="ma-items" aria-label={t("identity.agents.rules")}>
+      {rules.map((rule) => <li key={rule.key} className="ma-item">
+        <div>
+          <strong>{rule.label}</strong>
+          <span>{value(rule)} · {said(`identity.agents.level.${rule.level}`, rule.level)}</span>
+          {rule.locked && <span className="ma-locked"><Lock size={16}/>{rule.locked.reason ? t("identity.agents.lockedWhy", { reason: rule.locked.reason }) : t("identity.agents.locked")}</span>}
+        </div>
+      </li>)}
+    </ul>
+  </section>;
+}
+
+export default function AgentsPage({ app, route }: AppPageProps) {
+  const t = useT();
+  const who = useSession();
+  const withAccounts = Boolean(who?.methods.some((method) => method.start));
+  const current = who?.principal?.workspace;
+  const [, , place = "", chosen = ""] = route.split("/");
+  const tab = place === "activity" ? "activity" : "permissions";
+  const agent = chosen ? decodeURIComponent(chosen) : "";
+  const [list, setList] = useState<AgentList>();
+  const [failure, setFailure] = useState("");
+  const load = useCallback(() => {
+    callCapability<AgentList>("identity.agent.list").then((found) => { setList(found); setFailure(""); }, (error: unknown) => setFailure(errorText(error)));
+  }, []);
+  useEffect(load, [load]);
+  const attempt = (work: () => Promise<unknown>) => {
+    setFailure("");
+    void work().then(load, (error: unknown) => setFailure(errorText(error)));
+  };
+  // The organization the person works in comes first: there they can change things.
+  const agents = [...list?.agents ?? []].sort((left, right) => Number(right.workspace === current?.id) - Number(left.workspace === current?.id));
+  const here = agents.filter((entry) => entry.workspace === current?.id && !entry.signIn);
+  const read = useCallback<ReadTasks>((input) => callCapability("identity.activity.list", { ...input, ...(agent ? { agent } : {}) }), [agent]);
+  return <div className="ph ca-shell">
+    <ProductBar app={app}/>
+    <main className="ca-page ma-page">
+      <h1>{t("identity.agents.title")}</h1>
+      <p className="ca-lead">{t("identity.agents.lead")}</p>
+      {/* A workspace of one's own has no accounts: nothing signs in, so only the person's own agent is told apart. */}
+      {!withAccounts && <p className="ma-note ma-local">{t("identity.agents.noAccounts")}</p>}
+      <>
+        <div className="ma-tabs" role="tablist" aria-label={t("identity.agents.tabs")}>
+          <a role="tab" aria-selected={tab === "permissions"} className="ma-tab" href="#/agents">{t("identity.agents.tab.permissions")}</a>
+          <a role="tab" aria-selected={tab === "activity"} className="ma-tab" href="#/agents/activity">{t("identity.agents.tab.activity")}</a>
+        </div>
+        {failure && <p className="ca-error" role="alert">{t(failure)}</p>}
+        {tab === "permissions" && <>
+          {!list && !failure && <p className="ca-row" role="status">{t("identity.agents.loading")}</p>}
+          {list && !agents.length && <p className="ca-row">{t("identity.agents.none")} {withAccounts && <a className="ma-link" href="#/connect">{t("identity.agents.connectOne")}</a>}</p>}
+          {agents.map((entry) => <AgentCard key={`${entry.kind}:${entry.grant ?? entry.id}:${entry.workspace}`} agent={entry} here={entry.workspace === current?.id} onChange={load} attempt={attempt}/>)}
+          {list && <Rules rules={list.rules} organization={current?.name ?? ""}/>}
+        </>}
+        {tab === "activity" && <section className="ca-card" aria-labelledby="ma-activity">
+          <header><History size={24}/><div><h2 id="ma-activity">{t("identity.agents.tab.activity")}</h2><p>{t("identity.agents.activityIn", { organization: current?.name ?? "" })}</p></div>
+            <label className="ma-filter">{t("identity.agents.activity.agent")}
+              <select value={agent} onChange={(event) => { location.hash = `#/agents/activity${event.target.value ? `/${encodeURIComponent(event.target.value)}` : ""}`; }}>
+                <option value="">{t("identity.agents.activity.all")}</option>
+                {here.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select>
+            </label>
+          </header>
+          <ActivityList read={read} undo empty={t("identity.agents.activity.none")} label={t("identity.agents.tab.activity")}/>
+        </section>}
+      </>
+    </main>
+  </div>;
+}

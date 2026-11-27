@@ -5,6 +5,7 @@ import { SQLiteCommentDatabaseAdapter } from "@univerjs-pro/collaboration-commen
 import { migrateSQLiteCore, SQLiteDatabaseAdapter } from "@univerjs-pro/collaboration-database-sqlite";
 import { SQLiteFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-sqlite";
 import { SQLiteHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-sqlite";
+import { SQLiteWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-sqlite";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import { univerFileBlobs, type CollaborationObjects } from "../objects.ts";
 
@@ -24,9 +25,11 @@ export async function sqliteCollaboration(directory: string, objects?: Collabora
   const history = new SQLiteHistoryDatabaseAdapter({ filename });
   const comments = new SQLiteCommentDatabaseAdapter({ filename });
   const files = new SQLiteFileDatabaseAdapter({ filename });
+  // Worktrees (AP5) in the same file, as the SDK allows: a contract and a lifecycle of their own.
+  const worktrees = new SQLiteWorktreeDatabaseAdapter({ filename });
   return {
-    database, files, history, comments, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
+    database, files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
     // Every adapter holds the file open: one left undisposed keeps it locked after the server has closed.
-    close: async () => { await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
+    close: async () => { await worktrees.dispose(); await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
   };
 }

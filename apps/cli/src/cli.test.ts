@@ -444,3 +444,140 @@ test("a change that got no answer says its result is unknown and names the key t
   assert.equal(hint, "hint: Run the same command again with --key k-1: if it took effect, the answer is its result and nothing is done twice.");
   server.unreachable(false);
 });
+
+/**
+ * A server that asks its person first before a to-do is deleted, as the workspace does for an app acting for a person
+ * (AGP-031, AGP-034): each idempotency key is one operation with its own request, which runs once when approved.
+ */
+function askingServer() {
+  const requests = new Map<string, { id: string; state: string; key: string; expiresAt: number; polls: number; reason?: string }>();
+  const results = new Map<string, unknown>();
+  const keys: (string | null)[] = [];
+  let deleted = 0;
+  /** What the person does after the request was read this many times. */
+  let decide: { after: number; state: string; reason?: string } | undefined;
+  const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/workspace-api/capabilities") {
+      return answer(200, [{ id: "todos.item.delete", kind: "command", description: "Deletes a to-do.", channels: ["http"], availability: { state: "ready" }, input: { type: "object", required: ["id"], properties: { id: { type: "string" } } } }]);
+    }
+    if (url.pathname === "/workspace-api/capabilities/todos.item.delete") {
+      const key = new Headers(init.headers).get("idempotency-key");
+      keys.push(key);
+      if (results.has(key!)) return answer(200, results.get(key!));
+      const asked = [...requests.values()].find((request) => request.key === key);
+      if (asked?.state === "approved") {
+        deleted++;
+        results.set(key!, { id: JSON.parse(String(init.body)).id, deleted: true });
+        return answer(200, results.get(key!));
+      }
+      const request = asked ?? { id: `r${requests.size + 1}`, state: "waiting", key: key!, expiresAt: 1_000_000 + 60_000, polls: 0 };
+      requests.set(request.id, request);
+      return answer(403, {
+        code: "forbidden", message: `Deleting cannot be undone, so the app asks first. Request ${request.id} waits for a decision.`,
+        detail: { resolution: "approve_yourself", request: { id: request.id, state: request.state, link: `/#/requests/${request.id}`, ...(request.state === "waiting" ? { expiresAt: request.expiresAt } : {}) } },
+        hint: "Have it decided at the request's link, then make the same call again with the same input: it runs once.", retryable: true,
+      });
+    }
+    if (url.pathname === "/workspace-api/capabilities/workspace.request.get") {
+      const request = requests.get(JSON.parse(String(init.body)).id);
+      if (!request) return answer(404, { code: "not_found", message: "There is no such request of yours, or to decide." });
+      request.polls++;
+      if (decide && request.state === "waiting" && request.polls > decide.after) Object.assign(request, { state: decide.state, ...(decide.reason ? { reason: decide.reason } : {}) });
+      const { key: _key, polls: _polls, ...shown } = request;
+      return answer(200, { ...shown, link: `/#/requests/${request.id}` });
+    }
+    return answer(404, { code: "not_found", message: "No such capability." });
+  }) as typeof globalThis.fetch;
+  return {
+    fetch, keys, requests, deleted: () => deleted,
+    decides: (after: number, state: string, reason?: string) => { decide = { after, state, ...(reason ? { reason } : {}) }; },
+    approve: (id: string) => { requests.get(id)!.state = "approved"; },
+  };
+}
+
+function asking(context: TestContext, interactive: boolean) {
+  const server = askingServer();
+  const used = terminal(context, server.fetch);
+  used.used.interactive = interactive;
+  return { server, run: (...argv: string[]) => main(argv, used.used, { WORKSPACE_SERVER: SERVER }), ...used };
+}
+
+test("at a terminal, an act its person must approve waits for the decision and then runs once under the same key (AGP-031, AGP-034)", async (context) => {
+  const { run, out, err, slept, server } = asking(context, true);
+  server.decides(2, "approved");
+  assert.equal(await run("todos", "item", "delete", "t1"), 0);
+  assert.deepEqual(JSON.parse(out.join("\n")), { id: "t1", deleted: true });
+  // Where to approve it, in plain words, with the page that decides it on this server.
+  assert.match(err[0], /^forbidden: Deleting cannot be undone, so the app asks first\. Request r1 waits for a decision\.$/);
+  assert.equal(err[1], `You must approve this yourself before it runs: open ${SERVER}/#/requests/r1 (request r1).`);
+  assert.match(err[2], /^Waiting for your decision\. To stop, press Ctrl-C; to go on later, run the same command again with --key cli-[0-9a-f-]{36}: it runs once\.$/);
+  // Polled with a growing pause, then the same call again under the same key, which the server ran once.
+  assert.deepEqual(slept, [1000, 2000]);
+  assert.equal(server.keys.length, 2);
+  assert.match(server.keys[0]!, /^cli-/);
+  assert.equal(server.keys[1], server.keys[0]);
+  assert.equal(server.deleted(), 1);
+  // `call` sends a key of its own for a change, and waits the same way.
+  server.decides(0, "approved");
+  assert.equal(await run("call", "todos.item.delete", '{"id":"t2"}'), 0);
+  assert.equal(server.keys.at(-1), server.keys.at(-2));
+  assert.notEqual(server.keys.at(-1), server.keys[0]);
+  assert.equal(server.deleted(), 2);
+});
+
+test("without a person at the terminal, or with --no-wait, it ends at once and says how to go on; the key printed runs it once approved", async (context) => {
+  const { run, out, err, server } = asking(context, false);
+  assert.equal(await run("todos", "item", "delete", "t1"), exitCodes.awaitingApproval);
+  const [said, where, hint] = err.pop()!.split("\n");
+  assert.equal(said, "forbidden: Deleting cannot be undone, so the app asks first. Request r1 waits for a decision.");
+  assert.equal(where, `You must approve this yourself before it runs: open ${SERVER}/#/requests/r1 (request r1).`);
+  const key = /--key (cli-[0-9a-f-]{36})/.exec(hint)?.[1];
+  assert.ok(key, hint);
+  assert.equal(hint, `hint: Once you approved it, run the same command again with --key ${key}: it runs once. open-workspace request wait r1 waits for the decision.`);
+  assert.equal(server.deleted(), 0);
+  // Waiting for the decision apart, then the same command with the key printed.
+  server.decides(1, "approved");
+  assert.equal(await run("request", "wait", "r1"), 0);
+  assert.equal((JSON.parse(out.splice(0).join("\n")) as { state: string }).state, "approved");
+  assert.equal(await run("todos", "item", "delete", "t1", "--key", key), 0);
+  assert.equal(await run("todos", "item", "delete", "t1", "--key", key), 0);
+  assert.equal(server.deleted(), 1);
+  // Another key is another operation, asked about on its own; --wait waits for it even here.
+  server.decides(0, "approved");
+  assert.equal(await run("todos", "item", "delete", "t1", "--wait"), 0);
+  assert.equal(server.requests.size, 2);
+  assert.equal(server.deleted(), 2);
+  // At a terminal --no-wait does not wait either.
+  const there = asking(context, true);
+  assert.equal(await there.run("todos", "item", "delete", "t1", "--no-wait"), exitCodes.awaitingApproval);
+  assert.deepEqual(there.slept, []);
+});
+
+test("with --json the request comes as JSON with its link and the key; declined, lapsed and a wait that ran out each exit with their own code", async (context) => {
+  const { run, err, server } = asking(context, true);
+  assert.equal(await run("todos", "item", "delete", "t1", "--json"), exitCodes.awaitingApproval);
+  const body = JSON.parse(err.pop()!) as { code: string; detail: { resolution: string; request: { id: string; state: string; link: string; expiresAt: number }; idempotencyKey: string }; hint: string };
+  assert.equal(body.code, "forbidden");
+  assert.deepEqual(body.detail.request, { id: "r1", state: "waiting", link: `${SERVER}/#/requests/r1`, expiresAt: 1_060_000 });
+  assert.equal(body.detail.resolution, "approve_yourself");
+  assert.match(body.detail.idempotencyKey, /^cli-/);
+  assert.equal(server.keys[0], body.detail.idempotencyKey);
+
+  server.decides(0, "declined", "Not this one");
+  assert.equal(await run("todos", "item", "delete", "t2"), exitCodes.declined);
+  assert.equal(err.pop(), "declined: Request r2 was declined: Not this one, so nothing was done.");
+
+  // Nobody decides: --wait gives up after the seconds given, the request's life ends it otherwise.
+  server.decides(Infinity, "approved");
+  const waited = asking(context, true);
+  assert.equal(await waited.run("todos", "item", "delete", "t3", "--wait", "3"), exitCodes.awaitingApproval);
+  assert.match(waited.err.pop()!, /^awaiting approval: Request r1 still waits for your decision at http:\/\/workspace\.test\/#\/requests\/r1\.\nhint: Once you approved it, run the same command again with --key cli-/);
+  assert.deepEqual(waited.slept, [1000, 2000]);
+  const lapsing = asking(context, true);
+  lapsing.server.decides(Infinity, "approved");
+  assert.equal(await lapsing.run("todos", "item", "delete", "t4"), exitCodes.lapsed);
+  assert.equal(lapsing.err.pop(), "lapsed: Request r1 lapsed: nobody decided it within its life, so nothing was done.\nhint: Run the command again to ask again.");
+  assert.equal(lapsing.server.deleted(), 0);
+});

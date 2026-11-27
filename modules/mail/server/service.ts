@@ -407,6 +407,53 @@ export function createMail(deps: {
   }
   const valid = (list: string[] | undefined) => normalized(list).filter((entry) => ADDRESS.test(entry));
 
+  /*
+   * What each way of sending sends, worked out from the input and from what it points at now: the draft's files,
+   * the answered message's sender and recipients, the forwarded message. Sending and a confirmation of the send both
+   * work it out here, so that what a person approves is what goes (AGP-031).
+   */
+  type Composed = Omit<OutgoingMessage, "send" | "messageId" | "from">;
+  type Target = { mailbox: Mailbox; access: MailboxAccess };
+  async function composedNew(context: ExecutionContext, target: Target, input: SendInput): Promise<Composed> {
+    return {
+      to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
+      attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+    };
+  }
+  async function composedReply(context: ExecutionContext, target: Target, input: ReplyInput): Promise<Composed> {
+    const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
+    const message = await original(context, target.mailbox, reading, input.message);
+    const self = target.mailbox.address;
+    const mine = message.from === self;
+    const back = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
+    const to = input.to ? addresses(input.to, "to") : normalized(back).filter((entry) => entry !== self || mine);
+    const cc = input.cc ? addresses(input.cc, "cc") : input.all ? normalized([...(mine ? [] : message.to), ...message.cc]).filter((entry) => entry !== self && !to.includes(entry)) : [];
+    const written = input.text ?? "";
+    return {
+      to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
+      text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
+      ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
+      attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+    };
+  }
+  async function composedForward(context: ExecutionContext, target: Target, input: ForwardInput): Promise<Composed> {
+    const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
+    const message = await original(context, target.mailbox, reading, input.message);
+    const header = ["---------- Forwarded message ---------", `From: ${message.from}`, `Date: ${new Date(message.receivedAt).toUTCString()}`, `Subject: ${message.subject}`, `To: ${message.to.join(", ")}`, ...(message.cc.length ? [`Cc: ${message.cc.join(", ")}`] : [])];
+    return {
+      to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
+      text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
+      attachments: [...message.attachments as MailAttachment[], ...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+    };
+  }
+  async function composedDraft(context: ExecutionContext, target: Target, id: string): Promise<{ draft: MailDraft; message: Composed }> {
+    const draft = await draftOf(context, target.mailbox, target.access, id);
+    return { draft, message: {
+      to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, attachments: draft.attachments,
+      ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}), ...(draft.references?.length ? { references: draft.references } : {}),
+    } };
+  }
+
   /** Watched inboxes (E2): each looked at for new mail while someone keeps watching it, by workspace and address. */
   interface Watch { context: ExecutionContext; address: string; until: number; known?: Set<string>; newest: number; busy: boolean; timer?: ReturnType<typeof setInterval> }
   const watches = new Map<string, Watch>();
@@ -818,10 +865,7 @@ export function createMail(deps: {
       // A message written in a draft that went already answers its first outcome: its draft is gone by now.
       const again = input.draft ? await sentAlready(context, input.send) : undefined;
       if (again) return again;
-      return deliver(context, "mail.message.send", "new", target, input, {
-        to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
-        attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
-      });
+      return deliver(context, "mail.message.send", "new", target, input, await composedNew(context, target, input));
     },
 
     /** Answers a message: its sender, or with `all` everyone on it but the mailbox itself, quoting it. */
@@ -830,20 +874,7 @@ export function createMail(deps: {
       // A message written in a draft that went already answers its first outcome: its draft is gone by now.
       const again = input.draft ? await sentAlready(context, input.send) : undefined;
       if (again) return again;
-      const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
-      const message = await original(context, target.mailbox, reading, input.message);
-      const self = target.mailbox.address;
-      const mine = message.from === self;
-      const back = mine ? message.to : message.replyTo.length ? message.replyTo : [message.from];
-      const to = input.to ? addresses(input.to, "to") : normalized(back).filter((entry) => entry !== self || mine);
-      const cc = input.cc ? addresses(input.cc, "cc") : input.all ? normalized([...(mine ? [] : message.to), ...message.cc]).filter((entry) => entry !== self && !to.includes(entry)) : [];
-      const written = input.text ?? "";
-      return deliver(context, "mail.message.reply", "reply", target, input, {
-        to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
-        text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
-        ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
-        attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
-      });
+      return deliver(context, "mail.message.reply", "reply", target, input, await composedReply(context, target, input));
     },
 
     /** Forwards a message with its files to others, under what the caller writes. */
@@ -852,17 +883,24 @@ export function createMail(deps: {
       // A message written in a draft that went already answers its first outcome: its draft is gone by now.
       const again = input.draft ? await sentAlready(context, input.send) : undefined;
       if (again) return again;
-      const reading = target.mailbox.rights.read ? target.access : (await use(context, input.mailbox, "read")).access;
-      const message = await original(context, target.mailbox, reading, input.message);
-      const header = ["---------- Forwarded message ---------", `From: ${message.from}`, `Date: ${new Date(message.receivedAt).toUTCString()}`, `Subject: ${message.subject}`, `To: ${message.to.join(", ")}`, ...(message.cc.length ? [`Cc: ${message.cc.join(", ")}`] : [])];
-      return deliver(context, "mail.message.forward", "forward", target, input, {
-        to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
-        text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
-        attachments: [...message.attachments as MailAttachment[], ...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
-      });
+      return deliver(context, "mail.message.forward", "forward", target, input, await composedForward(context, target, input));
+    },
+
+    /**
+     * What a send would send now, without sending it: the sender, every recipient, the subject, the text and the
+     * files, as the capability's confirmation shows and binds them (AGP-031). A draft is read as it is at this moment.
+     */
+    async outgoing(context: ExecutionContext, capability: "mail.message.send" | "mail.message.reply" | "mail.message.forward" | "mail.draft.send", input: Record<string, unknown>) {
+      const target = await use(context, String(input.mailbox), "sendAs");
+      const message = capability === "mail.message.send" ? await composedNew(context, target, input as unknown as SendInput)
+        : capability === "mail.message.reply" ? await composedReply(context, target, input as unknown as ReplyInput)
+          : capability === "mail.message.forward" ? await composedForward(context, target, input as unknown as ForwardInput)
+            : (await composedDraft(context, target, String(input.draft))).message;
+      return { from: target.mailbox.address, message };
     },
 
     // --- E2: drafts kept at the provider (MAIL-023) ---------------------------------------------------------------
+
 
     /**
      * Writes a draft into the mailbox's Drafts, a new one or in place of `draft`, which goes. Recipients not yet whole
@@ -903,11 +941,8 @@ export function createMail(deps: {
       able(target.mailbox, "drafts", "discardDraft");
       const again = await sentAlready(context, input.send);
       if (again) return again;
-      const draft = await draftOf(context, target.mailbox, target.access, input.draft);
-      return deliver(context, "mail.draft.send", draft.inReplyTo ? "reply" : "new", target, { mailbox: input.mailbox, ...(input.send ? { send: input.send } : {}), draft: draft.id }, {
-        to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, attachments: draft.attachments,
-        ...(draft.inReplyTo ? { inReplyTo: draft.inReplyTo } : {}), ...(draft.references?.length ? { references: draft.references } : {}),
-      });
+      const { draft, message } = await composedDraft(context, target, input.draft);
+      return deliver(context, "mail.draft.send", draft.inReplyTo ? "reply" : "new", target, { mailbox: input.mailbox, ...(input.send ? { send: input.send } : {}), draft: draft.id }, message);
     },
 
     async draftDiscard(context: ExecutionContext, input: { mailbox: string; draft: string }) {

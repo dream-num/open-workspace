@@ -1,0 +1,15 @@
+import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { feishuConnector, feishuHosts, feishuSupport, type FeishuPlatform } from "./index.ts";
+import { feishuInstallation } from "./receive.ts";
+
+export const feishu: ServerModule = {
+  manifest: { id: "feishu", version: "0.1.0", platform: 1, requires: [CHAT_PLATFORMS] },
+  start(_context, services) {
+    // One connector serves both services. Which one an installation talks to is the platform it was made for.
+    for (const platform of Object.keys(feishuHosts) as FeishuPlatform[]) {
+      services.get(CHAT_PLATFORMS).register({ platform, supports: feishuSupport, connect: bot => feishuConnector(bot, platform), installation: feishuInstallation });
+    }
+    return {};
+  },
+};

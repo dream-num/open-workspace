@@ -5,8 +5,9 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 /*
  * The Workspace Agent at work on its own in the page (WA2): the Agent entry in the launcher under the agent's own name
- * while proactive mode is on, and its page with state, current work, proposals, activity, outputs, budget and
- * settings; gone when the mode is off (WAT-19). A proposal accepted and an act undone from the page (WAT-12, WAT-13),
+ * while proactive mode is on, and its page with state, current work, proposals, outputs, budget and settings, and the
+ * way to its activity in My agents; gone when the mode is off (WAT-19). A proposal accepted on the page and an act
+ * undone in My agents, also in this workspace without accounts (WAT-12, WAT-13, AGP-040),
  * the background work shown above the conversation and stopped from there (WAT-02, WAT-10). The server side of the same
  * scenarios is apps/api/src/agent-work.test.ts and modules/copilot/server/work.test.ts.
  */
@@ -96,7 +97,7 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   await ownRule(request, "copilot.agentProactive", null);
 });
 
-test("what the agent proposes waits on its page; Ada accepts it there, then undoes an act it made, and the list shows it undone (WAT-12, WAT-13)", async ({ page, request }) => {
+test("what the agent proposes waits on its page; Ada accepts it there, then undoes an act it made in My agents, which shows it undone (WAT-12, WAT-13)", async ({ page, request }) => {
   await agentOf(request);
   await ownRule(request, "copilot.agentAutonomy", null);
   // Under For me, an event in the calendar may invite people, which speaks for Ada: proposed. A folder in her Drive is hers: done.
@@ -112,11 +113,17 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
   await expect(proposal).toBeVisible({ timeout: 15_000 });
   await proposal.getByRole("button", { name: "Accept" }).click();
   await expect(proposal).toHaveCount(0);
-  const activity = main.locator("section", { has: page.getByRole("heading", { name: "Activity" }) });
-  await expect(activity.locator("[data-outcome='done']").first()).toBeVisible();
-  const undoable = activity.locator(".ag-row").filter({ has: page.getByRole("button", { name: "Undo" }) }).first();
-  await undoable.getByRole("button", { name: "Undo" }).click();
-  await expect(activity.getByText("Undone", { exact: true }).first()).toBeVisible();
+  // What it did is in My agents, which the page leads to: there she undoes the folder, by the undo its capability declares.
+  await main.getByRole("link", { name: "Open its activity in My agents", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute("aria-selected", "true");
+  const tasks = page.getByRole("list", { name: "Activity", exact: true });
+  const made = tasks.locator(".ma-task").filter({ hasText: "Create Acme notes" }).first();
+  await expect(made.locator("summary")).toContainText("did this for you: Create Acme notes");
+  await made.locator("summary").click();
+  await made.getByRole("button", { name: "Undo: Create Acme notes", exact: true }).click();
+  // Once it is in the trash the page no longer names the folder; the step says it was undone.
+  await expect(tasks.locator(".ma-step .ma-chip", { hasText: "Undone" }).first()).toBeVisible();
 });
 
 test("the background work is shown above the conversation while Ada talks to the same agent, and Stop there stops it (WAT-02, WAT-10)", async ({ page, request }) => {

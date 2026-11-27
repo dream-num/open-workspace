@@ -16,7 +16,7 @@ for (const viewport of chatViewports) {
       const made = await call<{ installation: { id: string } }>(page, "identity.platform.installation.create",
         { platform: "test-chat", installation: "test-team-" + randomUUID(), appName: "Example bot" });
       installation = made.installation.id;
-      await call(page, "identity.platform.installation.update", { id: installation, signingSecret: "fixture-signing", botToken: "fixture-token" });
+      await call(page, "identity.platform.installation.update", { id: installation, credentials: { signingSecret: "fixture-signing", botToken: "fixture-token" } });
       const seed = await page.request.post(api("testing/chat-platform-link"), { data: { hash, installation } });
       expect(seed.status()).toBe(200);
       const speaker: { platform: string; workspace: string; user: string } = await seed.json();

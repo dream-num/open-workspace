@@ -93,6 +93,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Identify the bot at setup and send connector requests through the guarded transport. Retry rate limits in the worker and tell administrators when revocation disables their installation. The [sending tests](../../apps/api/src/chat-platform-sending.test.ts) cover AGP-089 and the credential setup in AGP-091.
 
+## AP9 Feishu through the same installation
+
+- [x] Open an encrypted delivery after verifying it, exchange a stored credential for the platform's bearer before sending, and pass the request to `sent`. The [Feishu API test](../../apps/api/src/chat-platform-feishu.test.ts) covers the three on both databases, and Slack's tests run unchanged.
+- [x] Keep an installation's credentials by the ids its connector declares: migration 257 on both databases, a map in `identity.platform.installation.update`, each declared credential's presence in a view, readiness once all are there, and only the refused sending secrets forgotten on revocation. Slack and the fixture platform moved with it.
+- [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
+
 ## AP8.3 Chat platform setup (AGP-091)
 
 - [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
@@ -135,9 +141,33 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Step 3. Accept only act and resource pairs in the capability registry and require an audience when a declared action reaches people (AGP-024, AGP-025).
 - [x] Step 5. Tell the page of the one item a request for scopes alone would be given and the durations offered for it; record it with the duration the person chose, or connect the app with no item when they untick it, taking back one that stood (AGP-023, AGP-030, AGP-032). The owner confirmed the arrangement on 2026-11-27: ticked by default, with the organization's default duration (requirements, section 13, item 1).
 
+## AP4: My agents
+
+Requirements AGP-003, AGP-040 to AGP-044. The contract is `platform/core/src/agent-activity.ts`; the design is in [DESIGN.md](DESIGN.md), "My agents".
+
+- [x] The audit record names the task, the operation and the grant items of a call, and answers by each (`platform/server-core`, migration 253).
+- [x] `identity.agent.list`: the person's own agent and every app, per organization, with items, who granted each, its end and last use, and the rules in effect with their locks.
+- [x] `identity.agent.pause` and `.resume`, kept on the agent's account (migration 254), with their events; Copilot holds a paused agent to it.
+- [x] `identity.activity.list` by task from the audit record and the tasks, with Copilot's notes through `INSIDE_AGENT_FEED`; `identity.activity.undo` by the undo a capability declares; `identity.serviceaccount.activity.list` for administrators.
+- [x] The page in the account menu, with Permissions and Activity, in English and Chinese, at a phone's width; the service account's activity in App access control; the account menu's "Apps with access" and the list on Connect an AI assistant removed.
+- [x] Served for the one person of a workspace without accounts (`localAgents`).
+- [ ] The browser cases run on the production build (`tests/my-agents.spec.ts`, written in a batch that ran no browser).
+- [ ] A waiting step shows its request's present state, once AP3 keeps requests; today it shows the request the refusal named.
+- [ ] Recipients and versions on a step, once the modules that send and save note them on their audit records (`noteAudit`).
+
 ## AP2.1 Agent admission
 
 - [x] Register the grant service during Identity startup. Record the operation, root task and spent acts so an admitted delivery can send its updates after a retry.
+
+## AP6 mention task credentials
+
+- [x] Share the thread and file grant acts with Automation, preserve first consent across sign-in, and record its grant items once (AGP-083).
+- [x] Bind the bearer to its recipient; a remote cancellation is checked by the pipeline against the task's recorded reach under its original grant (AGP-084, AGP-087).
+- [x] Bind an admitted agent connector to a task-only client on first use and offer the author's first consent through the shared port (AGP-083).
+- [x] Preserve the redeemed bearer across dispatch retries and cap each issued token at the requested subset of the personal grant (AGP-084, CAT-61).
+- [x] Issue and revoke through the shared on-use port, redeem once, authenticate the author through the connector, and honor the organization's lifetime (AGP-002, AGP-084).
+- [x] Exercise policy, resource access and live grants with an authenticated task principal on SQLite and PostgreSQL.
+- [x] Take a task's bearer on capability routes and MCP, where the pipeline holds it to the recorded reach and original grant-item ids (#470): the named file is read, another is refused, a replacement item does not widen the task, and a second member's task reads nothing of a file they cannot see (AGP-AT-07; `apps/api/src/task-credentials.test.ts`, both databases).
 
 ## Every step
 

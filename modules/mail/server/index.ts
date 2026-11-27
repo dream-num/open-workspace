@@ -9,6 +9,7 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
@@ -42,10 +43,12 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
+    // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("mail", new URL("../skills/", import.meta.url));
     const settings = mailSettingsOf(services.get(CONFIGURATION));
     const provider = stalwartProvider((workspace) => settings.connection(workspace));
     const memberships = services.find(MEMBERSHIPS);

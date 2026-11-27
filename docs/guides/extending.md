@@ -331,6 +331,38 @@ Set `target` to the string input property holding the resource id, or omit it fo
 
 An entry without `when` applies to every call. Set `when` to a field in `input.properties` for an act that applies only when the caller supplies that field. Every value except `false` selects the act, including `null`, `[]`, `""` and `0`. For example, `drive.file.update` declares both `{ act: "edit", resource: "drive.file", target: "id" }` and `{ act: "move", resource: "drive.file", target: "id", when: "folder" }`. Renaming a file selects only `edit`. Passing `folder: null` moves it to the top level and selects both acts.
 
+## Skills for agents
+
+A part that has something to set up writes the skills for it, so that an agent, an administrator's Copilot or an outside one, can set it up and keep it running (AGF-018, X9). A skill is a folder beside the part's code, `skills/<name>/SKILL.md` in the Agent Skills format: `modules/mail/skills/admin-mail-providers/SKILL.md`, `connectors/slack/skills/admin-slack/SKILL.md`. The part adds the folder to the server's registry as it starts, through the optional token `SERVER_SKILLS` (platform/server-core/src/server-skills.ts):
+
+```ts
+manifest: { id: "mail", /* … */ optional: [SERVER_SKILLS] },
+start(context, services) {
+  services.find(SERVER_SKILLS)?.add("mail", new URL("../skills/", import.meta.url));
+  // …
+}
+```
+
+No list is edited anywhere else: MCP's skills extension and resources, `workspace.skills.list` and `.get`, the command line and Copilot all read the registry. The installed package copies every part's `skills` folder (apps/server/build.mjs).
+
+The frontmatter says what it is called (its folder's name, lower case with hyphens), what it is for and when to read it (`description`, at most 1,024 characters), the version it is written for and who it is for:
+
+```yaml
+---
+name: admin-mail-providers
+description: Setting up people's mail for an organization - …
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+```
+
+`audience` is `everyone`, or `administrators`: a skill only a caller who may administer is listed and given; for anyone else it does not exist. The body names capabilities as `` `capability:<id>` `` and settings as `` `setting:<key>` ``; each way in shows a capability as its own (a tool over MCP, a command on the command line).
+
+A skill for administrators is a runbook, with these sections in this order: **Rules**, **Check first** (the capabilities that read the state), **Steps** (in order, by capability and setting), **Outside the workspace** (the console, the DNS host or the identity provider, and exactly what to copy from where), **Verify**, **When it fails** (what each refusal or state means and what to do), **Undo**. Its rules state three things, and its steps keep them: never ask for a secret, a password, a token or a key in the conversation, and never repeat one: send the administrator to the Admin field that takes it, by page and field, and continue once the state says it is set; ask before anything that changes sign-in, deletes, restores or moves data; say what could not be verified. Write it from the part's code and documents, never from memory.
+
+`pnpm check` holds every skill to this (scripts/skills.mjs, its tests in scripts/skills.test.mjs): a complete frontmatter; every capability it names in the catalog and every setting declared; every `WORKSPACE_` variable a setting's or one an optional service under `services/` documents; a capability or setting named without its mark; a runbook's sections and rules. It also reports, without failing yet, the parts that declare settings or administrative capabilities and ship no skill.
+
 ## Outside programs: subscriptions and callbacks
 
 A program outside the workspace follows what happens in it by subscribing an address ([decision 0038](../decisions/0038-outside-subscriptions.md)). A module does nothing for it: every event it declares can be subscribed to, and every capability it runs as a task can be called with a callback.

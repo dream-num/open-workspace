@@ -3,9 +3,11 @@ import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { RequestRepository } from "@open-workspace/server-core/requests/repository";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+  auditColumnCount, auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
+  type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
 import { lockResource, repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -90,6 +92,9 @@ export function postgresTasks(database: PostgresDatabase): TaskRepository {
         cancel_requested = CASE WHEN state = 'running' THEN 1 ELSE cancel_requested END
         WHERE id = $2 RETURNING *`, [at, id]))[0];
     },
+    async wake(on, id, at) {
+      return ((await on.query("UPDATE tasks SET run_after = $1 WHERE id = $2 AND state = 'waiting'", [at, id])).rowCount ?? 0) > 0;
+    },
     async retry(on, id, at) {
       await on.query("UPDATE tasks SET state = 'queued', attempts = 0, run_after = $1, error = NULL, ended_at = NULL, cancel_requested = 0 WHERE id = $2 AND state IN ('failed', 'cancelled')", [at, id]);
       return one(on, id);
@@ -158,9 +163,9 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
   return repositoryOf<AuditRepository>(database, {
     async add(on, record, options) {
       const conflict = options?.ifAbsent ? " ON CONFLICT (id) DO NOTHING" : "";
-      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(14)})${conflict}`, auditValues(record));
+      await on.query(`INSERT INTO audit_log (${auditColumns}) VALUES (${placeholders(auditColumnCount)})${conflict}`, auditValues(record));
     },
-    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) {
+    async list(on, { workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       const add = (column: string, value: unknown, operator = "=") => { values.push(value); where.push(`${column} ${operator} $${values.length}`); };
@@ -172,6 +177,11 @@ export function postgresAudit(database: PostgresDatabase): AuditRepository {
       if (resource) add("resource_id", resource);
       if (from !== undefined) add("at", from, ">=");
       if (to !== undefined) add("at", to, "<");
+      if (task) add("activity_task", task);
+      if (operation) add("operation_id", operation);
+      if (grant) add("grant_id", grant);
+      if (agent === true) where.push("agent_id IS NOT NULL");
+      else if (agent) add("agent_id", agent);
       if (before !== undefined) { values.push(before); where.push(`seq < COALESCE((SELECT seq FROM audit_log WHERE id = $${values.length}), 0)`); }
       values.push(limit);
       return (await on.query<AuditRow>(`SELECT * FROM audit_log WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT $${values.length}`, values)).rows.map(auditRow);
@@ -222,4 +232,53 @@ export function postgresIdempotency(database: PostgresDatabase): IdempotencyRepo
       await on.query("DELETE FROM idempotency_keys WHERE expires_at <= $1", [now]);
     },
   }, { lock: "idempotency", joined: "none", joins: true });
+}
+
+/** Requests (AP3). Every statement is safe on its own: a request ends, moves on and is used by one conditional update each. */
+export function postgresRequests(database: PostgresDatabase): RequestRepository {
+  const rows = async (on: Queryable, text: string, values: unknown[]) => (await on.query<RequestRow>(text, values)).rows.map(requestRow);
+  const one = async (on: Queryable, id: string) => (await rows(on, "SELECT * FROM requests WHERE id = $1", [id]))[0];
+  return repositoryOf<RequestRepository>(database, {
+    async add(on, request) {
+      const put = await on.query(`INSERT INTO requests (${requestColumns}) VALUES (${placeholders(18)}) ON CONFLICT DO NOTHING`, requestValues(request));
+      if (put.rowCount) return (await one(on, request.id))!;
+      return (await rows(on, "SELECT * FROM requests WHERE workspace_id = $1 AND key = $2 AND state = 'waiting'", [request.workspace, request.key]))[0];
+    },
+    get: (on, id) => one(on, id),
+    async latest(on, workspace, key) {
+      return (await rows(on, "SELECT * FROM requests WHERE workspace_id = $1 AND key = $2 ORDER BY created_at DESC, id DESC LIMIT 1", [workspace, key]))[0];
+    },
+    async list(on, { workspace, asker, deciders, states, limit }) {
+      const where: string[] = [];
+      const values: unknown[] = [];
+      const add = (clause: (at: string) => string, value: unknown) => { values.push(value); where.push(clause(`$${values.length}`)); };
+      add((at) => `workspace_id = ${at}`, workspace);
+      if (asker) add((at) => `asker_id = ${at}`, asker);
+      if (deciders) {
+        if (!deciders.length) return [];
+        const found = deciders.map((key) => { values.push(deciderNeedle(key)); return `strpos(deciders, $${values.length}) > 0`; });
+        where.push(`state = 'waiting' AND (${found.join(" OR ")})`);
+      }
+      if (states?.length) add((at) => `state = ANY(${at})`, states);
+      values.push(limit);
+      return rows(on, `SELECT * FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
+    },
+    async end(on, id, change) {
+      return (await rows(on, "UPDATE requests SET state = $1, decided_at = $2, decided_by = $3, reason = $4, deciders = '' WHERE id = $5 AND state = 'waiting' RETURNING *",
+        [change.state, change.at, json(change.by), change.reason ?? null, id]))[0];
+    },
+    async advance(on, id, from, expiresAt) {
+      const request = await one(on, id);
+      if (!request || from + 1 >= request.route.length) return false;
+      const moved = await on.query("UPDATE requests SET stage = $1, expires_at = $2, deciders = $3 WHERE id = $4 AND state = 'waiting' AND stage = $5",
+        [from + 1, expiresAt, decidersText(request.route[from + 1]), id, from]);
+      return (moved.rowCount ?? 0) > 0;
+    },
+    async use(on, id, at) {
+      return ((await on.query("UPDATE requests SET used_at = $1 WHERE id = $2 AND state = 'approved' AND used_at IS NULL", [at, id])).rowCount ?? 0) > 0;
+    },
+    expired: (on, now, limit) => rows(on, "SELECT * FROM requests WHERE state = 'waiting' AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2", [now, limit]),
+    decidedSince: (on, since, limit) => rows(on, "SELECT * FROM requests WHERE task_id IS NOT NULL AND decided_at >= $1 ORDER BY created_at DESC, id DESC LIMIT $2", [since, limit]),
+    async purge(on, before) { await on.query("DELETE FROM requests WHERE decided_at IS NOT NULL AND decided_at < $1", [before]); },
+  }, { lock: "requests", joined: "none", joins: true });
 }

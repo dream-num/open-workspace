@@ -97,6 +97,16 @@ A shared drive takes a service account of its organization as a member (K6, AGT-
 
 ENT-001 and ENT-002, `server/drafts.ts`. When an editor's save is refused because the file moved on, or saving keeps failing, the page hands what the editor holds to `drive.draft.keep`, and Drive keeps it in `file_drafts` (migration 219): one row per person and file, replaced by a newer one, removed with the file, at most 200 per person (the oldest go). Only its person lists it (`drive.draft.list`), reads it with its content (`drive.draft.get`), discards it (`drive.draft.discard`) or keeps it as a copy next to the original, "<name> (my changes)", with the draft as the new file's content (`drive.draft.copy`, which needs what copying the file needs). Keeping one needs the file's read access, not its edit access: someone whose edit access was taken while they worked still gets their work back. A program's read of a draft is a copy of the content that leaves, recorded as a download, with the download check of a shared drive; the page's read to compare is not. A protected file keeps no draft (ENT-025): `keep`, `get` and `copy` refuse it with `PROTECTED_DRAFT`, so a draft kept before the protection is not read any more either. The events `files.draft.kept` and `files.draft.removed` name the file and why, never what the draft holds.
 
+## Asking for access (AP3)
+
+`drive.access.request` and the pipeline's refusal of an agent's call both go through the request service (`platform/server-core/src/requests`), which Drive answers in [`server/requests.ts`](server/requests.ts) (AGP-033, AGP-AT-05):
+
+- **Who is asked.** A file in a shared drive: the drive's managers, any one of whom decides (`managers:drive.drive:<id>`, read from the drive's roster when someone lists or decides). A personal file: its owner, while they are an active member; an owner who left is passed over at once. The organization's administrators follow as the last stage, by the request service.
+- **What can be asked for.** Viewing, commenting and editing, by the action the call needed (`read`, `comment`, `edit`, `create_child`). Managing is not asked for. A shared drive's root, a mounted file and a file in Trash take no grant, so nothing is asked.
+- **What approving does.** `authorization.grant` as the decider, to whoever asked, at the role asked for: Drive's own sharing with its own rules, so a shared drive that takes nobody from outside its members refuses and the request stays waiting. An administrator the request reached shares with `administerGrant`, as Admin does.
+- **Whose access.** The request is for the person or service account, not for the agent or app the call came through: whether they may do it already is asked without the delegation and the agent, so a limit of the agent's own never asks an owner.
+- **What whoever asked is told.** Not the file's name, until it is theirs to open: the request names the file to its deciders only.
+
 ## Interface
 
 Follows Google Drive, measured: the side column, the list and grid, the file menu, the viewer. The Share dialog follows Google Drive's; its permission settings go beyond Google's on purpose. See `docs/ui/drive.md`.
@@ -104,6 +114,9 @@ Follows Google Drive, measured: the side column, the list and grid, the file men
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
 ## Open
+
+- Asking for access (AP3). `drive.access.request` answers `not_found` for an id that names no file and makes a request for one that exists and is hidden from the caller, so a member who holds an id learns that a file exists by asking. Google Drive's "Request access" does the same. AUTH's rule that a refusal for want of any role says nothing of whether the resource exists would ask for the same answer to both, at the price of requests about nothing; this is not settled.
+- Asking for access (AP3). The page's "Ask for access" was not compared with Google Drive's "You need access" screen: no measure of it is recorded in `docs/ui/`, and its controls are the page's plain ones inside the "File unavailable" message.
 
 - A service account in a shared drive (K6): the manager's page lists it on the roster but its picker offers members only: a manager who is not an administrator cannot list the organization's service accounts, so it is added by id over HTTP, MCP, the command line or a flow
 - A draft kept before its file was protected stays in `file_drafts`, unreadable, until the file goes or its person discards it; whether protecting a place should remove the drafts under it at once is not settled.

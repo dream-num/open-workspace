@@ -1,4 +1,4 @@
-import type { ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -75,7 +75,7 @@ export interface StoredMessage {
   thread: string;
   /** A person's id, or the connector's id when the app posted this message. */
   sender: string;
-  app?: { name: string; requester: string; task?: string; state?: ChatTaskState };
+  app?: { name: string; requester: string; task?: string; state?: ChatTaskState; kept?: AnswerKept };
   /** Highest task state sequence projected from the provider. */
   stateSequence?: number;
   sentAt: number;

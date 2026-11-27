@@ -26,7 +26,7 @@ function scenario(engine: string, title: string, file: string, ...args: string[]
     const log = join(directory, "fixture.log");
     const output = await open(log, "w");
     try {
-      const child = spawn(process.execPath, ["--experimental-strip-types", "--test-force-exit", fixture, engine, directory, ...args], {
+      const child = spawn(process.execPath, ["--experimental-strip-types", fixture, engine, directory, ...args], {
         env, windowsHide: true, stdio: ["ignore", output.fd, output.fd],
       });
       const [code] = await once(child, "exit");
@@ -43,4 +43,5 @@ for (const engine of ["sqlite", "postgres"]) {
     scenario(engine, `Chat delivers fresh mentions and rechecks app posts over HTTP and MCP (${order}, CAT-60, CAT-61, CAT-65)`, "./chat-mentions.testing.ts", order);
   }
   scenario(engine, "Chat leaves connector admission untouched without a task handler over HTTP and MCP", "./chat-mentions.testing.ts", "no-tasks");
+  scenario(engine, "A mentioned outside agent runs as its requester over HTTP and MCP (AGP-AT-07, AGP-AT-08, CAT-60 to CAT-66)", "./mention-task.testing.ts");
 }

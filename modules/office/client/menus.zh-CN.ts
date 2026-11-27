@@ -106,6 +106,7 @@ export default {
   "office.menu.file.page-setup": "页面设置",
   "office.menu.file.print": "打印",
   "office.menu.file.settings": "设置",
+  "office.menu.file.review": "智能体更改",
   "office.menu.file.rename": "重命名",
   "office.menu.file.share": "共享",
   "office.menu.file.share.link": "复制链接",

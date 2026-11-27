@@ -4,7 +4,8 @@ import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import type { ChatPosts, ChatPostTarget, ChatTaskState } from "@open-workspace/server-core/chat-posts";
+import type { AnswerKept } from "@open-workspace/chat-contracts";
+import { outsideAudience, type ChatPostReach, type ChatPosts, type ChatPostTarget, type ChatTaskState } from "@open-workspace/server-core/chat-posts";
 import type { MentionableConnector } from "@open-workspace/server-core/mentionable";
 import type { ChatProvider, ProviderEvent, ProviderMessage } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
@@ -15,14 +16,16 @@ interface Dependencies {
   audit: AuditRepository;
   admit(input: ChatPostTarget): Promise<{ conversation: StoredConversation; root: StoredMessage; connector: MentionableConnector } | undefined>;
   projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent): Promise<StoredMessage | undefined>;
+  /** Why a post may not reach this conversation's members, or nothing when it may (CHAT-103). */
+  outside(workspace: string, conversation: StoredConversation, reach: ChatPostReach): Promise<{ kept: AnswerKept; message: string } | undefined>;
   now?: () => number;
 }
 
 const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
 /** The app has no workspace session. Its caller must still be admitted in the thread on every call, including a retry. */
-export function chatPosts({ repository, provider, admit, projectSent, audit, now = Date.now }: Dependencies): ChatPosts {
-  async function write(id: string, input: ChatPostTarget & { task?: string }, text: string, update?: { state: ChatTaskState; sequence: number }) {
+export function chatPosts({ repository, provider, admit, projectSent, outside, audit, now = Date.now }: Dependencies): ChatPosts {
+  async function write(id: string, input: ChatPostTarget & ChatPostReach & { task?: string }, text: string, update?: { state: ChatTaskState; sequence: number; kept?: AnswerKept }) {
     const { workspace, connector, requester, thread, task } = input;
     const context: ExecutionContext = {
       workspace, actor: { id: connector, kind: "service", name: connector }, channel: "automation",
@@ -38,6 +41,11 @@ export function chatPosts({ repository, provider, admit, projectSent, audit, now
       if (!room) throw new WorkspaceError("unavailable", "This conversation is not ready on the message server yet.");
       if (update && (!Number.isSafeInteger(update.sequence) || update.sequence < 0)) throw new WorkspaceError("invalid_input", "A task state needs a nonnegative integer sequence.");
       if (!update && (!text.trim() || text.length > MESSAGE_LIMIT)) throw new WorkspaceError("invalid_input", `An app's message needs text of at most ${MESSAGE_LIMIT} characters.`);
+      // Checked again on a retry: who is in the conversation now decides, not who was in it at the first try.
+      if (!update && (input.audience !== undefined || input.files?.length)) {
+        const why = await outside(workspace, conversation, { audience: input.audience, files: input.files });
+        if (why) throw new WorkspaceError("forbidden", why.message, { detail: { reason: outsideAudience, kept: why.kept } });
+      }
       const message: ProviderMessage = {
         id, text, root: root.eventId, mentions: [], everyone: false, files: [],
         app: { connector, name: target.connector.name, requester, ...(task ? { task } : {}), ...update },
@@ -93,6 +101,6 @@ export function chatPosts({ repository, provider, admit, projectSent, audit, now
 
   return {
     post: (input) => write(input.id ?? randomUUID(), input, input.text),
-    setState: (input) => write(digest("app-state", input.conversation, input.thread, input.task), input, "", { state: input.state, sequence: input.sequence }),
+    setState: (input) => write(digest("app-state", input.conversation, input.thread, input.task), input, "", { state: input.state, sequence: input.sequence, ...(input.kept && { kept: input.kept }) }),
   };
 }

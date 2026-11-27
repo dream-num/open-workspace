@@ -34,7 +34,7 @@ const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
 interface Attached { id: string; name: string; uploading?: boolean }
-interface MentionOption extends ChatPerson { kind: "person" | "connector" | "everyone"; detail?: string }
+interface MentionOption extends ChatPerson { kind: "person" | "connector" | "everyone"; detail?: string; disabled?: boolean }
 
 export function Composer({ workspace, drafts, microphone, conversation, thread, me, people, catalog, editing, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
   workspace: string; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
@@ -59,6 +59,19 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [mention, setMention] = useState<{ query: string; start: number; index: number }>();
+  const [model, setModel] = useState<"checking" | "ready" | "missing" | "off" | "unavailable">("checking");
+  const checksModel = Boolean(mention && conversation.mentionableConnectors.some((app) => app.kind === "mcp"));
+  useEffect(() => {
+    if (!checksModel) { setModel("checking"); return; }
+    let live = true;
+    void chatApi.modelAvailability().then((availability) => {
+      if (!live) return;
+      if (!availability || availability.state === "not_configured") setModel("missing");
+      else if (availability.state === "not_enabled") setModel("off");
+      else setModel(availability.state === "ready" ? "ready" : "unavailable");
+    }, () => { if (live) setModel("unavailable"); });
+    return () => { live = false; };
+  }, [checksModel]);
   const pickerId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
@@ -100,7 +113,11 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
       options.push({ kind: "everyone", id: "all", name: t("chat.everyone") });
     }
     for (const app of conversation.mentionableConnectors) {
-      if (app.name.toLowerCase().includes(query)) options.push({ kind: "connector", id: app.id, name: app.name, detail: app.description });
+      if (!app.name.toLowerCase().includes(query)) continue;
+      const disabled = app.kind === "mcp" && model !== "ready";
+      const detail = !disabled ? app.description : model === "checking" ? t("chat.loading")
+        : model === "missing" ? t("chat.task.noModel") : model === "off" ? t("chat.task.modelOff") : t("chat.task.agentUnavailable");
+      options.push({ kind: "connector", id: app.id, name: app.name, detail, disabled });
     }
   }
   const active = Math.min(mention?.index ?? 0, options.length - 1);
@@ -119,7 +136,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
     setMention((current) => current?.start === start && current.query === query ? current : { query, start, index: 0 });
   }
   function choose(option: MentionOption) {
-    if (!mention) return;
+    if (!mention || option.disabled) return;
     const name = option.kind === "everyone" ? EVERYONE.slice(1) : option.name;
     const caret = mention.start + mention.query.length + 1;
     const next = replaceText(writing, mention.start, caret, `@${name} `);
@@ -281,6 +298,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
         return;
       }
       if (event.key === "Enter" || event.key === "Tab") {
+        if (options[active].disabled && event.key === "Tab") { setMention(undefined); return; }
         event.preventDefault();
         choose(options[active]);
         return;
@@ -310,7 +328,7 @@ export function Composer({ workspace, drafts, microphone, conversation, thread, 
         const heading = index === 0 || (app && options[index - 1].kind !== "connector");
         return <Fragment key={`${option.kind}:${option.id}`}>
           {heading && <div className="ch-mention-heading" role="presentation">{app ? t("chat.mentionApps") : t("chat.people")}</div>}
-          <div id={`${pickerId}-${index}`} role="option" aria-selected={index === active}
+          <div id={`${pickerId}-${index}`} role="option" aria-selected={index === active && !option.disabled} aria-disabled={option.disabled || undefined} title={option.disabled ? option.detail : undefined}
             onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option)}>
             {option.kind === "everyone" ? <span className="ch-avatar" aria-hidden>@</span> : <Avatar person={option}/>}
             <span className="ch-mention-who"><span>{option.name}</span>{option.detail && <small>{option.detail}</small>}</span>

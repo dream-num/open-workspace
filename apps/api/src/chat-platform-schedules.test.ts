@@ -93,7 +93,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
   const made = await http(installations.create.id, { platform: "test-chat", installation: "team" });
   assert.equal(made.status, 200);
   const installationId: string = made.body.installation.id;
-  assert.equal((await http(installations.update.id, { id: installationId, botToken, signingSecret })).body.state, "active");
+  assert.equal((await http(installations.update.id, { id: installationId, credentials: { botToken, signingSecret } })).body.state, "active");
   const make = async (capability: string, args: object) => {
     const result = await http(capability, args);
     assert.equal(result.status, 200, JSON.stringify(result.body));

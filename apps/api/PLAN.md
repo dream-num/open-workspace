@@ -42,6 +42,10 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 - [x] The composed server tests installation capabilities over HTTP and MCP and signed Slack callbacks over HTTP with both database configurations.
 
+## AP9 Feishu's connector
+
+- [x] Run AGP-AT-09 for Feishu in the [composed server](src/chat-platform-feishu.test.ts) with both database configurations, against a stand-in for Feishu's API: the address check, refused deliveries, an unlinked speaker's invitation, one mention handed over from four sendings, a state, its update and an answer under one issued bearer.
+
 ## AP8.3 Chat platform sending
 
 - [x] Exercise bot identification, transport refusals, rate limits, credential rotation, and administrator notifications in the [composed server](src/chat-platform-sending.test.ts) with both database configurations.

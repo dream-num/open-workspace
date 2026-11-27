@@ -2,7 +2,7 @@
 
 ## Shape
 
-The [package entry](index.ts) can build the manifest and read setup challenges before Slack assigns a bot user id. It needs the id to read a mention. Every operation returns data synchronously. The caller reads the signing secret from its reference, supplies its clock, claims delivery ids and sends requests with the installation's bot token.
+The [package entry](index.ts) can build the manifest and read setup challenges before Slack assigns a bot user id. It needs the id to read a mention. Every operation returns data synchronously. The connector declares two credentials, `signingSecret` and `botToken`, both secret, and that requests are sent with the bot token, which is itself the bearer. The caller keeps them under those ids, hands them to `verify`, supplies its clock, claims delivery ids and sends requests with the bot token.
 
 ## Contracts
 

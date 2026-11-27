@@ -32,6 +32,8 @@ export interface Terminal {
   stdin?(): Promise<string>;
   /** Where a downloaded file goes when `--to` does not say. The process's own directory when absent. */
   cwd?: string;
+  /** Whether a person is at the terminal, who can approve on the page while a command waits. Not when absent. */
+  interactive?: boolean;
 }
 
 /** What `login` keeps between commands. */
@@ -80,7 +82,13 @@ export const exitCodes = {
   unsupported: 9, not_enabled: 10, not_configured: 11, unavailable: 12, rate_limited: 13, internal: 14,
   /** A task that `--wait` followed ended failed or cancelled. */
   taskFailed: 15,
-} as const satisfies Record<ErrorCode | "ok" | "failed" | "usage" | "taskFailed", number>;
+  /** The person must approve the act first, and the command did not wait, or stopped waiting, for the decision. */
+  awaitingApproval: 16,
+  /** The person declined the act, or the request was taken back. */
+  declined: 17,
+  /** Nobody decided within the request's life. */
+  lapsed: 18,
+} as const satisfies Record<ErrorCode | "ok" | "failed" | "usage" | "taskFailed" | "awaitingApproval" | "declined" | "lapsed", number>;
 
 export class CliError extends Error {
   readonly exitCode: number;
@@ -111,11 +119,14 @@ export const usage = `Open Workspace from a terminal.
                                   Values fill the required fields in order; flags fill any field.
       --data '<JSON>' | --input <file> | --input -   The whole input as JSON, merged under the flags.
       --key <key>                 An idempotency key: sending again answers the first time's result.
+                                  A change gets one of its own when none is given.
       --table                     A table for people instead of JSON.
-      --wait                      For work that runs as a task: wait until it ends, then print it.
+      --wait [<seconds>]          Wait for an approval it needs, at most the seconds given, and for work
+                                  that runs as a task, until it ends; then print it.
+      --no-wait                   Do not wait for an approval: say where to give it and how to go on.
       --help                      What the capability does and what it takes.
   capabilities                    What you may call here, and whether each can run now.
-  call <capability> [<input as JSON> | -] [--key <key>]
+  call <capability> [<input as JSON> | -] [--key <key>] [--wait [<seconds>] | --no-wait]
                                   Run one capability by its id, such as drive.file.list.
   files                           Your files.
   files upload <path> [--folder <id>] [--name <name>]
@@ -125,6 +136,8 @@ export const usage = `Open Workspace from a terminal.
   sites publish [<folder>] [--site <id>] [--version <n>]
                                   Publish the draft's latest version, or the one named, where you may publish.
   task <id> [--wait]              Where a task stands, or wait until it ends.
+  request wait <id> [--wait <seconds>]
+                                  Wait until a request is decided, then print it.
   events tail [--type <type>] [--interval <seconds>] [--once]
                                   The organization's events as they happen, one JSON line each (administrators).
   skills [list] | skills get <name> [--json]
@@ -143,10 +156,14 @@ export const usage = `Open Workspace from a terminal.
                                   journal's later revocations applied again, until an administrator releases it.
 
 A refusal is "code: message" on standard error with a hint of what to do next, or JSON with --json.
+An act you must approve first (deleting, sending outside) gives the page that decides it. A person at the
+terminal is waited for; otherwise, and with --json, the command ends at once: approve, then run the same
+command again with the --key it printed, and it runs once.
 The server is WORKSPACE_SERVER, or http://127.0.0.1:3010 when it is not set.
 Exit codes: 0 done, 1 failed, 2 not understood, 3 not signed in, 4 not allowed, 5 not found, 6 conflict,
 7 precondition failed, 8 invalid input, 9 unsupported, 10 not enabled, 11 not configured, 12 unavailable,
-13 rate limited, 14 the server's own error, 15 a task that ended failed or cancelled.`;
+13 rate limited, 14 the server's own error, 15 a task that ended failed or cancelled, 16 waits for your
+approval, 17 declined or taken back, 18 lapsed with nobody deciding.`;
 
 const where = (terminal: Terminal) => join(terminal.configDirectory, "open-workspace", "cli.json");
 
@@ -350,6 +367,125 @@ async function run(terminal: Terminal, session: Session, id: string, input: unkn
   return answer.body;
 }
 
+/**
+ * How a command treats an act its person must approve first (AGP-031, AGP-034): the command line is an app acting
+ * for the person, so deleting or sending outside is refused with `approve_yourself` and a request until they decide
+ * on the page. A person at the terminal is waited for; a script is not, and is told how to go on.
+ */
+interface Approval {
+  wait: boolean;
+  /** The longest wait in milliseconds; the request's own life when absent. */
+  within?: number;
+  json: boolean;
+}
+
+type RequestRef = { id: string; state: string; link: string; expiresAt?: number };
+type RequestView = RequestRef & { reason?: string };
+
+/** `--wait [<seconds>]` and `--no-wait`, taken out of the arguments. */
+function waitOptions(args: string[]) {
+  const no = flag(args, "--no-wait");
+  const at = args.findIndex((word) => word === "--wait" || word.startsWith("--wait="));
+  if (at < 0) return { given: false, no };
+  const inline = args[at].startsWith("--wait=") ? args[at].slice("--wait=".length) : undefined;
+  const following = inline === undefined && /^\d+(\.\d+)?$/.test(args[at + 1] ?? "") ? args[at + 1] : undefined;
+  args.splice(at, following === undefined ? 1 : 2);
+  const text = inline ?? following;
+  const seconds = text === undefined ? undefined : Number(text);
+  if (seconds !== undefined && !(seconds >= 0)) throw usageError("--wait takes a number of seconds.");
+  if (no) throw usageError("--wait and --no-wait cannot both be given.");
+  return { given: true, no, ...(seconds !== undefined ? { seconds } : {}) };
+}
+
+function approvalOf(terminal: Terminal, options: { given: boolean; no: boolean; seconds?: number }, json: boolean): Approval {
+  // Nobody to approve while it waits: a script, an agent, or output read as JSON ends at once unless told to wait.
+  const wait = !options.no && (options.given || (Boolean(terminal.interactive) && !json));
+  return { wait, json, ...(options.seconds !== undefined ? { within: options.seconds * 1000 } : {}) };
+}
+
+/** The request a refusal says the caller must approve themselves, if it is one. */
+function toApprove(error: unknown): RequestRef | undefined {
+  if (!(error instanceof CliError) || error.exitCode !== exitCodes.forbidden) return undefined;
+  const detail = error.body?.detail;
+  if (!detail || typeof detail !== "object" || Array.isArray(detail) || detail.resolution !== "approve_yourself") return undefined;
+  const request = detail.request as Partial<RequestRef> | undefined;
+  return request && typeof request.id === "string" && typeof request.link === "string" ? request as RequestRef : undefined;
+}
+
+/** Follows a request until it is decided, it lapses, or the wait given runs out: 1, 2, 4, 8, then every 15 seconds. */
+async function decision(terminal: Terminal, session: Session, id: string, until = Infinity) {
+  let delay = 1000;
+  for (;;) {
+    const request = await run(terminal, session, "workspace.request.get", { id }) as RequestView;
+    if (request.state !== "waiting") return request;
+    const lapses = request.expiresAt ?? Infinity;
+    if (terminal.now() >= lapses) return { ...request, state: "lapsed" };
+    const end = Math.min(until, lapses);
+    if (terminal.now() >= end) return request;
+    await terminal.sleep(Math.min(delay, end - terminal.now()));
+    delay = Math.min(delay * 2, 15_000);
+  }
+}
+
+/** A request that ended without approval, as the command's outcome, with the exit code of how it ended. */
+function unapproved(request: RequestView, link: string) {
+  const body = (message: string): ErrorBody => ({ code: "forbidden", message, detail: { resolution: "approve_yourself", request: { id: request.id, state: request.state, link } }, retryable: false });
+  if (request.state === "lapsed") {
+    const message = `Request ${request.id} lapsed: nobody decided it within its life, so nothing was done.`;
+    const hint = "Run the command again to ask again.";
+    return new CliError(`lapsed: ${message}`, exitCodes.lapsed, { hint, body: { ...body(message), hint } });
+  }
+  const message = request.state === "declined" ? `Request ${request.id} was declined${request.reason ? `: ${request.reason}` : ""}, so nothing was done.`
+    : `Request ${request.id} was taken back, so nothing was done.`;
+  return new CliError(`declined: ${message}`, exitCodes.declined, { body: body(message) });
+}
+
+/**
+ * Runs a change that may need its person's approval: on `approve_yourself` with a request, says where to approve it
+ * and, when it may, waits for the decision and sends the same call again under the same key, which runs it once.
+ */
+async function perform(terminal: Terminal, session: Session, id: string, input: unknown, key: string | undefined, approval: Approval) {
+  for (;;) {
+    let request: RequestRef | undefined;
+    try {
+      return await run(terminal, session, id, input, key, true);
+    } catch (error) {
+      request = toApprove(error);
+      if (!request) throw error;
+      const refusal = error as CliError;
+      const link = new URL(request.link, session.server).href;
+      if (request.state !== "waiting") {
+        if (request.state === "approved") throw error;
+        throw unapproved(request, link);
+      }
+      const again = `run the same command again${key ? ` with --key ${key}` : ""}: it runs once`;
+      const said = `You must approve this yourself before it runs: open ${link} (request ${request.id}).`;
+      if (!approval.wait) {
+        const hint = `Once you approved it, ${again}. open-workspace request wait ${request.id} waits for the decision.`;
+        throw new CliError(`${refusal.message}\n${said}`, exitCodes.awaitingApproval, {
+          hint, body: { ...refusal.body!, detail: { resolution: "approve_yourself", request: { ...request, link }, ...(key ? { idempotencyKey: key } : {}) }, hint },
+        });
+      }
+      if (!approval.json) {
+        terminal.err(refusal.message);
+        terminal.err(said);
+        terminal.err(`Waiting for your decision. To stop, press Ctrl-C; to go on later, ${again}.`);
+      }
+      const decided = await decision(terminal, session, request.id, approval.within === undefined ? Infinity : terminal.now() + approval.within);
+      if (decided.state === "waiting") {
+        const hint = `Once you approved it, ${again}.`;
+        const message = `Request ${request.id} still waits for your decision at ${link}.`;
+        throw new CliError(`awaiting approval: ${message}`, exitCodes.awaitingApproval, {
+          hint, body: { code: "forbidden", message, detail: { resolution: "approve_yourself", request: { ...request, link }, ...(key ? { idempotencyKey: key } : {}) }, hint, retryable: true },
+        });
+      }
+      if (decided.state !== "approved") throw unapproved(decided, link);
+      if (!approval.json) terminal.err(`Approved. Running it now.`);
+      // Approved: the same call under the same key, which the server runs once.
+    }
+  }
+}
+
 async function catalogOf(terminal: Terminal, session: Session) {
   const answer = await call(terminal, session, routes.capabilities);
   if (!answer.ok) throw refused("The catalog", answer.status, answer.body);
@@ -504,7 +640,7 @@ async function follow(terminal: Terminal, session: Session, id: string) {
 }
 
 /** A capability called by its command: `drive folder create --name Plans`. */
-async function generated(terminal: Terminal, session: Session, words: string[], args: string[]) {
+async function generated(terminal: Terminal, session: Session, words: string[], args: string[], json: boolean) {
   const catalog = await catalogOf(terminal, session);
   const ids = new Map(catalog.map((entry) => [entry.id, entry]));
   // The longest run of words that names a capability: ids have three parts or more.
@@ -527,11 +663,11 @@ async function generated(terminal: Terminal, session: Session, words: string[], 
   const command = entry.kind === "command";
   const key = argument(rest, "--key") ?? (command && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
   const asTable = flag(rest, "--table");
-  const wait = flag(rest, "--wait");
+  const waiting = waitOptions(rest);
   const input = await inputOf(terminal, entry, rest);
-  let answer = await run(terminal, session, entry.id, input, key, command);
+  let answer = command ? await perform(terminal, session, entry.id, input, key, approvalOf(terminal, waiting, json)) : await run(terminal, session, entry.id, input, key);
   let code: number = exitCodes.ok;
-  if (wait && entry.execution === "task" && answer && typeof answer === "object" && "id" in answer && "state" in answer) {
+  if (waiting.given && entry.execution === "task" && answer && typeof answer === "object" && "id" in answer && "state" in answer) {
     answer = await follow(terminal, session, String((answer as { id: string }).id));
     if ((answer as { state: string }).state !== "done") code = exitCodes.taskFailed;
   }
@@ -614,8 +750,9 @@ const textual = new Set([".html", ".htm", ".css", ".js", ".mjs", ".json", ".txt"
  * the version it last made from this folder, so that a change made elsewhere since is a conflict and not lost; `publish`
  * publishes, where the organization lets programs publish. Both are sites.draft.update and sites.release.publish.
  */
-async function sites(terminal: Terminal, session: Session, args: string[]) {
+async function sites(terminal: Terminal, session: Session, args: string[], json: boolean) {
   const sub = args.shift();
+  const waiting = waitOptions(args);
   const named = argument(args, "--site");
   const base = argument(args, "--base");
   const version = argument(args, "--version");
@@ -625,7 +762,8 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
   const site = named ?? record?.site;
   if (!site) throw usageError(`Name the Site with --site <id>; sites project list gives the ids.${folder ? ` After a push, ${SITE_RECORD} in the folder remembers it.` : ""}`);
   if (sub === "publish") {
-    const answer = await run(terminal, session, "sites.release.publish", { site, ...(version ? { version: Number(version) } : {}) }) as { release: { number: number; version: number }; url: string };
+    // Publishing reaches beyond the workspace, so its person may be asked first.
+    const answer = await perform(terminal, session, "sites.release.publish", { site, ...(version ? { version: Number(version) } : {}) }, `cli-${randomUUID()}`, approvalOf(terminal, waiting, json)) as { release: { number: number; version: number }; url: string };
     terminal.out(`Published version ${answer.release.version} of the draft as release ${answer.release.number}: ${answer.url}`);
     return exitCodes.ok;
   }
@@ -672,7 +810,7 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
   const input = { site, baseVersion, files };
   let result;
   if (!upload && Buffer.byteLength(JSON.stringify(input)) < 1024 * 1024) {
-    const reply = await call(terminal, session, routes.capability("sites.draft.update"), input);
+    const reply = await call(terminal, session, routes.capability("sites.draft.update"), input, { "Idempotency-Key": `cli-${randomUUID()}` });
     if (reply.ok) result = reply.body;
     else if (reply.status !== 413 && !(reply.status === 400 && String((reply.body as { message?: string })?.message).startsWith("Inline drafts accept up to "))) {
       throw refused("sites.draft.update", reply.status, reply.body);
@@ -681,7 +819,7 @@ async function sites(terminal: Terminal, session: Session, args: string[]) {
   if (!result) {
     const bytes = Buffer.from(files.map((file) => JSON.stringify(file)).join("\n"));
     const manifest = await uploadBytes(terminal, session, `site-${site}-draft.ndjson`, "application/x-ndjson", bytes);
-    try { result = await run(terminal, session, "sites.draft.update", { site, baseVersion, upload: manifest.id }); }
+    try { result = await run(terminal, session, "sites.draft.update", { site, baseVersion, upload: manifest.id }, `cli-${randomUUID()}`, true); }
     finally {
       // The draft stores the submitted version. Its temporary transport file can be recovered from Drive's Trash.
       await run(terminal, session, "drive.file.trash", { id: manifest.id }).catch(() => terminal.err(`The temporary draft upload remains in Drive: ${manifest.id}`));
@@ -755,7 +893,7 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
   const server = env.WORKSPACE_SERVER ?? "http://127.0.0.1:3010";
   try {
     // `sites push` and `sites publish`; the other sites commands are its capabilities, as every module's are.
-    if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args);
+    if (command === "sites" && (args[0] === "push" || args[0] === "publish")) return await sites(terminal, await sessionOf(terminal, server), args, jsonErrors);
     // Backing up and restoring, on the server's machine and over its data rather than its API (EN3, operations.ts).
     if (command === "backup" || command === "restore") return await (await import("./operations.ts")).operations(command, args, terminal, env);
     switch (command) {
@@ -785,7 +923,8 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
       case "call": {
         const id = args.shift();
         if (!id) throw usageError("Name the capability to call, such as drive.file.list.");
-        const key = argument(args, "--key");
+        const named = argument(args, "--key");
+        const waiting = waitOptions(args);
         const given = args.shift();
         let input: unknown = {};
         if (given !== undefined) {
@@ -796,7 +935,12 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
             throw usageError("The input is not JSON. Write it as an object, such as '{\"name\":\"Plans\"}'.");
           }
         }
-        print(terminal, await run(terminal, await sessionOf(terminal, server), id, input, key));
+        const session = await sessionOf(terminal, server);
+        // A change goes with a key of its own, as its command does, so that an approval it needs lets it run once.
+        const entry = named ? undefined : (await catalogOf(terminal, session)).find((candidate) => candidate.id === id);
+        const change = Boolean(named) || entry?.kind === "command";
+        const key = named ?? (entry?.kind === "command" && !entry.oneTimeResult ? `cli-${randomUUID()}` : undefined);
+        print(terminal, change ? await perform(terminal, session, id, input, key, approvalOf(terminal, waiting, jsonErrors)) : await run(terminal, session, id, input, key));
         return exitCodes.ok;
       }
       case "files":
@@ -813,6 +957,18 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         print(terminal, task);
         return ["failed", "cancelled"].includes((task as { state: string }).state) ? exitCodes.taskFailed : exitCodes.ok;
       }
+      case "request": {
+        if (args.shift() !== "wait") throw usageError("request wait <id> is the command; workspace request get <id> says where one stands.");
+        const waiting = waitOptions(args);
+        const id = args.shift();
+        if (!id) throw usageError("Name the request, by the id the refusal gave.");
+        const session = await sessionOf(terminal, server);
+        const decided = await decision(terminal, session, id, waiting.seconds === undefined ? Infinity : terminal.now() + waiting.seconds * 1000);
+        print(terminal, decided);
+        if (decided.state === "approved") return exitCodes.ok;
+        if (decided.state === "waiting") return exitCodes.awaitingApproval;
+        return decided.state === "lapsed" ? exitCodes.lapsed : exitCodes.declined;
+      }
       case undefined:
       case "help":
       case "--help":
@@ -823,7 +979,7 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         // The words up to the first flag name a capability: drive folder create --name Plans.
         const words = [command];
         while (args.length && !args[0].startsWith("--")) words.push(args.shift()!);
-        return await generated(terminal, await sessionOf(terminal, server), words, args);
+        return await generated(terminal, await sessionOf(terminal, server), words, args, jsonErrors);
       }
     }
   } catch (error) {

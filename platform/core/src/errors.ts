@@ -14,7 +14,7 @@ export type ErrorCode = (typeof errorCodes)[number];
 export const resolutions = ["sign_in", "approve_yourself", "ask_resource_owner", "ask_admin", "forbidden_by_policy", "not_enabled"] as const;
 export type Resolution = typeof resolutions[number];
 export type ResolutionDetail =
-  | { resolution: Exclude<Resolution, "forbidden_by_policy"> }
+  | { resolution: Exclude<Resolution, "forbidden_by_policy">; request?: { id: string; state: string; link: string; expiresAt?: number } }
   | { resolution: "forbidden_by_policy"; rule: string; level: string };
 
 type DetailValue = string | number | boolean | null | DetailValue[] | { [key: string]: DetailValue };
@@ -41,7 +41,11 @@ export const errorBodySchema = {
   properties: {
     code: { type: "string", enum: [...errorCodes] }, message: { type: "string" },
     detail: { anyOf: [{
-      type: "object", properties: { resolution: { enum: [...resolutions] } },
+      type: "object", properties: {
+        resolution: { enum: [...resolutions] },
+        // Where there is a way to ask, the request made for it: its id, its state and the page that decides it (AGP-034).
+        request: { type: "object", required: ["id", "state", "link"], properties: { id: { type: "string" }, state: { type: "string" }, link: { type: "string" }, expiresAt: { type: "number" } } },
+      },
       if: { required: ["resolution"], properties: { resolution: { const: "forbidden_by_policy" } } },
       then: { required: ["rule", "level"], properties: { rule: { type: "string" }, level: { type: "string" } } },
     }, { type: "string" }] }, hint: { type: "string" }, hintCapabilities: { type: "array", items: { type: "string" } }, retryable: { type: "boolean" },

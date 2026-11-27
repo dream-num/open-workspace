@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type ThreadTask } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice } from "@open-workspace/chat-contracts";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
 import { withReturn } from "@open-workspace/core/navigation";
@@ -11,6 +11,7 @@ import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
+import { ThreadTaskStatus } from "./Task";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -228,25 +229,6 @@ export function TranslationToggle({ from, original, onToggle }: { from?: string;
   return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
 }
 
-function TaskState({ task, me, onCancel }: { task: ThreadTask; me: string; onCancel(id: string): Promise<void> }) {
-  const t = useT();
-  const [request, setRequest] = useState<"sending" | "requested">();
-  const [error, setError] = useState("");
-  const active = task.state === "queued" || task.state === "running" || task.state === "waiting_for_input";
-  async function cancel() {
-    setRequest("sending");
-    setError("");
-    try { await onCancel(task.task); setRequest("requested"); }
-    catch (failure) { setError(errorText(failure)); setRequest(undefined); }
-  }
-  return <div className="ch-task" role="group" aria-label={t("chat.task.status")}>
-    <span role="status">{t(`chat.task.${task.state}`)}</span>
-    {active && task.requester === me && task.canCancel && <button type="button" className="ch-follow" disabled={Boolean(request)} onClick={() => void cancel()}>
-      {request === "requested" ? t("chat.task.cancelRequested") : t("chat.task.cancel")}</button>}
-    {error && <span className="ch-error" role="alert">{error}</span>}
-  </div>;
-}
-
 function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
@@ -306,7 +288,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {asking && !translation && <div className="ch-translation">
           {asking === "loading" ? <p role="status">{t("chat.translating")}</p> : <p role="alert">{asking.error}</p>}
         </div>}
-        {app && message.thread && message.task && <TaskState key={message.task.task} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
+        {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
         {!app && message.files.map((card) => <Card key={card.id} card={card} message={message}/>)}
         {!app && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}

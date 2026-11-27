@@ -171,11 +171,14 @@ export const agentAccountsTable = (big: string) => `
   );
 `;
 
-export interface AgentAccountRow { workspace_id: string; id: string; person_id: string; name: string; person_name: string | null; created_at: number | string; updated_at: number | string }
+export interface AgentAccountRow { workspace_id: string; id: string; person_id: string; name: string; person_name: string | null; created_at: number | string; updated_at: number | string; paused_at?: number | string | null }
 export const agentAccountRow = (row: AgentAccountRow) => ({
   workspace: row.workspace_id, id: row.id, person: row.person_id, name: row.name, personName: row.person_name ?? row.person_id,
-  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at),
+  createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), ...(row.paused_at != null ? { pausedAt: Number(row.paused_at) } : {}),
 });
+// AGP-041: a person pauses their own agent in My agents. The account stays, with its name and its history.
+const agentPause = (big: string) => `ALTER TABLE agent_accounts ADD COLUMN paused_at ${big};`;
+accountsMigrations.push({ id: 254, name: "identity: a person's agent paused by them", sqlite: agentPause("INTEGER"), postgres: agentPause("BIGINT") });
 /** An agent's account with its person's name, as every read of one answers. */
 export const agentAccountSelect = "SELECT a.*, u.name AS person_name FROM agent_accounts a LEFT JOIN users u ON u.id = a.person_id";
 

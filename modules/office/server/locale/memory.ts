@@ -1,9 +1,11 @@
-import type { DocumentLocaleRecord, ExportRecord, OfficeRepository } from "./repository.ts";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, WorktreeRecord } from "./repository.ts";
 
 /** The Office repository in memory, for tests of what is built on it. */
 export function memoryOffice(): OfficeRepository {
   const locales = new Map<string, DocumentLocaleRecord>();
   const exports = new Map<string, ExportRecord>();
+  const reviews = new Map<string, DocumentReviewRecord>();
+  const worktrees = new Map<string, WorktreeRecord>();
   const key = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const copy = <T>(value: T): T => structuredClone(value);
   const repository: OfficeRepository = {
@@ -30,6 +32,30 @@ export function memoryOffice(): OfficeRepository {
       return copy(exports.get(at)!);
     },
     async exported(workspace, id, file) { const found = exports.get(key(workspace, id)); if (found) found.file = file; },
+    async review(workspace, file) { const found = reviews.get(key(workspace, file)); return found && copy(found); },
+    async saveReview(record, expectedVersion) {
+      const at = key(record.workspace, record.file);
+      if ((reviews.get(at)?.version ?? 0) !== expectedVersion) return false;
+      reviews.set(at, copy(record));
+      return true;
+    },
+    async worktree(workspace, id) { const found = worktrees.get(key(workspace, id)); return found && copy(found); },
+    async worktrees(workspace, file) {
+      return [...worktrees.values()].filter((entry) => entry.workspace === workspace && entry.file === file)
+        .sort((left, right) => right.written.at - left.written.at || right.id.localeCompare(left.id)).map(copy);
+    },
+    async openWorktree(workspace, file, author, scope) {
+      const found = [...worktrees.values()].find((entry) => entry.workspace === workspace && entry.file === file && entry.author === author && entry.scope === scope && entry.state === "written");
+      return found && copy(found);
+    },
+    async addWorktree(record) { worktrees.set(key(record.workspace, record.id), copy(record)); },
+    async moveWorktree(record, from) {
+      const at = key(record.workspace, record.id);
+      const kept = worktrees.get(at);
+      if (!kept || !from.includes(kept.state)) return false;
+      worktrees.set(at, copy(record));
+      return true;
+    },
     atomically: (change) => change(repository),
   };
   return repository;

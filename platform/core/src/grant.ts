@@ -173,6 +173,8 @@ const resourceKindFlags = {
   "identity.signingkey": true, // A key used by the workspace to sign identity tokens.
   "identity.grant": true, // A person's delegation to a specific app in an organization.
   "identity.grant.item": true, // One independently revocable act and resource item in an app grant.
+  "identity.agent": true, // One of a person's agents as My agents lists it, with its pause.
+  "identity.activity": true, // What a person's agents did for them, by task, and its undo.
   "organization.organization": true, // An organization whose directory, membership and settings have a common scope.
   "organization.member": true, // A membership and role in an organization.
   "organization.group": true, // A directory group, its members and its administrators.
@@ -208,6 +210,7 @@ const resourceKindFlags = {
   "workspace.task": true, // A queued task, its execution state and authorized result.
   "workspace.queue": true, // A queue of background work and its operating state.
   "workspace.result": true, // An authorized continuation of a workspace capability result.
+  "workspace.request": true, // A request for a grant, a confirmation, access or an exception, and its decision.
   "workspace.cluster": true, // The workspace cluster and its deployment settings.
   "workspace.node": true, // A machine registered as a cluster member.
   "workspace.token": true, // A token issued to let a machine join the cluster.

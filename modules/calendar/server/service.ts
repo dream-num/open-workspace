@@ -82,6 +82,11 @@ export function eventCapabilities(options: {
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  /** A capability with whom its invitations go to resolved for its confirmation (AGP-031). */
+  const inviting = (made: Capability, confirmation: NonNullable<Capability["confirmation"]>): Capability => ({ ...made, confirmation });
+  /** Everyone an event's invitations reach now: its guests, and those invited to one of its occurrences alone. */
+  const guestsOf = (record: { attendees: string[]; occurrences?: { attendees: string[] }[] }) =>
+    [...new Set([...record.attendees, ...(record.occurrences ?? []).flatMap((entry) => entry.attendees)])].sort();
   const now = () => epochMilliseconds(time.now());
 
   /* ---- Who people are. ---- */
@@ -448,7 +453,7 @@ export function eventCapabilities(options: {
       const { record, reach } = await reachEvent(context, input.event);
       return eventView(context, record, reach);
     }),
-    capability<EventInput & { time: TimeInput }>(ops.createEvent, async (input, context) => {
+    inviting(capability<EventInput & { time: TimeInput }>(ops.createEvent, async (input, context) => {
       const { calendar } = await access.require(context, input.calendar ?? primaryId(context.actor.id), "write");
       const { time: when, defaults } = eventTime(input.time, context);
       const recurrence = input.recurrence ? checkedRule(input.recurrence) : undefined;
@@ -470,8 +475,11 @@ export function eventCapabilities(options: {
         await invite();
       });
       return eventView(context, record, { level: "write", invited: false });
-    }),
-    capability<EventInput & { event: string; expectedVersion: number; scope?: "all" | "this" | "following"; recurrenceId?: string }>(ops.updateEvent, async (input, context) => {
+    }), async (input, context) => ({
+      shown: { guests: [...new Set((input.attendees as string[] | undefined) ?? [])].sort() },
+      bound: { calendar: input.calendar ?? primaryId(context.actor.id), time: input.time ?? null, recurrence: input.recurrence ?? null },
+    })),
+    inviting(capability<EventInput & { event: string; expectedVersion: number; scope?: "all" | "this" | "following"; recurrenceId?: string }>(ops.updateEvent, async (input, context) => {
       const { record: before, reach } = await writable(context, input.event);
       if (before.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${before.version}. Read it again and make the change from there.`);
       const target = input.calendar && input.calendar !== before.calendar ? (await access.require(context, input.calendar, "write")).calendar : undefined;
@@ -595,8 +603,15 @@ export function eventCapabilities(options: {
         await invite();
       });
       return { event: await eventView(context, after, target ? { level: "write", invited: false } : reach), ...(dropped.length ? { dropped } : {}) };
+    }), async (input, context) => {
+      // A change of time tells the event's guests as they are now, not as the input names them.
+      const { record } = await writable(context, String(input.event));
+      return {
+        shown: { guests: input.attendees ? [...new Set(input.attendees as string[])].sort() : guestsOf(record), targetVersion: `${record.version}` },
+        bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null, before: guestsOf(record) },
+      };
     }),
-    capability<{ event: string; scope?: "all" | "this" | "following"; recurrenceId?: string; expectedVersion?: number }>(ops.deleteEvent, async (input, context) => {
+    inviting(capability<{ event: string; scope?: "all" | "this" | "following"; recurrenceId?: string; expectedVersion?: number }>(ops.deleteEvent, async (input, context) => {
       const { record, reach } = await writable(context, input.event);
       if (input.expectedVersion !== undefined && record.version !== input.expectedVersion) throw new WorkspaceError("conflict", `The event is at version ${record.version}. Read it again and decide from there.`);
       const series = record.series;
@@ -639,6 +654,10 @@ export function eventCapabilities(options: {
         await cancelled();
       });
       return { deleted: false, event: await eventView(context, after, reach) };
+    }), async (input, context) => {
+      // Whoever is told of the cancellation: the event's guests as they are now.
+      const { record } = await writable(context, String(input.event));
+      return { shown: { guests: guestsOf(record), targetVersion: `${record.version}` }, bound: { scope: input.scope ?? "all", recurrenceId: input.recurrenceId ?? null } };
     }),
     capability<{ event?: string; recurrenceId?: string; response?: EventResponse; ics?: string }>(ops.respond, async (input, context) => {
       let id = input.event, response = input.response, rid: string | undefined;

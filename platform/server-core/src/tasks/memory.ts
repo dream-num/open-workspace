@@ -88,6 +88,12 @@ export function memoryTasks(): TaskRepository {
       else if (task.state === "running") task.cancelRequested = true;
       return copy(task);
     },
+    async wake(id, at) {
+      const task = tasks.get(id);
+      if (!task || task.state !== "waiting") return false;
+      task.runAfter = at;
+      return true;
+    },
     async retry(id, at) {
       const task = tasks.get(id);
       if (!task) return undefined;

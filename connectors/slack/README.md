@@ -10,8 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AGP-060, AGP-061, AGP-089 to AGP-091 |
 | Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md) |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the contract tests |
-| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. |
-
+| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. Its runbook for an administrator's agent, `skills/admin-slack`, is added to the server's skills as it starts (X9). |
 ## Owns
 
 - Slack signature verification, installation-scoped delivery ids, the speaker's own team and user id, and the thread to reply to
@@ -42,4 +41,4 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - Verify the exact incoming body before reading an event or answering a challenge.
 - A mention must identify a speaker on the installing team and come from a channel outside Slack Connect. Ignored deliveries carry fixed codes for logs and counters.
 - A Slack team and user id select a link made at workspace sign-in. A Slack profile or role grants no access.
-- The signing secret is an input to verification alone. The caller adds the bot credential when it sends.
+- The connector declares two credentials, `signingSecret` and `botToken`, both secret. The signing secret is an input to verification alone. The bot token is what requests are sent with, and the caller adds it when it sends.

@@ -359,11 +359,11 @@ export function createFlowAgents(options: FlowAgentsOptions) {
       try {
         await agents.prepare(acting);
         const output = await registry.execute(ANSWER_DECISION, input, acting);
-        await work.record(context, { capability: ANSWER_DECISION, effect: "write", outcome: "done", source, input, output, title, reason: `${person}'s rule names this flow.` });
+        await work.record(context, { capability: ANSWER_DECISION, effect: "write", outcome: "done", source, chain: acting.correlationId, request: acting.requestId, input, output, title, reason: `${person}'s rule names this flow.` });
       } catch (problem) {
         // Someone answered first, or the run no longer waits: nothing is left for the agent to do.
         if (isWorkspaceError(problem) && (problem.code === "conflict" || problem.code === "not_found")) continue;
-        await work.record(context, { capability: ANSWER_DECISION, effect: "write", outcome: "failed", source, title, reason: problem instanceof Error ? problem.message : String(problem) });
+        await work.record(context, { capability: ANSWER_DECISION, effect: "write", outcome: "failed", source, chain: acting.correlationId, request: acting.requestId, title, reason: problem instanceof Error ? problem.message : String(problem) });
       }
     }
   }

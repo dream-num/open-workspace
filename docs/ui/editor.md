@@ -137,6 +137,8 @@ Saving is **Save settings**, as Google names it; a conflict with someone else's 
 
 Not compared yet: Google's dialog was not captured for this step, so neither its sizes nor its tabs (General and Calculation) are recorded here. The next step that touches this dialog captures Google Sheets › File › Settings and Google Docs › File › Language at 1440×900 and 390×844, as the issue of G6 (#22) describes, and writes the differences here. The browser test `tests/office-locale.spec.ts` attaches a screenshot of the dialog.
 
+File › Agent changes, below File › Settings, opens the document's "Agent changes need review" (AP5) in the same dialog and with the same measures: one checkbox with its help in 12px/16px, disabled with the reason where it cannot be turned on, and below it "Worktrees of this document", a table in 12px/16px with the columns State, Written by, Reviewed by, Merged by and Actions (Open, Submit for review, Merge, Ask for changes, Discard, as the reader may). Open reloads the editor on the worktree, at `#/file/<id>/worktree/<worktree id>`. Google's editors have no such setting, so there is nothing to compare it with; its place follows theirs for what belongs to one document.
+
 ## Embedded
 
 A host's page opens a file's editor in a frame at `/embed/editor` with a session it was issued (AT-02; [Drive, Embedded picker](drive.md#embedded-picker) for the picker).

@@ -198,7 +198,7 @@ export function serviceAccounts(options: ServiceAccountsOptions) {
     return {
       user: { id: user.id, name: user.name }, kind: "service", scopes,
       workspace: { id: grant.workspace, name: service.workspaceName, role: administration ? "admin" : "guest" },
-      via: { client: client.id, name: client.name, grant: grant.id },
+      via: { client: client.id, name: client.name, grant: grant.id, ...(administration ? { administer: true as const } : {}) },
     };
   }
   /** Whether the organization opens administration to programs (`workspace.mcpAdministration`, decision 0024). */

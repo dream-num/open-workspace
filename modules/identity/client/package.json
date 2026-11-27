@@ -3,13 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The identity module's pages: which apps people may give access to their accounts (Admin), connecting an AI assistant, and signing in and security (the account menu)",
+  "description": "The identity module's pages: which apps people may give access to their accounts (Admin), My agents, connecting an AI assistant, and signing in and security (the account menu)",
   "exports": {
     ".": "./admin.tsx",
     "./connect": "./connect.tsx",
     "./security": "./security.tsx",
     "./platform-link": "./platform-link.tsx",
-    "./platform-task": "./platform-task.tsx"
+    "./platform-task": "./platform-task.tsx",
+    "./requests": "./requests.tsx",
+    "./agents": "./agents.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",
@@ -25,6 +27,11 @@
       }
     ],
     "client": [
+      {
+        "export": "myAgents",
+        "from": "./agents",
+        "order": 114
+      },
       {
         "export": "connectAssistant",
         "from": "./connect",
@@ -44,6 +51,11 @@
         "export": "platformTask",
         "from": "./platform-task",
         "order": 118
+      },
+      {
+        "export": "requestsPage",
+        "from": "./requests",
+        "order": 119
       }
     ]
   }

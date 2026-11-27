@@ -9,6 +9,7 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { MENTION_TASK_RECORD, TASK_BEARER } from "@open-workspace/server-core/task-credentials";
 import { installed } from "./modules.ts";
+import { withoutTaskProviders } from "./task-stand-in.testing.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
 /*
@@ -73,7 +74,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a delegat
     const api = await accountsServer(t, {
       WORKSPACE_DATABASE: engine, ...(postgres ? { WORKSPACE_DATABASE_URL: await postgres.database() } : {}),
       WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,models,copilot,auditfixture",
-    }, [...installed, fixture]);
+    }, [...installed, fixture], { accounts: withoutTaskProviders });
     const owner = await api.person("owner", "owner", "default", 600_000);
     const member = await api.person("member", "member", "default", 600_000);
     // An app that asked for scopes alone: its one item covers what the scopes allow, so only the record decides here.

@@ -66,6 +66,12 @@ export interface ExecutionContext {
   /** Set when the work belongs to a long-running task. */
   taskId?: string;
   /**
+   * The one act this call is, set by the pipeline when it takes the call (AGP-044): a retry of the same act, by the
+   * same idempotency key or as the same step of a task, carries the same id; a second act carries another. The audit
+   * record keeps it, and a person's activity shows it, so that one act retried is not read as two.
+   */
+  operationId?: string;
+  /**
    * Asks a capability that declares `preview: true` for what it would do, without doing it: a flow's test run
    * (FLW-021). Such a call changes nothing and answers in the shape of the capability's output. A capability that
    * declares no preview is never called with it; the pipeline refuses the call.

@@ -2,6 +2,8 @@ import { createHmac } from "node:crypto";
 import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
 
 export const testSecret = "test-signing-secret";
+/** A value for each credential the connector declares. */
+export const testCredentials = { signingSecret: testSecret, botToken: "test-bot-token" };
 export const now = 1_800_000_000_000;
 
 export function signed(rawBody: string, timestamp = String(now / 1000), secret = testSecret): PlatformDelivery {

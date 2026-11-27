@@ -88,6 +88,20 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres") 
     assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
     return answer.body as T;
   };
+  /**
+   * A tool that reaches outside the workspace, called by an app for its person: the app is asked first, its person
+   * confirms signed in, and the same call then runs (AGP-031).
+   */
+  const confirmed = async <T>(name: string, input: object, headers: Headers, who: Headers, mailed = false): Promise<{ isError?: boolean; value: T }> => {
+    const asked = await server.mcp("tools/call", { name, arguments: input }, headers);
+    const request = asked.body.result?.structuredContent?.detail?.request as { id: string } | undefined;
+    assert.ok(asked.body.result?.isError && request, `${name} was not asked about first: ${JSON.stringify(asked.body)}`);
+    // Where the organization's mail goes through the relay, the person is told by mail too, with the link that decides
+    // it: that mail leaves first, so that what this test reads of the relay afterwards is the act's alone.
+    if (mailed) await until(() => received, (mail) => mail.some((entry) => /asks you to confirm an act/.test(entry.data) && entry.data.includes("Auto-Submitted")));
+    await ok("workspace.request.decide", { id: request.id, decision: "approve" }, who);
+    return tool<T>(name, input, headers);
+  };
   const hedy = await server.person("hedy", "owner");
   const versions = new Map<string, number>();
   const set = async (key: string, value: unknown) => {
@@ -98,12 +112,12 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres") 
   // Each test sets the fixture's server as it needs it; it is shared by the process.
   await ok("notificationsfixture.server.offer", { ready: false }, hedy);
   await ok("notificationsfixture.mail.catch", { on: false }, hedy);
-  return { ...server, tool, ok, hedy, set, verify };
+  return { ...server, tool, confirmed, ok, hedy, set, verify };
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
 test(database + ": the workspace's own mail leaves only as the organization chose, by a task, from its primary domain, over HTTP and MCP", async (context) => {
-  const { tool, ok, capability, person, app, hedy, set, verify, database: store } = await workspace(context, database);
+  const { tool, confirmed, ok, capability, person, app, hedy, set, verify, database: store } = await workspace(context, database);
   const bob = await person("bob", "member");
 
   // Nothing chosen: Admin says so and why, a test is refused, and an invitation waits for its address as before.
@@ -143,15 +157,15 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   const administrator = await app("Hedy's administration client", hedy, "read write administer");
   assert.equal((await tool("outbound_sender_get", {}, administrator.headers)).isError, true);
   await set("workspace.mcpAdministration", true);
-  const tested = await tool<{ task: string; from: string }>("outbound_message_test", { to: "nobody@refused.test" }, administrator.headers);
+  const tested = await confirmed<{ task: string; from: string }>("outbound_message_test", { to: "nobody@refused.test" }, administrator.headers, hedy, true);
   assert.equal(tested.isError, undefined, JSON.stringify(tested.value));
   assert.equal(tested.value.from, "no-reply@acme.test");
   const failing = await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "failing");
   assert.match(failing.value.lastFailure!.reason, /550 5\.1\.1 no such user/);
   // A test that reaches the relay makes it ready again.
   await ok("outbound.message.test", { to: "hedy@example.com" }, hedy);
-  const tests = await until(() => received, (mail) => mail.some((entry) => entry.to === "hedy@example.com"));
-  assert.match(tests.find((entry) => entry.to === "hedy@example.com")!.data, /^Subject: Test message from /m);
+  const isTest = (entry: Received) => entry.to === "hedy@example.com" && /^Subject: Test message from /m.test(entry.data);
+  assert.ok((await until(() => received, (mail) => mail.some(isTest))).some(isTest));
   await until(() => ok<MailSenderView>("outbound.sender.get", {}, hedy), (answer) => answer.state === "ready" && answer.lastSent !== undefined);
 
   // Every message is a declared event without its words, and in the audit log.
@@ -165,7 +179,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
 });
 
 test(database + ": a notice reaches a group in each reader's language, in their list and by mail through the organization's server, over HTTP and MCP", async (context) => {
-  const { tool, ok, capability, person, app, hedy, set, verify, database: store } = await workspace(context, database);
+  const { tool, confirmed, ok, capability, person, app, hedy, set, verify, database: store } = await workspace(context, database);
   const bob = await person("bob", "member");
   const carol = await person("carol", "member");
   const dan = await person("dan", "member");
@@ -210,7 +224,7 @@ test(database + ": a notice reaches a group in each reader's language, in their 
 
   // Over MCP, by an app Hedy let administer for her: to one person, to their phones only. Nothing shows in Dan's list.
   const assistant = await app("Hedy's assistant", hedy, "read write administer");
-  const pushed = await tool<NoticeView>("notifications_notice_send", { audience: { kind: "person", id: "dan" }, title: "Your laptop is ready", text: "Collect it at the desk.", channels: ["push"], urgency: "high" }, assistant.headers);
+  const pushed = await confirmed<NoticeView>("notifications_notice_send", { audience: { kind: "person", id: "dan" }, title: "Your laptop is ready", text: "Collect it at the desk.", channels: ["push"], urgency: "high" }, assistant.headers, hedy);
   assert.equal(pushed.isError, undefined, JSON.stringify(pushed.value));
   assert.deepEqual([pushed.value.audience.name, pushed.value.urgency], ["dan", "high"]);
   const listed = await until(() => tool<{ notices: NoticeView[] }>("notifications_notice_list", { limit: 1 }, assistant.headers), (answer) => answer.value.notices[0]?.state === "sent");

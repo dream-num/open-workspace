@@ -96,6 +96,11 @@ export interface TaskRepository {
   releaseHeld(owner: string, at: number): Promise<number>;
   /** Cancels a task that is not running, at once; asks a running one to stop. Answers the task as it is after. */
   cancel(id: string, at: number): Promise<TaskRecord | undefined>;
+  /**
+   * Makes a waiting task due at `at`: what it waited for, a decision on a request, has arrived (AP3). Answers whether
+   * it was waiting; a task in any other state stays as it is.
+   */
+  wake(id: string, at: number): Promise<boolean>;
   /** Puts a failed or cancelled task back in its queue, with its attempts counted afresh. */
   retry(id: string, at: number): Promise<TaskRecord | undefined>;
   /** Forgets tasks that ended before a time. */

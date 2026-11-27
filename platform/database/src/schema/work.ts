@@ -2,8 +2,11 @@ import type { Delegation } from "@open-workspace/core/api";
 import type { Actor } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
-import type { AuditRecord } from "@open-workspace/server-core/audit";
+import { activityTaskOf } from "@open-workspace/core/agent-activity";
+import { auditAgentOf, type AuditRecord } from "@open-workspace/server-core/audit";
 import type { IdempotencyEntry } from "@open-workspace/server-core/idempotency";
+import type { RequestKind, RequestState } from "@open-workspace/core/request";
+import { decidersNow, type RequestRecord } from "@open-workspace/server-core/requests/repository";
 import type { TaskRecord } from "@open-workspace/server-core/tasks/repository";
 import type { Migration } from "./migration.ts";
 
@@ -115,7 +118,81 @@ export const workMigrations: Migration[] = [{
     CREATE INDEX audit_log_resource ON audit_log (workspace_id, resource_id, seq);
     CREATE INDEX audit_log_at ON audit_log (workspace_id, at);
   `,
+}, {
+  // AP3: requests for grants, confirmations, access and exceptions, beside the tasks that wait for them. What a
+  // request is asked by and for is one JSON text; what it is found and decided by are columns. `deciders` holds the
+  // keys of the deciders in turn, each between line feeds, so that "what may I decide" reads the organization's
+  // waiting requests and nothing else. At most one request with a key waits in an organization.
+  id: 250,
+  name: "requests and their decisions",
+  sqlite: requests("INTEGER"),
+  postgres: requests("BIGINT"),
+}, {
+  // AGP-044: a person's activity and the administrators' audit name the same task, operation and grant. Each is kept in
+  // a column of its own, with the agent or app a record was made through, so that a person's tasks are read without
+  // opening every record's JSON. The records already there get what their JSON says.
+  id: 253,
+  name: "the audit's task, operation, grant and agent",
+  sqlite: `
+    ALTER TABLE audit_log ADD COLUMN activity_task TEXT;
+    ALTER TABLE audit_log ADD COLUMN operation_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_items TEXT;
+    ALTER TABLE audit_log ADD COLUMN agent_id TEXT;
+    UPDATE audit_log SET
+      activity_task = COALESCE(json_extract(delegation, '$.task'), correlation_id, request_id),
+      grant_id = json_extract(delegation, '$.grant'),
+      agent_id = COALESCE(json_extract(delegation, '$.client'), json_extract(actor, '$.agent.id'),
+        CASE WHEN json_extract(actor, '$.kind') IN ('service', 'agent') THEN actor_id END);
+    CREATE INDEX audit_log_agent ON audit_log (workspace_id, actor_id, seq) WHERE agent_id IS NOT NULL;
+    CREATE INDEX audit_log_task ON audit_log (workspace_id, activity_task);
+  `,
+  postgres: `
+    ALTER TABLE audit_log ADD COLUMN activity_task TEXT;
+    ALTER TABLE audit_log ADD COLUMN operation_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_id TEXT;
+    ALTER TABLE audit_log ADD COLUMN grant_items TEXT;
+    ALTER TABLE audit_log ADD COLUMN agent_id TEXT;
+    UPDATE audit_log SET
+      activity_task = COALESCE(delegation::json ->> 'task', correlation_id, request_id),
+      grant_id = delegation::json ->> 'grant',
+      agent_id = COALESCE(delegation::json ->> 'client', actor::json -> 'agent' ->> 'id',
+        CASE WHEN actor::json ->> 'kind' IN ('service', 'agent') THEN actor_id END);
+    CREATE INDEX audit_log_agent ON audit_log (workspace_id, actor_id, seq) WHERE agent_id IS NOT NULL;
+    CREATE INDEX audit_log_task ON audit_log (workspace_id, activity_task);
+  `,
 }];
+
+function requests(big: string) {
+  return `
+  CREATE TABLE requests (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    key TEXT NOT NULL,
+    asker_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    route TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    deciders TEXT NOT NULL,
+    life_ms ${big} NOT NULL,
+    created_at ${big} NOT NULL,
+    expires_at ${big} NOT NULL,
+    decided_at ${big},
+    decided_by TEXT,
+    reason TEXT,
+    used_at ${big},
+    task_id TEXT
+  );
+  CREATE UNIQUE INDEX requests_waiting ON requests (workspace_id, key) WHERE state = 'waiting';
+  CREATE INDEX requests_key ON requests (workspace_id, key, created_at);
+  CREATE INDEX requests_asker ON requests (workspace_id, asker_id, created_at);
+  CREATE INDEX requests_state ON requests (workspace_id, state, created_at);
+  CREATE INDEX requests_expiry ON requests (state, expires_at);
+  CREATE INDEX requests_decided ON requests (decided_at);
+`;
+}
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const parsed = <T>(text: string | null): T | undefined => text === null ? undefined : JSON.parse(text) as T;
@@ -156,14 +233,21 @@ export const envelopeOf = (row: { envelope: string }) => JSON.parse(row.envelope
 export interface AuditRow {
   id: string; workspace_id: string; at: number; actor: string; channel: string; capability: string; outcome: string; request_id: string;
   correlation_id: string | null; task_id: string | null; delegation?: string | null; operation: string | null;
+  activity_task?: string | null; operation_id?: string | null; grant_items?: string | null;
 }
-export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation, resource_id";
+export const auditColumns = "id, workspace_id, at, actor_id, actor, channel, capability, outcome, request_id, correlation_id, task_id, delegation, operation, resource_id, activity_task, operation_id, grant_id, grant_items, agent_id";
+/** How many columns a record is written to. */
+export const auditColumnCount = auditColumns.split(",").length;
 export const auditValues = (record: AuditRecord) => [record.id, record.workspace, record.at, record.actor.id, json(record.actor), record.channel, record.capability,
-  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null];
+  record.outcome, record.requestId, record.correlationId ?? null, record.taskId ?? null, json(record.delegation), json(record.operation), record.operation?.resource?.id ?? null,
+  // A record a module writes itself names no task: it gets the one its request and chain say (AGP-044).
+  record.task ?? activityTaskOf(record), record.operationId ?? null, record.delegation?.grant ?? null, json(record.grantItems), auditAgentOf(record) ?? null];
 export const auditRow = (row: AuditRow): AuditRecord => ({
   id: row.id, workspace: row.workspace_id, at: row.at, actor: JSON.parse(row.actor) as Actor, channel: row.channel as AuditRecord["channel"],
   capability: row.capability, outcome: row.outcome as AuditRecord["outcome"], requestId: row.request_id,
   ...(row.correlation_id !== null ? { correlationId: row.correlation_id } : {}), ...(row.task_id !== null ? { taskId: row.task_id } : {}),
+  ...(row.activity_task ? { task: row.activity_task } : {}), ...(row.operation_id ? { operationId: row.operation_id } : {}),
+  ...(row.grant_items ? { grantItems: JSON.parse(row.grant_items) as string[] } : {}),
   ...(row.operation ? { operation: JSON.parse(row.operation) as AuditRecord["operation"] } : {}),
   ...(row.delegation ? { delegation: JSON.parse(row.delegation) as Delegation } : {}),
 });
@@ -176,3 +260,27 @@ export const idempotencyRow = (row: IdempotencyRow): IdempotencyEntry => ({
   state: row.state as IdempotencyEntry["state"], ...(row.output !== null ? { output: JSON.parse(row.output) } : {}), createdAt: row.created_at, expiresAt: row.expires_at,
 });
 export { json };
+
+export interface RequestRow {
+  id: string; workspace_id: string; kind: string; state: string; key: string; asker_id: string; body: string; route: string; stage: number; deciders: string;
+  life_ms: number | string; created_at: number | string; expires_at: number | string; decided_at: number | string | null; decided_by: string | null; reason: string | null;
+  used_at: number | string | null; task_id: string | null;
+}
+/** The deciders in turn as the column keeps them: each key between line feeds, so that one is found whole. */
+export const decidersText = (keys: readonly string[]) => keys.length ? `\n${keys.join("\n")}\n` : "";
+export const deciderNeedle = (key: string) => `\n${key}\n`;
+export const requestColumns = "id, workspace_id, kind, state, key, asker_id, body, route, stage, deciders, life_ms, created_at, expires_at, decided_at, decided_by, reason, used_at, task_id";
+export function requestValues(request: RequestRecord) {
+  const { id, workspace, kind, state, key, route, stage, lifeMs, createdAt, expiresAt, decidedAt, decidedBy, reason, usedAt, task, ...body } = request;
+  return [id, workspace, kind, state, key, request.asker.id, JSON.stringify(body), JSON.stringify(route), stage, state === "waiting" ? decidersText(decidersNow(request)) : "",
+    lifeMs, createdAt, expiresAt, decidedAt ?? null, json(decidedBy), reason ?? null, usedAt ?? null, task ?? null];
+}
+export function requestRow(row: RequestRow): RequestRecord {
+  const body = JSON.parse(row.body) as Omit<RequestRecord, "id" | "workspace" | "kind" | "state" | "key" | "route" | "stage" | "lifeMs" | "createdAt" | "expiresAt">;
+  return {
+    id: row.id, workspace: row.workspace_id, kind: row.kind as RequestKind, state: row.state as RequestState, key: row.key, ...body,
+    route: JSON.parse(row.route) as string[][], stage: row.stage, lifeMs: Number(row.life_ms), createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+    ...(row.decided_at !== null ? { decidedAt: Number(row.decided_at) } : {}), ...(row.decided_by ? { decidedBy: JSON.parse(row.decided_by) as { id: string; name: string } } : {}),
+    ...(row.reason !== null ? { reason: row.reason } : {}), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}), ...(row.task_id !== null ? { task: row.task_id } : {}),
+  };
+}

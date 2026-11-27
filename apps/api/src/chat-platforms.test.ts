@@ -18,6 +18,7 @@ const publicOrigin = "https://workspace.example.test";
 const fakeToken = "test-only-bot-credential";
 const rotated = "test-only-replacement";
 const engines = ["sqlite", "postgres"] as const;
+const isSet = (row: { credentials: { id: string; set: boolean }[] }, id: string) => row.credentials.find(field => field.id === id)?.set;
 
 async function fixture(t: TestContext, engine: typeof engines[number]) {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -88,6 +89,8 @@ for (const engine of engines) {
     assert.equal(platforms.status, 200);
     assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").supports,
       { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true });
+    assert.deepEqual(platforms.body.find((p: { platform: string }) => p.platform === "slack").credentials,
+      [{ id: "signingSecret", secret: true }, { id: "botToken", secret: true }]);
     const input = { platform: "slack", installation: "test-team", appName: "Named app" };
     for (const installation of [".", "..", "\u0000", "\ud800"]) {
       assert.equal((await call(ops.create.id, { ...input, installation })).status, 400);
@@ -97,7 +100,7 @@ for (const engine of engines) {
     const { installation, manifest, requestUrl } = created.body;
     assert.equal(installation.state, "pending");
     assert.equal("botUserId" in installation, false);
-    assert.equal(installation.signingSecretSet, false);
+    assert.deepEqual(installation.credentials, [{ id: "signingSecret", secret: true, set: false }, { id: "botToken", secret: true, set: false }]);
     assert.equal(manifest.settings.event_subscriptions.request_url, requestUrl);
     assert.equal(requestUrl, publicOrigin + "/workspace-api/chat-platforms/slack/test-team/events");
     const [listed] = (await call(ops.list.id, {})).body;
@@ -110,15 +113,18 @@ for (const engine of engines) {
     assert.equal((await call(ops.update.id, { id, state: "off" }, second)).status, 404);
     assert.equal((await call(ops.remove.id, { id }, second)).status, 404);
     for (const state of ["pending", "active"]) assert.equal((await call(ops.update.id, { id, state })).status, 400);
-    assert.equal((await call(ops.list.id, {})).body[0].signingSecretSet, false);
+    assert.equal(isSet((await call(ops.list.id, {})).body[0], "signingSecret"), false);
+    // Only what the platform's connector declares can be entered.
+    assert.equal((await call(ops.update.id, { id, credentials: { appSecret: "test-only-undeclared" } })).status, 400);
+    assert.equal((await call(ops.update.id, { id, credentials: {} })).status, 400);
+    assert.equal((await call(ops.update.id, { id, signingSecret: testSecret })).status, 400);
     assert.equal((await call(ops.update.id, { id, botUserId })).status, 400);
-    const configured = await call(ops.update.id, { id, botToken: fakeToken });
+    const configured = await call(ops.update.id, { id, credentials: { botToken: fakeToken } });
     assert.equal(configured.body.botUserId, botUserId);
     assert.equal(configured.body.state, "pending");
-    const active = await call(ops.update.id, { id, signingSecret: testSecret });
+    const active = await call(ops.update.id, { id, credentials: { signingSecret: testSecret } });
     assert.equal(active.body.state, "active");
-    assert.equal(active.body.signingSecretSet, true);
-    assert.equal(active.body.botTokenSet, true);
+    assert.deepEqual(active.body.credentials, [{ id: "signingSecret", secret: true, set: true }, { id: "botToken", secret: true, set: true }]);
     assert.equal((await call(ops.update.id, { id, state: "off" })).body.state, "off");
     assert.equal((await call(ops.update.id, { id, state: "on" })).body.state, "active");
     assert.equal((await call(ops.remove.id, { id })).status, 200);
@@ -137,7 +143,7 @@ for (const engine of engines) {
     assert.ok((await mcp(ops.platforms.id)).some((p: { platform: string }) => p.platform === "slack"));
     const made = await mcp(ops.create.id, input);
     const key = made.installation.id;
-    assert.equal((await mcp(ops.update.id, { id: key, signingSecret: rotated, botToken: fakeToken })).state, "active");
+    assert.equal((await mcp(ops.update.id, { id: key, credentials: { signingSecret: rotated, botToken: fakeToken } })).state, "active");
     assert.equal((await mcp(ops.list.id))[0].id, key);
     const refused = await ws.mcp("tools/call", { name: toolName(ops.remove.id), arguments: { id: key } }, agent.headers);
     assert.equal(refused.body.result.structuredContent.detail.resolution, "approve_yourself");
@@ -169,8 +175,8 @@ for (const engine of engines) {
       noCredentials(response);
       assert.equal(response.status, 200);
     };
-    await change(first.id, { signingSecret: testSecret }, admin);
-    await change(second.id, { signingSecret: testSecret, botToken: fakeToken }, other);
+    await change(first.id, { credentials: { signingSecret: testSecret } }, admin);
+    await change(second.id, { credentials: { signingSecret: testSecret, botToken: fakeToken } }, other);
     const send = async (path: string, payload: object | string, secret = testSecret, retry = false) => {
       const raw = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
       const signature = signed(raw, String(Math.floor(Date.now() / 1000)), secret);
@@ -189,8 +195,8 @@ for (const engine of engines) {
     assert.equal((await send(first.path, challenge)).status, 200);
     const previous = await listed(admin);
     noCredentials(previous);
-    assert.equal(previous.signingSecretSet, true);
-    assert.equal(previous.botTokenSet, false);
+    assert.equal(isSet(previous, "signingSecret"), true);
+    assert.equal(isSet(previous, "botToken"), false);
     assert.equal(typeof previous.verifiedAt, "number");
 
     // Publication fails after the installation and its credentials have been changed inside the transaction.
@@ -198,7 +204,7 @@ for (const engine of engines) {
     try {
       for (const [operation, input] of [
         [ops.create.id, { platform: "slack", installation: "uncommitted" }],
-        [ops.update.id, { id: first.id, signingSecret: rotated, botToken: fakeToken }],
+        [ops.update.id, { id: first.id, credentials: { signingSecret: rotated, botToken: fakeToken } }],
         [ops.remove.id, { id: first.id }],
       ] as const) {
         const failed = await ws.capability(operation, input, admin);
@@ -223,7 +229,7 @@ for (const engine of engines) {
     assert.equal((await send(first.path, mention)).status, 200);
     assert.equal(await saved(first.id), undefined);
     assert.deepEqual(await handovers("default"), []);
-    await change(first.id, { botToken: fakeToken }, admin);
+    await change(first.id, { credentials: { botToken: fakeToken } }, admin);
     assert.equal((await send(first.path, mention, "incorrect-test-key")).status, 401);
     assert.equal((await send(first.path, " ".repeat(1024 * 1024 + 1))).status, 413);
     assert.equal((await send(second.path, { type: "event_callback" })).status, 400);
@@ -264,7 +270,7 @@ for (const engine of engines) {
       delegation: { client: first.id, grant: grant.id, name: preview.body.app.name } });
     assert.ok(!JSON.stringify(events).includes(mention.event.text));
 
-    await change(first.id, { signingSecret: rotated }, admin);
+    await change(first.id, { credentials: { signingSecret: rotated } }, admin);
     const ignored = { ...mention, event_id: "ignored-delivery", event: { type: "reaction_added" } };
     assert.equal((await send(first.path, ignored)).status, 401);
     assert.equal((await send(first.path, ignored, rotated)).status, 200);
@@ -290,7 +296,7 @@ for (const engine of engines) {
     const store = ws.database.chatPlatforms;
     for (const org of ["default", "second"]) {
       await store.create({ appName: "Test", id: org, workspace: org, platform: "slack", installation: org, botUserId, state: "pending",
-        createdAt: now, updatedAt: now, createdBy: "test-admin" });
+        credentials: {}, createdAt: now, updatedAt: now, createdBy: "test-admin" });
       for (const age of [0, 2, 8]) await store.claim({ installationId: org, deliveryId: String(age), receivedAt: now - age * day, outcome: "from_a_bot", state: "ignored" });
     }
     const owner = await ws.person("other-admin", "owner", "second");

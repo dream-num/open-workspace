@@ -70,6 +70,11 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
   // a cluster sends them to the collab process its consistent hashing gives the unit (N4, cluster/gateway.ts): the
   // sessions of one document meet on one process, which is also what a Univer license for one node needs.
   const forUnit = unit ? `?unitID=${encodeURIComponent(unit)}` : "";
+  // A worktree of the document (AP5), opened at `#/file/<id>/worktree/<worktree id>`: the SDK's Worktree client gives
+  // the worktree's own snapshot, changeset and session addresses, so a person with edit access works in an agent's
+  // worktree as in the document, beside the agent. Loaded only then, so that no other document carries it.
+  const worktree = unit ? worktreeIn(unit) : undefined;
+  const branch = worktree ? (await import("@univerjs-pro/collaboration-worktree-client")).createWorktreeCollaborationConfig({ origin: window.location.origin, worktreeID: worktree }) : undefined;
   // The history viewer mounts inside the editor's container, which it finds by id.
   container.id ||= `univer-${crypto.randomUUID()}`;
   const history = await historyOf(kind)?.();
@@ -85,14 +90,14 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
       authzUrl: `${base()}/authz`,
-      snapshotServerUrl: `${base()}/snapshot`,
-      collabSubmitChangesetUrl: `${base()}/comb`,
-      collabWebSocketUrl: `${base().replace(/^http/, "ws")}/comb/connect${forUnit}`,
+      snapshotServerUrl: branch?.snapshotServerUrl ?? `${base()}/snapshot`,
+      collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
+      collabWebSocketUrl: `${branch?.collabWebSocketUrl ?? `${base().replace(/^http/, "ws")}/comb/connect`}${forUnit}`,
       loginUrlKey: `${window.location.origin}/`,
       uploadFileServerUrl: `${base()}/stream/file/upload`,
       signUrlServerUrl: `${base()}/file/{fileID}/sign-url`,
       downloadEndpointUrl: `${window.location.origin}/`,
-      wsSessionTicketUrl: `${base()}/user/session-ticket${forUnit}`,
+      wsSessionTicketUrl: `${branch?.wsSessionTicketUrl ?? `${base()}/user/session-ticket`}${forUnit}`,
       sendChangesetTimeout: 200,
     }],
     // The editor shell answers a conflict itself (ENT-001): it keeps what the person changed as a draft and offers to
@@ -102,6 +107,12 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
     ...(history ? [[history.plugin, { univerContainerId: container.id, historyServerUrl: `${base()}/history` }] as Entry] : []),
   ];
   return { plugins, openHistory: history?.open };
+}
+
+/** The worktree of `unit` the page's address opens, if it names one: `#/file/<unit>/worktree/<worktree id>`. */
+export function worktreeIn(unit: string) {
+  const [, first, id, part, worktree] = window.location.hash.replace(/^#/, "").split("?")[0].split("/");
+  return first === "file" && id === unit && part === "worktree" && worktree ? decodeURIComponent(worktree) : undefined;
 }
 
 /** Registers plugins as `collaborationPlugins` answers them, on a Univer made in plugin mode. */

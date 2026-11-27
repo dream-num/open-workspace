@@ -37,6 +37,9 @@ const auditSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, at: { type: "number" }, channel: { type: "string" }, capability: { type: "string" }, outcome: { type: "string" },
     requestId: { type: "string" }, correlationId: { type: "string" }, taskId: { type: "string" }, workspace: { type: "string" },
+    task: { type: "string", description: "The task the call belongs to: the same id the person's activity groups by (identity.activity.list)." },
+    operationId: { type: "string", description: "The one act the call is: a retry of the same act carries the same id, a second act another." },
+    grantItems: { type: "array", items: { type: "string" }, description: "The items of the app's grant that allowed the call." },
     actor: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, kind: { type: "string" } } },
     operation: {
       type: "object", description: "Service and resource attribution, when the operation supplies it.",
@@ -48,9 +51,13 @@ const auditSchema: JsonSchema = {
           type: "object", description: "For a residency check that refused: what was about to be done with the organization's data, and where.",
           properties: { action: { type: "string", enum: ["store", "process", "send"] }, organizationRegion: { type: "string" }, region: { type: "string" }, destination: { type: "string" } },
         },
+        acts: { type: "array", items: { type: "object", properties: { act: { type: "string" }, resource: { type: "string" } } }, description: "For an agent's or app's call: the acts it was, on which kinds of resource." },
+        reaches: { type: "array", items: { type: "string" } }, recipients: { type: "array", items: { type: "string" } },
+        refusal: { type: "object", properties: { resolution: { type: "string" }, request: { type: "string" } }, description: "For a call refused: the way out it named, and the request that waits." },
+        queued: { type: "string", description: "The task the call was answered with." }, undoes: { type: "string", description: "For an undo: the operation it undid." },
       },
     },
-    delegation: { type: "object", description: "The app the actor acted through, when an app did it for them.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" } } },
+    delegation: { type: "object", description: "The app the actor acted through, when an app did it for them, with the grant.", properties: { client: { type: "string" }, name: { type: "string" }, grant: { type: "string" }, task: { type: "string" } } },
   },
 };
 const eventSchema: JsonSchema = {
@@ -59,7 +66,7 @@ const eventSchema: JsonSchema = {
 };
 
 /** What picks records of the audit, for the page and for an export (ENT-015). */
-type AuditQuery = { actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number };
+type AuditQuery = { actor?: string; capability?: string; outcome?: string; kind?: string; resource?: string; from?: number; to?: number; task?: string; operation?: string; grant?: string; agent?: string };
 const auditQuery = {
   actor: { type: "string", description: "The id of the person, app or service that acted." },
   capability: { type: "string", description: "One capability, by its whole id." },
@@ -68,11 +75,15 @@ const auditQuery = {
   resource: { type: "string", description: "The id of the file or other resource the records are about." },
   from: { type: "number", description: "The start of the period, in milliseconds since 1970, included." },
   to: { type: "number", description: "The end of the period, in milliseconds since 1970, not included." },
+  task: { type: "string", description: "One task, by the id a person's activity shows for it." },
+  operation: { type: "string", description: "One operation: an act and every retry of it." },
+  grant: { type: "string", description: "The calls made under one grant of an app." },
+  agent: { type: "string", description: "The calls made through one agent or app: an app's client id, a service account's id, or the account of a person's Workspace Agent." },
 } as const;
 /** The most records one export holds. Google's Admin console exports a log's search to a sheet by the same tens of thousands. */
 const EXPORT_MOST = 10_000;
 
-const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id"];
+const CSV_COLUMNS = ["time", "actor_id", "actor_name", "actor_kind", "app", "channel", "capability", "outcome", "resource_type", "resource_id", "request_id", "correlation_id", "task_id", "task", "operation_id", "grant_id"];
 /**
  * A field as CSV writes it (RFC 4180): quoted when it holds a comma, a quote or a line break. A field a spreadsheet
  * would take for a formula is written as text, with a leading apostrophe, as OWASP's CSV injection advice has it:
@@ -87,6 +98,7 @@ export function auditCsv(records: AuditRecord[]) {
   const rows = records.map((record) => [
     new Date(record.at).toISOString(), record.actor.id, record.actor.name, record.actor.kind, record.delegation?.name, record.channel, record.capability, record.outcome,
     record.operation?.resource?.type, record.operation?.resource?.id, record.requestId, record.correlationId, record.taskId,
+    record.task, record.operationId, record.delegation?.grant,
   ].map(csvField).join(","));
   return [CSV_COLUMNS.join(","), ...rows].join("\r\n") + "\r\n";
 }
@@ -103,7 +115,7 @@ export function workCapabilities(options: { tasks?: Tasks; audit?: AuditReposito
   const found: Capability[] = [];
   if (audit) found.push(capability<AuditQuery & { before?: string; limit?: number }>({
     ...query, id: "admin.audit.list", acts: [{ act: "read", resource: "admin.audit" }],
-    description: "The organization's audit log, newest first: every command run and every call refused, with who, through what, as part of which request and chain, and how it ended. Filter by a period, a person, a file, a kind of action, a capability or an outcome; `before` is the last record of the page before.",
+    description: "The organization's audit log, newest first: every command run and every call refused, with who, through what, as part of which request and chain, and how it ended. Each names its task, its operation and, for an app's call, the grant and its items: the ids a person's activity shows (identity.activity.list), so that two tasks, one act retried and one act shown twice are told apart. Filter by a period, a person, a file, a kind of action, a capability, an outcome, a task, an operation, a grant or an agent; `before` is the last record of the page before.",
     input: { type: "object", additionalProperties: false, properties: { ...auditQuery, before: { type: "string" }, limit } },
     output: { type: "array", items: auditSchema },
   }, async (input, context) => {

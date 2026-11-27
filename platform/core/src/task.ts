@@ -25,6 +25,13 @@ export type TaskPriority = "interactive" | "batch";
 export interface TaskReach {
   capability: string;
   confirmedInput?: string;
+  /**
+   * For a capability that resolves what its act will do (`confirmation` in server-core), the SHA-256 of what was
+   * resolved and confirmed: the act runs only while it still resolves the same (AGP-031).
+   */
+  confirmedAct?: string;
+  /** The rule that forbade the call and was excepted for it by an administrator's approved request (AGP-011). */
+  exceptedRule?: string;
   /** Private operation identity for idempotent reuse of a single-use item by the same task. */
   operation?: { key: string; fingerprint: string; idempotencyKey?: string };
   /** Which conditions applied when the capability was called. */
@@ -40,7 +47,7 @@ const id = { type: "string", minLength: 1 };
 export const taskReachSchema = {
   type: "object", additionalProperties: false, required: ["capability", "channel", "items", "uses", "targets"],
   properties: {
-    capability: id, confirmedInput: { type: "string" }, channel: { enum: ["page", "http", "mcp", "cli", "automation"] },
+    capability: id, confirmedInput: { type: "string" }, confirmedAct: { type: "string" }, exceptedRule: { type: "string" }, channel: { enum: ["page", "http", "mcp", "cli", "automation"] },
     operation: { type: "object", additionalProperties: false, required: ["key", "fingerprint"],
       properties: { key: { type: "string" }, fingerprint: { type: "string" }, idempotencyKey: { type: "string" } } },
     conditions: { type: "object", additionalProperties: { type: "boolean" } },

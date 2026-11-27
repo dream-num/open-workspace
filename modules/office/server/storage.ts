@@ -2,6 +2,7 @@ import type { ICommentDatabaseAdapter } from "@univerjs-pro/collaboration-commen
 import type { IFileBlobStore, IFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-service";
 import type { IHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-service";
 import type { IDatabaseAdapter } from "@univerjs-pro/collaboration-service";
+import type { IWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-service";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -20,6 +21,8 @@ export interface CollaborationStorage {
   history: IHistoryDatabaseAdapter;
   /** Comment threads: their text and state. Their anchors are in the documents. */
   comments: ICommentDatabaseAdapter;
+  /** Worktrees (AP5): their state, their drafts' changesets and their merge results. Their units are the documents'. */
+  worktrees: IWorktreeDatabaseAdapter;
   /** Where the files the SDK converts are kept, when not in the data directory's `files` folder. */
   fileBlobs?(directory: string): IFileBlobStore;
   /** What the deployment's administrator should know of where the SDK keeps its data. */

@@ -11,9 +11,11 @@ import { finished, type TaskView } from "@open-workspace/core/task";
  */
 
 interface AuditRecord {
-  id: string; at: number; actor: { id: string; name: string; kind: string }; channel: string; capability: string; outcome: string; requestId: string; correlationId?: string; taskId?: string;
-  /** The app the person acted through. */
-  delegation?: { client: string; name: string };
+  id: string; at: number; actor: { id: string; name: string; kind: string; agent?: { id: string; name: string } }; channel: string; capability: string; outcome: string; requestId: string; correlationId?: string; taskId?: string;
+  /** The task and the operation the record belongs to: the ids the person's own activity shows (AGP-044). */
+  task?: string; operationId?: string;
+  /** The app the person acted through, with the grant it acted under. */
+  delegation?: { client: string; name: string; grant?: string };
   /** The file or other resource the record is about. */
   operation?: { resource?: { type: string; id: string } };
 }
@@ -66,6 +68,11 @@ export function Audit() {
   const [kind, setKind] = useState("");
   const [person, setPerson] = useState("");
   const [file, setFile] = useState("");
+  // The ids a person's activity shows for a task, an act and a grant: asked by one, the audit tells two tasks, one
+  // act retried and one act shown twice apart (AGP-044).
+  const [task, setTask] = useState("");
+  const [operation, setOperation] = useState("");
+  const [grant, setGrant] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -77,9 +84,10 @@ export function Audit() {
     return {
       ...(outcome ? { outcome } : {}), ...(search.trim() ? { capability: search.trim() } : {}), ...(kind ? { kind } : {}),
       ...(person.trim() ? { actor: person.trim() } : {}), ...(file.trim() ? { resource: file.trim() } : {}),
+      ...(task.trim() ? { task: task.trim() } : {}), ...(operation.trim() ? { operation: operation.trim() } : {}), ...(grant.trim() ? { grant: grant.trim() } : {}),
       ...(start !== undefined ? { from: start } : {}), ...(end !== undefined ? { to: end + 24 * 60 * 60 * 1000 } : {}),
     };
-  }, [outcome, search, kind, person, file, from, to]);
+  }, [outcome, search, kind, person, file, task, operation, grant, from, to]);
   const load = useCallback((before?: string) => {
     capability<AuditRecord[]>("admin.audit.list", { ...filter, ...(before ? { before } : {}), limit: page })
       .then((found) => { setRecords((shown) => before ? [...(shown ?? []), ...found] : found); setMore(found.length === page); setFailure(""); })
@@ -101,6 +109,9 @@ export function Audit() {
       <label className="ad-field">{t("admin.audit.to")}<input className="ad-input" aria-label={t("admin.audit.to")} type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.person")}<input className="ad-input" aria-label={t("admin.audit.person")} placeholder={t("admin.audit.personHint")} value={person} onChange={(event) => setPerson(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.file")}<input className="ad-input" aria-label={t("admin.audit.file")} placeholder={t("admin.audit.fileHint")} value={file} onChange={(event) => setFile(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.task")}<input className="ad-input" aria-label={t("admin.audit.task")} placeholder={t("admin.audit.taskHint")} value={task} onChange={(event) => setTask(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.operation")}<input className="ad-input" aria-label={t("admin.audit.operation")} placeholder={t("admin.audit.operationHint")} value={operation} onChange={(event) => setOperation(event.target.value)}/></label>
+      <label className="ad-field">{t("admin.audit.grant")}<input className="ad-input" aria-label={t("admin.audit.grant")} placeholder={t("admin.audit.grantHint")} value={grant} onChange={(event) => setGrant(event.target.value)}/></label>
       <label className="ad-field">{t("admin.audit.kind")}<select className="ad-input" aria-label={t("admin.audit.kind")} value={kind} onChange={(event) => setKind(event.target.value)}>
         <option value="">{t("admin.audit.anyKind")}</option>
         {KINDS.map(([prefix, label]) => <option key={prefix} value={prefix}>{t(label)}</option>)}
@@ -119,12 +130,18 @@ export function Audit() {
     {failure && <p className="ad-error" role="alert">{failure}</p>}
     {!records && !failure && <p className="ad-message" role="status">{t("admin.loading")}</p>}
     {records && (records.length === 0 ? <p className="ad-message">{t("admin.audit.none")}</p> : <table className="ad-table" aria-label={t("admin.audit.title")}>
-      <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th></tr></thead>
+      <thead><tr><th>{t("admin.audit.when")}</th><th>{t("admin.audit.who")}</th><th>{t("admin.audit.capability")}</th><th>{t("admin.audit.about")}</th><th>{t("admin.audit.ids")}</th><th>{t("admin.audit.through")}</th><th>{t("admin.audit.outcome")}</th></tr></thead>
       <tbody>{records.map((record) => <tr key={record.id}>
         <td>{when(record.at)}</td>
-        <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name }) : record.actor.name}</td>
+        <td>{record.actor.kind === "system" ? t("admin.audit.system") : record.delegation ? t("admin.audit.byApp", { person: record.actor.name, app: record.delegation.name })
+          : record.actor.agent ? t("admin.audit.byApp", { person: record.actor.name, app: record.actor.agent.name }) : record.actor.name}</td>
         <td><code className="ad-code" title={record.correlationId ? t("admin.audit.chain", { id: record.correlationId }) : undefined}>{record.capability}</code></td>
         <td>{record.operation?.resource ? <button type="button" className="ad-link" onClick={() => setFile(record.operation!.resource!.id)}><code className="ad-code">{record.operation.resource.id}</code></button> : null}</td>
+        <td className="ad-audit-ids">
+          {record.task && <button type="button" className="ad-link" aria-label={t("admin.audit.taskOf", { id: record.task })} title={t("admin.audit.taskOf", { id: record.task })} onClick={() => setTask(record.task!)}><code className="ad-code">{record.task}</code></button>}
+          {record.operationId && <button type="button" className="ad-link" aria-label={t("admin.audit.operationOf", { id: record.operationId })} title={t("admin.audit.operationOf", { id: record.operationId })} onClick={() => setOperation(record.operationId!)}><code className="ad-code">{record.operationId}</code></button>}
+          {record.delegation?.grant && <button type="button" className="ad-link" aria-label={t("admin.audit.grantOf", { id: record.delegation.grant })} title={t("admin.audit.grantOf", { id: record.delegation.grant })} onClick={() => setGrant(record.delegation!.grant!)}><code className="ad-code">{record.delegation.grant}</code></button>}
+        </td>
         <td>{t(`admin.channel.${record.channel}`)}</td>
         <td><span className={`ad-status${record.outcome === "done" ? "" : " refused"}`}>{t(`admin.outcome.${record.outcome}`)}</span></td>
       </tr>)}</tbody>

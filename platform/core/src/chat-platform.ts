@@ -93,28 +93,71 @@ export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
 export type PlatformSent = { message: string } | PlatformFailure;
 export type PlatformIdentified = { botUserId: string } | PlatformFailure;
 
+/** The one request that carries the installation's stored credentials themselves, where a platform issues its
+ * bearer in exchange for them. The caller sends it at once and never queues, stores or logs it. */
+export interface PlatformCredentialRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+/** The bearer for later requests and the seconds it stays valid, counted from the platform's answer. */
+export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFailure;
+
 export interface PlatformManifestOptions {
   appName: string;
-  requestUrl: string;
+  /** Absent while the installation's id is not known yet (`installationFrom`): the configuration is then written
+   * without the address, which the administrator copies once it is. */
+  requestUrl?: string;
 }
+
+/** One value an installation keeps for a platform, under the id its connector gives it. A secret is kept in the
+ * secret store and never answered. A value that is not secret, such as an app's public id, is shown again. */
+export interface PlatformCredentialField {
+  id: string;
+  secret: boolean;
+}
+/** The values of the fields a connector declared, by id. A field that was not entered yet is absent. */
+export type PlatformCredentials = Readonly<Record<string, string>>;
 
 export interface ChatPlatformConnector {
   readonly platform: string;
   readonly supports: Readonly<PlatformSupport>;
-  /** Verify the original body with the signing secret from the caller and its clock in Unix milliseconds. */
-  verify(delivery: PlatformDelivery, secret: string, now: number): boolean;
+  /** What an installation keeps for this platform, in the order its setup asks for it. The caller keeps each
+   * under its id and hands back exactly these, and an installation is ready once every one is there. */
+  readonly credentials: readonly PlatformCredentialField[];
+  /** The ids among them that requests are sent with: the one credential that is itself the bearer, or those
+   * `authorize` exchanges for one. A change to them identifies the bot again, and `revoked` is said of them alone. */
+  readonly sendsWith: readonly string[];
+  /** Where the platform's own id of an installation is one of these credentials, its id: the administrator then
+   * enters it once, as that credential, and a mention's `installation` is its value. Absent where the administrator
+   * names the installation when creating it. The credential is not a secret, since it is part of an address. */
+  readonly installationFrom?: string;
+  /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
+   * Credentials that lack what the check needs verify nothing. */
+  verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;
+  /** Present where a platform encrypts what it delivers. After verification it returns the delivery with its plain
+   * body, which deliveryId, read and the registry's installation then take, or nothing when the credentials do
+   * not open it. A connector without it is given the delivery as it arrived. */
+  open?(delivery: PlatformDelivery, credentials: PlatformCredentials): PlatformDelivery | undefined;
   /** After verification, use this id to claim a delivery once per installation. Challenges may have no id. */
   deliveryId(delivery: PlatformDelivery): string | undefined;
   /** The caller must verify this delivery before interpreting it or answering its challenge. */
   read(delivery: PlatformDelivery): PlatformEvent;
+  /** Present where no credential is itself the bearer: the request that exchanges those of `sendsWith` for one,
+   * or a failure while one of them is missing. Without it the single credential of `sendsWith` is the bearer. */
+  authorize?(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure;
+  /** Reads the answer to authorize. `revoked` means the credential no longer works, not only the bearer. */
+  authorized?(response: PlatformResponse): PlatformBearer;
   identify(): PlatformRequest;
   identified(response: PlatformResponse): PlatformIdentified;
   private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
   /** Non-HTTPS links and links on a platform without link support return unsupported. */
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
   state(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest;
-  /** The message id can be passed to a later edit. Platform error text stays inside the connector. */
-  sent(response: PlatformResponse): PlatformSent;
+  /** The message id can be passed to a later edit. Platform error text stays inside the connector. The caller
+   * also passes the request it sent, for a platform whose answer to an edit does not repeat the message's id. */
+  sent(response: PlatformResponse, request?: Extract<PlatformRequest, { kind: "request" }>): PlatformSent;
   manifest(options: PlatformManifestOptions): Record<string, unknown>;
 }
 
@@ -158,6 +201,11 @@ export const platformRequestSchema: JsonSchema = {
   ],
 };
 export const platformResponseSchema = object({ status: { type: "integer" }, body: text });
+export const platformCredentialRequestSchema = object({ method: id, url: id, headers, body: text });
+export const platformBearerSchema: JsonSchema = {
+  oneOf: [object({ bearer: id, expiresIn: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
+};
 export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
-export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id });
+export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id }, ["appName"]);
+export const platformCredentialFieldSchema = object({ id, secret: flag });
 export const platformManifestSchema: JsonSchema = { type: "object" };

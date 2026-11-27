@@ -5,6 +5,9 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayFormats } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { ActivityList, type ReadTasks } from "./AgentActivity";
+import "./connect.css";
+import "./agents.css";
 import { serviceAccountCapabilities as ops, serviceScopes, type ServiceAccount, type ServiceAccountIssue, type ServiceScope } from "@open-workspace/core/service-account";
 
 /*
@@ -38,6 +41,7 @@ export default function ServiceAccounts() {
   const [rotating, setRotating] = useState<ServiceAccount>();
   const [revoking, setRevoking] = useState<ServiceAccount>();
   const [reaching, setReaching] = useState<ServiceAccount>();
+  const [watching, setWatching] = useState<ServiceAccount>();
   const [issued, setIssued] = useState<ServiceAccountIssue>();
 
   const load = useCallback(() => {
@@ -85,6 +89,7 @@ export default function ServiceAccounts() {
         <td>{account.usedAt === undefined ? t("identity.sa.never") : when(account.usedAt)}</td>
         <td><span className={`ad-status${account.state === "disabled" ? " not_loaded" : ""}`}>{t(account.state === "disabled" ? "identity.sa.disabled" : "identity.sa.active")}</span></td>
         <td><div className="id-actions">
+          <button type="button" className="ad-button" aria-label={t("identity.agents.sa.activityOf", { name: account.name })} onClick={() => setWatching(account)}>{t("identity.agents.sa.activity")}</button>
           <button type="button" className="ad-button" aria-label={t("identity.sa.editOf", { name: account.name })} onClick={() => setEditing(account)}>{t("identity.sa.edit")}</button>
           <button type="button" className="ad-button" aria-label={t("identity.sa.rotateOf", { name: account.name })} onClick={() => setRotating(account)}>{t("identity.sa.rotate")}</button>
           <button type="button" className="ad-button" aria-label={t("identity.sa.revokeOf", { name: account.name })} disabled={!account.credentials.length} onClick={() => setRevoking(account)}>{t("identity.sa.revoke")}</button>
@@ -98,6 +103,7 @@ export default function ServiceAccounts() {
     {rotating && <Rotate account={rotating} onClose={() => setRotating(undefined)} onDone={(issue) => { setRotating(undefined); setIssued(issue); load(); }} when={when}/>}
     {revoking && <Revoke account={revoking} onClose={() => setRevoking(undefined)} onDone={() => { setRevoking(undefined); load(); }}/>}
     {reaching && <ReachOf account={reaching} onClose={() => setReaching(undefined)}/>}
+    {watching && <ActivityOf account={watching} onClose={() => setWatching(undefined)}/>}
     {issued && <Issued issue={issued} when={when} onClose={() => setIssued(undefined)}/>}
   </section>;
 }
@@ -252,6 +258,20 @@ function Revoke({ account, onClose, onDone }: { account: ServiceAccount; onClose
 }
 
 /** What the account was given a role on, by name. A file's name is looked up where the administrator may see it. */
+/**
+ * What a service account did, by task, for the administrators who manage it (AGP-043): the list a person has of their
+ * own agents in My agents, read for the account. Nothing is undone from here: an act of the organization's is put
+ * right by whoever may do that to the resource.
+ */
+function ActivityOf({ account, onClose }: { account: ServiceAccount; onClose(): void }) {
+  const t = useT();
+  const read = useCallback<ReadTasks>((input) => callCapability("identity.serviceaccount.activity.list", { ...input, account: account.id }), [account.id]);
+  return <Dialog title={t("identity.agents.sa.activityOf", { name: account.name })} className="id-dialog id-activity" onClose={onClose}>
+    <ActivityList read={read} undo={false} empty={t("identity.agents.sa.none")} label={t("identity.agents.sa.activityOf", { name: account.name })}/>
+    <div className="ad-actions"><button type="button" className="ad-button" onClick={onClose}>{t("identity.sa.close")}</button></div>
+  </Dialog>;
+}
+
 function ReachOf({ account, onClose }: { account: ServiceAccount; onClose(): void }) {
   const t = useT();
   const [reach, setReach] = useState<(Reach & { name?: string })[]>();

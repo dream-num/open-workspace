@@ -18,10 +18,12 @@ export function connectorAudience(memberships?: Pick<Memberships, "groupsOf">) {
   return { inGroups, offeredTo };
 }
 
-export function mentionableConnectors(repository: AutomationRepository, memberships: Pick<Memberships, "groupsOf"> | undefined, isOn: (workspace: string) => Promise<boolean>): Mentionable {
+export function mentionableConnectors(repository: AutomationRepository, memberships: Pick<Memberships, "groupsOf"> | undefined,
+  isOn: (workspace: string) => Promise<boolean>): Mentionable {
   const { offeredTo } = connectorAudience(memberships);
   async function view(connector: Connector, person: string, place: MentionPlace): Promise<MentionableConnector | undefined> {
-    if (!connector.enabled || connector.review !== "allowed" || !connector.audience.places.includes(place) || !await offeredTo(connector, person)) return;
+    if (!connector.enabled || !connector.audience.places.includes(place) || !await offeredTo(connector, person)) return;
+    if (connector.kind === "mcp" && !connector.operations.some(operation => operation.state === "allowed")) return;
     const description = connector.card?.description ?? connector.description ?? "";
     return { id: connector.id, name: connector.name, kind: connector.kind, description: description.replace(/\s+/g, " ").trim() };
   }

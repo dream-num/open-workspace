@@ -14,4 +14,5 @@ test("the Slack manifest keeps the full supplied URL and requests only the bot s
   for (const url of ["http://example.test", "https://user@example.test", "https://example.test/events#fragment"]) {
     assert.throws(() => manifest({ appName: "Workspace", requestUrl: url }), /Slack events URL/);
   }
+  assert.throws(() => manifest({ appName: "Workspace" }), /Slack events URL/);
 });

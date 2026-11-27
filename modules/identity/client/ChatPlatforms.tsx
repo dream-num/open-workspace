@@ -11,18 +11,18 @@ import { chatPlatformCapabilities as ops, chatPlatformEvents, type ChatInstallat
 import "./apps.css";
 import "./chat-platforms.css";
 
-interface Platform { platform: string; supports: PlatformSupport }
+interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[] }
 interface Created { installation: ChatInstallation }
 const home = "#/admin/p/identity.platforms";
+const credentialInput = "credential.";
 const features = {
   identify: "identity.platformSetup.identify", privateReplies: "identity.platformSetup.privateReplies",
   threads: "identity.platformSetup.threads", editAnswer: "identity.platformSetup.editAnswer", states: "identity.platformSetup.states",
   directMessages: "identity.platformSetup.directMessages", files: "identity.platformSetup.files", links: "identity.platformSetup.links",
 } satisfies Record<keyof PlatformSupport, string>;
-// A platform's own names for what an administrator enters, where they differ from the workspace's.
-const feishuNames = { installation: "identity.platformSetup.feishuTenant", signingSecret: "identity.platformSetup.feishuSigning", botToken: "identity.platformSetup.feishuBot" };
-const named: Record<string, { installation?: string; signingSecret?: string; botToken?: string }> = {
-  slack: { installation: "identity.platformSetup.slackTeam" }, feishu: feishuNames, lark: feishuNames,
+// A platform's own name for the id an installation is made under, where it has one.
+const installationNames: Record<string, string> = {
+  slack: "identity.platformSetup.slackTeam", feishu: "identity.platformSetup.feishuApp", lark: "identity.platformSetup.feishuApp",
 };
 
 function Status({ row }: { row: ChatInstallation }) {
@@ -122,7 +122,7 @@ function Create({ platform, onCreate }: { platform: string; onCreate: (result: C
     <form className="ad-card id-form" onSubmit={submit}>
       <h2>{t("identity.platformSetup.nameApp")}</h2>
       <label htmlFor="platform-name">{t("identity.platformSetup.appName")}</label><input id="platform-name" name="appName" required/>
-      <label htmlFor="platform-installation">{t(named[platform]?.installation ?? "identity.platformSetup.installation")}</label>
+      <label htmlFor="platform-installation">{t(installationNames[platform] ?? "identity.platformSetup.installation")}</label>
       <input id="platform-installation" name="installation" required/>
       {error && <p className="ad-error" role="alert">{t(error)}</p>}
       <div><button className="ad-button primary" disabled={busy}>{t("identity.platformSetup.create")}</button></div>
@@ -163,10 +163,13 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const fields = Object.fromEntries([...new FormData(form)].filter(([, value]) => value !== ""));
-    if (!Object.keys(fields).length) { setError("identity.platformSetup.enterValue"); return; }
+    const entered = [...new FormData(form)].filter(([, value]) => value !== "").map(([name, value]) => [name, String(value)] as const);
+    if (!entered.length) { setError("identity.platformSetup.enterValue"); return; }
+    // The connector declares the credentials, and the capability takes them as a map by their ids.
+    const credentials = Object.fromEntries(entered.filter(([name]) => name.startsWith(credentialInput)).map(([name, value]) => [name.slice(credentialInput.length), value]));
+    const botUserId = entered.find(([name]) => name === "botUserId")?.[1];
     form.reset();
-    void update(fields);
+    void update({ ...(Object.keys(credentials).length ? { credentials } : {}), ...(botUserId === undefined ? {} : { botUserId }) });
   }
   async function remove() {
     setBusy(true);
@@ -189,17 +192,21 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
     </section>
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
       {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: row.platform })}</p>}
-      {(["signingSecret", "botToken"] as const).map(field => <fieldset key={field}>
-        <label htmlFor={field}>{t(named[row.platform]?.[field] ?? `identity.platformSetup.${field}`)}</label>
-        <small id={field + "-state"}>{t(row[`${field}Set`] ? "identity.platformSetup.set" : "identity.platformSetup.notSet")}</small>
-        <input id={field} name={field} type="password" autoComplete="new-password" aria-describedby={field + "-state"} disabled={busy}/>
-      </fieldset>)}
+      {row.credentials.map(field => {
+        const input = credentialInput + field.id, name = `identity.platformCredential.${row.platform}.${field.id}`, label = t(name);
+        // One input for each credential the platform's connector declares. A platform this page has no words for shows the field's id.
+        return <fieldset key={field.id}>
+          <label htmlFor={input}>{label === name ? field.id : label}</label>
+          <small id={input + "-state"}>{field.set && field.value !== undefined ? t("identity.platformSetup.setTo", { value: field.value }) : t(field.set ? "identity.platformSetup.set" : "identity.platformSetup.notSet")}</small>
+          <input id={input} name={input} type={field.secret ? "password" : "text"} autoComplete={field.secret ? "new-password" : "off"} aria-describedby={input + "-state"} disabled={busy}/>
+        </fieldset>;
+      })}
       {platform?.supports.identify === false && <><label htmlFor="bot-id">{t("identity.platformSetup.botId")}</label>
         <input id="bot-id" name="botUserId" disabled={busy}/></>}
       <div><button className="ad-button primary" disabled={busy}>{t("identity.platformSetup.save")}</button></div>
     </form>
     <div className="id-actions">
-      {row.state === "off" ? <button className="ad-button" disabled={busy || (row.reason === "revoked" && !row.botTokenSet)}
+      {row.state === "off" ? <button className="ad-button" disabled={busy || (row.reason === "revoked" && row.credentials.some(field => !field.set))}
         onClick={() => void update({ state: "on" })}>{t("identity.platformSetup.turnOn")}</button> :
         <button className="ad-button" disabled={busy} onClick={() => void update({ state: "off" })}>{t("identity.platformSetup.turnOff")}</button>}
       <button className="ad-button" disabled={busy} onClick={() => { setError(""); setRemoving(true); }}>{t("identity.platformSetup.remove")}</button></div>

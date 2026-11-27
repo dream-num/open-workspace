@@ -56,7 +56,9 @@ for (const viewport of chatViewports) {
       await main.getByRole("button", { name: "Copy Request address" }).click();
       await expect(main.getByText("Copied", { exact: true })).toHaveCount(2);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address);
-      const signing = main.getByLabel("Signing secret", { exact: true }), bot = main.getByLabel("Bot token", { exact: true });
+      // The page draws one input for each credential the connector declares. It has no words for the fixture platform, so the labels are the ids.
+      const signing = main.getByLabel("signingSecret", { exact: true }), bot = main.getByLabel("botToken", { exact: true });
+      await expect(main.locator("form.id-form fieldset")).toHaveCount(2);
       await expect(signing).toHaveAttribute("type", "password");
       await expect(bot).toHaveAttribute("type", "password");
       await expectSetupState("Waiting for the secrets");
@@ -107,7 +109,7 @@ for (const viewport of chatViewports) {
       await bot.fill("test-revoked");
       await main.getByRole("button", { name: "Save credentials" }).click();
       await expect(main.getByText("Off", { exact: true })).toBeVisible();
-      await expect(main.getByText(/Bot token revoked at .+/)).toBeVisible();
+      await expect(main.getByText(/The platform refused the credentials at .+/)).toBeVisible();
       await expect(main.getByRole("button", { name: "Turn on" })).toBeDisabled();
       await attachChatScreen(page, info, "Off after revocation");
       await main.getByRole("button", { name: "Remove" }).click();
@@ -124,7 +126,7 @@ for (const viewport of chatViewports) {
   });
 }
 
-test("AGP-091: Feishu and Lark are offered with what they support, and their setup asks for the tenant key", async ({ browser }) => {
+test("AGP-091: Feishu and Lark are offered with what they support, and their setup asks for the App ID", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const [page] = pages;
   try {
@@ -145,7 +147,7 @@ test("AGP-091: Feishu and Lark are offered with what they support, and their set
     await main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "feishu", exact: true }) }).getByRole("link", { name: "Set up" }).click();
     await expect(main.getByRole("heading", { name: "Set up feishu" })).toBeVisible();
     await expect(main.getByLabel("App name")).toBeVisible();
-    await expect(main.getByLabel("Tenant key", { exact: true })).toBeVisible();
+    await expect(main.getByLabel("App ID", { exact: true })).toBeVisible();
     await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
   } finally { await closeAccounts(pages); }
 });

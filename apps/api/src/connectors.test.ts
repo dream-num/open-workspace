@@ -340,7 +340,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Off by default: Settings offers no adding, and adding is refused with the setting's name.
     assert.equal((await w.offeredTo(ada)).mayAdd, false);
     // Adding a server reaches outside, so her assistant is asked first; Ada confirms, and the call is then refused by
-    // the setting. The confirmation holds for that one act until it has run.
+    // the setting. The confirmation was claimed by that call, so the next one asks again (AGP-031).
     const asked = await tool("automation_connector_add", own, assistant.headers);
     const request = /Request ([0-9a-f-]{36}) waits for a decision/.exec(asked.text)?.[1];
     assert.ok(asked.isError && request, asked.text);
@@ -351,6 +351,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // On: Ada adds hers, over MCP, connected with her key at once.
     await ok("admin.setting.change", { key: "automation.peopleAddServers", value: true, expectedVersion: 0 }, hedy);
     assert.equal((await w.offeredTo(ada)).mayAdd, true);
+    const reasked = await tool("automation_connector_add", own, assistant.headers);
+    const second = /Request ([0-9a-f-]{36}) waits for a decision/.exec(reasked.text)?.[1];
+    assert.ok(reasked.isError && second && second !== request, reasked.text);
+    await ok("workspace.request.decide", { id: second, decision: "approve" }, ada);
     const hers = await done<Connector>("automation_connector_add", own, assistant.headers);
     assert.deepEqual([hers.addedBy?.id, hers.operations.find((operation) => operation.name === "list_opportunities")?.state], ["ada", "allowed"]);
     assert.deepEqual((await w.offeredTo(ada)).connectors.map((entry) => [entry.name, entry.own, entry.connection?.state]), [["My notes server", true, "connected"]]);

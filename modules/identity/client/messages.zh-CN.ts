@@ -148,6 +148,7 @@ export default {
   "identity.platformCredential.googlechat.serviceAccountEmail": "服务账号电子邮件地址",
   "identity.platformCredential.googlechat.privateKey": "服务账号密钥（JSON）",
   "identity.platformCredential.googlechat.customerId": "Google Workspace 客户 ID",
+  "identity.platformCredential.googlechat.domainId": "Google Workspace 网域 ID",
   "identity.platformSetup.identifyOnSave": "保存凭据后，{platform} 会提供机器人用户 ID。",
   "identity.platformSetup.setTo": "已设置：{value}",
   "identity.platformSetup.turnOn": "开启",

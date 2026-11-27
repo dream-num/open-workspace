@@ -139,7 +139,7 @@ test("AGP-091: Slack, Feishu, Lark and Google Chat are offered with what they su
     // Each card names what the platform's connector declares, in its order and with the labels of the installation's form.
     for (const [name, credentials] of [["Slack", [["Signing secret", true], ["Bot token", true]]],
       ...["Feishu", "Lark"].map(name => [name, [["App ID", false], ["App Secret", true], ["Verification Token", true], ["Encrypt Key", true]]] as const),
-      ["Google Chat", [["Project number", false], ["Service account email", false], ["Service account key (JSON)", true], ["Google Workspace customer ID", false]]]] as const) {
+      ["Google Chat", [["Project number", false], ["Service account email", false], ["Service account key (JSON)", true], ["Google Workspace customer ID", false], ["Google Workspace domain ID", false]]]] as const) {
       const declared = main.getByLabel(`Credentials ${name} issues`, { exact: true });
       await expect(declared.locator("dt")).toHaveText(credentials.map(([label]) => label));
       await expect(declared.locator("dd")).toHaveText(credentials.map(([, secret]) => secret ? "Secret, never shown again" : "Shown once entered"));

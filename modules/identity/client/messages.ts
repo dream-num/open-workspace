@@ -147,6 +147,7 @@ export default {
   "identity.platformCredential.googlechat.serviceAccountEmail": "Service account email",
   "identity.platformCredential.googlechat.privateKey": "Service account key (JSON)",
   "identity.platformCredential.googlechat.customerId": "Google Workspace customer ID",
+  "identity.platformCredential.googlechat.domainId": "Google Workspace domain ID",
   "identity.platformSetup.identifyOnSave": "When you save the credentials, {platform} supplies the bot user ID.",
   "identity.platformSetup.setTo": "Set: {value}",
   "identity.platformSetup.turnOn": "Turn on",

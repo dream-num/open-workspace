@@ -15,7 +15,8 @@ import "./settings.css";
  * who wrote, who reviewed and who merged each. Google's editors have no such setting; it sits beside File › Settings,
  * where they keep what belongs to one document, and follows that dialog's measures (docs/ui/editor.md).
  *
- * Whoever manages the document turns it on or off; everyone else sees it as it is. Where it cannot be turned on,
+ * Whoever manages the document turns it on or off; everyone else sees it as it is. A submitted worktree is reviewed by
+ * those who may review or merge it; to others its review is disabled with the reason. Where it cannot be turned on,
  * because the organization does not offer worktrees, the file is a PDF, or the server has no Worktree service, the
  * switch is shown disabled with that reason, in the reader's language; the server says the same in English to programs.
  */
@@ -116,9 +117,15 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
               {worktree.state === "written" && can(file, "canEdit") && <button type="button" disabled={busy}
                 onClick={() => { location.hash = `#/file/${file.id}/worktree/${encodeURIComponent(worktree.id)}`; location.reload(); }}>{t("office.review.join")}</button>}
               {worktree.canSubmit && <button type="button" disabled={busy} onClick={() => { void act(ids.submit, worktree.id); }}>{t("office.review.submit")}</button>}
-              {/* A submitted worktree is merged, or given back, from its review, where the result is shown first (AGP-052). */}
-              {worktree.state === "submitted" && <button type="button" className={worktree.canMerge ? "primary" : undefined} disabled={busy}
+              {/* A submitted worktree is merged, or given back, from its review, where the result is shown first (AGP-052).
+                  The result holds changes nobody merged yet, so it is shown only to those who may review or merge it;
+                  everyone else sees the worktree's state and why they cannot look (the owner, 2026-11-28). */}
+              {worktree.state === "submitted" && worktree.canPreview && <button type="button" className={worktree.canMerge ? "primary" : undefined} disabled={busy}
                 onClick={() => setReviewing(worktree)}>{t("office.review.review")}</button>}
+              {worktree.state === "submitted" && !worktree.canPreview && <>
+                <button type="button" disabled title={t("office.review.reviewHidden")} aria-describedby={`${id}-hidden-${worktree.id}`}>{t("office.review.review")}</button>
+                <span className="office-settings-limit" id={`${id}-hidden-${worktree.id}`}>{t("office.review.reviewHidden")}</span>
+              </>}
               {worktree.canDiscard && <button type="button" disabled={busy} onClick={() => { void act(ids.discard, worktree.id); }}>{t("office.review.discard")}</button>}
             </td>
           </tr>)}</tbody>

@@ -72,6 +72,7 @@ export default {
   "office.review.requestChanges": "Ask for changes",
   "office.review.discard": "Discard",
   "office.review.review": "Review changes",
+  "office.review.reviewHidden": "Only the document's owner, whoever manages it and its reviewers see what merging would make, since it holds changes nobody has merged yet.",
   "office.review.reviewTitle": "Review agent changes",
   "office.review.reviewLoading": "Working out what merging would make of the document…",
   "office.review.reviewWritten": "Written by {who}",

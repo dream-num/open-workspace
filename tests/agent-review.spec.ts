@@ -8,7 +8,7 @@ import { SERVER } from "./support/workspace";
  * "Agent changes need review" (AP5; AGP-050 to AGP-053), on the server with accounts, as a document's owner sees it
  * in File › Agent changes: the entry disabled with the reason until the organization offers worktrees, the review of a
  * submitted worktree with the document as merging would leave it in a read-only editor beside what merging changes,
- * at 1440×900 and 390×844, and the page a browser agent works in with its app's token. A Copilot run, the person's
+ * at 1440×900 and 390×844, disabled with the reason for an editor who may not review it, and the page a browser agent works in with its app's token. A Copilot run, the person's
  * own agent, goes through the same review on the server without accounts. What programs see, every kind of document
  * included, is tested with the server (apps/api/src/agent-review.test.ts, agent-review-copilot.test.ts).
  */
@@ -21,7 +21,7 @@ interface Listed { key: string; own?: { version: number } }
 interface Worktree { id: string; state: string; written: { by: { kind: string; name: string } } }
 
 let accounts: Page[];
-test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser); });
+test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
 /** File › Agent changes, from the menu bar on a desktop and from More actions on a phone. */
@@ -121,7 +121,7 @@ test("File › Agent changes is disabled with the reason until the organization 
 for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
   test(`on a ${form}, the reviewer sees the document as merging would leave it, beside what it changes, and merges it (AGP-AT-04)`, async () => {
     test.setTimeout(180_000);
-    const [hedy] = accounts;
+    const [hedy, grace] = accounts;
     const stamp = Date.now();
     const quote = (await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: `Quote ${stamp}`, rows: [["Item", "Price"], ["Desk", 100]] })).id;
     const values = async () => JSON.stringify((await call<{ values: unknown[][] }>(hedy, "office.sheet.read", { id: quote })).values);
@@ -137,6 +137,21 @@ for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
         const [worktree] = await call<Worktree[]>(hedy, "office.worktree.list", { id: quote });
         expect((await agent.as("office.worktree.submit", { id: quote, worktree: worktree.id })).ok()).toBe(true);
         expect((await agent.as("office.worktree.merge", { id: quote, worktree: worktree.id })).status()).toBe(403);
+
+        if (form === "desktop") {
+          // Grace may edit the quote and is not among its reviewers: she sees that the agent's changes wait for review,
+          // not what merging them would make, and is told why (the owner, 2026-11-28).
+          const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+          await call(hedy, "drive.access.grant", { id: quote, subject: { kind: "user", id: graceId }, role: "editor" });
+          await grace.setViewportSize(DESKTOP);
+          await visit(grace, `#/file/${quote}`);
+          const waiting = (await openReview(grace)).getByRole("row", { name: /Submitted for review/ });
+          const hidden = waiting.getByRole("button", { name: "Review changes", exact: true });
+          await expect(hidden).toBeDisabled();
+          await expect(hidden).toHaveAccessibleDescription(/^Only the document's owner, whoever manages it and its reviewers/);
+          await expect(waiting).toContainText("since it holds changes nobody has merged yet");
+          await visit(grace, "#/files");
+        }
 
         await hedy.setViewportSize(size);
         await visit(hedy, `#/file/${quote}`);

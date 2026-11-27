@@ -143,7 +143,7 @@ Where the organization does not offer worktrees and the document's setting is of
 
 ### Reviewing a worktree
 
-A submitted worktree has **Review changes** in place of Merge and Ask for changes. It opens **Review agent changes**, the review of the whole worktree, which follows Google Docs' review of suggested edits (Tools › Review suggested edits), where the document stays in view with the suggestions in place and a list beside it accepts or rejects them:
+A submitted worktree has **Review changes** in place of Merge and Ask for changes, for those who may review or merge it: the document's owner, whoever manages it and the reviewers its setting names. Anyone else who may read the document sees the button disabled, with "Only the document's owner, whoever manages it and its reviewers see what merging would make, since it holds changes nobody has merged yet" in 12px/16px below it (the owner, 2026-11-28). It opens **Review agent changes**, the review of the whole worktree, which follows Google Docs' review of suggested edits (Tools › Review suggested edits), where the document stays in view with the suggestions in place and a list beside it accepts or rejects them:
 
 | Part | The workspace | Why it differs from Google |
 | --- | --- | --- |

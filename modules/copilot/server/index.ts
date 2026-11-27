@@ -31,6 +31,8 @@ import { CHAT_USE, createRuns } from "./runs.ts";
 import { COPILOT_REPOSITORY } from "./repository.ts";
 import { notificationTexts } from "./notification-texts.ts";
 import { AGENT_RESOURCE, workCapabilities, workEvents } from "./work-capabilities.ts";
+import { agentFeed } from "./feed.ts";
+import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { createWork, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
 import { createSkills, personalSkillsSetting } from "./skills.ts";
@@ -108,7 +110,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -213,6 +215,8 @@ export const copilot: ServerModule = {
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships });
+    // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
+    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
@@ -247,6 +251,12 @@ export const copilot: ServerModule = {
     flows.define();
     // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
+      // What a person undid in My agents is no longer among what their agent made: identity tells, Copilot never asks it.
+      if (event.type === "identity.activity.undone") {
+        const undone = (event.data as { resource?: { id?: string } }).resource?.id;
+        if (undone && event.actorkind === "person") void work.undone(event.workspace, event.actorid, undone, Date.parse(event.time) || Date.now()).catch(() => undefined);
+        return;
+      }
       if (event.type !== "organization.member.changed") return;
       const data = event.data as { userId?: string; removed?: boolean; state?: string };
       if (data.userId && (data.removed || data.state === "suspended")) {

@@ -298,7 +298,7 @@ test("what the agent may not do directly waits as a proposal its person accepts 
   assert.deepEqual([proposal.capability, proposal.state, proposal.to, proposal.rule?.key], ["chat.message.send", "waiting", ["team"], "copilot.agentAutonomy"]);
   assert.ok(world_.told.some((request) => request.key === `copilot.proposal:${proposal.id}`), "its person is told");
   const activity = await world_.work.activities(ada, {});
-  assert.deepEqual(activity.map((entry) => [entry.capability, entry.outcome, entry.undo.available]).sort(), [["chat.message.send", "proposed", false], ["todos.item.create", "done", true]]);
+  assert.deepEqual(activity.map((entry) => [entry.capability, entry.outcome, Boolean(entry.resource)]).sort(), [["chat.message.send", "proposed", false], ["todos.item.create", "done", true]]);
 
   // The agent cannot accept its own proposal; its person can, and the act runs as her agent.
   const asAgent = { ...ada, actor: { ...ada.actor, agent: { id: world_.agent.id, name: "Mochi · Ada's agent" } } };
@@ -327,7 +327,7 @@ test("what the agent may not do directly waits as a proposal its person accepts 
   await assert.rejects(world_.work.decline(ada, old.id), /lapsed already/);
 });
 
-test("its person undoes a calendar block and a to-do the agent made; both are gone and the list shows them undone (WAT-13, WSA-013)", async () => {
+test("what the agent made is noted with where it lives, for its person's activity and for what it made (WAT-13, WSA-013)", async () => {
   const world_ = await world({ triage: false });
   // With For me and others, a block in Ada's calendar is done directly.
   await world_.choose("copilot.agentAutonomy", "forMeAndOthers");
@@ -335,23 +335,18 @@ test("its person undoes a calendar block and a to-do the agent made; both are go
   await world_.handTask("Plan time for the brief.");
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
   const made = (await world_.work.activities(ada, {})).filter((entry) => entry.outcome === "done");
-  assert.deepEqual(made.map((entry) => entry.capability).sort(), ["calendar.event.create", "todos.item.create"]);
+  assert.deepEqual(made.map((entry) => [entry.capability, entry.resource?.id]).sort(), [["calendar.event.create", "calendar.event.create:1"], ["todos.item.create", "todos.item.create:2"]]);
   assert.equal((await world_.work.status(ada)).outputs.length, 2, "both are outputs, opened where they live");
-  await assert.rejects(world_.work.undo({ ...ada, actor: { id: "bob", name: "Bob", kind: "person" } }, made[0].id), /no such act/);
-  for (const entry of made) {
-    const undone = await world_.work.undo(ada, entry.id);
-    assert.deepEqual([undone.undoneBy, typeof undone.undoneAt], ["ada", "number"]);
-  }
-  const inverses = world_.executed.slice(-2);
-  assert.deepEqual(inverses.map((call) => [call.id, call.agent]).sort(), [["calendar.event.delete", undefined], ["todos.item.delete", undefined]], "undone as Ada herself");
-  assert.deepEqual(inverses.map((call) => call.input).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
-    [{ event: "calendar.event.create:1" }, { item: "todos.item.create:2" }]);
-  await assert.rejects(world_.work.undo(ada, made[0].id), /undone already/);
-  assert.equal((await world_.work.status(ada)).outputs.length, 0);
-  assert.equal(world_.published.filter((event) => event.type === "copilot.activity.undone").length, 2);
+  // Undoing is done in My agents, by the undo each capability declares: nothing here undoes. Told of it, what the
+  // agent made of that resource is no longer listed as made.
+  assert.equal("undo" in world_.work, false);
+  assert.ok(made.every((entry) => !("undo" in entry) && !("request" in entry)));
+  await world_.work.undone("acme", "ada", "calendar.event.create:1", world_.now);
+  await world_.work.undone("acme", "bob", "todos.item.create:2", world_.now);
+  assert.deepEqual((await world_.work.status(ada)).outputs.map((entry) => entry.capability), ["todos.item.create"]);
 });
 
-test("undo of a copy uses the declared command on the copy and requires its returned id", async () => {
+test("what a copy made is named by its returned id, and only when the copy is the act that was done", async () => {
   const copy = definitionOf("drive.file.copy", "write");
   const remove = definitionOf("drive.file.trash", "write");
   copy.input = { type: "object", properties: { id: { type: "string" }, duplicate: { type: "boolean" } } };
@@ -359,16 +354,16 @@ test("undo of a copy uses the declared command on the copy and requires its retu
   remove.input = { type: "object", properties: { id: { type: "string" } }, required: ["id"] };
   const { work } = await world({ definitions: [copy, remove] });
   const entry = { capability: copy.id, effect: copy.effect, outcome: "done", source: { kind: "person" }, input: { id: "original" } } as const;
-  assert.equal((await work.record(ada, entry))?.undo.available, false);
-  const copied = await work.record(ada, { ...entry, output: { id: "copy" } });
-  assert.deepEqual(copied?.inverse, { capability: remove.id, input: { id: "copy" } });
+  assert.equal((await work.record(ada, entry))?.resource, undefined);
+  const copied = await work.record(ada, { ...entry, output: { id: "copy" }, request: "r-1" });
+  assert.deepEqual([copied?.resource, copied?.request], [{ workspace: "acme", type: "drive.file", id: "copy" }, "r-1"]);
   copy.acts = [
     { act: "read", resource: "drive.file" },
     { act: "copy", resource: "drive.file", when: "duplicate", undo: remove.id },
   ];
   const conditional = await work.record(ada, { ...entry, input: { ...entry.input, duplicate: true }, output: { id: "copy" } });
-  assert.deepEqual(conditional?.inverse, { capability: remove.id, input: { id: "copy" } });
-  assert.equal((await work.record(ada, { ...entry, output: { id: "copy" } }))?.undo.available, false);
+  assert.equal(conditional?.resource?.id, "copy");
+  assert.equal((await work.record(ada, { ...entry, output: { id: "copy" } }))?.resource, undefined);
 });
 
 test("a stop ends the agent's run within five seconds and nothing more is sent; it holds until resumed (WAT-10, WSA-032)", async () => {

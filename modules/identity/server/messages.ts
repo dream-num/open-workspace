@@ -7,6 +7,7 @@ export default {
   "identity.platformSchedule.refused": "The reporting account does not have access to the weekly report.",
   "identity.platformLink.invitation": "Link your chat account to Open Workspace to use mentions. Open this address to review and confirm the link: {url}",
   "identity.platformLink.privateRefused": "The bot could not write to you privately to link your account. Add the bot's app for yourself, then mention it again.",
+  "identity.platformLink.privateRefused.googlechat": "The app could not write to you privately to link your account. Write to the app in a direct message, then mention it again.",
   "identity.platformAgent.queued": "Your Workspace Agent is queued.",
   "identity.platformAgent.running": "Your Workspace Agent is working.",
   "identity.platformAgent.waiting": "Your Workspace Agent is waiting for your input in Open Workspace. {url}",

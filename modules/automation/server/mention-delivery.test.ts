@@ -69,7 +69,7 @@ async function fixture(rpc: ReturnType<typeof startMentionDispatch>["rpc"]) {
     return task.id;
   }
   async function tick() { await events.dispatch(); await tasks.tick(); await tasks.idle(); }
-  return { enqueue, tick, tasks, repository, registry, posted, record: provider.record, advance() { clock += 10_000; }, read: (id: string) => repository.mentionTask("org", id) };
+  return { enqueue, tick, tasks, repository, registry, posted, record: provider.record, advance(by = 10_000) { clock += by; }, now, read: (id: string) => repository.mentionTask("org", id) };
 }
 
 test("a lost initial response is reconciled after cancellation and working does not acknowledge CancelTask", async () => {
@@ -246,4 +246,42 @@ test("previously stored colliding remote ids cannot be polled or cancelled by ei
   assert.match(failed.reason!, /already bound to another mention/);
   assert.equal(calls, 0);
   assert.deepEqual(at.posted, []);
+});
+
+test("the time limit stands still while the task waits for its author, within a waiting life of its own (CHAT-102)", async () => {
+  const sent: string[] = [];
+  const at = await fixture(async (_task, _author, _grant, request) => {
+    if (request.method !== "send") return { state: "input-required", task: "remote", text: "Which day?" };
+    sent.push(request.text);
+    return sent.length === 1 ? { state: "input-required", task: "remote", text: "Which day?" } : { state: "completed", task: "remote", text: "Thursday it is" };
+  });
+  const id = await at.enqueue("ada");
+  await at.tick();
+  const waiting = await at.read(id);
+  assert.deepEqual([waiting?.state, waiting?.waitReason, waiting?.pausedAt], ["waiting_for_input", "input", at.now()]);
+  // Well past the agent's 99 seconds: the task still waits, and its credential still stands.
+  at.advance(3_600_000);
+  await at.tick();
+  assert.equal((await at.read(id))?.state, "waiting_for_input");
+  assert.equal((await at.record("org", id))?.id, id);
+  const paused = at.now() - waiting!.pausedAt!;
+  await at.registry.execute(mentionTaskCapabilities.answer, { id, answer: "Thursday" }, person("ada"));
+  const resumed = await at.read(id);
+  assert.equal(resumed?.pausedAt, undefined);
+  assert.deepEqual([resumed?.deadline, resumed?.dispatchStartedAt], [waiting!.deadline! + paused, waiting!.dispatchStartedAt! + paused]);
+  for (let round = 0; round < 5 && (await at.read(id))?.state !== "completed"; round++) { at.advance(1_000); await at.tick(); }
+  assert.deepEqual(sent, ["Review this", "Thursday"]);
+  assert.equal((await at.read(id))?.state, "completed");
+});
+
+test("a task that waits longer than its waiting life ends, saying the author did not answer", async () => {
+  const at = await fixture(async () => ({ state: "input-required", task: "remote", text: "Which day?" }));
+  const id = await at.enqueue("ada");
+  await at.tick();
+  assert.equal((await at.read(id))?.state, "waiting_for_input");
+  at.advance(24 * 3_600_000);
+  assert.equal(await at.record("org", id), undefined);
+  await at.tick();
+  const ended = await at.read(id);
+  assert.deepEqual([ended?.state, ended?.reason], ["failed", "The author did not answer the agent's question in time."]);
 });

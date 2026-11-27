@@ -411,6 +411,8 @@ export type StoredMentionTask = MentionTask & {
   cancelPending?: boolean;
   remoteContext?: string;
   dispatchStartedAt?: number;
+  /** When the task began to wait for its author's answer: its time limit stands still from then until the answer (CHAT-102). */
+  pausedAt?: number;
   deadline?: number;
   question?: string;
   /** Copilot's pending approval for an outside write. */

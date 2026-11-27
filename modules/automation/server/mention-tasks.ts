@@ -41,6 +41,8 @@ interface Dependencies {
   dispatch: ReturnType<typeof startMentionDispatch>;
   now(): number;
   grantDays(workspace: string): Promise<number>;
+  /** How long a task waits for its author's answer to the agent's question, in hours: `automation.mentionInputHours`. */
+  inputHours?(workspace: string): Promise<number>;
 }
 
 const postTarget = (task: StoredMentionTask) => ({
@@ -66,8 +68,25 @@ export function startMentionTasks(deps: Dependencies) {
     return events.publish(context, mentionChanged.type, { id: task.id, state: task.state, sequence: task.sequence }, { subject: task.id });
   }
 
+  // Waiting for the author's answer is not the agent's time: the time limit stands still, bounded by a life of its own.
+  const waitsForAuthor = (task: StoredMentionTask) => task.state === "waiting_for_input" && task.waitReason === "input" && !task.reply;
+  async function timeLeft(task: StoredMentionTask) {
+    if (task.pausedAt !== undefined) return task.pausedAt + await (deps.inputHours?.(task.workspace) ?? 24) * 3_600_000 - now();
+    return task.deadline === undefined ? Infinity : task.deadline - now();
+  }
+  const outOfTime = (task: StoredMentionTask) => new WorkspaceError("precondition_failed", task.pausedAt !== undefined
+    ? "The author did not answer the agent's question in time." : "The outside agent exceeded the connector's time limit.");
+
   async function save(previous: StoredMentionTask, fields: Partial<StoredMentionTask>, context: ExecutionContext) {
     const next = { ...previous, ...fields, sequence: previous.sequence + 1 } as StoredMentionTask;
+    if (waitsForAuthor(next) && next.pausedAt === undefined && next.deadline !== undefined) next.pausedAt = now();
+    if (!waitsForAuthor(next) && next.pausedAt !== undefined) {
+      // Resumed: the limit runs on from where it stood, the time spent waiting added to both its ends.
+      const paused = Math.max(0, now() - next.pausedAt);
+      if (next.deadline !== undefined) next.deadline += paused;
+      if (next.dispatchStartedAt !== undefined) next.dispatchStartedAt += paused;
+      delete next.pausedAt;
+    }
     if (next.state !== "waiting_for_input") { delete next.waitReason; delete next.question; delete next.grantUrl; }
     if (next.waitReason !== "input") delete next.askId;
     if (!next.reply) delete next.replyMessageId;
@@ -173,7 +192,7 @@ export function startMentionTasks(deps: Dependencies) {
     if (!task || endedMention(task) || task.answer !== undefined) return;
     if (!task.grant && now() >= task.grantExpiresAt) return;
     if (purpose !== "consent" && (!task.grant || (task.state !== "running" && task.waitReason !== "input"))) return;
-    if (task.deadline !== undefined && now() >= task.deadline) return;
+    if (await timeLeft(task) <= 0) return;
     if (task.grant) {
       const connector = await repository.connector(workspace, task.connector);
       if (connector?.kind !== "agent" || connector.address !== task.endpoint) return;
@@ -304,7 +323,7 @@ export function startMentionTasks(deps: Dependencies) {
       if (task.dispatchStartedAt !== undefined && task.deadline !== undefined && task.dispatchStartedAt + limit < task.deadline) {
         task = await save(task, { deadline: task.dispatchStartedAt + limit }, context);
       }
-      if (task.deadline !== undefined && now() >= task.deadline) throw new WorkspaceError("precondition_failed", "The outside agent exceeded the connector's time limit.");
+      if (await timeLeft(task) <= 0) throw outOfTime(task);
       // A task created without sufficient access always publishes the first consent request before picking up a grant.
       if (!task.grant && task.waitReason !== "grant") {
         task = await save(task, { state: "waiting_for_input", waitReason: "grant", grantUrl: await dispatch.consentUrl(task) }, context);
@@ -321,8 +340,8 @@ export function startMentionTasks(deps: Dependencies) {
         task = await save(task, { state: "running", grant: grant.id, endpoint: connector.address, replyAudience: grant.replyAudience,
           dispatchStartedAt: started, deadline: started + limit, reach: { ...task.reach, items: grant.items } }, context);
       }
-      const remaining = task.deadline! - now();
-      if (remaining <= 0) throw new WorkspaceError("precondition_failed", "The outside agent exceeded the connector's time limit.");
+      const remaining = await timeLeft(task);
+      if (remaining <= 0) throw outOfTime(task);
       if (task.waitReason === "input" && !task.reply) throw retry("Waiting for the author's answer.", remaining);
       // Chat checks current membership, root history and encryption even on a replay of this sequence.
       await project();
@@ -356,15 +375,15 @@ export function startMentionTasks(deps: Dependencies) {
         throw new WorkspaceError("conflict", "The outside agent cancelled the task.");
       }
       if (result.state === "input-required" || result.state === "auth-required") {
-        await save(task, { state: "waiting_for_input", waitReason: "input", question: result.text, reply: undefined }, context);
-      } else if (task.state !== "running" || task.reply) await save(task, { state: "running", reply: undefined }, context);
+        task = await save(task, { state: "waiting_for_input", waitReason: "input", question: result.text, reply: undefined }, context);
+      } else if (task.state !== "running" || task.reply) task = await save(task, { state: "running", reply: undefined }, context);
       // Use the same one-second initial poll as the existing A2A flow step, independent of attempts spent waiting for consent.
-      throw new RetryLater("Waiting for the outside agent.", Math.max(0, Math.min(1000, task.deadline! - now())));
+      throw new RetryLater("Waiting for the outside agent.", Math.max(0, Math.min(1000, await timeLeft(task))));
     } catch (error) {
       if (error instanceof RetryLater || signal.aborted || endedMention(task)) throw error;
       const queued = await tasks.get(task.id);
       if (queued?.state === "cancelled" || queued?.cancelRequested) throw error;
-      if (error instanceof WorkspaceError && error.code === "unavailable" && task.deadline && now() < task.deadline) throw retry(error.message, task.deadline - now());
+      if (error instanceof WorkspaceError && error.code === "unavailable" && task.deadline && await timeLeft(task) > 0) throw retry(error.message, await timeLeft(task));
       const reason = refusalReason(error);
       await save(task, { state: "failed", reason, ...(error instanceof WorkspaceError && error.code === "forbidden" && { refused: true }) }, context);
       throw new WorkspaceError("precondition_failed", reason);

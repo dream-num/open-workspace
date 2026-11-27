@@ -78,6 +78,8 @@ const command = { ...base, kind: "command", effect: "write", requires: { scopes:
 export const automationSettings: ServerConfigDefinition[] = [
   { key: "automation.mentionGrantDays", version: 1, type: "integer", default: 7, minimum: 1, maximum: 90, scopes: ["organization"], effect: "live",
     label: "Days to approve a Chat mention", description: "The lifetime of a new mention's consent request. The default is seven days (AGP-032)." },
+  { key: "automation.mentionInputHours", version: 1, type: "integer", default: 24, minimum: 1, maximum: 168, scopes: ["organization"], effect: "live",
+    label: "Hours a Chat mention waits for its author", description: "How long a mention's task waits for its author to answer the outside agent's question; the agent's time limit is paused meanwhile. Google Chat apps publish no such figure; 24 hours is this workspace's default." },
   { key: "automation.mentionTimeoutMs", version: 1, type: "integer", default: 30_000, minimum: 1, maximum: 120_000, scopes: ["organization"], effect: "live",
     label: "Outside agent task time limit", description: "Milliseconds from dispatch to the outside agent's final answer. The default matches the 30-second outside connection limit." },
   { key: "automation.allowFlows", version: 1, type: "boolean", default: true, scopes: ["organization"], narrows: true, effect: "live",
@@ -297,7 +299,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     notifications?.catalog("automation", notificationTexts);
     const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG), notifications,
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
-      grantDays: workspace => value<number>("automation.mentionGrantDays", workspace) });
+      grantDays: workspace => value<number>("automation.mentionGrantDays", workspace), inputHours: workspace => value<number>("automation.mentionInputHours", workspace) });
     services.provide(MENTION_TASKS, mentionTasks);
     services.provide(MENTION_TASK_RECORD, mentionTasks.record);
     const ai = startAi({ models: services.find(MODELS), registry, origin, researchWeb: (workspace) => value<boolean>("automation.researchWeb", workspace), skills: services.find(SKILLS) });

@@ -41,16 +41,16 @@ test("a private reply opens the speaker's personal chat with the bot by their En
   assert.ok(first.kind === "request");
   assert.deepEqual([first.method, first.url], ["POST", "https://smba.trafficmanager.net/amer/v3/conversations"]);
   assert.deepEqual(JSON.parse(first.body), { bot: { id: botUserId }, members: [{ id: speaker }], channelData: { tenant: { id: tenantId } }, tenantId, isGroup: false });
-  const second = connector.followUp!({ status: 201, body: JSON.stringify({ id: "a:personal chat" }) }, first);
+  const second = connector.next!({ status: 201, body: JSON.stringify({ id: "a:personal chat" }) }, first);
   assert.ok("kind" in second && second.kind === "request");
   assert.deepEqual([second.method, second.url], ["POST", "https://smba.trafficmanager.net/amer/v3/conversations/a%3Apersonal%20chat/activities"]);
   assert.deepEqual(runs(JSON.parse(second.body)), [{ type: "TextRun", text: "Link your account" }]);
   assert.deepEqual(connector.sent({ status: 201, body: JSON.stringify({ id: "3" }) }), { message: "3" });
   // Where the app is not installed for the person Teams refuses the first step, and nothing follows.
-  assert.deepEqual(connector.followUp!({ status: 403, body: JSON.stringify({ error: { code: "ForbiddenOperationException" } }) }, first), { failed: "not_in_conversation" });
-  assert.deepEqual(connector.followUp!({ status: 201, body: "{}" }, first), { failed: "unknown" });
+  assert.deepEqual(connector.next!({ status: 403, body: JSON.stringify({ error: { code: "ForbiddenOperationException" } }) }, first), { failed: "not_in_conversation" });
+  assert.deepEqual(connector.next!({ status: 201, body: "{}" }, first), { failed: "unknown" });
   // The kept service address is checked again.
-  assert.deepEqual(connector.followUp!({ status: 201, body: JSON.stringify({ id: "a:x" }) }, { ...first, followUp: JSON.stringify({ service: "https://attacker.example.test/", activity: {} }) }), { failed: "unknown" });
+  assert.deepEqual(connector.next!({ status: 201, body: JSON.stringify({ id: "a:x" }) }, { ...first, pending: JSON.stringify({ service: "https://attacker.example.test/", activity: {} }) }), { failed: "unknown" });
   assert.deepEqual(connector.private({ conversation }, { platform: "slack", workspace: tenantId, user: speaker }, "x"), { kind: "unsupported", feature: "privateReplies" });
   assert.deepEqual(teamsConnector().private({ conversation }, { platform: "teams", workspace: tenantId, user: speaker }, "x"), { kind: "unsupported", feature: "privateReplies" });
 });

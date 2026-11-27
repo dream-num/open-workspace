@@ -200,7 +200,20 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
 }
 
 /** What of a tool a call that waits for its person needs: what it calls and how it is named to them. */
-type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string };
+/** `shown` is what the call would be made with, shown to its person beside the question. */
+type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string; shown?: unknown };
+/** Why a mention whose speaker the platform does not prove waits for its person, as the request tells them. */
+const UNSIGNED_SPEAKER = "This was asked in a chat whose platform does not prove who wrote the message, so it waits for your yes in Open Workspace.";
+/**
+ * A mention through a chat platform whose statement of who spoke does not cover the message (Teams) may read and
+ * answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a captured
+ * token can carry another body naming them (requirements-agent-permissions 13.1, section 11 items 27 and 28). A read
+ * that sends to an outside service (open world) waits too, since it takes the person's data out of the workspace. The
+ * pipeline asks it as a request (`askFirst`); a rule that forbids still forbids.
+ */
+function confirmsChanges(live: { mention?: AgentRunRequest }, entry: Pick<CatalogEntry, "effect" | "openWorld">): boolean {
+  return live.mention?.tools === "own" && live.mention.confirmChanges === true && (entry.effect !== "none" || entry.openWorld === true);
+}
 /** A call that ended as its person's decision left it, or as a proposal: its text is what the model is told. */
 class Proposed extends Error {}
 /** How often a run that waits for a decision looks again, should the event that tells it be missed. */
@@ -351,7 +364,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const outside = await outsideTools(registry, catalog, acting(live), keep, connector);
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
-      ...(entry.openWorld ? { openWorld: true } : {}),
       ...(as ? { request: as.request, title: as.title } : {}),
       async execute(call, given, signal) {
         const input = as ? as.request(given) : given;
@@ -361,9 +373,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
           const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
-          // What an unsigned mention would change is asked first by the pipeline, as a request its person decides.
-          const because = unsigned(live, { effect: entry.effect, ...(entry.openWorld ? { openWorld: true } : {}) });
-          const context = because ? askFirst(called, because) : called;
+          const context = confirmsChanges(live, entry) ? askFirst(called, UNSIGNED_SPEAKER) : called;
           request = context.requestId;
           // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
           // same holds again after its person approved it, for what may have changed while they decided.
@@ -377,7 +387,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           };
           await ready();
           const started = now();
-          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: as?.description ?? entry.description, ...(as?.title ? { title: as.title } : {}) }, input, context, signal, async () => {
+          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: as?.description ?? entry.description, ...(as?.title ? { title: as.title } : {}), shown: input }, input, context, signal, async () => {
             await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
@@ -530,12 +540,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
    * question with the request's link, and the decision is heard from the request service, in whichever process it was
    * made. Answers how the request ended, or `undefined` once the run stopped; a run that stops takes the request back.
    */
-  function waitFor(live: Live, call: string, tool: Called, ref: RequestRef, because: string, signal?: AbortSignal, input?: unknown): Promise<RequestState | undefined> {
+  function waitFor(live: Live, call: string, tool: Called, ref: RequestRef, because: string, signal?: AbortSignal): Promise<RequestState | undefined> {
     const requests = options.requests;
     if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
-    // What the call would be made with goes with the question, so that its person sees what they allow.
     const question: RunAsk = {
-      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(input === undefined ? {} : { input }),
+      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined ? {} : { input: tool.shown }),
       question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
@@ -611,7 +620,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
         // Why it is asked, as the rule said it: the refusal's words before the request it names.
         const because = isWorkspaceError(error) ? error.message.replace(/\s*Request \S+ waits for a decision\.$/, "").trim() : "";
-        const state = await waitFor(live, call, tool, ref, because, signal, input);
+        const state = await waitFor(live, call, tool, ref, because, signal);
         if (state === "approved") continue;
         const reason = state === undefined ? "The run was stopped." : state === "declined" ? "The person declined this step. Do not try it again."
           : state === "lapsed" ? "Nobody decided this step within its life. Do not try it again." : "The request for this step was taken back. Do not try it again.";
@@ -666,19 +675,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
     }
     return undefined;
-  }
-
-  /**
-   * A mention through a chat platform whose statement of who spoke does not cover the message (Teams, Google Chat) may
-   * read and answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a
-   * captured token can carry another body naming them (requirements-agent-permissions 13.1, section 11 items 27 and
-   * 28). A read that sends to an outside service (open world) waits too, since it takes the person's data out of the
-   * workspace. Answers why it is asked, for the pipeline to ask it first (`askFirst`), or `undefined`.
-   */
-  function unsigned(live: Live, tool: Pick<AgentTool, "effect" | "openWorld">): string | undefined {
-    if (live.mention?.tools !== "own" || !live.mention.confirmChanges) return undefined;
-    if (tool.effect === "none" && !tool.openWorld) return undefined;
-    return "This was asked in a chat whose platform does not prove who wrote the message, so it waits for your yes in Open Workspace.";
   }
 
   function hooks(live: Live): AgentHooks {

@@ -11,7 +11,7 @@ import { chatPlatformCapabilities as ops, chatPlatformEvents, type ChatInstallat
 import "./apps.css";
 import "./chat-platforms.css";
 
-interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[]; installationFrom?: string }
+interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[]; installationFrom?: string; keptConnection?: boolean }
 interface Created { installation: ChatInstallation }
 const home = "#/admin/p/identity.platforms";
 const credentialInput = "credential.";
@@ -46,13 +46,29 @@ function Status({ row }: { row: ChatInstallation }) {
     })}</span>}</>;
 }
 
+/** Where a kept connection stands (BRG-061), on a platform that delivers over one. */
+function Connection({ row }: { row: ChatInstallation }) {
+  const t = useT();
+  const locale = useLocale();
+  const { connection } = row;
+  if (!connection) return null;
+  const options = { dateStyle: "medium", timeStyle: "short" } as const;
+  const time = (at: number) => displayFormats()?.dateTime(at, options) ?? new Intl.DateTimeFormat(locale, options).format(at);
+  const text = connection.state === "connected" ? connection.since !== undefined ? t("identity.platformSetup.connected", { time: time(connection.since) }) : t("identity.platformSetup.connectedNow")
+    : connection.state === "reconnecting" ? t("identity.platformSetup.reconnecting", { reason: t(`identity.platformSetup.reason.${connection.reason ?? "dropped"}`) })
+      : t("identity.platformSetup.connectionOff");
+  return <><p className="id-connection" role="status" aria-label={t("identity.platformSetup.connection")}>
+    <span className={`ad-status ${connection.state === "connected" ? "" : connection.state === "off" ? "not_loaded" : "planned"}`}>{t("identity.platformSetup.connection")}</span> {text}</p>
+    {connection.notes?.map(note => <p className="id-connection" role="note" key={note}>{t(`identity.platformSetup.note.${note}`)}</p>)}</>;
+}
+
 export default function ChatPlatforms({ route }: AdminPageProps) {
   const t = useT();
   const [catalog, setCatalog] = useState<{ platforms: Platform[]; installations: ChatInstallation[] }>();
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const refresh = () => setRevision(value => value + 1);
-  useLiveEvents([chatPlatformEvents.changed.type], refresh, refresh);
+  useLiveEvents([chatPlatformEvents.changed.type, chatPlatformEvents.connection.type], refresh, refresh);
   useEffect(() => {
     let current = true;
     Promise.all([callCapability<Platform[]>(ops.platforms.id), callCapability<ChatInstallation[]>(ops.list.id)])
@@ -202,13 +218,15 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
     <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformSetup.status")}</h2>
       <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
       <div role="status"><Status row={row}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
+      <Connection row={row}/>
     </section>
     <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {platformName(t, row.platform)}</p></section>
     <section className="ad-card"><h2>{t("identity.platformSetup.configuration")}</h2>
       <p>{t("identity.platformSetup.copyInstructions")}</p>
       <CopyValue label={t("identity.platformSetup.manifest")} value={JSON.stringify(row.manifest, null, 2)}/>
-      {row.requestUrl !== undefined ? <CopyValue label={t("identity.platformSetup.address")} value={row.requestUrl}/> :
-        <p role="note">{t("identity.platformSetup.addressLater", { field: credentialLabel(t, row.platform, platform?.installationFrom ?? "") })}</p>}
+      {platform?.keptConnection ? <p role="note">{t("identity.platformSetup.keptConnection", { platform: platformName(t, row.platform) })}</p> :
+        row.requestUrl !== undefined ? <CopyValue label={t("identity.platformSetup.address")} value={row.requestUrl}/> :
+          <p role="note">{t("identity.platformSetup.addressLater", { field: credentialLabel(t, row.platform, platform?.installationFrom ?? "") })}</p>}
     </section>
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
       {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: platformName(t, row.platform) })}</p>}

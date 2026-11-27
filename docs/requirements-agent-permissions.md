@@ -13,7 +13,7 @@ Version 1.2, of the same day, changes AGP-011: the owner answered that a person'
 
 Version 1.3, of 2026-11-27, says in AGP-023 how the consent page's boxes start, and adds the owner's answers on trusting the command line's terminal and on those boxes (section 11, items 23 and 24).
 
-Version 1.4, of 2026-11-28, adds the owner's answers on chat platforms whose statement of who spoke does not cover the message: what such a mention may do, and where its answer goes (section 11, items 27 and 28, and section 13.1).
+Version 1.4, of 2026-11-28, adds the owner's answers on who sees what merging an agent's worktree would make and who may read the worktree (section 11, items 25 and 26), and on chat platforms whose statement of who spoke does not cover the message: what such a mention may do, and where its answer goes (section 11, items 27 and 28, and section 13.1).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 

@@ -1,6 +1,7 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { deliveryRow, deliveryValues, installationRow, installationValues, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
+import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
+  type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepository {
@@ -14,6 +15,9 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
   const delivery = database.prepare("SELECT * FROM chat_platform_deliveries WHERE installation_id = ? AND delivery_id = ?");
   const orgs = database.prepare("SELECT DISTINCT i.workspace_id FROM chat_platform_installations i JOIN chat_platform_deliveries d ON d.installation_id = i.id");
   const purge = database.prepare("DELETE FROM chat_platform_deliveries WHERE received_at < ? AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = ?)");
+  const connection = database.prepare("SELECT * FROM chat_platform_connections WHERE installation_id = ?");
+  const holdConnection = database.prepare(holdConnectionStatement(() => "?"));
+  const setConnection = database.prepare(setConnectionStatement(() => "?"));
   const sql = linkStatements(() => "?");
   const createLink = database.prepare(sql.create);
   const listLink = database.prepare(sql.list);
@@ -52,6 +56,21 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
     create: row => create.run(...installationValues(row)).changes === 1,
     update: row => void update.run(...updateValues(row)),
     remove: (workspace, id) => void remove.run(workspace, id),
+    activeOn(platforms) {
+      if (!platforms.length) return [];
+      const marks = platforms.map(() => "?").join(", ");
+      const rows = database.prepare(`SELECT * FROM chat_platform_installations WHERE state = 'active' AND installation <> ('pending:' || id) AND platform IN (${marks}) ORDER BY workspace_id, id`).all(...platforms);
+      return (rows as InstallationRow[]).map(installationRow);
+    },
+    connection(id) {
+      const row = connection.get(id) as ConnectionRow | undefined;
+      return row && connectionRow(row);
+    },
+    holdConnection(id, holder, fence, at) {
+      const took = holdConnection.run(...holdConnectionValues(id, holder, fence, at)).changes === 1;
+      return took ? connectionRow(connection.get(id) as ConnectionRow) : undefined;
+    },
+    setConnection: row => setConnection.run(...setConnectionValues(row)).changes === 1,
     claim: row => claim.run(...deliveryValues(row)).changes === 1,
     delivery(installation, id) {
       const row = delivery.get(installation, id) as DeliveryRow | undefined;

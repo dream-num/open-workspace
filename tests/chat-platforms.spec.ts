@@ -177,3 +177,38 @@ test("AGP-091: Slack, Feishu, Lark, Microsoft Teams and Google Chat are offered 
     await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
   } finally { await closeAccounts(pages); }
 });
+
+test("BRG-061: Discord is offered with the connection the workers keep, and its installation has no request address", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [page] = pages;
+  try {
+    const organization = await call<{ id: string }>(page, "organization.organization.create", { name: "Discord setup " + randomUUID() });
+    await workIn(page, organization.id);
+    await visit(page, "#/admin");
+    await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+    const main = page.getByRole("main");
+    const declared = main.getByLabel("Credentials Discord issues", { exact: true });
+    await expect(declared.locator("dt")).toHaveText(["Application ID", "Bot token", "Server IDs"]);
+    await expect(declared.locator("dd")).toHaveText(["Shown once entered", "Secret, never shown again", "Shown once entered"]);
+    const card = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "Discord", exact: true }) });
+    for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
+      ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
+      await expect(card.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd")).toHaveText(supported ? "Supported" : "Not supported");
+    }
+    await main.getByRole("link", { name: "Set up Discord", exact: true }).click();
+    await expect(main.getByText("You enter the Application ID with the credentials, after the configuration is generated.")).toBeVisible();
+    await main.getByLabel("App name").fill("Workspace on Discord");
+    await main.getByRole("button", { name: "Generate configuration" }).click();
+    // Discord delivers over the Gateway the workers keep open: there is no address to copy, and nothing is connected yet.
+    await expect(main.getByText("Discord delivers over a connection the workspace's workers keep open, so this installation has no request address.")).toBeVisible();
+    await expect(main.getByLabel("Request address", { exact: true })).toHaveCount(0);
+    await expect(main.getByRole("status", { name: "Connection" })).toHaveText("Connection Closed while the installation is not receiving");
+    await expect(main.getByLabel("Application ID", { exact: true })).toBeVisible();
+    await expect(main.getByLabel("Bot token", { exact: true })).toHaveAttribute("type", "password");
+    await expect(main.getByLabel("Server IDs", { exact: true })).toHaveAttribute("type", "text");
+    expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await main.getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
+  } finally { await closeAccounts(pages); }
+});

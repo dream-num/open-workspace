@@ -22,7 +22,9 @@ import { decidersNow, type RequestRecord, type RequestRepository } from "./repos
  *
  * It knows no domain. Who manages a resource and what approving a request for access does are answered by the module
  * that keeps the resource, which registers here while it starts; telling the deciders is the notifications module's,
- * which listens here. The organization's administrators always are the last stage, so that no request waits for nobody.
+ * which listens here. The organization's administrators are the last stage of a request for access, of an exception and
+ * of a service account's confirmation, so that none of them waits for nobody. A person's confirmation and a grant are
+ * that person's alone: nobody else answers for them, and undecided within their life they lapse (AGP-031, AGP-033).
  */
 
 /** Who manages the resources of one type, such as a shared drive's managers, for the deciders `managers:<type>:<id>`. */
@@ -235,8 +237,16 @@ export function createRequests(options: RequestsOptions): Requests {
     }
   };
 
-  /** Stages nobody can answer are left out; the administrators stand at the end of every route. */
-  async function settled(workspace: string, route: RequestRoute): Promise<string[][]> {
+  /**
+   * Whether the administrators stand at the end of a request's route: where the resource's rules, a policy or a
+   * service account have deciders besides whoever is asked first. Never for what only its person may answer: an
+   * administrator approving a person's confirmation would let the app act as that person on someone else's word.
+   */
+  const administratorsLast = (kind: RequestKind, asker: ExecutionContext["actor"]) =>
+    kind === "access" || kind === "exception" || (kind === "confirmation" && asker.kind === "service");
+
+  /** Stages nobody can answer are left out; the administrators stand at the end where `last` says so. */
+  async function settled(workspace: string, route: RequestRoute, last: boolean): Promise<string[][]> {
     const stages: string[][] = [];
     for (const stage of route) {
       const keys: string[] = [];
@@ -246,8 +256,9 @@ export function createRequests(options: RequestsOptions): Requests {
       }
       if (keys.length) stages.push([...new Set(keys)]);
     }
-    const last = deciderKey({ kind: "administrators" });
-    if (!stages.some((stage) => stage.includes(last))) stages.push([last]);
+    const administrators = deciderKey({ kind: "administrators" });
+    if (last && !stages.some((stage) => stage.includes(administrators))) stages.push([administrators]);
+    if (!stages.length) throw new WorkspaceError("internal", "A request needs somebody to decide it.");
     return stages;
   }
 
@@ -270,7 +281,7 @@ export function createRequests(options: RequestsOptions): Requests {
         id: randomUUID(), workspace: context.workspace, state: "waiting", ...rest,
         asker: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind },
         ...(context.delegation ? { app: { client: context.delegation.client, name: context.delegation.name, grant: context.delegation.grant } } : {}),
-        route: await settled(context.workspace, route), stage: 0, lifeMs, createdAt: at, expiresAt: at + lifeMs,
+        route: await settled(context.workspace, route, administratorsLast(draft.kind, context.actor)), stage: 0, lifeMs, createdAt: at, expiresAt: at + lifeMs,
         ...(context.taskId ? { task: context.taskId } : {}),
       };
       const kept = await repository.atomically(async (store) => {

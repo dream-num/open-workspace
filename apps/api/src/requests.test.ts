@@ -197,6 +197,20 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
           assert.deepEqual([other.state, other.id === asked.id], ["waiting", false]);
         }
         assert.equal(quotes(), sentBefore + 1);
+        // A person's confirmation is theirs alone: the organization's owner, an administrator, neither sees nor
+        // decides it, at any time; undecided within its life it lapses, and the quote stays unsent.
+        const pending = keyed.value.detail.request.id as string;
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.get", { id: pending }, member)).stages, 1);
+        const undecidable = async () => {
+          assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, owner)).some((request) => request.id === pending), false);
+          assert.equal((await api.capability("workspace.request.decide", { id: pending, decision: "approve" }, owner)).status, 404);
+        };
+        await undecidable();
+        await requests.sweep(Date.now() + 7 * DAY_MS + 1000);
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.get", { id: pending }, member)).state, "lapsed");
+        await undecidable();
+        assert.equal((await call("apfixture.quote.send", quote, assistant.headers, "another-operation")).ok, false);
+        assert.equal(quotes(), sentBefore + 1);
 
         // The mail grant is taken back alone: the assistant still edits the sheet and cannot send.
         const items = await ok<GrantItem[]>("identity.app.grant.list", { app: assistant.client }, member);

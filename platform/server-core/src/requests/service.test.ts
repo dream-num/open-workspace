@@ -131,7 +131,7 @@ test("an owner who does not answer within the request's life hands it to the adm
 });
 
 test("a confirmation is its person's to decide, a service account's goes to those who answer for it, and an exception to the administrator named", async () => {
-  const { requests, drives, news } = setup();
+  const { requests, drives, news, pass } = setup();
   requests.registerManagers({ type: "identity.serviceaccount", managedBy: async (context) => context.actor.id === "lead" ? ["robot"] : [], people: async (_workspace, id) => id === "robot" ? ["lead"] : [] });
   void drives;
   const definition = { id: "mail.message.send", description: "Sends a mail." };
@@ -139,7 +139,7 @@ test("a confirmation is its person's to decide, a service account's goes to thos
   const asks = { decision: "ask" as const, rule: { key: "external", level: "default" }, because: "It reaches outside the workspace." };
   const ada = person("ada", "member", { delegation: app });
   const first = (await requests.confirmation(ada, definition, act, asks, { make: true }))!;
-  assert.deepEqual([first.kind, first.route, first.shown, first.resource, first.rule, first.capability], ["confirmation", [["person:ada"], ["administrators"]],
+  assert.deepEqual([first.kind, first.route, first.shown, first.resource, first.rule, first.capability], ["confirmation", [["person:ada"]],
     { recipients: ["chen@example.com"], attachments: [{ id: "f1", version: "3" }] }, { type: "mail.mailbox", id: "m1" }, { key: "external", level: "default" }, "mail.message.send"]);
   assert.deepEqual(news.map((entry) => [entry.what, entry.recipients]), [["asked", ["ada"]]], "the app asked, so its person is told");
   assert.equal(await requests.confirmation({ ...ada, delegation: { ...app, grant: "g2" } }, definition, act, asks, { make: false }), undefined, "another grant's act is another asking");
@@ -155,6 +155,13 @@ test("a confirmation is its person's to decide, a service account's goes to thos
   assert.equal((await requests.confirmation(ada, definition, act, asks, { make: true }))!.id, first.id);
   const again = (await requests.confirmation(ada, definition, act, asks, { make: true, renew: true }))!;
   assert.deepEqual([again.id === first.id, again.state], [false, "waiting"]);
+  // A person's confirmation is theirs alone: no administrator sees or decides it, and undecided it lapses.
+  assert.deepEqual((await requests.list(person("root", "admin"), { role: "decider" })).map((request) => request.id), []);
+  assert.equal((await refusal(requests.decide(person("root", "admin"), wider.id, "approve"))).code, "not_found");
+  pass(7 * DAY_MS);
+  assert.deepEqual(await requests.sweep(), { escalated: 0, lapsed: 2 });
+  assert.equal((await requests.get(person("ada"), wider.id)).state, "lapsed");
+  assert.equal((await refusal(requests.decide(person("root", "admin"), wider.id, "approve"))).code, "not_found");
 
   const robot: ExecutionContext = { workspace: "default", actor: { id: "robot", name: "Robot", kind: "service" }, scopes: ["read", "write"], channel: "mcp", requestId: "r" };
   const service = (await requests.confirmation(robot, definition, act, { ...asks, rule: { key: "external", level: "organization" } }, { make: true }))!;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { feishuConnector } from "@open-workspace/connector-feishu";
-import { botUserId, challenge, encrypted, mention, signature, signed, tenant, tenantToken, testCredential, testSecret, verificationToken } from "@open-workspace/connector-feishu/testing";
+import { appId, appSecret, botUserId, challenge, encrypted, encryptKey, mention, signature, signed, tenant, tenantToken, verificationToken } from "@open-workspace/connector-feishu/testing";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
@@ -18,9 +18,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 
 const page = "https://workspace.example.test";
 const api = "https://open.feishu.cn/open-apis";
-const encryptKey = testSecret.slice(testSecret.indexOf(":") + 1);
-const appSecret = testCredential.slice(testCredential.indexOf(":") + 1);
-const otherSecret = "test-other-token:test other key";
+const otherKey = "test other key";
 const engines = ["sqlite", "postgres"] as const;
 
 /** Everything that must stay inside the installation: the four values Feishu issues and the bearer it gives for two of them. */
@@ -51,7 +49,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
       assert.equal(request.method, "POST");
       assert.equal(request.headers.authorization, undefined);
       const { app_id, app_secret } = JSON.parse(request.body);
-      if (`${app_id}:${app_secret}` !== testCredential) return { status: 200, body: '{"code":10015,"msg":"app secret invalid"}' };
+      if (app_id !== appId || app_secret !== appSecret) return { status: 200, body: '{"code":10015,"msg":"app secret invalid"}' };
       return { status: 200, body: JSON.stringify({ code: 0, msg: "ok", tenant_access_token: tenantToken, expire: 7200 }) };
     }
     assert.ok(request.headers.authorization === `Bearer ${tenantToken}`, "every other request presents the issued bearer and never the app secret");
@@ -84,7 +82,7 @@ function checkOutput(t: TestContext) {
 }
 
 for (const engine of engines) {
-  test(`${engine}: AGP-AT-09 for Feishu: an installation, a signed and encrypted mention taken once and handed over, and a reply`, async t => {
+  test(`${engine}: AGP-AT-09 for Feishu: an installation by its declared credentials, a signed and encrypted mention taken once and handed over, and a reply`, async t => {
     const ws = await fixture(t, engine);
     checkOutput(t);
     const admin = await ws.person("feishu-admin", "owner");
@@ -95,19 +93,23 @@ for (const engine of engines) {
     };
 
     // The workspace writes what the administrator gives to Feishu, for either service (AGP-091).
-    const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object }[];
+    const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object; credentials: object[] }[];
+    const declared = [{ id: "appId", secret: false }, { id: "appSecret", secret: true }, { id: "verificationToken", secret: true }, { id: "encryptKey", secret: true }];
     for (const platform of ["feishu", "lark"]) {
-      assert.deepEqual(platforms.find(entry => entry.platform === platform)?.supports,
-        { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
+      const entry = platforms.find(listed => listed.platform === platform);
+      assert.deepEqual(entry?.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
+      assert.deepEqual(entry.credentials, declared);
     }
-    const lark = await call(ops.create.id, { platform: "lark", installation: "lark-tenant", appName: "Workspace" });
+    const lark = await call(ops.create.id, { platform: "lark", installation: "cli_lark_app", appName: "Workspace" });
     assert.equal(lark.body.manifest.console, "https://open.larksuite.com/app");
     assert.equal((await call(ops.remove.id, { id: lark.body.installation.id })).status, 200);
-    const created = await call(ops.create.id, { platform: "feishu", installation: tenant, appName: "Workspace bot" });
+    // The installation is the app, by the App ID the developer console shows.
+    const created = await call(ops.create.id, { platform: "feishu", installation: appId, appName: "Workspace bot" });
     assert.equal(created.status, 200);
     const { installation, manifest, requestUrl } = created.body;
     const id = installation.id as string, path = new URL(requestUrl).pathname;
-    assert.equal(requestUrl, `${page}/workspace-api/chat-platforms/feishu/${tenant}/events`);
+    assert.equal(requestUrl, `${page}/workspace-api/chat-platforms/feishu/${appId}/events`);
+    assert.deepEqual(installation.credentials, declared.map(field => ({ ...field, set: false })));
     assert.equal(manifest.events.request_url, requestUrl);
     assert.deepEqual(manifest.events.subscribe, [{ event: "im.message.receive_v1", as: "tenant" }]);
     assert.ok(manifest.scopes.tenant.length > 0);
@@ -128,9 +130,12 @@ for (const engine of engines) {
 
     // Feishu checks the address when it is saved, before the app's secret is entered. Only the right key and token answer it.
     assert.equal((await post(challenge("test-challenge"))).status, 401);
-    assert.equal((await call(ops.update.id, { id, signingSecret: testSecret })).body.state, "pending");
-    assert.equal((await post(challenge("test-challenge", otherSecret))).status, 401);
-    assert.equal((await post(challenge("test-challenge", testSecret, "another-token"))).status, 401);
+    assert.equal((await call(ops.update.id, { id, credentials: { signingSecret: encryptKey } })).status, 400);
+    assert.equal((await call(ops.update.id, { id, credentials: { encryptKey } })).body.state, "pending");
+    assert.equal((await post(challenge("test-challenge"))).status, 401);
+    assert.equal((await call(ops.update.id, { id, credentials: { verificationToken } })).body.state, "pending");
+    assert.equal((await post(challenge("test-challenge", otherKey))).status, 401);
+    assert.equal((await post(challenge("test-challenge", encryptKey, "another-token"))).status, 401);
     assert.equal((await post({ headers: {}, rawBody: JSON.stringify({ challenge: "test-challenge", token: verificationToken, type: "url_verification" }) })).status, 401);
     assert.equal((await listed()).verifiedAt, undefined);
     const answered = await post(challenge("test-challenge"));
@@ -138,13 +143,21 @@ for (const engine of engines) {
     assert.deepEqual(answered.body, { challenge: "test-challenge" });
     assert.equal(typeof (await listed()).verifiedAt, "number");
 
-    // The app's id and secret are exchanged for a bearer, and the bearer tells the workspace which bot it is.
-    assert.equal((await call(ops.update.id, { id, botToken: "cli_test_app" })).status, 400);
+    // The app's id and secret are exchanged for a bearer once both are there, and the bearer tells the workspace which bot it is.
+    const half = await call(ops.update.id, { id, credentials: { appId } });
+    assert.equal(half.body.state, "pending");
+    assert.equal(half.body.botUserId, undefined);
     assert.equal(ws.exchanges(), 0);
-    const active = await call(ops.update.id, { id, botToken: testCredential });
+    // A view names what is set, and shows only the value that is no secret.
+    assert.deepEqual(half.body.credentials, [{ id: "appId", secret: false, set: true, value: appId }, { id: "appSecret", secret: true, set: false },
+      { id: "verificationToken", secret: true, set: true }, { id: "encryptKey", secret: true, set: true }]);
+    const active = await call(ops.update.id, { id, credentials: { appSecret } });
     assert.equal(active.status, 200);
     assert.equal(active.body.botUserId, botUserId);
     assert.equal(active.body.state, "active");
+    assert.equal(ws.exchanges(), 1);
+    // Replacing a key that deliveries are checked with asks nobody who the bot is.
+    assert.equal((await call(ops.update.id, { id, credentials: { verificationToken } })).body.state, "active");
     assert.equal(ws.exchanges(), 1);
 
     // A delivery that is not signed, is signed with another key, was changed or is older than the window makes nothing.
@@ -154,11 +167,17 @@ for (const engine of engines) {
     const good = signed(body, at());
     const altered = { ...good, rawBody: encrypted(body) };
     const renonced = { ...good, headers: { ...good.headers, "X-Lark-Request-Nonce": "another-nonce" } };
-    for (const refused of [unsigned, replayed, altered, renonced, signed(body, at(), otherSecret)]) assert.equal((await post(refused)).status, 401);
+    for (const refused of [unsigned, replayed, altered, renonced, signed(body, at(), otherKey)]) assert.equal((await post(refused)).status, 401);
     assert.equal(await saved(mention.event.message.message_id), undefined);
     assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
-    // Signed by the app, but for another tenant than this address was made for.
-    assert.equal((await post(signed(event({}, { tenant_key: "another-tenant" }), at()))).status, 404);
+    // Signed with this key, but for another app than this address was made for.
+    assert.equal((await post(signed(event({}, { app_id: "cli_another_app" }), at()))).status, 404);
+    // A speaker of another tenant than the one the app runs in is kept as ignored, and nobody is written to.
+    const outside = JSON.stringify({ ...mention, event: { ...mention.event, sender: { ...mention.event.sender, tenant_key: "another-tenant" },
+      message: { ...mention.event.message, message_id: "om_outside_message" } } });
+    assert.equal((await post(signed(outside, at()))).status, 200);
+    assert.equal((await saved("om_outside_message"))?.outcome, "outside_installation");
+    assert.equal(ws.requests.length, 0);
 
     // A speaker who has not linked their account is told alone how to, and nothing is handed over (AGP-060).
     assert.equal((await post(good)).status, 200);
@@ -187,12 +206,12 @@ for (const engine of engines) {
     assert.equal((await post(signed(renumbered, at()))).status, 200);
     const kept = await saved(second);
     assert.equal(kept?.state, "handed");
-    assert.deepEqual(kept.mention, { installation: tenant, speaker: preview.body.speaker, text: "@Workspace summarize the plan",
+    assert.deepEqual(kept.mention, { installation: appId, speaker: preview.body.speaker, text: "@Workspace summarize the plan",
       conversation: mention.event.message.chat_id, thread: second, deliveryId: second, sentAt: Number(mention.event.message.create_time) });
     const events = await handovers();
     assert.equal(events.length, 1);
     const handed = events[0].data as { account: string; deliveryId: string; speaker: object; installation: string };
-    assert.deepEqual([handed.account, handed.deliveryId, handed.installation], ["feishu-admin", second, tenant]);
+    assert.deepEqual([handed.account, handed.deliveryId, handed.installation], ["feishu-admin", second, appId]);
     assert.deepEqual(handed.speaker, preview.body.speaker);
     assert.ok(!JSON.stringify(events).includes("summarize the plan"));
     assert.equal(ws.requests.length, 1);
@@ -238,9 +257,13 @@ for (const engine of engines) {
     assert.deepEqual(overMcp.manifest, manifest);
 
     // A replaced app secret that Feishu refuses turns the installation off, and the address then answers as an unknown one.
-    const refused = await call(ops.update.id, { id, botToken: "cli_test_app:test-wrong-value" });
+    // The refused secret is forgotten. What is no secret and what deliveries are checked with stay.
+    const refused = await call(ops.update.id, { id, credentials: { appSecret: "test-wrong-value" } });
     assert.equal(refused.body.state, "off");
     assert.equal(refused.body.reason, "revoked");
+    assert.deepEqual(refused.body.credentials.map((field: { id: string; set: boolean }) => [field.id, field.set]),
+      [["appId", true], ["appSecret", false], ["verificationToken", true], ["encryptKey", true]]);
+    assert.equal((await call(ops.update.id, { id, state: "on" })).status, 400);
     assert.equal((await post(signed(event({ message_id: "om_third_message" }), at()))).status, 404);
 
     for (const record of [await ws.database.work.outbox.list({ workspace: "default", limit: 100 }), await ws.database.work.audit.list({ workspace: "default", limit: 100 }), ws.lines]) {

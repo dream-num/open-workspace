@@ -87,7 +87,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
   const created = await ws.capability(chatPlatformCapabilities.create.id, { platform: "slack", installation: mention.team_id }, admin);
   assert.equal(created.status, 200);
   const installation = created.body.installation;
-  const configured = await ws.capability(chatPlatformCapabilities.update.id, { id: installation.id, botToken, signingSecret: testSecret }, admin);
+  const configured = await ws.capability(chatPlatformCapabilities.update.id, { id: installation.id, credentials: { botToken, signingSecret: testSecret } }, admin);
   assert.equal(configured.status, 200);
   safe([created.body, configured.body]);
   const client: string = installation.id;

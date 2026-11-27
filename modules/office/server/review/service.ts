@@ -11,6 +11,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Collaboration } from "../collaboration.ts";
 import { officeEvents } from "../tools/events.ts";
 import { reviewLimits, type WorktreeEngine } from "./engine.ts";
+import { isNotOffered } from "./holds.ts";
 import type { DocumentReviewRecord, ReviewRepository, WorktreeRecord } from "./records.ts";
 
 /*
@@ -182,7 +183,8 @@ export function documentReviews(options: ReviewOptions) {
       open: main.open,
       async read(caller, id) {
         const context = caller.context;
-        if (!context || !await holds(context, id)) return main.read(caller, id);
+        // Where the organization offers no worktrees, a held agent reads the main document: only its writes are refused.
+        if (!context || !await holds(context, id).catch((error: unknown) => { if (isNotOffered(error)) return false; throw error; })) return main.read(caller, id);
         const open = await repository.openWorktree(caller.workspace, id, authorOf(context), scopeOf(context));
         noted(context, id, open?.id ?? "");
         if (!open) return main.read(caller, id);

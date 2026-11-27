@@ -24,11 +24,10 @@ import { rangeTools } from "./range.tools.ts";
 import { slideTools } from "./slide.tools.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { OFFICE_REPOSITORY } from "../locale/repository.ts";
-import { WORKTREES_OFFERED } from "@open-workspace/core/office-review";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
-import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { WORKTREE_ENGINE } from "../review/engine.ts";
-import { reviewHolds } from "../review/holds.ts";
+import { reviewHolds, worktreesOffered } from "../review/holds.ts";
 import { documentReviews } from "../review/service.ts";
 import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
 import { documentLocales } from "../locale/settings.ts";
@@ -89,10 +88,10 @@ export const office: ServerModule = {
     // to a document under review, that agent's worktree.
     const store = services.find(OFFICE_REPOSITORY);
     const configuration = services.find(CONFIGURATION);
-    const offered = async (workspace: string) => await configuration?.value<boolean>(WORKTREES_OFFERED, placesOf(workspace)) === true;
+    const offered = worktreesOffered(configuration);
     const engine = services.find(WORKTREE_ENGINE);
     const reviews = store && documentReviews({
-      repository: store, documents, collaboration: main, engine, offered, holds: reviewHolds(store, services.find(TASKS)), events, audit: services.find(AUDIT_LOG),
+      repository: store, documents, collaboration: main, engine, offered, holds: reviewHolds(store, services.find(TASKS), offered), events, audit: services.find(AUDIT_LOG),
       unattributed: config.auth === "local",
     });
     const collaboration = main && reviews ? reviews.routed(main) : main;

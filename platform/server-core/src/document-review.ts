@@ -12,7 +12,8 @@ export interface DocumentReview {
   /**
    * Whether this call's change to the document's content must go into a worktree instead of the main document: the
    * call is an agent's, an app's or a service account's, and the document's owner asks for review, or asked for it
-   * when the call's task was queued (AGP-052).
+   * when the call's task was queued (AGP-052). Throws `not_enabled` for such a call where the organization offers no
+   * worktrees: the change may reach neither the main document nor a worktree nobody could see.
    */
   holds(context: ExecutionContext, file: string): Promise<boolean>;
 }

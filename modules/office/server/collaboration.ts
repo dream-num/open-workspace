@@ -157,8 +157,13 @@ export function setUpCollaboration(options: CollaborationOptions) {
     await require(context, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
     // "Agent changes need review" (AGP-053): an agent's change to the content never reaches the main document, by
     // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
-    if (action === "edit" && context && options.reviewHolds && (await unitOf(changeset.unitID))?.file && await options.reviewHolds(context, changeset.unitID)) {
-      throw denied(reviewHeld().message);
+    if (action === "edit" && context && options.reviewHolds && (await unitOf(changeset.unitID))?.file) {
+      // Where the organization offers no worktrees the rule refuses with its own reason, which the session is told.
+      const held = await options.reviewHolds(context, changeset.unitID).catch((error: unknown) => {
+        if (error instanceof WorkspaceError) throw denied(error.message);
+        throw error;
+      });
+      if (held) throw denied(reviewHeld().message);
     }
     await next();
   });

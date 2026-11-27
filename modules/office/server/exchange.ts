@@ -31,7 +31,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
 import { OFFICE_REPOSITORY } from "./locale/repository.ts";
 import { WORKTREE_ENGINE } from "./review/engine.ts";
-import { reviewHolds } from "./review/holds.ts";
+import { reviewHolds, worktreesOffered } from "./review/holds.ts";
 import { guardWorktrees, sdkWorktrees } from "./review/sdk.ts";
 import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
 import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
@@ -174,7 +174,7 @@ export const exchange: ServerModule = {
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
-      reviewHolds: reviews && reviewHolds(reviews, tasks),
+      reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)),
     });
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
     services.provide(COLLABORATION, collaborating.collaboration);

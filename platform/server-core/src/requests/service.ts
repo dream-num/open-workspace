@@ -111,10 +111,15 @@ export interface Requests {
    */
   plan(context: ExecutionContext, draft: { title: string; runbook?: string; acts: (PlannedAct & { fingerprint: string })[] }): Promise<RequestRecord>;
   /**
+   * Where the registry says what each capability is, for the service to hold a plan to administration acts. Without
+   * it no plan is made.
+   */
+  registerActs(lookup: (id: string) => Pick<CapabilityDefinition, "administrative"> | undefined): void;
+  /**
    * For the pipeline: where an act stands in an approved plan of the caller's, by its fingerprint: the plan and the
    * act's place in it. `undefined` when no approved plan of theirs by that id holds the act: it is asked about again.
    */
-  planStep(context: ExecutionContext, id: string, fingerprint: string): Promise<{ request: RequestRecord; index: number } | undefined>;
+  planStep(context: ExecutionContext, id: string, fingerprint: string, index: number): Promise<{ request: RequestRecord; index: number } | undefined>;
   /** Marks an approved confirmation's act as run. Answers whether this call marked it. */
   used(id: string): Promise<boolean>;
   /** Where a request stands, for the task that waits for it: its state, until when it waits, and how it ended in words. */
@@ -185,6 +190,7 @@ export function createRequests(options: RequestsOptions): Requests {
   const { repository } = options;
   const now = options.now ?? Date.now;
   const managers = new Map<string, ManagersProvider>();
+  let actsOf: ((id: string) => Pick<CapabilityDefinition, "administrative"> | undefined) | undefined;
   const accesses = new Map<string, AccessProvider>();
   const listeners: ((news: RequestNews) => Promise<void>)[] = [];
   const lifeOf = async (workspace: string) => await options.lifeMs?.(workspace) ?? REQUEST_LIFE_DAYS * DAY_MS;
@@ -433,31 +439,41 @@ export function createRequests(options: RequestsOptions): Requests {
     },
 
     async plan(context, draft) {
-      if (context.actor.kind !== "person" || !context.actor.agent || context.delegation) {
-        throw new WorkspaceError("forbidden", "Only a person's own Workspace Agent asks them for a plan.", { detail: { resolution: "approve_yourself" } });
+      if (context.actor.kind !== "person" || !context.actor.agent || context.delegation || context.taskId !== undefined || !context.correlationId) {
+        throw new WorkspaceError("forbidden", "Only a person's own Workspace Agent, in a conversation with them, asks them for a plan.", { detail: { resolution: "approve_yourself" } });
       }
       if (!draft.acts.length) throw new WorkspaceError("invalid_input", "A plan holds at least one act.");
       if (draft.acts.length > PLAN_ACTS_MAX) throw new WorkspaceError("invalid_input", `A plan holds at most ${PLAN_ACTS_MAX} acts.`);
+      // A plan is a set of administration acts (section 13.1): anything else is asked about on its own.
+      if (!actsOf) throw new WorkspaceError("not_configured", "Plans cannot be asked for here.");
+      const other = draft.acts.find((act) => !actsOf!(act.capability)?.administrative);
+      if (other) throw new WorkspaceError("invalid_input", `${other.capability} is not administration: a plan holds administration acts alone.`);
       const fingerprints = draft.acts.map((act) => act.fingerprint);
-      // The same set asked again while it waits is the same plan; another set, or the same in another order, is another.
-      const key = `plan:${context.actor.id}:${agentClient(context.actor.agent.id)}:${contentDigest(fingerprints)}`;
+      // Each act once: the same act twice would share a place, and runs once anyway.
+      if (new Set(fingerprints).size !== fingerprints.length) throw new WorkspaceError("invalid_input", "A plan holds each act once.");
+      // The same set asked again by the same run while it waits is the same plan; another run's, another set, or the
+      // same in another order, is another. The plan is the run's that asked it, and only its calls run within it.
+      const run = context.correlationId;
+      const key = `plan:${context.actor.id}:${agentClient(context.actor.agent.id)}:${contentDigest([run, ...fingerprints])}`;
       const latest = await repository.latest(context.workspace, key);
       if (latest?.state === "waiting") return latest;
       const acts = draft.acts.map(({ fingerprint: _fingerprint, ...act }) => act);
       return service.ask(context, {
         kind: "plan", key, route: [[{ kind: "person", id: context.actor.id }]], description: draft.title,
-        plan: { title: draft.title, ...(draft.runbook ? { runbook: draft.runbook } : {}), acts }, payload: { fingerprints },
+        plan: { title: draft.title, ...(draft.runbook ? { runbook: draft.runbook } : {}), acts }, payload: { fingerprints, run },
         ...(latest ? { after: latest.createdAt } : {}),
       });
     },
-    async planStep(context, id, fingerprint) {
+    async planStep(context, id, fingerprint, index) {
       const request = await repository.get(id);
       if (!request || request.kind !== "plan" || request.state !== "approved" || request.workspace !== context.workspace || !askedBy(request, context)
         || !context.actor.agent || request.app?.client !== agentClient(context.actor.agent.id)) return undefined;
-      const fingerprints = (request.payload as { fingerprints?: unknown } | undefined)?.fingerprints;
-      const index = Array.isArray(fingerprints) ? fingerprints.indexOf(fingerprint) : -1;
-      return index < 0 ? undefined : { request, index };
+      const payload = request.payload as { fingerprints?: unknown; run?: unknown } | undefined;
+      // Only the run that asked runs within its plan, and each act only at its own place.
+      if (payload?.run !== context.correlationId || !Array.isArray(payload?.fingerprints) || payload.fingerprints[index] !== fingerprint) return undefined;
+      return { request, index };
     },
+    registerActs(lookup) { actsOf = lookup; },
 
     used: async (id) => repository.use(id, now()),
     async standing(id) {

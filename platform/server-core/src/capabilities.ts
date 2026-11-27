@@ -9,7 +9,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, boundTargets, forcedAsk, inPerson, planOf, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, boundTargets, forcedAsk, inPerson, ownConversation, planOf, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
@@ -210,7 +210,7 @@ export interface RegistryOptions {
    * confirmation and runs once that is approved (AGP-031), and an act the caller's own access falls short of is
    * refused with a request to whoever may grant it (AGP-033). Without it such an act is refused, and nobody is asked.
    */
-  requests?: Pick<Requests, "confirmation" | "access" | "used" | "planStep">;
+  requests?: Pick<Requests, "confirmation" | "access" | "used" | "planStep"> & Partial<Pick<Requests, "registerActs">>;
   /**
    * The modules the organization turned off (EXT-11). A module that is off has its capabilities in the catalog as
    * `not_enabled`, out of MCP's list, and refused. Asked once per catalog and once per call.
@@ -312,19 +312,30 @@ export function askFirst(context: ExecutionContext, because: string, rule?: { ke
   return Object.assign({ ...context }, { [forcedAsk]: { because, ...(rule ? { rule } : {}), ...(title ? { title } : {}) } });
 }
 /**
- * A call of an administrator's own agent made under the plan `request` (section 13.1): an act the approved plan holds
- * runs without being asked again, under its own idempotency key; any other is asked about on its own.
+ * A call of an administrator's own agent made as the act at `index` of the plan `request` (section 13.1): the act the
+ * approved plan holds at that place runs without being asked again, once, under the plan's key for that place; any
+ * other is asked about on its own.
  */
-export function withinPlan(context: ExecutionContext, request: string): ExecutionContext {
-  return Object.assign({ ...context }, { [planOf]: request });
+export function withinPlan(context: ExecutionContext, request: string, index: number): ExecutionContext {
+  return Object.assign({ ...context }, { [planOf]: { request, index } });
 }
 /**
- * Whether the context is an administrator's own Workspace Agent acting for them, in person and through no app: it may
- * call administration capabilities whether or not the organization opened administration to programs, and asks its
- * administrator first, for a whole plan or act by act (section 13.1). `workspace.mcpAdministration` governs apps.
+ * Server-only mark of a call a person's own Workspace Agent makes in a conversation with them, there and then, as
+ * Copilot's conversation runs make theirs. Never on a task, a mention's run, a flow's step or work the agent does on
+ * its own: there nobody is present to review what it administers.
+ */
+export function inOwnConversation(context: ExecutionContext): ExecutionContext {
+  return Object.assign({ ...context }, { [ownConversation]: true as const });
+}
+/**
+ * Whether the context is an administrator's own Workspace Agent in a conversation with them (`inOwnConversation`),
+ * through no app and in no task: it may call administration capabilities whether or not the organization opened
+ * administration to programs, and asks its administrator first, for a whole plan or act by act (section 13.1).
+ * `workspace.mcpAdministration` governs apps and everything else.
  */
 export function administratorsOwnAgent(context: ExecutionContext): boolean {
-  return context.actor.kind === "person" && Boolean(context.actor.agent) && !context.delegation && (administers(context.role) || context.scopes.includes("admin"));
+  return (context as GrantContext)[ownConversation] === true && context.taskId === undefined && context.actor.kind === "person" && Boolean(context.actor.agent)
+    && !context.delegation && (administers(context.role) || context.scopes.includes("admin"));
 }
 /** The rule an administrator's own agent's administration act is asked by, outside an approved plan. */
 export const ADMINISTRATION_RULE = { key: "workspace.administrationByAgent", level: "default" } as const;
@@ -346,6 +357,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   const validActs = ajv.compile(capabilityActsSchema);
   // `definition` is the capability's as the catalog shows it: a task's input takes a callback as well.
   const entries = new Map<string, { capability: Capability; definition: CapabilityDefinition; input: ValidateFunction; output: ValidateFunction }>();
+  // The request service asks which acts are administration when an agent asks for a plan of them (section 13.1).
+  options.requests?.registerActs?.((id) => entries.get(id)?.definition);
 
   function problems(definition: CapabilityDefinition) {
     const found: string[] = [];
@@ -511,6 +524,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     },
 
     async planned(id, input, context) {
+      // A plan is a set of administration acts of an administrator's own agent in a conversation with them (13.1).
+      if (!administratorsOwnAgent(context)) throw new WorkspaceError("forbidden", "Only an administrator's own agent, in a conversation with them, asks for a plan.");
+      if (!entries.get(id)?.definition.administrative) throw new WorkspaceError("invalid_input", `${id} is not administration: a plan holds administration acts alone, and anything else is asked about on its own.`);
       const { definition, planned } = await admitted(id, input, context, undefined, true, false, true);
       return { definition, act: planned!, fingerprint: fingerprintOfAct(planned!) };
     },
@@ -813,11 +829,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, planned: act };
     }
     // An act the approved plan of an administrator's own agent holds is what its administrator approved: it runs
-    // without being asked again, once, under the plan's key for its place. Any other act is asked about on its own.
+    // without being asked again, once, under the plan's key for its place. Any other act is asked about on its own,
+    // and a plan holds administration alone.
     const plan = (context as GrantContext)[planOf];
-    if (plan && asks?.decision === "ask" && options.requests && agentCall(context)) {
+    if (plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && administratorsOwnAgent(context)) {
       await foresee();
-      const step = unresolved === undefined ? await options.requests.planStep(context, plan, fingerprintOfAct(foreseen ? { ...called, resolved: foreseen } : called)) : undefined;
+      const step = unresolved === undefined ? await options.requests.planStep(context, plan.request, fingerprintOfAct(foreseen ? { ...called, resolved: foreseen } : called), plan.index) : undefined;
       if (step) {
         asks = undefined;
         delete operation.rule;

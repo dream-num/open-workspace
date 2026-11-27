@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { ADMINISTRATION_RULE, askedInPerson, askFirst, contextFor, createRegistry, withinPlan, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
+import { ADMINISTRATION_RULE, askedInPerson, askFirst, contextFor, createRegistry, inOwnConversation, withinPlan, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -686,59 +686,74 @@ test("an app cannot show its person's answer itself: only a task carries an appr
   assert.equal(sent.length, 0);
 });
 
-test("an administrator's own agent administers whatever administration over MCP says, asked once for a whole plan (section 13.1)", async () => {
+test("an administrator's own agent, in a conversation with them, administers whatever administration over MCP says, asked once for a whole plan of administration alone (section 13.1)", async () => {
   const requests = createRequests({ repository: memoryRequests() });
   const changed: unknown[] = [];
+  const sent: unknown[] = [];
   const audit = memoryAudit();
   const registry = createRegistry({ requests, audit, idempotency: memoryIdempotency(), administrationOverMcp: async () => false });
   const settingInput = { type: "object" as const, required: ["key"], properties: { key: { type: "string" }, value: {} } };
   registry.register([
     note({ definition: definition({ id: "notes.setting.change", effect: "write", administrative: true, channels: ["http", "cli"], leftOut: { mcp: "Administration.", automation: "Administration." }, input: settingInput }), run: (given) => { changed.push(given); return { changed: changed.length }; } }),
     note({ definition: definition({ id: "notes.setting.list", kind: "query", effect: "none", administrative: true, input: { type: "object", properties: {} }, channels: ["http", "cli"], leftOut: { mcp: "Administration.", automation: "Administration." } }), run: () => ({ settings: [] }) }),
+    note({ definition: definition({ id: "notes.note.send", effect: "external", input: { type: "object", properties: { to: { type: "string" } } } }), run: (given) => { sent.push(given); return { sent: sent.length }; } }),
   ]);
+  registry.registerAgentPolicy({ async decide(_context, { effect }) { return effect === "external" ? { decision: "ask", rule: { key: "copilot.agentExternalActions", level: "default" }, because: "It reaches outside." } : { decision: "allowed", rule: { key: effect, level: "default" }, because: "" }; } });
   const admin = contextFor({ user: { id: "root", name: "Root" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "mcp");
-  const agentOf = (context: ExecutionContext): ExecutionContext => ({ ...context, actor: { ...context.actor, agent: { id: "agent-root", name: "Mochi" } } });
-  const member = { ...person(), actor: { ...person().actor, agent: { id: "agent-u1", name: "Pip" } } };
+  const agentOf = (context: ExecutionContext, run = "copilot.run:r1"): ExecutionContext => ({ ...context, correlationId: run, actor: { ...context.actor, agent: { id: "agent-root", name: "Mochi" } } });
+  const talking = (run?: string) => inOwnConversation(agentOf(admin, run));
+  const member = inOwnConversation({ ...person(), correlationId: "copilot.run:r9", actor: { ...person().actor, agent: { id: "agent-u1", name: "Pip" } } });
   const signedIn = () => contextFor({ user: { id: "root", name: "Root" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "http");
   const refused = async (work: Promise<unknown>) => {
     try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as unknown as { code: string; detail: { resolution: string; request?: { id: string; state: string } } }; throw error; }
     return assert.fail("it was not refused");
   };
-  // An outside app and a member's agent are not offered administration while it is closed to programs.
+  // An outside app, a member's agent, and the administrator's agent outside a conversation with them (a mention's
+  // run, a flow's step, a task) are not offered administration while it is closed to programs.
   assert.equal((await refused(registry.execute("notes.setting.list", {}, admin))).code, "unsupported");
   assert.equal((await refused(registry.execute("notes.setting.list", {}, member))).code, "unsupported");
-  // The administrator's own agent reads at once, and a change outside a plan is asked about on its own.
-  assert.deepEqual(await registry.execute("notes.setting.list", {}, agentOf(admin)), { settings: [] });
-  const alone = await refused(registry.execute("notes.setting.change", { key: "a", value: 1 }, agentOf(admin)));
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, agentOf(admin)))).code, "unsupported", "the shape of the context is not enough");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, { ...talking(), taskId: "t1" }))).code, "unsupported", "nor in a task");
+  // In a conversation, the administrator's own agent reads at once, and a change outside a plan is asked about on its own.
+  assert.deepEqual(await registry.execute("notes.setting.list", {}, talking()), { settings: [] });
+  const alone = await refused(registry.execute("notes.setting.change", { key: "a", value: 1 }, talking()));
   assert.equal(alone.detail.request?.state, "waiting");
   assert.equal((await requests.get(signedIn(), alone.detail.request!.id)).rule?.key, ADMINISTRATION_RULE.key);
 
-  // A plan of two acts, each bound as it would run.
+  // A plan of two acts, each bound as it would run. What is not administration is not planned, nor asked for.
   const acts = [{ key: "b", value: 2 }, { key: "c", value: 3 }];
-  const bound = await Promise.all(acts.map((input) => registry.planned("notes.setting.change", input, agentOf(admin))));
+  await assert.rejects(registry.planned("notes.note.send", { to: "chen@example.com" }, talking()), /not administration/);
+  await assert.rejects(registry.planned("notes.setting.change", acts[0], agentOf(admin)), /in a conversation/);
+  const bound = await Promise.all(acts.map((input) => registry.planned("notes.setting.change", input, talking())));
   assert.deepEqual(bound.map((each) => each.act.capability), ["notes.setting.change", "notes.setting.change"]);
-  const plan = await requests.plan(agentOf(admin), {
-    title: "Turn b and c on", runbook: "admin-notes",
-    acts: bound.map((each, index) => ({ capability: each.definition.id, description: each.definition.description, effect: each.definition.effect, input: acts[index], fingerprint: each.fingerprint })),
-  });
-  assert.equal((await requests.plan(agentOf(admin), { title: "Again", acts: bound.map((each, index) => ({ capability: each.definition.id, description: "", effect: "write", input: acts[index], fingerprint: each.fingerprint })) })).id, plan.id, "the same set asked again is the same plan");
+  const draft = (title: string) => ({ title, runbook: "admin-notes", acts: bound.map((each, index) => ({ capability: each.definition.id, description: each.definition.description, effect: each.definition.effect, input: acts[index], fingerprint: each.fingerprint })) });
+  await assert.rejects(requests.plan(talking(), { title: "x", acts: [{ capability: "notes.note.send", description: "", effect: "external", input: {}, fingerprint: "f" }] }), /not administration/);
+  await assert.rejects(requests.plan(talking(), { title: "x", acts: [draft("x").acts[0], draft("x").acts[0]] }), /each act once/);
+  const plan = await requests.plan(talking(), draft("Turn b and c on"));
+  assert.equal((await requests.plan(talking(), draft("Again"))).id, plan.id, "the same set asked again by the same run is the same plan");
+  assert.notEqual((await requests.plan(talking("copilot.run:r2"), draft("Another run"))).id, plan.id, "another run's is another");
   await assert.rejects(requests.plan(admin, { title: "x", acts: [] }), /own Workspace Agent/);
   const view = await requests.get(signedIn(), plan.id);
   assert.deepEqual([view.kind, view.plan?.acts.map((act) => act.input), view.plan?.runbook, view.mayDecide], ["plan", acts, "admin-notes", true]);
   // Before it is approved, an act of it is asked about as any.
-  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(agentOf(admin), plan.id)))).detail.request?.state, "waiting");
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
   await requests.decide(signedIn(), plan.id, "approve");
-  assert.deepEqual(await registry.execute("notes.setting.change", acts[0], withinPlan(agentOf(admin), plan.id)), { changed: 1 });
-  assert.deepEqual(await registry.execute("notes.setting.change", acts[1], withinPlan(agentOf(admin), plan.id)), { changed: 2 });
-  // Each act runs once, and one outside the set is asked about again.
-  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(agentOf(admin), plan.id)))).code, "conflict");
-  assert.equal((await refused(registry.execute("notes.setting.change", { key: "d", value: 4 }, withinPlan(agentOf(admin), plan.id)))).detail.request?.state, "waiting");
-  assert.equal(changed.length, 2);
+  // An act runs only at its own place, and only in the run that asked.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 1)))).detail.request?.state, "waiting", "not at another act's place");
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking("copilot.run:r2"), plan.id, 0)))).detail.request?.state, "waiting", "not in another run");
+  assert.deepEqual(await registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)), { changed: 1 });
+  assert.deepEqual(await registry.execute("notes.setting.change", acts[1], withinPlan(talking(), plan.id, 1)), { changed: 2 });
+  // Each act runs once, one outside the set is asked about again, and a plan lets nothing but administration through.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)))).code, "conflict");
+  assert.equal((await refused(registry.execute("notes.setting.change", { key: "d", value: 4 }, withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
+  assert.equal((await refused(registry.execute("notes.note.send", { to: "chen@example.com" }, withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
+  assert.deepEqual([changed.length, sent.length], [2, 0]);
   // A member's agent cannot borrow the plan.
-  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(member, plan.id)))).code, "unsupported");
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(member, plan.id, 0)))).code, "unsupported");
   const records = await audit.list({ workspace: "default", limit: 50 });
   assert.equal(records.filter((record) => record.outcome === "done" && record.capability === "notes.setting.change" && record.operation?.confirmedBy === plan.id).length, 2);
 });
+
 
 test("what its person asked for themselves, verified, is not asked back; a rule that forbids still forbids", async () => {
   const { registry, requests, tasks, sent, app, signedIn, refused, turn } = confirming();

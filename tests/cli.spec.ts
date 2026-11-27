@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { closeAccounts, prepareAccounts, remove, visit } from "./support/accounts";
+import { call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * The command line (apps/cli, W9) against the server with accounts: it signs in with a device code that Grace
@@ -149,8 +149,28 @@ test("LAT-11: a to-do is made from the terminal as Grace with todos item create 
     expect(listed.output()).toContain(todo.id);
     await visit(hedy, "#/admin/p/console.audit");
     await expect(hedy.getByRole("row", { name: /todos\.item\.create/ }).first()).toContainText("Grace Hopper through Open Workspace CLI");
-    const removed = cli(home, "todos", "item", "delete", todo.id);
+    // Deleting cannot be undone, so the command line, an app acting for Grace, asks her first (AGP-031, AGP-034). Run
+    // without a person at the terminal it ends at once, saying where she approves and the key to run it again with.
+    const asked = cli(home, "todos", "item", "delete", todo.id);
+    expect(await asked.ended, asked.errors()).toBe(16);
+    const request = /\(request ([0-9a-f-]{36})\)/.exec(asked.errors())?.[1];
+    const key = /--key (cli-[0-9a-f-]{36})/.exec(asked.errors())?.[1];
+    expect(request, asked.errors()).toBeTruthy();
+    expect(key, asked.errors()).toBeTruthy();
+    expect(asked.errors()).toContain(`You must approve this yourself before it runs: open ${PAGE}/#/requests/${request}`);
+    // Run again with that key, it waits while she approves on the page, then deletes the to-do once.
+    const removed = cli(home, "todos", "item", "delete", todo.id, "--key", key!, "--wait", "60");
+    await expect.poll(() => removed.errors(), { timeout: 20_000 }).toContain("Waiting for your decision.");
+    await call(page, "workspace.request.decide", { id: request, decision: "approve" });
     expect(await removed.ended, removed.errors()).toBe(0);
+    expect(JSON.parse(removed.output())).toEqual({ item: todo.id, deleted: true });
+    // It is gone, and the same command under the same key does nothing again: the server says it was done.
+    const after = cli(home, "todos", "item", "list", "--view", "open");
+    expect(await after.ended, after.errors()).toBe(0);
+    expect(after.output()).not.toContain(todo.id);
+    const again = cli(home, "todos", "item", "delete", todo.id, "--key", key!);
+    expect(await again.ended).toBe(6);
+    expect(again.errors()).toContain("This operation completed.");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

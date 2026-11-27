@@ -8,7 +8,7 @@ metadata:
 
 # Feishu and Lark for an organization
 
-Open Workspace {{version}}. Use this when an administrator wants people to mention the workspace's bot in Feishu (飞书) or Lark, or write to it directly, and be answered in the conversation as their own Workspace Agent working with their own access. Lark is the same product run as a second service: an installation is made for one of the two platforms, `feishu` (`open.feishu.cn`) or `lark` (`open.larksuite.com`), and everything below is the same for both but the console's address. One app of the developer console is one installation of one organization, and its App ID is the installation's id. Feishu sends signed and encrypted events to an address of the workspace; the workspace answers as the app's bot. Nothing in Feishu grants access here: a Feishu account counts only once its person linked it to their workspace account.
+Open Workspace {{version}}. Use this when an administrator wants people to mention the workspace's bot in Feishu or Lark, or write to it directly, and be answered in the conversation as their own Workspace Agent working with their own access. Lark is the same product run as a second service: an installation is made for one of the two platforms, `feishu` (`open.feishu.cn`) or `lark` (`open.larksuite.com`), and everything below is the same for both but the console's address. One app of the developer console is one installation of one organization, and its App ID is the installation's id. Feishu sends signed and encrypted events to an address of the workspace; the workspace answers as the app's bot. Nothing in Feishu grants access here: a Feishu account counts only once its person linked it to their workspace account.
 
 ## Rules
 
@@ -37,6 +37,8 @@ Open Workspace {{version}}. Use this when an administrator wants people to menti
 8. Tell the administrator how people start: add the bot to a group and mention it, or write to it directly; each person follows the link of the bot's private message to them, which works once for `setting:identity.platform.linkLifetimeMinutes` minutes (10 unless changed): they sign in to the workspace, review the two accounts and confirm. From then on their mentions are answered as a reply to the message that asked, in its topic where it was in one.
 
 Never pass `appSecret`, `verificationToken` or `encryptKey` to `capability:identity.platform.installation.update`: those three are the administrator's, in Admin. Use it yourself only for the App ID and for `state`.
+
+**A weekly report in a channel**, where the organization wants one: `capability:identity.platform.schedule.add` with the installation's id, the `conversation`, `kind` `weekly_report`, the organization's service account that writes it (never a person: scheduled work runs as the organization), the `sourceId` of the Drive folder or shared drive whose weekly changes it reports, which that service account must be able to read, and a `schedule` with its `start` and `recurrence` `FREQ=WEEKLY` (the organization's zone unless `timeZone` names one). `capability:identity.platform.schedule.list` lists an installation's schedules; `capability:identity.platform.schedule.remove` stops one.
 
 ## Outside the workspace
 
@@ -77,3 +79,4 @@ Files in an answer are not sent on these platforms yet (`files` is false in `cap
 - Pause: `capability:identity.platform.installation.update` with `state` `off`. Its address stops accepting Feishu's events; credentials and links stay. `state` `on` resumes it.
 - Remove: `capability:identity.platform.installation.remove` deletes the installation, its credentials and its saved deliveries for good. Ask first. The app itself is disabled or deleted in the developer console by the administrator.
 - One person's link: they remove it themselves with `capability:identity.platform.link.remove`; `capability:identity.platform.link.list` shows them their own.
+- A weekly report: `capability:identity.platform.schedule.remove` stops its future occurrences; reports already posted stay. Ask first.

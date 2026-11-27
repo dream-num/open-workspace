@@ -28,12 +28,12 @@ Open Workspace {{version}}. Use this when a deployment's administrator asks wher
 
 ### Files in the data directory (the default)
 
-`WORKSPACE_STORAGE=local` keeps file bytes under `WORKSPACE_DATA`. Nothing to set up. It serves one machine: a cluster needs an object store.
+`setting:workspace.storage` `local` (`WORKSPACE_STORAGE=local`) keeps file bytes under `setting:workspace.data` (`WORKSPACE_DATA`). Nothing to set up. It serves one machine: a cluster needs an object store.
 
 ### Files in an S3-compatible object store, on a new installation
 
 1. The administrator makes a bucket for the deployment and a key pair that may read and write it (Outside the workspace, 1).
-2. On the server's machine, before the first start: `WORKSPACE_STORAGE=s3`, `WORKSPACE_S3_BUCKET` (it must exist), `WORKSPACE_S3_REGION` (`us-east-1` unless said), for a store that is not Amazon S3 `WORKSPACE_S3_ENDPOINT` (such as a SeaweedFS S3 address; the bucket is then addressed in the path unless `WORKSPACE_S3_FORCE_PATH_STYLE` says otherwise), optionally `WORKSPACE_S3_PREFIX` to share a bucket, and the pair `WORKSPACE_S3_ACCESS_KEY_ID` and `WORKSPACE_S3_SECRET_ACCESS_KEY`, supplied together through the deployment's own secrets. Both left out, the AWS SDK's credential providers are used, such as a machine's role.
+2. On the server's machine, before the first start: `setting:workspace.storage` `s3` (`WORKSPACE_STORAGE=s3`), `setting:workspace.s3.bucket` (`WORKSPACE_S3_BUCKET`; it must exist), `setting:workspace.s3.region` (`WORKSPACE_S3_REGION`, `us-east-1` unless said), for a store that is not Amazon S3 `setting:workspace.s3.endpoint` (`WORKSPACE_S3_ENDPOINT`, such as a SeaweedFS S3 address; the bucket is then addressed in the path unless `setting:workspace.s3.pathStyle`, `WORKSPACE_S3_FORCE_PATH_STYLE`, says otherwise), optionally `setting:workspace.s3.prefix` (`WORKSPACE_S3_PREFIX`) to share a bucket, and the pair `setting:workspace.s3.accessKeyId` and `setting:workspace.s3.secretAccessKey` (`WORKSPACE_S3_ACCESS_KEY_ID`, `WORKSPACE_S3_SECRET_ACCESS_KEY`), supplied together through the deployment's own secrets. Both left out, the AWS SDK's credential providers are used, such as a machine's role.
 3. Start the server. Start and readiness both check that the store answers.
 
 ### Copying an existing installation's files to S3
@@ -52,7 +52,8 @@ Ask first: there is no way back from PostgreSQL to SQLite.
 1. Take a backup. Start the server of the release you move with once on the SQLite data, and stop it.
 2. Make an empty PostgreSQL database (Outside, 2).
 3. With the server stopped: `pnpm db:move` with `WORKSPACE_DATA` and `WORKSPACE_DATABASE_URL` set. It copies the workspace's tables in one transaction and counts the rows on both sides; it changes nothing in the SQLite database, and refuses a database that already holds workspace data.
-4. Start the server with `WORKSPACE_DATABASE=postgres`, the same `WORKSPACE_DATABASE_URL` and the same `WORKSPACE_DATA`.
+4. Start the server with `setting:workspace.database` `postgres` (`WORKSPACE_DATABASE=postgres`), the same `setting:workspace.databaseUrl` (`WORKSPACE_DATABASE_URL`) and the same `WORKSPACE_DATA`.
+5. On PostgreSQL, only where the administrator has a reason: `setting:workspace.databasePool` (`WORKSPACE_DATABASE_POOL`, 10 connections a process), `setting:workspace.databaseFailoverWait` (`WORKSPACE_DATABASE_FAILOVER_WAIT`, 60 seconds a call waits for the primary while it fails over), and `setting:workspace.databaseReplicaUrl` (`WORKSPACE_DATABASE_REPLICA_URL`), a read replica for reports and other reads that may be a little late. The replica's address holds a password too, and goes into the deployment's secrets.
 
 The database's address holds a password: it goes into the deployment's secrets, typed there by the administrator, never here.
 

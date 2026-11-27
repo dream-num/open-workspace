@@ -142,6 +142,10 @@ async function seeded() {
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
       text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
+  // A kept connection's state and where it resumes, as its holder left them (BR6).
+  const held = await platforms.holdConnection("active", "machine/process", now, now);
+  const { reason: _starting, ...starting } = held!;
+  await platforms.setConnection({ ...starting, state: "connected", since: now, resume: '{"key":"k","resume":"r"}', notes: ["public_bot"], updatedAt: now });
   const platformGrants = sqlitePlatformGrants(database);
   await apps.putClient({ id: "active", name: "Example app", redirectUris: [], createdAt: now });
   await apps.putGrant({ id: "platform-grant", workspace: "default", userId: "u-ada", clientId: "active", scopes: ["read", "write"], createdAt: now });
@@ -163,7 +167,7 @@ async function seeded() {
   await models.putArrival({ feature: "minutes.notes", arrivedAt: now, announced: false });
   await models.addUsage({
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
-    model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
+    model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -177,7 +181,7 @@ async function seeded() {
   await chat.putStream("default", "checkpoint", now);
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
-    model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0,
+    model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0, meter: "service",
   });
   // A Site with one version of one page, whose bytes are kept once by their hash.
   const sites = sqliteSites(database);
@@ -255,7 +259,7 @@ function expectedTables() {
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 },
-    { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_proposals", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 },
+    { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 }, { table: "organization_glossaries", rows: 1 },
@@ -281,7 +285,8 @@ function expectedTables() {
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
-    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
+    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
+    { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 },
   ];
 }
@@ -330,6 +335,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.ok(await platforms.takeLinkAddress("default", address.speaker, hash, now));
   assert.equal(await platforms.takeLinkAddress("default", address.speaker, hash, now), false);
   assert.deepEqual(await platforms.installations("default"), await sqliteChatPlatforms(source).installations("default"));
+  assert.deepEqual(await platforms.connection("active"), await sqliteChatPlatforms(source).connection("active"));
   const delivery = await sqliteChatPlatforms(source).delivery("active", "event");
   assert.ok(delivery);
   assert.deepEqual(await platforms.delivery("active", "event"), delivery);

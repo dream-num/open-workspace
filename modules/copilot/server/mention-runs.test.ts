@@ -4,7 +4,9 @@ import type { AvailabilityState, CatalogEntry } from "@open-workspace/core/capab
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { AgentRuns, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
-import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
+import { agentCall, defaultAgentPolicy } from "@open-workspace/server-core/agents";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { RequestState } from "@open-workspace/core/request";
 import { memoryAudit } from "@open-workspace/server-core/audit";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
@@ -26,14 +28,14 @@ const author: ExecutionContext = {
 const request = { task: "task-001", prompt: "Write the report", connector: "sales", operations: ["write", "unused"] };
 const own = { task: "task-002", prompt: "List my tools", tools: "own" } as const;
 
-function setup(availability: AvailabilityState = "ready", approvalsInProcess = true, repository = memoryCopilot()) {
+function setup(availability: AvailabilityState = "ready", repository = memoryCopilot()) {
   const config = memoryConfig();
   const configuration = createConfiguration({ definitions: [...policySettings, ...profileSettings], repository: config,
     secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
   const audit = memoryAudit();
   const profiles = createProfiles(configuration);
   const agents = createAgents({ repository, configuration, policy: createPolicy(configuration, () => undefined) });
-  const source = { readable: true, withdrawBeforeWrite: false };
+  const source = { readable: true, withdrawBeforeWrite: false, withdrawOnApproval: false };
   const model: { availability: AvailabilityState; held?: Promise<void>; calls?: string[]; system?: string } = { availability };
   const operations = [{ connector: "sales", connectorName: "Sales", connection: "ada-sales", operation: "write", kind: "personal", reads: false }];
   const service = {
@@ -43,6 +45,20 @@ function setup(availability: AvailabilityState = "ready", approvalsInProcess = t
   const finished: AgentRun["done"][] = [];
   const writes: string[] = [];
   const prompts: string[] = [];
+  // The request service as a run meets it (AP3): a write the rules ask first about is refused with a request, which
+  // the author decides signed in, and runs once approved, whichever process decides it.
+  const asked = new Map<string, { id: string; state: RequestState }>();
+  const requests = {
+    async standing(id: string) { const found = [...asked.values()].find((entry) => entry.id === id); return found && { state: found.state }; },
+    async decide(context: ExecutionContext, id: string, decision: "approve" | "decline") {
+      if (agentCall(context) || context.delegation) throw new WorkspaceError("forbidden", "A request is decided by its decider, signed in.");
+      const found = [...asked.values()].find((entry) => entry.id === id);
+      if (!found || found.state !== "waiting") throw new WorkspaceError("conflict", "This request was decided already.");
+      found.state = decision === "approve" ? "approved" : "declined";
+      if (source.withdrawOnApproval) source.readable = false;
+    },
+    async cancel(_context: ExecutionContext, id: string) { const found = [...asked.values()].find((entry) => entry.id === id); if (found?.state === "waiting") found.state = "cancelled"; },
+  };
   const registry = {
     agentDecision: defaultAgentPolicy.decide,
     async catalog() {
@@ -58,6 +74,17 @@ function setup(availability: AvailabilityState = "ready", approvalsInProcess = t
       if (id === "automation.connector.list") return { connectors: [{ id: "sales", kind: "mcp", enabled: true, places: ["chat"] }] };
       if (id === "automation.connection.operations") return operations;
       assert.ok(id === "automation.connection.read" || id === "automation.connection.write");
+      if (id === "automation.connection.write") {
+        const key = JSON.stringify(input);
+        const found = asked.get(key);
+        if (!found || found.state === "waiting") {
+          const made = found ?? { id: `request-${asked.size + 1}`, state: "waiting" as const };
+          asked.set(key, made);
+          throw new WorkspaceError("forbidden", "It reaches outside the workspace.", { detail: { resolution: "approve_yourself", request: { id: made.id, state: "waiting", link: `/#/requests/${made.id}` } } });
+        }
+        if (found.state !== "approved") throw new WorkspaceError("forbidden", `Request ${found.id} was ${found.state}.`);
+        asked.delete(key);
+      }
       assert.equal(context.actor.id, author.actor.id);
       assert.ok(context.actor.agent);
       assert.ok(context.taskId);
@@ -116,14 +143,14 @@ function setup(availability: AvailabilityState = "ready", approvalsInProcess = t
     },
   };
   const runs = createRuns({
-    repository, registry, profiles, agents, provider, approvalsInProcess, audit, contexts: createContexts({ offered: async () => true }),
+    repository, registry, profiles, agents, provider, requests, audit, contexts: createContexts({ offered: async () => true }),
     taskModel: async () => ({ state: model.availability }), settings: async () => ({ maxTurns: 3, retentionDays: 7 }),
   });
   const port = createMentionRuns(runs);
   const updates: AgentRunUpdate[] = [];
   const report = async (update: AgentRunUpdate) => { updates.push(update); };
   const start = (input: Parameters<AgentRuns["start"]>[0], signal?: AbortSignal) => port.start(input, author, report, signal);
-  return { runs, repository, start, port, updates, prompts, writes, source, model, finished, operations, service, configuration };
+  return { runs, repository, start, port, updates, prompts, writes, source, model, finished, operations, service, configuration, asked };
 }
 
 test("both forms return no_model before making an agent, a run or an update", async () => {
@@ -166,7 +193,7 @@ test("a waiting write releases the attempt, survives expiry and completes once (
 });
 
 async function checkColdReplay(site: ReturnType<typeof setup>, input: Parameters<AgentRuns["start"]>[0]) {
-  const cold = setup("not_configured", true, site.repository);
+  const cold = setup("not_configured", site.repository);
   await cold.start(input);
   assert.deepEqual(cold.updates, [site.updates.at(-1)]);
   assert.deepEqual(cold.prompts, []);
@@ -219,7 +246,7 @@ test("a completed run saved without a source report stays private on replay", as
     answer: "Private answer", profileVersion: run.profileVersion, provider: run.provider, use: run.use, startedAt: run.startedAt,
     endedAt: run.endedAt, steps: [], artifacts: [],
   });
-  const cold = setup("not_configured", true, site.repository);
+  const cold = setup("not_configured", site.repository);
   await cold.start(request);
   assert.deepEqual(cold.updates, [{ state: "completed", answer: "Private answer" }]);
   assert.deepEqual(cold.prompts, []);
@@ -274,14 +301,20 @@ test("private steering during a connector run leaves the answer's sources unknow
   await checkColdReplay(site, request);
 });
 
-test("a worker without an API fails an approval without writing or publishing a question", async () => {
-  const site = setup("ready", false);
+test("a decision made in another process reaches the waiting run, which writes once; an app or the agent cannot decide it (AP3)", async () => {
+  const site = setup();
   await site.start(request);
-  const last = site.updates.at(-1);
-  assert.ok(last?.state === "failed");
-  assert.match(last.reason, /API and the worker run in separate processes/);
-  assert.equal(site.updates.some(u => u.state === "waiting_for_input"), false);
+  const waiting = site.updates.at(-1);
+  assert.ok(waiting?.state === "waiting_for_input");
+  assert.equal(waiting.ask, "request-1", "the question is the request");
+  await assert.rejects(site.port.answer({ task: request.task, ask: waiting.ask!, allow: true }, { ...author, delegation: { client: "bot", name: "Bot", grant: "g" } }), /Only the author|forbidden|signed in/);
   assert.deepEqual(site.writes, []);
+  // Decided elsewhere: the run hears it from the request service and writes once.
+  [...site.asked.values()][0].state = "approved";
+  // The run looks again by itself within seconds; the test keeps the process up meanwhile.
+  const alive = setInterval(() => {}, 100);
+  try { assert.equal((await site.finished[0]).answer, "Written"); } finally { clearInterval(alive); }
+  assert.deepEqual(site.writes, ["write"]);
 });
 
 test("losing the source conversation hides the run and prevents approval through either entry point", async () => {
@@ -302,7 +335,7 @@ test("access lost after approval stops the external write immediately before exe
   await site.start(request);
   const waiting = site.updates.at(-1);
   assert.ok(waiting?.state === "waiting_for_input");
-  site.source.withdrawBeforeWrite = true;
+  site.source.withdrawOnApproval = true;
   await site.port.answer({ task: request.task, ask: waiting.ask!, allow: true }, author);
   assert.match((await site.finished[0]).answer, /no longer have access/);
   assert.deepEqual(site.writes, []);

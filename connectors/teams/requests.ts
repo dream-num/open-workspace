@@ -60,7 +60,7 @@ export function teamsRequests(botUserId?: string) {
     /**
      * A message to the speaker alone, in their personal chat with the bot, in Microsoft's two steps: Create
      * Conversation with the speaker's Entra object id as its one member, then Send to Conversation to the id it
-     * answers (`followUp`), which carries the message and the service address. Teams creates it only where the app is
+     * answers (`pending`), which carries the message and the service address. Teams creates it only where the app is
      * installed for that person, and refuses with 403 otherwise.
      */
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
@@ -70,7 +70,7 @@ export function teamsRequests(botUserId?: string) {
       }
       return { ...request("POST", `${at.service}v3/conversations`, { bot: { id: botUserId }, members: [{ id: speaker.user }],
         channelData: { tenant: { id: speaker.workspace } }, tenantId: speaker.workspace, isGroup: false }),
-      followUp: JSON.stringify({ service: at.service, activity: activity(text) }) };
+      pending: JSON.stringify({ service: at.service, activity: activity(text) }) };
     },
 
     /** Get Single Member of the conversation, by the speaker's Entra object id, with the bot's bearer. */
@@ -147,10 +147,10 @@ export function teamsSent(response: PlatformResponse): PlatformSent {
 }
 
 /** After Create Conversation: Send to Conversation, to the personal chat it answered, with the message the first step kept. */
-export function teamsFollowUp(response: PlatformResponse, request: Sendable): PlatformRequest | PlatformFailure {
+export function teamsNext(response: PlatformResponse, request: Sendable): Sendable | PlatformFailure {
   const result = answered(response);
   if ("failed" in result) return result as PlatformFailure;
-  const kept = typeof request.followUp === "string" ? parsed(request.followUp) : undefined;
+  const kept = typeof request.pending === "string" ? parsed(request.pending) : undefined;
   const service = typeof kept?.service === "string" ? teamsServiceUrl(kept.service) : undefined;
   if (!id(result.id) || !service || !record(kept?.activity)) return { failed: "unknown" };
   return { kind: "request", method: "POST", url: `${service}v3/conversations/${encodeURIComponent(result.id)}/activities`, authorization: "bearer",

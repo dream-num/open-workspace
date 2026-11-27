@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { askedInPerson, confirmedActOf, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, holdToConfirmed, itemCovers, Picture, type Capability } from "./capabilities.ts";
+import { ADMINISTRATION_RULE, askedInPerson, askFirst, callOf, confirmedActOf, contextFor, createRegistry, fingerprintOf, holdToConfirmed, inOwnConversation, itemCovers, Picture, withinPlan, type Capability } from "./capabilities.ts";
 import { memoryIdempotency, type IdempotencyRepository } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -37,10 +37,11 @@ test("a call runs with the context it was given, and answers with the output", a
   let seen: ExecutionContext | undefined;
   registry.register([note({ run: (input, context) => { seen = context; return { id: `for ${input.text}` }; } })]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "hello" }, person()), { id: "for hello" });
-  // The pipeline adds which operation the call is (AGP-044), and nothing else.
+  // The pipeline adds which operation the call is (AGP-044) and its own mark of the call (`callOf`), and nothing else.
   const { operationId, ...given } = seen!;
   assert.equal(typeof operationId, "string");
-  assert.deepEqual(given, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
+  assert.ok(callOf(seen!));
+  assert.deepEqual(JSON.parse(JSON.stringify(given)), { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
 });
 
 test("a mention task carries its queue reach and a reason only while waiting (AGP-071, CHAT-102)", async () => {
@@ -703,21 +704,166 @@ test("a rule that forbids and may be excepted asks the administrator it names, a
   assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_admin", "waiting"]);
   const id = first.detail.request!.id;
   assert.equal((await refused(requests.decide(signedIn(), id, "approve"))).code, "not_found");
-  // The person's own agent cannot be excepted by its person's answer.
+  // The person's own agent cannot be excepted by its person's answer, nor by its module asking first.
   const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
-  assert.deepEqual((await refused(registry.execute("notes.note.send", quote, confirmedAgentCall(own, fingerprintOf("notes.note.send", quote))))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
+  assert.deepEqual((await refused(registry.execute("notes.note.send", quote, askFirst(own, "Mochi proposes it.")))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
   assert.equal((await requests.decide(signedIn("root", "admin"), id, "approve")).kind, "exception");
   assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
   assert.equal(sent.length, 1);
 });
 
+test("a person's own agent is asked by a request like an app, decided by its person alone, and runs once (AP3, #480)", async () => {
+  const { registry, requests, sent, signedIn, refused } = confirming();
+  const own = (): ExecutionContext => ({ ...person(), actor: { ...person().actor, agent: { id: "agent-1", name: "Mochi" } } });
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, own()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  const id = first.detail.request!.id;
+  const shown = await requests.get(signedIn(), id);
+  assert.deepEqual([shown.kind, shown.app, shown.mayDecide, shown.deciders], ["confirmation", { client: "agent:agent-1", name: "Mochi" }, true, [{ kind: "person", id: "u1" }]]);
+  // The agent follows what it asked and never answers it.
+  assert.deepEqual((await requests.list(own(), {})).map((request) => request.id), [id]);
+  assert.equal((await refused(requests.decide(own(), id, "approve"))).code, "forbidden");
+  await requests.decide(signedIn(), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, own()), { id: "sent-1" });
+  assert.equal((await refused(registry.execute("notes.note.send", { to: ["li@example.com"] }, own()))).detail.request?.state, "waiting", "another act is asked about");
+  assert.equal(sent.length, 1);
+});
+
+test("a module asks its person first whatever the rules say, with why, and the act runs once approved", async () => {
+  const allows: AgentPolicy = { async decide(_context, { effect }) { return { decision: "allowed", rule: { key: effect, level: "default" }, because: "" }; } };
+  const { registry, requests, sent, signedIn, refused } = confirming(allows);
+  const own = (): ExecutionContext => ({ ...person(), actor: { ...person().actor, agent: { id: "agent-1", name: "Mochi" } } });
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, askFirst(own(), "Mochi noticed you send this every Monday.", { key: "copilot.proposal", level: "person" })));
+  const id = first.detail.request!.id;
+  const shown = await requests.get(signedIn(), id);
+  assert.deepEqual([shown.message, shown.rule], ["Mochi noticed you send this every Monday.", { key: "copilot.proposal", level: "person" }]);
+  assert.equal(sent.length, 0);
+  await requests.decide(signedIn(), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, askFirst(own(), "Mochi noticed you send this every Monday.")), { id: "sent-1" });
+  // Without being asked first the rules allow it at once, as before.
+  assert.deepEqual(await registry.execute("notes.note.send", { to: ["li@example.com"] }, own()), { id: "sent-2" });
+});
+
+test("a step its module runs itself makes the request, and claims the approved confirmation once before its act (AGP-031, #485)", async () => {
+  const { registry, requests, sent, app, signedIn, refused } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const step = (): ExecutionContext => ({ ...app(), channel: "automation", idempotencyKey: "run-1:/do/0" });
+  const first = await refused(registry.claim("notes.note.send", quote, step()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  assert.equal((await refused(registry.claim("notes.note.send", quote, step()))).detail.request?.id, first.detail.request!.id, "asked again while it waits, the same request");
+  await requests.decide(signedIn(), first.detail.request!.id, "approve");
+  assert.deepEqual(await registry.claim("notes.note.send", quote, step()), { confirmedBy: first.detail.request!.id });
+  // Claimed once: the same act again is asked about anew. Nothing ran through the pipeline; the module acts itself.
+  const again = await refused(registry.claim("notes.note.send", quote, step()));
+  assert.notEqual(again.detail.request?.id, first.detail.request!.id);
+  assert.equal(sent.length, 0);
+  // What nothing asks first about is claimed with no confirmation.
+  assert.deepEqual(await registry.claim("notes.note.send", quote, { ...signedIn(), channel: "automation" }), {});
+});
+
+test("what its module verified to be its person's own asking is not asked back; a rule that forbids still forbids (section 13.1)", async () => {
+  const policy = (decision: "ask" | "forbidden"): AgentPolicy => ({ async decide() { return { decision, rule: { key: "copilot.agentExternalActions", level: "organization" }, because: `The rule says ${decision}.` }; } });
+  for (const decision of ["ask", "forbidden"] as const) {
+    const { registry, requests, sent, app, refused } = confirming(policy(decision));
+    const replies: unknown[] = [];
+    registry.register([note({
+      definition: definition({ id: "notes.reply.post", effect: "external", acts: [{ act: "read", resource: "office.input" }], input: { type: "object", required: ["delivery"], properties: { delivery: { type: "string" } } }, channels: ["http", "mcp"] }),
+      askedByItsPerson: ({ delivery }) => delivery === "mentioned-here",
+      run: (given) => { replies.push(given); return { posted: replies.length }; },
+    })]);
+    if (decision === "ask") {
+      assert.deepEqual(await registry.execute("notes.reply.post", { delivery: "mentioned-here" }, app()), { posted: 1 });
+      assert.equal((await refused(registry.execute("notes.reply.post", { delivery: "elsewhere" }, app()))).detail.request?.state, "waiting", "anywhere else it is asked");
+      assert.equal((await requests.list(app(), {})).length, 1);
+    } else {
+      assert.equal((await refused(registry.execute("notes.reply.post", { delivery: "mentioned-here" }, app()))).detail.resolution, "forbidden_by_policy");
+    }
+    assert.equal(sent.length, 0);
+  }
+});
+
 test("an app cannot show its person's answer itself: only a task carries an approved request's", async () => {
   const { registry, sent, app, refused } = confirming();
   const quote = { to: ["chen@example.com"] };
-  const forged = confirmedAgentCall(app(), fingerprintOf("notes.note.send", quote));
-  assert.equal((await refused(registry.execute("notes.note.send", quote, forged))).detail.request?.state, "waiting");
+  assert.equal((await refused(registry.execute("notes.note.send", quote, app()))).detail.request?.state, "waiting");
   assert.equal(sent.length, 0);
 });
+
+test("an administrator's own agent, in a conversation with them, administers whatever administration over MCP says, asked once for a whole plan of administration alone (section 13.1)", async () => {
+  const requests = createRequests({ repository: memoryRequests() });
+  const changed: unknown[] = [];
+  const sent: unknown[] = [];
+  const audit = memoryAudit();
+  const registry = createRegistry({ requests, audit, idempotency: memoryIdempotency(), administrationOverMcp: async () => false });
+  const settingInput = { type: "object" as const, required: ["key"], properties: { key: { type: "string" }, value: {} } };
+  registry.register([
+    note({ definition: definition({ id: "notes.setting.change", effect: "write", administrative: true, channels: ["http", "cli"], leftOut: { mcp: "Administration.", automation: "Administration." }, input: settingInput }), run: (given) => { changed.push(given); return { changed: changed.length }; } }),
+    note({ definition: definition({ id: "notes.setting.list", kind: "query", effect: "none", administrative: true, input: { type: "object", properties: {} }, channels: ["http", "cli"], leftOut: { mcp: "Administration.", automation: "Administration." } }), run: () => ({ settings: [] }) }),
+    note({ definition: definition({ id: "notes.note.send", effect: "external", input: { type: "object", properties: { to: { type: "string" } } } }), run: (given) => { sent.push(given); return { sent: sent.length }; } }),
+  ]);
+  registry.registerAgentPolicy({ async decide(_context, { effect }) { return effect === "external" ? { decision: "ask", rule: { key: "copilot.agentExternalActions", level: "default" }, because: "It reaches outside." } : { decision: "allowed", rule: { key: effect, level: "default" }, because: "" }; } });
+  const admin = contextFor({ user: { id: "root", name: "Root" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "mcp");
+  const agentOf = (context: ExecutionContext, run = "copilot.run:r1"): ExecutionContext => ({ ...context, correlationId: run, actor: { ...context.actor, agent: { id: "agent-root", name: "Mochi" } } });
+  const talking = (run?: string) => inOwnConversation(agentOf(admin, run));
+  const member = inOwnConversation({ ...person(), correlationId: "copilot.run:r9", actor: { ...person().actor, agent: { id: "agent-u1", name: "Pip" } } });
+  const signedIn = () => contextFor({ user: { id: "root", name: "Root" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "http");
+  const refused = async (work: Promise<unknown>) => {
+    try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as unknown as { code: string; detail: { resolution: string; request?: { id: string; state: string } } }; throw error; }
+    return assert.fail("it was not refused");
+  };
+  // An outside app, a member's agent, and the administrator's agent outside a conversation with them (a mention's
+  // run, a flow's step, a task) are not offered administration while it is closed to programs.
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, admin))).code, "unsupported");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, member))).code, "unsupported");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, agentOf(admin)))).code, "unsupported", "the shape of the context is not enough");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, { ...talking(), taskId: "t1" }))).code, "unsupported", "nor in a task");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, { ...talking(), channel: "automation" }))).code, "unsupported", "nor over flows");
+  // In a conversation, the administrator's own agent reads at once, and a change outside a plan is asked about on its own.
+  assert.deepEqual(await registry.execute("notes.setting.list", {}, talking()), { settings: [] });
+  const alone = await refused(registry.execute("notes.setting.change", { key: "a", value: 1 }, talking()));
+  assert.equal(alone.detail.request?.state, "waiting");
+  assert.equal((await requests.get(signedIn(), alone.detail.request!.id)).rule?.key, ADMINISTRATION_RULE.key);
+
+  // A plan of two acts, each bound as it would run. What is not administration is not planned, nor asked for.
+  const acts = [{ key: "b", value: 2 }, { key: "c", value: 3 }];
+  await assert.rejects(registry.planned("notes.note.send", { to: "chen@example.com" }, talking()), /not administration/);
+  await assert.rejects(registry.planned("notes.setting.change", acts[0], agentOf(admin)), /in a conversation/);
+  const bound = await Promise.all(acts.map((input) => registry.planned("notes.setting.change", input, talking())));
+  assert.deepEqual(bound.map((each) => each.act.capability), ["notes.setting.change", "notes.setting.change"]);
+  const draft = (title: string) => ({ title, runbook: "admin-notes", acts: bound.map((each, index) => ({ capability: each.definition.id, description: each.definition.description, effect: each.definition.effect, input: acts[index], fingerprint: each.fingerprint })) });
+  await assert.rejects(requests.plan(talking(), { title: "x", acts: [{ capability: "notes.note.send", description: "", effect: "external", input: {}, fingerprint: "f" }] }), /not administration/);
+  await assert.rejects(requests.plan(talking(), { title: "x", acts: [draft("x").acts[0], draft("x").acts[0]] }), /each act once/);
+  const plan = await requests.plan(talking(), draft("Turn b and c on"));
+  assert.equal((await requests.plan(talking(), draft("Again"))).id, plan.id, "the same set asked again by the same run is the same plan");
+  assert.notEqual((await requests.plan(talking("copilot.run:r2"), draft("Another run"))).id, plan.id, "another run's is another");
+  await assert.rejects(requests.plan(admin, { title: "x", acts: [] }), /own Workspace Agent/);
+  // Only in a conversation with its person: not without the server-only mark, nor in a task or over flows with it.
+  await assert.rejects(requests.plan(agentOf(admin), draft("Unmarked")), /own Workspace Agent/);
+  await assert.rejects(requests.plan({ ...talking(), taskId: "t1" }, draft("In a task")), /own Workspace Agent/);
+  await assert.rejects(requests.plan({ ...talking(), channel: "automation" }, draft("A flow's step")), /own Workspace Agent/);
+  const view = await requests.get(signedIn(), plan.id);
+  assert.deepEqual([view.kind, view.plan?.acts.map((act) => act.input), view.plan?.runbook, view.mayDecide], ["plan", acts, "admin-notes", true]);
+  // Before it is approved, an act of it is asked about as any.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
+  await requests.decide(signedIn(), plan.id, "approve");
+  // An act runs only at its own place, and only in the run that asked.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 1)))).detail.request?.state, "waiting", "not at another act's place");
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking("copilot.run:r2"), plan.id, 0)))).detail.request?.state, "waiting", "not in another run");
+  assert.deepEqual(await registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)), { changed: 1 });
+  assert.deepEqual(await registry.execute("notes.setting.change", acts[1], withinPlan(talking(), plan.id, 1)), { changed: 2 });
+  // Each act runs once, one outside the set is asked about again, and a plan lets nothing but administration through.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)))).code, "conflict");
+  assert.equal((await refused(registry.execute("notes.setting.change", { key: "d", value: 4 }, withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
+  assert.equal((await refused(registry.execute("notes.note.send", { to: "chen@example.com" }, withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
+  assert.deepEqual([changed.length, sent.length], [2, 0]);
+  // A member's agent cannot borrow the plan.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(member, plan.id, 0)))).code, "unsupported");
+  const records = await audit.list({ workspace: "default", limit: 50 });
+  assert.equal(records.filter((record) => record.outcome === "done" && record.capability === "notes.setting.change" && record.operation?.confirmedBy === plan.id).length, 2);
+});
+
 
 test("what its person asked for themselves, verified, is not asked back; a rule that forbids still forbids", async () => {
   const { registry, requests, tasks, sent, app, signedIn, refused, turn } = confirming();
@@ -921,4 +1067,37 @@ test("one test of an item for every way it is asked: act, end, organization, aud
   assert.equal(await itemCovers({ ...item, resource: { kind: "chat.thread" } }, "read", "chat.thread", { ...target, id: "other" }, check), true);
   assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, check), false);
   assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, { ...check, covers: async () => true }), true);
+});
+
+test("each admitted call is marked with a value of its own, which its acts, confirmation and run share and no client sets", async () => {
+  const { registry, requests, app, signedIn, refused } = confirming();
+  const seen: { where: string; call?: object }[] = [];
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([
+    note({
+      definition: definition({ id: "notes.call.mark", effect: "external", acts, input: { type: "object", properties: { text: { type: "string" } } } }),
+      acts: (_input, context) => { seen.push({ where: "acts", call: callOf(context) }); return acts; },
+      confirmation: (_input, context) => { seen.push({ where: "confirmation", call: callOf(context) }); return { shown: {} }; },
+      run: async (_input, context) => {
+        seen.push({ where: "run", call: callOf(context) });
+        await registry.execute("notes.call.inner", {}, { ...context, idempotencyKey: undefined });
+        return { id: "n1" };
+      },
+    }),
+    note({ definition: definition({ id: "notes.call.inner", acts, input: { type: "object" } }), run: (_input, context) => { seen.push({ where: "inner", call: callOf(context) }); return { id: "n2" }; } }),
+  ]);
+  assert.equal(callOf(app()), undefined);
+  const request = (await refused(registry.execute("notes.call.mark", {}, app()))).detail.request!.id;
+  await requests.decide(signedIn(), request, "approve");
+  seen.length = 0;
+  // The same request id as the call before: still a call of its own.
+  await registry.execute("notes.call.mark", {}, app());
+  const outer = seen.filter((entry) => entry.where !== "inner");
+  assert.deepEqual([...new Set(outer.map((entry) => entry.where))].sort(), ["acts", "confirmation", "run"]);
+  assert.ok(outer[0].call && outer.every((entry) => entry.call === outer[0].call), "one value for the whole call");
+  const inner = seen.filter((entry) => entry.where === "inner");
+  assert.ok(inner.length && inner.every((entry) => entry.call && entry.call !== outer[0].call), "a call made in turn has its own");
+  seen.length = 0;
+  await registry.execute("notes.call.inner", {}, app());
+  assert.notEqual(seen[0].call, outer[0].call, "another call with the same request id has another");
 });

@@ -195,7 +195,7 @@ copilotScenario("the administrator fixes the organization at Suggest: Ada's choi
   const waiting = await server.until(started.id, bob, (view) => view.state === "waiting");
   assert.equal(waiting.ask!.capability, "office.sheet.write");
   assert.match(waiting.ask!.question, /^May .+ · bob's agent call office\.sheet\.write\? The agent asks first: copilot\.agentAutonomy is suggest, set by the organization\./);
-  await ok("copilot.run.answer", { id: started.id, ask: waiting.ask!.id, allow: false }, bob);
+  await ok("workspace.request.decide", { id: waiting.ask!.id, decision: "decline" }, bob);
   assert.equal((await server.until(started.id, bob, server.ended)).steps[0].outcome, "declined");
   assert.deepEqual((await ok<{ values: unknown[][] }>("office.sheet.read", { id: sheet, range: "A2" }, bob)).values, [[null]]);
   // Reading is still done directly.
@@ -341,7 +341,7 @@ copilotScenario("an administrator forbids writing to Drive in the middle of a ru
   assert.equal(waiting.steps[0].outcome, "done");
   // While the run waits, the organization makes Drive read only for agents.
   await server.setting("copilot.agentAppDrive", "read", 0);
-  await ok("copilot.run.answer", { id: started.id, ask: waiting.ask!.id, allow: true }, bob);
+  await ok("workspace.request.decide", { id: waiting.ask!.id, decision: "approve" }, bob);
   const run = await server.until(started.id, bob, server.ended);
   assert.deepEqual(run.steps.map((step) => [step.capability, step.outcome]),
     [["office.sheet.write", "done"], ["modelsfixture.text.summarize", "done"], ["office.sheet.write", "refused"], ["office.sheet.read", "done"]]);

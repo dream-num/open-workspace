@@ -1,13 +1,13 @@
 import { isUtf8 } from "node:buffer";
+import type { PlatformDelivery, PlatformFailure, PlatformMention, PlatformRequest } from "@open-workspace/core/chat-platform";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
-import type { PlatformFailure, PlatformMention, PlatformRequest, PlatformSent } from "@open-workspace/core/chat-platform";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { readCredentials } from "./chat-platform-credentials.ts";
-import { knownInstallation, type StoredInstallation } from "./chat-platform-repository.ts";
+import { knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
 import { privateLinkRequest, type PrivateRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
@@ -19,11 +19,166 @@ const bodyLimit = 1024 * 1024;
 /** Whether a platform that does not prove the speaker with the message says they are in the conversation. */
 export type MemberCheck = (row: StoredInstallation, mention: PlatformMention) => Promise<boolean | PlatformFailure>;
 
-export function serveChatPlatformEvents({ app, config }: ServerContext, chat: ChatPlatformServices,
-  send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService, transport?: GuardedOutsideTransport, member?: MemberCheck) {
+/**
+ * What taking one delivery came to: the answer for the platform, and a private message to send once it is committed,
+ * with the neutral notice for the thread where the platform will not let the bot write to the person alone.
+ */
+export interface Receipt {
+  status: number;
+  body?: unknown;
+  row?: StoredInstallation;
+  privateRequest?: PrivateRequest;
+  notice?: PlatformRequest;
+}
+
+/** What the platform is asked outside the transaction: the keys it publishes, and whether a speaker is a member. */
+export interface ReceiverReach {
+  transport?: GuardedOutsideTransport;
+  member?: MemberCheck;
+}
+
+/**
+ * The one way a platform's delivery comes in, over HTTP or over a connection the workers keep (BRG-061): the
+ * installation's credentials, or the keys the platform publishes, verify it, open it where the platform encrypts, the
+ * connector reads it, and it is claimed once by its delivery id and handed over, all in one transaction. Keys, and
+ * whether a speaker the platform does not sign is a member of the conversation, are read before and between
+ * transactions. `received` is undefined where the bytes that came are not text. `alongside` runs in the same
+ * transaction once the delivery is taken, by this call or an earlier one, as a kept connection records where it
+ * resumes after it.
+ */
+export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | undefined, settings?: ConfigurationService, localization?: LocalizationService,
+  reach: ReceiverReach = {}) {
   const { platforms, repository, events, secrets, now } = chat;
   // A platform that signs with keys it publishes (Teams) is checked against those keys, read outside any transaction.
-  const published = transport && publishedKeys(transport, now);
+  const published = reach.transport && publishedKeys(reach.transport, now);
+  type Taken = Receipt & { refused?: true; check?: PlatformMention };
+
+  const take = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
+    alongside: ((store: ChatPlatformRepository) => Promise<void>) | undefined, keys: string | undefined, membership?: boolean): Promise<Taken> =>
+    repository.atomically(async store => {
+      const registered = platforms.get(platform);
+      if (!registered) return { status: 404 };
+      const row = await store.destination(platform, installation);
+      // An installation whose id is not known yet has no address, whatever its placeholder is.
+      if (!row || row.state === "off" || knownInstallation(row) === undefined) return { status: 404 };
+      // A replacement character introduced by decoding would change the bytes the connector verifies.
+      if (!received) return { status: 401 };
+      const connector = registered.connect(row.botUserId);
+      const credentials = await readCredentials(secrets, connector, row);
+      const at = now();
+      // Without the platform's keys nothing can be told apart. Answering 503 lets the platform send it again.
+      if (connector.signingKeys && keys === undefined) return { status: 503 };
+      // An installation whose credentials were not entered yet verifies nothing. A key that does not endorse the
+      // delivery's channel is a refusal of its own (Bot Framework: 403).
+      const verified = connector.verify(received, credentials, at, keys);
+      if (verified === "forbidden") return { status: 403 };
+      if (!verified) return { status: 401, refused: true };
+      // A platform that encrypts its deliveries is read from the plain body the same credentials open.
+      const delivery = connector.open ? connector.open(received, credentials) : received;
+      if (!delivery) return { status: 401 };
+      const event = connector.read(delivery);
+      // One app's credentials may serve multiple installations. Verify the destination before recording contact.
+      const deliveryId = event.kind === "challenge" ? undefined : connector.deliveryId(delivery);
+      if (event.kind !== "challenge" && registered.installation(delivery) !== row.installation) {
+        if (row.state === "pending") return { status: 200 };
+        return { status: deliveryId ? 404 : 400 };
+      }
+      const context = { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: via.channel, requestId: via.requestId };
+      if (row.verifiedAt === undefined) {
+        row.verifiedAt = row.updatedAt = at;
+        await store.update(row);
+        await events.publish(context, chatPlatformEvents.changed.type, { id: row.id, platform, installation, change: "updated" }, { subject: row.id });
+      }
+      if (event.kind === "challenge") return { status: 200, body: { challenge: event.challenge } };
+      if (row.state === "pending") return { status: 200 };
+      if (!deliveryId) return { status: 400 };
+      if (await store.delivery(row.id, deliveryId)) {
+        await alongside?.(store);
+        return { status: 200 };
+      }
+      if (event.kind === "ignored") {
+        await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: event.reason, state: "ignored" });
+        await alongside?.(store);
+        return { status: 200 };
+      }
+      const { mention } = event;
+      // Where the message does not prove who spoke, the platform is first asked whether they are in the conversation,
+      // outside this transaction; this one ends without a claim and runs again with the answer. A connector that
+      // cannot ask is refused rather than trusted.
+      if (!connector.speakerSigned && (!connector.membership || !connector.member)) return { status: 503 };
+      if (!connector.speakerSigned && membership === undefined) return { status: 0, row, check: mention };
+      if (membership === false) {
+        await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "not_a_member", state: "ignored" });
+        await alongside?.(store);
+        return { status: 200 };
+      }
+      const link = await resolvePlatformMentionLink(chat, store, row, mention, at);
+      // A speaker the platform could not place inside the installation is heard only once linked, and never invited.
+      const outcome = link ? "mention" : mention.outside ? "outside_installation" : "not_linked";
+      const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
+        ...(link ? { outcome: "mention", state: "handed", mention } : { outcome, state: "ignored" }) });
+      await alongside?.(store);
+      if (claimed && link) {
+        await chat.grants!.bindDelivery(row.id, deliveryId, link.item);
+        await events.publish(context, chatPlatformEvents.mention.type,
+          { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account, delegation: link.delegation }, { subject: row.id });
+      } else if (claimed && !mention.outside && chat.grants && url && connector.supports.privateReplies) {
+        const invitation = await privateLinkRequest(store, chat.grants, connector, row, mention, url, at, settings, localization);
+        if (invitation) return { status: 200, row, privateRequest: invitation.request, notice: invitation.notice };
+      }
+      return { status: 200 };
+    });
+
+  return async (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
+    alongside?: (store: ChatPlatformRepository) => Promise<void>): Promise<Receipt> => {
+    const registered = platforms.get(platform);
+    if (!registered) return { status: 404 };
+    const signer = registered.connect();
+    const signed = signer.signingKeys !== undefined;
+    let keys: string | undefined;
+    if (signed) {
+      // An address that answers 404 makes nobody read the platform's keys.
+      const known = await repository.destination(platform, installation);
+      if (!known || known.state === "off" || knownInstallation(known) === undefined) return { status: 404 };
+      keys = await published?.current(signer);
+    }
+    let result = await take(platform, installation, received, via, alongside, keys);
+    // The platform may have started signing with a key it added since the keys were read: read them once more, but
+    // only when the delivery names a key that is not among them.
+    if (signed && keys !== undefined && received && result.refused && (!signer.keyKnown || !signer.keyKnown(received, keys))) {
+      const fresher = await published?.refreshed(signer);
+      if (fresher !== undefined && fresher !== keys) result = await take(platform, installation, received, via, alongside, keys = fresher);
+    }
+    if (result.check && result.row) {
+      let answer: boolean | PlatformFailure;
+      try { answer = reach.member ? await reach.member(result.row, result.check) : { failed: "unknown" }; }
+      catch { answer = { failed: "unavailable" }; }
+      // Without an answer nothing is claimed, and the platform sends the delivery again.
+      if (typeof answer !== "boolean") return { status: 503 };
+      result = await take(platform, installation, received, via, alongside, keys, answer);
+      if (result.check) return { status: 503 };
+    }
+    const { refused: _refused, check: _check, ...receipt } = result;
+    return receipt;
+  };
+}
+
+/**
+ * Sends a committed receipt's private message, and where the platform would not let the bot write to the person alone
+ * (Teams: the app is not installed for them), the neutral notice in the thread, which says nothing about the link.
+ * Network I/O holds no database lock.
+ */
+export async function sendReceiptPrivately(send: SendPrivate, receipt: Receipt, requestId?: string): Promise<void> {
+  if (!receipt.privateRequest || !receipt.row) return;
+  const sent = await send(receipt.row, receipt.privateRequest, requestId);
+  if (sent && "failed" in sent && sent.failed === "not_in_conversation" && receipt.notice?.kind === "request") {
+    await send(receipt.row, receipt.notice, requestId);
+  }
+}
+
+export function serveChatPlatformEvents({ app, config }: ServerContext, chat: ChatPlatformServices,
+  send: SendPrivate, settings?: ConfigurationService, localization?: LocalizationService, reach?: ReceiverReach) {
+  const receive = chatPlatformReceiver(chat, config.url, settings, localization, reach);
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
@@ -35,108 +190,13 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         params: { type: "object", required: ["platform", "installation"], properties: { platform: { type: "string" }, installation: { type: "string" } } } },
     }, async (request, reply) => {
       const { platform, installation } = request.params;
-      const registered = platforms.get(platform);
-      if (!registered) return reply.code(404).send();
-      // An address that answers 404 makes nobody read the platform's keys.
-      const known = await repository.destination(platform, installation);
-      if (!known || known.state === "off" || knownInstallation(known) === undefined) return reply.code(404).send();
-      const signer = registered.connect();
-      const signed = signer.signingKeys !== undefined;
-      const received = { headers: request.headers, rawBody: request.body && isUtf8(request.body) ? request.body.toString("utf8") : "" };
-      type Outcome = { status: number; body?: unknown; refused?: true; row?: StoredInstallation; privateRequest?: PrivateRequest;
-        notice?: PlatformRequest; check?: PlatformMention };
-      const receive = (keys: string | undefined, membership?: boolean) => repository.atomically(async (store): Promise<Outcome> => {
-        const row = await store.destination(platform, installation);
-        // An installation whose id is not known yet has no address, whatever its placeholder is.
-        if (!row || row.state === "off" || knownInstallation(row) === undefined) return { status: 404 };
-        // A replacement character introduced by decoding would change the bytes the connector verifies.
-        if (!request.body || !isUtf8(request.body)) return { status: 401 };
-        const connector = registered.connect(row.botUserId);
-        const credentials = await readCredentials(secrets, connector, row);
-        const at = now();
-        // Without the platform's keys nothing can be told apart. Answering 503 lets the platform send it again.
-        if (signed && keys === undefined) return { status: 503 };
-        // An installation whose credentials were not entered yet verifies nothing. A key that does not endorse the
-        // delivery's channel is a refusal of its own (Bot Framework: 403).
-        const verified = connector.verify(received, credentials, at, keys);
-        if (verified === "forbidden") return { status: 403 };
-        if (!verified) return { status: 401, refused: true };
-        // A platform that encrypts its deliveries is read from the plain body the same credentials open.
-        const delivery = connector.open ? connector.open(received, credentials) : received;
-        if (!delivery) return { status: 401 };
-        const event = connector.read(delivery);
-        // One app's credentials may serve multiple installations. Verify the destination before recording contact.
-        const deliveryId = event.kind === "challenge" ? undefined : connector.deliveryId(delivery);
-        if (event.kind !== "challenge" && registered.installation(delivery) !== row.installation) {
-          if (row.state === "pending") return { status: 200 };
-          return { status: deliveryId ? 404 : 400 };
-        }
-        if (row.verifiedAt === undefined) {
-          row.verifiedAt = row.updatedAt = at;
-          await store.update(row);
-          await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id },
-            chatPlatformEvents.changed.type, { id: row.id, platform, installation, change: "updated" }, { subject: row.id });
-        }
-        if (event.kind === "challenge") return { status: 200, body: { challenge: event.challenge } };
-        if (row.state === "pending") return { status: 200 };
-        if (!deliveryId) return { status: 400 };
-        if (await store.delivery(row.id, deliveryId)) return { status: 200 };
-        if (event.kind === "ignored") {
-          await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: event.reason, state: "ignored" });
-          return { status: 200 };
-        }
-        const { mention } = event;
-        // Where the message does not prove who spoke, the platform is first asked whether they are in the conversation,
-        // outside this transaction; this one ends without a claim and runs again with the answer. A connector that
-        // cannot ask is refused rather than trusted.
-        if (!connector.speakerSigned && (!connector.membership || !connector.member)) return { status: 503 };
-        if (!connector.speakerSigned && membership === undefined) return { status: 0, row, check: mention };
-        if (membership === false) {
-          await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "not_a_member", state: "ignored" });
-          return { status: 200 };
-        }
-        const link = await resolvePlatformMentionLink(chat, store, row, mention, at);
-        const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
-          ...(link ? { outcome: "mention", state: "handed", mention } : { outcome: "not_linked", state: "ignored" }) });
-        if (claimed && link) {
-          await chat.grants!.bindDelivery(row.id, deliveryId, link.item);
-          await events.publish({ workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId: request.id }, chatPlatformEvents.mention.type,
-            { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account, delegation: link.delegation }, { subject: row.id });
-        } else if (claimed && chat.grants && config.url && connector.supports.privateReplies) {
-          const invitation = await privateLinkRequest(store, chat.grants, connector, row, mention, config.url, at, settings, localization);
-          if (invitation) return { status: 200, row, privateRequest: invitation.request, notice: invitation.notice };
-        }
-        return { status: 200 };
-      });
-      let keys = signed ? await published?.current(signer) : undefined;
-      let result = await receive(keys);
-      // The platform may have started signing with a key it added since the keys were read: read them once more, but
-      // only when the delivery names a key that is not among them.
-      if (signed && keys !== undefined && result.refused && (!signer.keyKnown || !signer.keyKnown(received, keys))) {
-        const fresher = await published?.refreshed(signer);
-        if (fresher !== undefined && fresher !== keys) result = await receive(keys = fresher);
-      }
-      if (result.check && result.row) {
-        let answer: boolean | PlatformFailure;
-        try { answer = member ? await member(result.row, result.check) : { failed: "unknown" }; }
-        catch { answer = { failed: "unavailable" }; }
-        // Without an answer nothing is claimed, and the platform sends the delivery again.
-        if (typeof answer !== "boolean") return reply.code(503).send();
-        result = await receive(keys, answer);
-        if (result.check) return reply.code(503).send();
-      }
-      // The address must already exist when the speaker receives it. Network I/O holds no database lock.
-      if (result.privateRequest && result.row) {
-        let sent: PlatformSent | void = undefined;
-        try { sent = await send(result.row, result.privateRequest, request.id); }
-        catch { /* Acknowledge the committed receipt. A fresh mention can request another address. */ }
-        // The platform would not let the bot write to the person alone (Teams: the app is not installed for them). A
-        // neutral notice in the thread says what to do, and nothing about the link.
-        if (sent && "failed" in sent && sent.failed === "not_in_conversation" && result.notice?.kind === "request") {
-          try { await send(result.row, result.notice, request.id); }
-          catch { /* The receipt stands either way. */ }
-        }
-      }
+      // A platform whose deliveries come over a connection the workers keep has no address (BRG-061).
+      if (chat.platforms.get(platform)?.keep) return reply.code(404).send();
+      const text = request.body && isUtf8(request.body) ? { headers: request.headers, rawBody: request.body.toString("utf8") } : undefined;
+      const result = await receive(platform, installation, text, { channel: "http", requestId: request.id });
+      // The address must already exist when the speaker receives it.
+      try { await sendReceiptPrivately(send, result, request.id); }
+      catch { /* Acknowledge the committed receipt. A fresh mention can request another address. */ }
       return reply.code(result.status).send(result.body);
     });
   });

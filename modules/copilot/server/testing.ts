@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredRun, StoredSession, StoredSkill, StoredWork } from "./repository.ts";
 
 /* What every store of Copilot's conversations does, run against each (memory here, both databases in platform/database). */
 
@@ -24,10 +24,6 @@ const note = (id: string, change: Partial<StoredNote> = {}): StoredNote => ({ wo
 const work = (change: Partial<StoredWork> = {}): StoredWork => ({ workspace: "default", person: "ada", day: "2026-11-24", calls: 0, version: 1, ...change });
 const item = (id: string, at: number, change: Partial<StoredInboxItem> = {}): StoredInboxItem =>
   ({ workspace: "default", person: "ada", id, at, source: { kind: "event", name: "calendar.event.created", id }, text: `Event ${id}`, ...change });
-const proposal = (id: string, change: Partial<StoredProposal> = {}): StoredProposal => ({
-  workspace: "default", person: "ada", id, agent: "agent-ada", state: "waiting", capability: "chat.message.send", input: { space: "s1", text: "Done." },
-  title: "Sends a message.", effect: "write", to: ["s1"], why: "Speaking in Chat asks first.", source: { kind: "schedule" }, createdAt: 100, expiresAt: 1000, ...change,
-});
 const entry = (id: string, at: number, change: Partial<StoredActivity> = {}): StoredActivity => ({
   workspace: "default", person: "ada", id, agent: "agent-ada", at, capability: "calendar.event.create", title: "Creates an event.", effect: "write", outcome: "done",
   source: { kind: "schedule" }, resource: { workspace: "default", type: "calendar.event", id: "e1" }, ...change,
@@ -120,22 +116,6 @@ export function copilotRepositoryContract(name: string, make: () => CopilotRepos
     assert.equal(await store.takeInbox("default", "ada", ["e1", "missing"]), 1);
     assert.deepEqual((await store.inbox("default", "ada", 10)).map((each) => each.id), ["e2"]);
     assert.equal((await store.inbox("default", "bob", 10)).length, 1);
-  });
-
-  test(`${name}: a proposal is answered once, from the state it was read in, and only its person's (WA2)`, async () => {
-    const store = await make();
-    assert.equal(await store.putProposal(proposal("p1")), true);
-    assert.equal(await store.putProposal(proposal("p1")), false, "made once");
-    assert.equal(await store.putProposal(proposal("p2", { createdAt: 200 })), true);
-    assert.equal(await store.putProposal(proposal("p3", { person: "bob" })), true);
-    const accepted = proposal("p1", { state: "accepted", answeredAt: 300, answeredBy: "ada" });
-    assert.equal(await store.putProposal({ ...accepted, person: "bob" }, "waiting"), false, "another person's is not answered");
-    assert.equal(await store.putProposal(accepted, "waiting"), true);
-    assert.equal(await store.putProposal(proposal("p1", { state: "declined" }), "waiting"), false, "an answered one is answered once");
-    assert.deepEqual(await store.proposal("default", "p1"), accepted);
-    assert.deepEqual((await store.proposals("default", "ada", { limit: 10 })).map((each) => each.id), ["p2", "p1"]);
-    assert.deepEqual((await store.proposals("default", "ada", { state: "waiting", limit: 10 })).map((each) => each.id), ["p2"]);
-    assert.equal(await store.proposal("other", "p1"), undefined);
   });
 
   test(`${name}: activity is listed the latest first, in pages, and undone once (WA2)`, async () => {

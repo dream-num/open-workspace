@@ -2,7 +2,7 @@ import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { teamsSigningKeys } from "./keys.ts";
 import { teamsManifest } from "./manifest.ts";
 import { readTeams, teamsDeliveryId } from "./receive.ts";
-import { teamsAuthorized, teamsBot, teamsFollowUp, teamsIdentified, teamsMember, teamsRequests, teamsSent } from "./requests.ts";
+import { teamsAuthorized, teamsBot, teamsNext, teamsIdentified, teamsMember, teamsRequests, teamsSent } from "./requests.ts";
 import { teamsKeyKnown, validTeamsDelivery } from "./token.ts";
 import { entraLogin, teamsServiceHosts } from "./hosts.ts";
 
@@ -37,7 +37,7 @@ export function teamsConnector(botUserId?: string): ChatPlatformConnector {
     ...teamsRequests(botUserId),
     identified: teamsIdentified,
     member: teamsMember,
-    followUp: teamsFollowUp,
+    next: teamsNext,
     bot: teamsBot,
     authorized: teamsAuthorized,
     sent: teamsSent,

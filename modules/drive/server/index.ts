@@ -16,7 +16,7 @@ import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
-import { ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
+import { callOf, ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -611,26 +611,26 @@ export const files: ServerModule = {
     /**
      * Whom a move gives the file to, or a higher role on it (issue #481), as the authorization service counts them
      * (`access.gains`): "unlisted" where the caller may not list who has access, since then nobody can say it gives no
-     * one anything. Kept for a second for the call it was asked for, since the pipeline asks it for the acts and for the
-     * confirmation of one call; the confirmed move holds it again inside its transaction, where it is what happens.
+     * one anything. Kept for the call it was asked for (`callOf`), since the pipeline asks it for the acts and for the
+     * confirmation of one call; the move holds it again inside its transaction, where it is what happens.
      */
     type Gained = AudienceGain[] | "unlisted";
-    const remembered = new Map<string, { at: number; gained: Promise<Gained> }>();
+    const remembered = new WeakMap<object, Map<string, Promise<Gained>>>();
     const gainedOf = (caller: Caller, id: string, folder: string | null, store?: FilesRepository): Promise<Gained> =>
       access.gains(caller, id, folder, store).catch((error: unknown) => {
         if (isWorkspaceError(error) && error.code === "forbidden") return "unlisted" as const;
         throw error;
       });
-    const callKey = (context: ExecutionContext, id: string, folder: string | null) => `${context.workspace}\n${context.requestId}\n${context.actor.id}\n${id}\n${folder}`;
     const gained = (context: ExecutionContext, id: string, folder: string | null): Promise<Gained> => {
-      const key = callKey(context, id, folder);
-      const now = Date.now();
-      for (const [entry, { at }] of remembered) if (at < now - 1000) remembered.delete(entry);
-      const known = context.requestId ? remembered.get(key) : undefined;
-      if (known) return known.gained;
+      // Kept for the call the pipeline admitted, never for another caller's that shares a request id or an actor.
+      const call = callOf(context);
+      const kept = call && (remembered.get(call) ?? remembered.set(call, new Map()).get(call)!);
+      const key = `${id}\n${folder}`;
+      const known = kept?.get(key);
+      if (known) return known;
       const fresh = gainedOf(callerOf(context), id, folder);
-      if (context.requestId) remembered.set(key, { at: now, gained: fresh });
-      fresh.catch(() => remembered.delete(key));
+      kept?.set(key, fresh);
+      fresh.catch(() => kept?.delete(key));
       return fresh;
     };
     /** What is bound of whom a move gives the file to: subjects and roles, in the service's order, never names. */
@@ -808,19 +808,23 @@ export const files: ServerModule = {
         if (folder !== undefined) patch.parentId = folder;
         if (starred !== undefined) patch.starred = starred || undefined;
         const caller = callerOf(context);
-        if (folder !== undefined) remembered.delete(callKey(context, id, folder));
-        // Confirmed for a move that gives the file to these people, it gives it to them or does nothing (AGP-031,
-        // issue #479): held inside the file transaction, where it is what the move does. Whoever is given the folder
-        // afterwards is shared with by whoever gives it, not by this move.
+        // What the move gives, as the decision on it saw it, is what it gives inside its file transaction, or it does
+        // nothing (issue #479): a confirmed move what was confirmed, and an agent's move that needed no share act
+        // nobody. Whoever is given the folder after the move is shared with by whoever gives it, not by this move.
         const confirmed = confirmedActOf(context);
-        const hold = confirmed && folder !== undefined ? async (store: FilesRepository, parentId: string | null) => {
-          const now = await gainedOf(caller, id, parentId, store);
-          if (JSON.stringify(boundGains(now)) !== JSON.stringify(confirmed.bound?.gains)) throw new MoveGivesOtherwise(now);
-        } : undefined;
+        const decided = folder === undefined ? undefined : confirmed ? confirmed.bound?.gains
+          : agentCall(context) ? boundGains(await gained(context, id, folder)) : undefined;
+        const hold = decided !== undefined && (confirmed || (Array.isArray(decided) && decided.length === 0))
+          ? async (store: FilesRepository, parentId: string | null) => {
+            const now = await gainedOf(caller, id, parentId, store);
+            if (JSON.stringify(boundGains(now)) !== JSON.stringify(decided)) throw new MoveGivesOtherwise(now);
+          } : undefined;
         try {
           return described(await change(caller, id, patch, hold));
         } catch (error) {
           if (!(error instanceof MoveGivesOtherwise)) throw error;
+          // Decided as a move that shares with nobody, it is now another act: the call made again is decided as that.
+          if (!confirmed) throw new WorkspaceError("conflict", "The folder came to give the file to more people while it was being moved, which shares it. Make the call again.", { retryable: true });
           const file = await allowed(caller, id, "read");
           const into = folder ? await allowed(caller, folder, "read") : null;
           throw new ConfirmedActChanged(await updateAct(input, context.workspace, file, into, error.gains));

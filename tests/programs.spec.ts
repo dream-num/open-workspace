@@ -162,7 +162,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
-    "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
+    "copilot_context_resolve", "copilot_profile_read",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Times in natural language read under an explicit frame (G8).
@@ -172,9 +172,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
     "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
-    // The agent at work on its own: its state, its wakes and stop, and its proposals (WA2).
+    // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
-    "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and

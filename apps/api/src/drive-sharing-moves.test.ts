@@ -4,13 +4,17 @@ import type { AuthorizationDetail } from "@open-workspace/core/grant";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import { teamDriveOperations } from "@open-workspace/core/team-drives";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { FILES_REPOSITORY, type FilesRepository } from "@open-workspace/drive-server/repository";
+import { Bindings } from "@open-workspace/server-core/host";
+import { installed } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
  * Moving a file into a folder that gives others the file, or more of it, shares it with them (issue #481): the move
  * asks for the share act as drive.access.grant does, an app whose grant holds no share item is refused it, and a rule
  * that asks first shows whom the folder gives it to, by name, and asks again when that changes before the move. A
- * move that gives nobody anything needs no share item. Through HTTP and MCP, on both databases.
+ * move that gives nobody anything needs no share item. What the move gives is held inside its file transaction: a
+ * folder that gains people after the decision and before the move stops it. Through HTTP and MCP, on both databases.
  */
 
 const detail = (actions: string[]): AuthorizationDetail => ({ type: "open_workspace_grant", actions, resource: { kind: "drive.file" } });
@@ -19,10 +23,29 @@ interface Refusal { code: string; message: string; detail?: { resolution?: strin
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: a move that gives others a file is sharing it`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    // What lands after the pipeline's last check and before the move's file transaction.
+    let beforeFileTransaction: (() => Promise<unknown>) | undefined;
+    const available = installed.map((module) => module.manifest.id !== "files" ? module : {
+      ...module,
+      start(server, services) {
+        const repository = services.get(FILES_REPOSITORY);
+        const hooked: FilesRepository = {
+          ...repository,
+          async atomically(change) {
+            const before = beforeFileTransaction;
+            beforeFileTransaction = undefined;
+            await before?.();
+            return repository.atomically(change);
+          },
+        };
+        const bound = new Bindings().bind(FILES_REPOSITORY, hooked);
+        return module.start(server, { ...services, get: (token) => bound.get(token) ?? services.get(token) });
+      },
+    } satisfies typeof module);
     const { capability, mcp, person, app } = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,authorization,admin,files,drive,models,copilot,notifications", WORKSPACE_TESTING: "1",
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    }, available).finally(() => { if (pg) t.after(() => pg.stop()); });
     const ada = await person("ada", "owner");
     const bob = await person("bob", "member");
     await person("grace", "member");
@@ -74,6 +97,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.equal(await parentOf(plan.id), team.id);
         // Back out, the file gives nobody anything: the filing app moves it.
         assert.equal((await move(mover.headers, { id: plan.id, folder: mine.id })).ok, true);
+        // Decided as a move that gives nobody anything, it is held to that: a folder shared with Hedy after the
+        // decision and before the move stops it, and the call made again asks for share.
+        const quiet = await folder(`Quiet ${channel}`);
+        beforeFileTransaction = () => share(quiet.id, "hedy");
+        const stopped = await move(mover.headers, { id: plan.id, folder: quiet.id });
+        assert.equal(stopped.ok, false, JSON.stringify(stopped.value));
+        assert.equal((stopped.value as Refusal).code, "conflict", JSON.stringify(stopped.value));
+        assert.equal(beforeFileTransaction, undefined, "the change landed before the move's transaction");
+        assert.equal(await parentOf(plan.id), mine.id, "nothing moved");
+        refusedShare(await move(mover.headers, { id: plan.id, folder: quiet.id }));
       });
 
       await t.test(`${channel}: a shared drive gives the file to its members, and taking it out to one's own files gives nobody anything`, async () => {
@@ -125,9 +158,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
         const sharing = await asked({ id: plan.id, folder: team.id });
         assert.equal(sharing.shown?.audience, `${team.name}, which gives the file to grace as viewer`);
         await ok("workspace.request.decide", { id: sharing.id, decision: "approve" });
-        // The folder is shared with Hedy, and Grace raised, before the app moves the file: approved for Grace as a
-        // viewer, the move asks again (issue #479).
-        await share(team.id, "hedy");
+        // The folder is shared with Hedy after the pipeline's last check and before the move's file transaction:
+        // approved for Grace alone, the move is held to that there, and asks again (issue #479).
+        beforeFileTransaction = () => share(team.id, "hedy");
+        const late = await asked({ id: plan.id, folder: team.id });
+        assert.equal(beforeFileTransaction, undefined, "the change landed before the move's transaction");
+        assert.notEqual(late.id, sharing.id);
+        assert.equal(late.shown?.audience, `${team.name}, which gives the file to grace as viewer, hedy as viewer`);
+        assert.equal(await parentOf(plan.id), mine.id, "nothing moved");
+        // Grace raised before the call: asked again where the call is decided.
         await share(team.id, "grace", "editor");
         const wider = await asked({ id: plan.id, folder: team.id });
         assert.notEqual(wider.id, sharing.id);

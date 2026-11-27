@@ -248,7 +248,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: My agents
       const [did, sent, decided] = task.steps;
       assert.deepEqual([did.outcome, did.grant, did.resource?.id, did.undo.available], ["done", undefined, brief, true]);
       // What its rules ask first waits for her, with the request to decide: deciding it is not done here.
-      assert.deepEqual([sent.outcome, sent.code, sent.resolution, sent.request, sent.rule, sent.reaches], ["waiting", "forbidden", "approve_yourself", "proposal-1", { key: "external", level: "default" }, ["outside"]]);
+      // Since AP3's step 6 the request is the request service's own, which the activity names over what the run noted.
+      assert.deepEqual([sent.outcome, sent.code, sent.resolution, sent.rule, sent.reaches], ["waiting", "forbidden", "approve_yourself", { key: "external", level: "default" }, ["outside"]]);
+      assert.match(String(sent.request), /^[0-9a-f-]{36}$/);
       assert.deepEqual([decided.outcome, decided.capability, decided.reason, decided.records], ["decided", undefined, "Not yet: the sheet is not complete.", []]);
       // The audit names the run as the task of both calls.
       assert.deepEqual((await audit({ task: task.id })).map((record) => record.operationId).reverse(), [did.operation, sent.operation]);

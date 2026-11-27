@@ -1,6 +1,6 @@
 import type { ClusterRepository } from "@open-workspace/server-core/cluster/repository";
 import {
-  clusterColumns, clusterRow, clusterValues, endpointRow, leaseRow, nodeColumns, nodeRow, nodeValues, takeLeaseStatement, tokenColumns, tokenRow, tokenValues,
+  clusterColumns, clusterRow, clusterValues, endpointRow, leaseRow, nodeColumns, nodeRow, nodeValues, postgresNow, takeLeaseStatement, tokenColumns, tokenRow, tokenValues,
   type ClusterRow, type EndpointRow, type LeaseRow, type NodeRow, type TokenRow,
 } from "../schema/cluster.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
@@ -12,7 +12,7 @@ const placeholders = (columns: string) => columns.split(",").map((_, index) => `
 export function postgresCluster(database: PostgresDatabase): ClusterRepository {
   const nodeOf = async (on: Queryable, text: string, values: unknown[]) => { const row = (await on.query<NodeRow>(text, values)).rows[0]; return row && nodeRow(row); };
   const tokenOf = async (on: Queryable, text: string, values: unknown[]) => { const row = (await on.query<TokenRow>(text, values)).rows[0]; return row && tokenRow(row); };
-  const takeLease = takeLeaseStatement((index) => `$${index}`);
+  const takeLease = takeLeaseStatement((index) => `$${index}`, postgresNow);
   const leaseOf = async (on: Queryable, name: string) => { const row = (await on.query<LeaseRow>("SELECT * FROM cluster_leases WHERE name = $1", [name])).rows[0]; return row && leaseRow(row); };
   const clusterOf = async (on: Queryable) => { const row = (await on.query<ClusterRow>("SELECT * FROM cluster LIMIT 1")).rows[0]; return row && clusterRow(row); };
   return repositoryOf<ClusterRepository>(database, {
@@ -67,15 +67,21 @@ export function postgresCluster(database: PostgresDatabase): ClusterRepository {
       return tokenOf(on, "SELECT * FROM cluster_tokens WHERE id = $1", [id]);
     },
     async takeLease(on, name, holder, at, until) {
-      await on.query(takeLease, [name, holder, at, until]);
+      await on.query(takeLease, [name, holder, until, at]);
       return (await leaseOf(on, name))!;
     },
     lease: (on, name) => leaseOf(on, name),
     async releaseLease(on, name, holder) {
       await on.query("DELETE FROM cluster_leases WHERE name = $1 AND holder = $2", [name, holder]);
     },
+    async leases(on, prefix) {
+      return (await on.query<LeaseRow>("SELECT * FROM cluster_leases WHERE substr(name, 1, length($1)) = $1 ORDER BY name COLLATE \"C\"", [prefix])).rows.map(leaseRow);
+    },
+    async forgetLeases(on, prefix, before) {
+      return (await on.query("DELETE FROM cluster_leases WHERE substr(name, 1, length($1)) = $1 AND expires_at < $2", [prefix, before])).rowCount ?? 0;
+    },
     async now(on) {
-      return Number((await on.query<{ now: string }>("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now")).rows[0].now);
+      return Number((await on.query<{ now: string }>(`SELECT ${postgresNow} AS now`)).rows[0].now);
     },
   }, { lock: "cluster", joins: true });
 }

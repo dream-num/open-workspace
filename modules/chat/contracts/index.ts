@@ -13,8 +13,12 @@ import type { Mention } from "./text.ts";
 
 export type { Mention } from "./text.ts";
 
-/** Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and settings. */
-export const conversationKinds = ["direct", "group", "space"] as const;
+/**
+ * Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and
+ * settings. A person's conversation with themselves (`self`, BRG-012) has them alone: nobody else reads or joins it,
+ * and it is made the first time it is used (chat.conversation.self).
+ */
+export const conversationKinds = ["direct", "group", "space", "self"] as const;
 export type ConversationKind = (typeof conversationKinds)[number];
 export type ConversationRole = "member" | "manager";
 /**
@@ -266,7 +270,7 @@ export const defaultSpaceSettings: SpaceSettings = { membersMayAdd: true, everyo
 export interface ConversationView {
   id: string;
   kind: ConversationKind;
-  /** A space's name; empty for direct and group conversations, which the page names after their people. */
+  /** A space's name; empty for direct and group conversations, which the page names after their people, and for the conversation with oneself. */
   name: string;
   description?: string;
   /** The members, up to 50, the caller first: enough to name the conversation and offer mentions. */
@@ -374,7 +378,7 @@ const message = id("The message, as chat.message.list gives it.");
 const thread = { type: ["string", "null"], description: "The root of the thread, or null for the main timeline." };
 
 export const chatEvents: EventDefinition[] = [
-  conversationEvent("chat.conversation.created", "A direct message, group conversation or space was made. Its first members are in chat.member.added events.",
+  conversationEvent("chat.conversation.created", "A direct message, group conversation or space was made, or a person's conversation with themselves the first time it was used. Its first members are in chat.member.added events.",
     { conversation, kind: { type: "string", enum: [...conversationKinds] } }),
   conversationEvent("chat.conversation.changed", "A conversation's name, description or settings changed, or a group conversation became a space. `fields` names what changed.",
     { conversation, fields: { type: "array", items: { type: "string" } } }),

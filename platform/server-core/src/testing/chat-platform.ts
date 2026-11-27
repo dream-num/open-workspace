@@ -33,7 +33,7 @@ export interface ChatPlatformFixture {
   altered?: PlatformDelivery;
   /** For a connector with `membership`: the platform's answer for a member of the conversation, and for someone who is not. */
   membership?: { member: PlatformResponse; stranger: PlatformResponse };
-  /** For a private reply that carries `followUp`: the platform's answer to the first request. */
+  /** For a private reply that carries `pending`: the platform's answer to the first request. */
   created?: PlatformResponse;
 }
 
@@ -115,8 +115,8 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
           [connector.member(membership.member, first.mention), connector.member(membership.stranger, first.mention), connector.member({ status: 200, body: "{}" }, first.mention),
             // An answer about someone else proves nothing about this speaker.
             connector.member(membership.member, { ...first.mention, speaker: { ...first.mention.speaker, user: first.mention.speaker.user + "2" } })],
-        followed: created && operations.privateReplies.kind === "request" && operations.privateReplies.followUp !== undefined
-          ? connector.followUp?.(created, operations.privateReplies) : undefined,
+        followed: created && operations.privateReplies.kind === "request" && operations.privateReplies.pending !== undefined
+          ? connector.next?.(created, operations.privateReplies) : undefined,
         steps, unkeyed: connector.signingKeys ? connector.verify(mention, credentials, now) : undefined,
         unusableKeys: connector.signingKeys?.([{ status: 200, body: "{}" }]),
         bot: connector.bot?.(credentials), noBot: connector.bot?.({}),
@@ -183,8 +183,8 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.ok(value.memberAnswers && value.memberAnswers[2] !== true, "an answer that is not the platform's proves no membership");
       assert.ok(value.memberAnswers && value.memberAnswers[3] !== true, "an answer about another person proves no membership");
     }
-    if (value.operations.privateReplies.kind === "request" && value.operations.privateReplies.followUp !== undefined) {
-      assert.ok(connector.followUp && created, "a request with a follow-up is followed with the platform's answer");
+    if (value.operations.privateReplies.kind === "request" && value.operations.privateReplies.pending !== undefined) {
+      assert.ok(connector.next && created, "a request with a follow-up is followed with the platform's answer");
       assert.ok(value.followed && "kind" in value.followed && value.followed.kind === "request" && value.followed.authorization === "bearer");
     }
     if (connector.exchangeOrigin !== undefined) assert.equal(value.exchangeAt, connector.exchangeOrigin, "the exchange goes where the connector says");

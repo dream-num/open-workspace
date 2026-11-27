@@ -122,6 +122,14 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Send private invitations through the guarded sender after the receipt commits. Exercise single delivery, a failed send and credential redaction in the [link integration test](../../apps/api/src/chat-platform-links.test.ts).
 - [x] Run sign-in and consent in Chrome at both viewports, on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27.
 
+## BR6 Kept connections (BRG-061)
+
+- [x] The receiver as one function the HTTP route and a kept connection both call, with a step in its transaction once a delivery is taken.
+- [x] The source of the workers' kept connections for active installations of platforms with `keep`; the connection's state and resume point by its holder (migration 272).
+- [x] The connection's state in `installation.list` and in Admin, the event of its change, no address for such a platform.
+- [x] Two-step sends (`next`, `pending`) and the connector's Authorization scheme in the sender.
+- [x] AGP-AT-09, BAT-09 and BAT-11 for Discord on SQLite and PostgreSQL (`apps/api/src/chat-platform-discord.test.ts`).
+
 ## AP8.4 Speaker grants and personal agent runs (AGP-060, AGP-090)
 
 - [x] Offer reply on the installation, with the speaker's chosen duration. Unlinking revokes its grant. A missing or unusable grant prompts the speaker privately (AGP-AT-09).

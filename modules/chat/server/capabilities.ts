@@ -149,7 +149,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.conversations(context, input as { kind?: ConversationKind; unread?: boolean; starred?: boolean })),
     query({
       id: "chat.conversation.get", description: "Reads the conversation, its people, the connectors this caller may mention, unread state, settings and permissions. Takes an id from chat.conversation.list.",
-      acts: [{ act: "read", resource: "chat.conversation" }],
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.conversation(context, id(input))),
     query({
@@ -160,7 +160,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (_input, context) => chat.browse(context)),
     command({
       id: "chat.conversation.create", idempotent: false,
-      acts: [{ act: "create", resource: "chat.conversation", reaches: ["people"] }],
+      // Naming the people in it adds members, which is granted apart from making a room (AGP-025).
+      acts: [{ act: "create", resource: "chat.conversation", reaches: ["people"] }, { act: "add_member", resource: "chat.conversation", reaches: ["people"], when: "people" }],
       description: "Starts a conversation: a direct message with one person (the existing one if there is one), a group conversation with two or more, or a named space whose maker manages it. A space may allow the organization's guests, chosen now. People are user ids from organization.member.list.",
       input: object({
         kind: { type: "string", enum: [...conversationKinds] }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
@@ -173,7 +174,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.create(context, input as never)),
     command({
       id: "chat.conversation.update", idempotent: true,
-      acts: [{ act: "edit", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Changes a space's name, description or settings (who may add people, who may mention everyone), whether it can be found, or turns guests off once none remain; or makes a group conversation a space with a name. Managers only, never guests.",
       input: object({
         conversation: conversationId, name: { type: "string" }, description: { type: "string" },
@@ -185,46 +186,46 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.update(context, input as never)),
     command({
       id: "chat.conversation.delete", idempotent: true, effect: "destructive",
-      acts: [{ act: "delete", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "delete", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Deletes a space for everyone, with its messages: its managers only. Files sent in it stay in their owners' Drives. Direct and group conversations are left, not deleted.",
       input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },
     }, (input, context) => chat.remove(context, id(input))),
     command({
       id: "chat.conversation.join", idempotent: true,
-      acts: [{ act: "join", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "join", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Joins a space the organization's members can find, with the earlier history the organization gives new members. Find spaces with chat.conversation.browse. Guests cannot join this way.",
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.join(context, id(input))),
     command({
       id: "chat.conversation.leave", idempotent: true,
-      acts: [{ act: "leave", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "leave", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Leaves a group conversation or a space: its messages and notifications stop reaching the caller. A space left without a manager gets its earliest member who is not a guest.",
       input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "member"], properties: { conversation: { type: "string" }, member: { type: "boolean" } } },
     }, (input, context) => chat.leave(context, id(input))),
     query({
       id: "chat.member.list",
-      acts: [{ act: "read", resource: "chat.conversation" }],
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       description: "Lists the people of a conversation the caller is in, with each one's role, whether they are a guest (external), and the earlier history they were given.",
       input: object({ conversation: conversationId }, ["conversation"]),
       output: { type: "array", items: { ...person, required: ["id", "name", "role"], properties: { ...(person.properties as object), role: { type: "string" }, addedAt: { type: "integer" }, history } } },
     }, (input, context) => chat.members(context, id(input))),
     command({
       id: "chat.member.add", idempotent: true,
-      acts: [{ act: "add_member", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "add_member", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Adds people of the organization to a group conversation or a space, giving them none, the last N, or all of the earlier messages, within what the organization allows; guests only to a space that allows them. Answers who was added with what.",
       input: object({ conversation: conversationId, people: { type: "array", items: { type: "string" }, minItems: 1, description: "User ids from organization.member.list." }, history }, ["conversation", "people"]),
       output: { type: "object", required: ["conversation", "added"], properties: { conversation: { type: "string" }, added: { type: "array", items: { type: "object", properties: { user: { type: "string" }, history, describes: { type: "string" } } } } } },
     }, (input, context) => chat.addMembers(context, input as { conversation: string; people: string[]; history?: HistoryGrant })),
     command({
       id: "chat.member.remove", idempotent: true,
-      acts: [{ act: "remove_member", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "remove_member", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Removes someone from a group conversation or a space: new messages stop reaching them at once, and its links and notifications refuse them. In a space, managers only.",
       input: object({ conversation: conversationId, user: string("Who to remove, by user id.") }, ["conversation", "user"]),
       output: { type: "object", required: ["conversation"], properties: { conversation: { type: "string" }, user: { type: "string" }, member: { type: "boolean" } } },
     }, (input, context) => chat.removeMember(context, input as { conversation: string; user: string })),
     command({
       id: "chat.member.update", idempotent: true,
-      acts: [{ act: "change_role", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "change_role", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Makes a member of a space a manager, or a manager a member again. Managers only; a guest cannot manage, and a space keeps at least one manager.",
       input: object({ conversation: conversationId, user: string("Whose role, by user id."), role: { type: "string", enum: ["member", "manager"] } }, ["conversation", "user", "role"]),
       output: { type: "object", required: ["conversation", "user", "role"], properties: { conversation: { type: "string" }, user: { type: "string" }, role: { type: "string" } } },
@@ -241,7 +242,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
-      acts: [{ act: "read", resource: "chat.conversation" }],
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       input: object({
         conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
@@ -250,13 +251,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.messages(context, input as never)),
     query({
       id: "chat.message.get", version: 2, description: "Reads one message of a conversation the caller is in, if it is one they were given: its text, mentions, files as they may open them, reactions and thread. Takes ids from chat.message.list or an event.",
-      acts: [{ act: "read", resource: "chat.message" }],
+      acts: [{ act: "read", resource: "chat.message", target: "message" }],
       input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
       output: message,
     }, (input, context) => chat.message(context, input as { conversation: string; message: string })),
     query({
       id: "chat.message.locate",
-      acts: [{ act: "read", resource: "chat.message" }],
+      acts: [{ act: "read", resource: "chat.message", target: "message" }],
       description: "Says where a link to a conversation, thread or message leads now: whether the caller still reads the conversation, and whether the thread and message are there, removed or gone, with the reason. Used to return from a file to its thread.",
       input: object({ conversation: conversationId, thread: string("The thread's root."), message: messageId }, ["conversation"]),
       output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
@@ -274,8 +275,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.message.send", version: 2, idempotent: true,
       acts: [
-        { act: "post", resource: "chat.conversation", reaches: ["people"], undo: "chat.message.remove" },
-        { act: "reply", resource: "chat.thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
+        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove" },
+        { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
       ],
       description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
@@ -298,6 +299,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.voice.send", version: 2, idempotent: true,
       acts: [
         { act: "post", resource: "chat.voice", reaches: ["people", "outside"], undo: "chat.message.remove" },
+        // A voice message sent into a thread is a reply there, as a written one is (AGP-025).
+        { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
         { act: "spend", resource: "models.use" },
       ],
       description: "Posts a voice message in a conversation the caller is in, in the main timeline or as a reply in a thread: a recording, kept with the message. Where a speech model serves the use chat.voiceMessage its transcript is made in the background and becomes the message's text, which chat.message.search finds; the event chat.message.transcribed says when. Refused where the organization turned voice messages off, and beyond the longest recording the conversation names (voiceMessageSeconds). The same `id` posts once.",
@@ -313,7 +316,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.sendVoice(context, input as never)),
     query({
       id: "chat.voice.get",
-      acts: [{ act: "read", resource: "chat.voice" }],
+      acts: [{ act: "read", resource: "chat.voice", target: "message" }],
       description: "Reads the recording of a voice message the caller may read: its bytes in base64 with their media type, size and length. The transcript is the message's text, from chat.message.get. Not found once the message was removed.",
       input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
       output: {
@@ -323,31 +326,31 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.voice(context, input as { conversation: string; message: string })),
     command({
       id: "chat.message.edit", version: 2, idempotent: true,
-      acts: [{ act: "edit", resource: "chat.message", reaches: ["people"] }],
+      acts: [{ act: "edit", resource: "chat.message", target: "message", reaches: ["people"] }],
       description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by reference and range in the new text.",
       input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
       output: message,
     }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean })),
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
-      acts: [{ act: "delete", resource: "chat.message", reaches: ["people"] }],
+      acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],
       description: "Removes a message for everyone, leaving \"message removed\" in its place so that a thread under it stays readable. Its author, or a manager of the space. Files it carried stay in Drive.",
       input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
       output: { type: "object", required: ["conversation", "message", "removed"], properties: { conversation: { type: "string" }, message: { type: "string" }, removed: { type: "boolean" } } },
     }, (input, context) => chat.removeMessage(context, input as { conversation: string; message: string })),
     command({
       id: "chat.reaction.add", version: 2, idempotent: true, description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
-      acts: [{ act: "react", resource: "chat.message", reaches: ["people"] }],
+      acts: [{ act: "react", resource: "chat.message", target: "message", reaches: ["people"] }],
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: true })),
     command({
       id: "chat.reaction.remove", version: 2, idempotent: true, description: "Takes back the caller's emoji reaction to a message. Answers the message with its reactions.",
-      acts: [{ act: "react", resource: "chat.message", reaches: ["people"] }],
+      acts: [{ act: "react", resource: "chat.message", target: "message", reaches: ["people"] }],
       input: object({ conversation: conversationId, message: messageId, emoji: { type: "string", minLength: 1 } }, ["conversation", "message", "emoji"]), output: message,
     }, (input, context) => chat.react(context, { ...(input as { conversation: string; message: string; emoji: string }), on: false })),
     command({
       id: "chat.read.mark", idempotent: true,
-      acts: [{ act: "mark_read", resource: "chat.conversation" }],
+      acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
       description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow.",
       input: object({ conversation: conversationId, thread: string("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
       output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
@@ -360,7 +363,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (_input, context) => chat.unread(context)),
     command({
       id: "chat.thread.follow", idempotent: true,
-      acts: [{ act: "follow", resource: "chat.thread" }],
+      acts: [{ act: "follow", resource: "chat.thread", target: "thread" }],
       description: "Follows or unfollows a thread by its root message: its new replies notify a follower and mark the conversation with a thread badge.",
       input: object({ conversation: conversationId, thread: string("The thread's root message."), following: { type: "boolean" } }, ["conversation", "thread", "following"]),
       output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
@@ -384,13 +387,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.notifications(context, input as { before?: number; limit?: number })),
     query({
       id: "chat.notification.get",
-      acts: [{ act: "read", resource: "notifications.notification" }],
+      acts: [{ act: "read", resource: "notifications.notification", target: "notification" }],
       description: "Opens one of the caller's notifications: answers where it leads if they may still read it, and refuses with nothing more if not (CHAT-034). Takes an id from chat.notification.list or a chat.notification.created event.",
       input: object({ notification: string("The notification's id.") }, ["notification"]), output: notification,
     }, (input, context) => chat.notification(context, id(input, "notification"))),
     query({
       id: "chat.file.list",
-      acts: [{ act: "read", resource: "chat.conversation" }],
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       description: "Lists the Drive files sent in a conversation, newest first, each resolved for the caller and linked to the message that sent it.",
       input: object({ conversation: conversationId, before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["conversation"]),
       output: { type: "array", items: { type: "object", required: ["file", "message"], properties: { file: fileCard, message: { type: "string" }, thread: { type: "string" }, sender: person, sentAt: { type: "integer" }, position: { type: "integer" } } } },
@@ -446,21 +449,21 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }),
     administrative({
       id: "chat.admin.member.remove", kind: "command", effect: "write", idempotent: true,
-      acts: [{ act: "remove_member", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "remove_member", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "For the organization's administrators: removes someone from a space or group conversation, as its managers would, without reading its messages.",
       input: object({ conversation: conversationId, user: string("Who to remove.") }, ["conversation", "user"]),
       output: { type: "object", required: ["conversation"], properties: { conversation: { type: "string" }, user: { type: "string" }, member: { type: "boolean" } } },
     }, (input, context) => chat.removeMember(context, input as { conversation: string; user: string }, true)),
     administrative({
       id: "chat.admin.manager.add", kind: "command", effect: "write", idempotent: true,
-      acts: [{ act: "change_role", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "change_role", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "For the organization's administrators: gives a space a manager from among its members who are not guests, as when a space lost its managers.",
       input: object({ conversation: conversationId, user: string("The member to make a manager.") }, ["conversation", "user"]),
       output: { type: "object", required: ["conversation", "user", "role"], properties: { conversation: { type: "string" }, user: { type: "string" }, role: { type: "string" } } },
     }, (input, context) => chat.setRole(context, { conversation: id(input), user: String(input.user), role: "manager" }, true)),
     administrative({
       id: "chat.admin.conversation.delete", kind: "command", effect: "destructive", idempotent: true,
-      acts: [{ act: "delete", resource: "chat.conversation", reaches: ["people"] }],
+      acts: [{ act: "delete", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "For the organization's administrators: deletes a space for everyone, with its messages. Files sent in it stay in their owners' Drives.",
       input: object({ conversation: conversationId }, ["conversation"]),
       output: { type: "object", required: ["conversation", "deleted"], properties: { conversation: { type: "string" }, deleted: { type: "boolean" } } },

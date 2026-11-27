@@ -377,7 +377,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.message.search",
-        acts: [{ act: "read", resource: "mail.mailbox", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
         description: "Finds mail in one of the caller's mailboxes, newest first: in a folder (inbox, sent, drafts, trash), a label, or All Mail (all: everything but the Trash and spam), by sender, recipient, subject, words in the body or anywhere, a range of dates and whether it has files, any of them together (MAIL-027). Without conditions it lists the folder. Runs on the mail server and answers only from the mailbox named, which the caller must be allowed to read. Answers each message's sender, recipients, subject, time, start of text and whether it is unread, never its whole text: read that with mail.thread.get.",
         input: {
           type: "object", additionalProperties: false, required: ["mailbox"],
@@ -419,7 +419,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.attachment.get",
-        acts: [{ act: "read", resource: "mail.attachment", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "mail.attachment", target: "attachment", reaches: ["outside"] }],
         description: "Reads a file attached to a message of one of the caller's mailboxes, checked against the message each time (MAIL-061): its name, media type, size and bytes in base64. With part, reads a file of an attached .eml or Outlook .msg message instead, by its place as mail.attachment.preview names it.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: {
           mailbox: mailboxField, message: messageField, attachment: attachmentField,
@@ -432,7 +432,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.message.original.get",
-        acts: [{ act: "export", resource: "mail.message", reaches: ["outside"] }],
+        acts: [{ act: "export", resource: "mail.message", target: "message", reaches: ["outside"] }],
         description: "Reads a message of one of the caller's mailboxes as it is, an .eml file (RFC 5322) with every header, part and file, as Gmail's Download message and Show original give it (MAIL-040). Answers a file name made from its subject, message/rfc822, its size and its bytes in base64.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField } },
         output: { type: "object", required: ["mailbox", "name", "type", "size", "content"], properties: {
@@ -444,7 +444,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.attachment.preview",
-        acts: [{ act: "read", resource: "mail.attachment", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "mail.attachment", target: "attachment", reaches: ["outside"] }],
         description: "Opens a message attached to a message (an .eml or an Outlook .msg file) in place, under the same cleaning as any message (MAIL-040, MAIL-060): its sender, recipients, subject, date and text, its HTML cleaned with its inline pictures given in place and its remote pictures held back, and its own files by their place, which mail.attachment.get reads with part. Nothing the file names outside itself is fetched. A .msg larger than 25 MB, damaged, or taking longer than the workspace allows to read is refused with unsupported and why; it is still passed on and downloaded as it is.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "attachment"], properties: { mailbox: mailboxField, message: messageField, attachment: attachmentField } },
         output: { type: "object", required: ["mailbox", "from", "to", "cc", "subject", "text", "remote", "attachments"], properties: {
@@ -460,7 +460,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["read"] }, id: "mail.remote.get",
-        acts: [{ act: "read", resource: "mail.message", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "mail.message", target: "message", reaches: ["outside"] }],
         description: "Fetches the remote pictures of a message of one of the caller's mailboxes, or of a message attached to it, through the workspace, for a reader who asked to see them (MAIL-060, MAT-10): the sender's server sees the workspace's address and not the reader's, and nothing of the reader's browser. Only the pictures the message's HTML names are fetched, in the order of its data-remote placeholders; never from this machine or a private network; only pictures, each up to 5 MB. Answers each by its place, as a media type and base64, or why it could not be had.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: {
           mailbox: mailboxField, message: messageField, attachment: { ...attachmentField, description: "For the pictures of an attached .eml or Outlook .msg message: its blobId." },
@@ -491,7 +491,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.card.check",
-        acts: [{ act: "read", resource: "drive.file", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "drive.file", target: "file", reaches: ["outside"] }],
         description: "Before a message goes with a workspace file in it as a card (MAIL-050), says for each recipient whether they may open the file: open, no_access for a person of the organization who may not, unknown for an address in the organization's domains the workspace cannot tell, or outside for one outside the organization, which follows its policy for sharing outside. Says whether the caller may share the file, to let them in through Drive. The caller must be able to open the file and send from the mailbox.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "file", "recipients"], properties: {
           mailbox: mailboxField, file: { type: "string", minLength: 1, maxLength: 128, description: "The file's id in Drive." }, recipients: addresses("Everyone the message goes to: To, Cc and Bcc."),
@@ -508,7 +508,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.message.send",
-        acts: [{ act: "send_as", resource: "mail.mailbox", reaches: ["people", "outside"] }],
+        // Whole messages attached go to the recipients as a forward does, so they need the forward act as well.
+        acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }, { act: "forward", resource: "mail.message", when: "messages", reaches: ["people", "outside"] }],
         description: "Sends a new message from one of the caller's mailboxes they may send as: their own or a shared one, whose address it then carries. Give recipients, a subject, the text and files in base64. Sent once (MAIL-021): give send, an id of the caller's, and the same id again after a timeout looks for the message before sending, so it never goes twice. Answers each recipient as the mail server took them, and publishes mail.message.sent.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "to"], properties: { mailbox: mailboxField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "The subject." }, ...writing } },
         output: outcomeSchema,
@@ -518,7 +519,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.message.reply",
-        acts: [{ act: "send_as", resource: "mail.mailbox", reaches: ["people", "outside"] }],
+        // Whole messages attached go to the recipients as a forward does, so they need the forward act as well.
+        acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }, { act: "forward", resource: "mail.message", when: "messages", reaches: ["people", "outside"] }],
         description: "Replies to a message of one of the caller's mailboxes, from that mailbox: to its sender, or with all to everyone on it but the mailbox itself, with Re: before the subject, the message quoted under the text and the conversation kept. Recipients may be given to replace those. Sent once, as mail.message.send is, and publishes mail.message.sent.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField, all: { type: "boolean", description: "Reply to everyone on the message, not only its sender." }, to: addresses("Recipients in place of those worked out."), subject: { type: "string", maxLength: 998, description: "A subject in place of Re: and the message's." }, ...writing } },
         output: outcomeSchema,
@@ -528,7 +530,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.message.forward",
-        acts: [{ act: "forward", resource: "mail.message", reaches: ["people", "outside"] }],
+        acts: [{ act: "forward", resource: "mail.message", target: "message", reaches: ["people", "outside"] }],
         description: "Forwards a message of one of the caller's mailboxes, with its files, to other recipients, from that mailbox: Fwd: before the subject and the message under the caller's text. Sent once, as mail.message.send is, and publishes mail.message.sent.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "to"], properties: { mailbox: mailboxField, message: messageField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "A subject in place of Fwd: and the message's." }, ...writing } },
         output: outcomeSchema,
@@ -539,7 +541,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, id: "mail.draft.save",
-        acts: [{ act: "write_draft", resource: "mail.draft", reaches: ["outside"] }],
+        acts: [{ act: "write_draft", resource: "mail.draft", target: "draft", reaches: ["outside"] }],
         description: "Saves a draft into the Drafts of one of the caller's mailboxes they may send as, as Gmail does while a person writes (MAIL-023): a new one, or with draft one written again in its place, which goes. Recipients not yet whole addresses are left out; files given in base64 are added, and of the draft's own files those keep names stay (all when it names none). reply names the message a new draft answers, whose conversation it then keeps. Answers the draft with its new id, to name next time, and publishes mail.draft.changed. Refused with unsupported where the mailbox's provider keeps no drafts for the workspace.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
           mailbox: mailboxField, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
@@ -554,7 +556,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.draft.get",
-        acts: [{ act: "read", resource: "mail.draft", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "mail.draft", target: "draft", reaches: ["outside"] }],
         description: "Opens a draft of one of the caller's mailboxes they may send as, to go on writing it: its recipients, subject, text, files and the message it answers. Refused with not_found for a message that is not a draft.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField } },
         output: draftAnswer,
@@ -564,7 +566,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.send",
-        acts: [{ act: "send_as", resource: "mail.mailbox", reaches: ["people", "outside"] }],
+        acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }],
         description: "Sends a draft of one of the caller's mailboxes as it is, from that mailbox, with its files; a reply draft keeps its conversation. It then leaves the Drafts. Sent once (MAIL-021): give send, an id of the caller's, and the same id again after a timeout looks for the message before sending, so it never goes twice. Answers each recipient as the mail server took them, and publishes mail.message.sent and mail.draft.changed.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField, send: writing.send } },
         output: outcomeSchema,
@@ -574,7 +576,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] }, id: "mail.draft.discard",
-        acts: [{ act: "delete", resource: "mail.draft", reaches: ["outside"] }],
+        acts: [{ act: "delete", resource: "mail.draft", target: "draft", reaches: ["outside"] }],
         description: "Throws a draft of one of the caller's mailboxes away, as Gmail's Discard draft does: it is gone from the Drafts, not kept in the Trash. One gone already is not an error. Answers the draft's id, and publishes mail.draft.changed.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField } },
         output: { type: "object", required: ["mailbox", "draft", "discarded"], properties: { mailbox: { type: "string" }, draft: { type: "string" }, discarded: { type: "boolean" } } },
@@ -584,7 +586,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.folder.list",
-        acts: [{ act: "read", resource: "mail.mailbox", reaches: ["outside"] }],
+        acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
         description: "Lists the folders of one of the caller's mailboxes they may read (inbox, sent, drafts, trash) with how many messages each holds and how many are unread, and its labels with theirs, as Gmail's navigation shows them. Refused with unsupported where the mailbox's provider does not count.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
         output: { type: "object", required: ["mailbox", "folders", "labels"], properties: {
@@ -610,7 +612,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "mail.label.rename",
-        acts: [{ act: "edit", resource: "mail.label", reaches: ["outside"] }],
+        acts: [{ act: "edit", resource: "mail.label", target: "label", reaches: ["outside"] }],
         description: "Renames a label of one of the caller's mailboxes; its messages keep it. Answers the label, and publishes mail.label.changed.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "label", "name"], properties: { mailbox: mailboxField, label: labelField, name: labelName } },
         output: { type: "object", required: ["mailbox", "label"], properties: { mailbox: { type: "string" }, label: labelSchema } },
@@ -620,7 +622,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] }, id: "mail.label.delete",
-        acts: [{ act: "delete", resource: "mail.label", reaches: ["outside"] }],
+        acts: [{ act: "delete", resource: "mail.label", target: "label", reaches: ["outside"] }],
         description: "Deletes a label of one of the caller's mailboxes, as Gmail's Remove label does: its messages lose it and stay in All Mail, none is deleted. Answers the label's id, and publishes mail.label.changed.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "label"], properties: { mailbox: mailboxField, label: labelField } },
         output: { type: "object", required: ["mailbox", "label", "deleted"], properties: { mailbox: { type: "string" }, label: { type: "string" }, deleted: { type: "boolean" } } },
@@ -658,7 +660,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["read"] }, id: "mail.mailbox.watch",
-        acts: [{ act: "follow", resource: "mail.mailbox", reaches: ["outside"] }],
+        acts: [{ act: "follow", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
         description: "Keeps the inbox of one of the caller's mailboxes watched for new mail for the next five minutes: the workspace looks at it now and every few seconds, and publishes mail.message.arrived for new messages, which the live channel brings to an open Web Mail and subscriptions to programs. Call it again before it ends to go on watching. Answers until when, in milliseconds since 1970, and how many seconds apart it looks.",
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: mailboxField } },
         output: { type: "object", required: ["mailbox", "until", "every"], properties: { mailbox: { type: "string" }, until: { type: "integer" }, every: { type: "integer", description: "Seconds between two looks." } } },
@@ -677,7 +679,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     {
       definition: {
         ...base, kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] }, id: "mail.shared.member.set",
-        acts: [{ act: "manage_access", resource: "mail.mailbox", reaches: ["people", "outside"] }],
+        acts: [{ act: "manage_access", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }],
         description: "Sets what one person may do in a shared mailbox the caller manages: read its mail, send as its address, manage its members, each apart (MAIL-024). All three false takes them away: they no longer see it or send as it. A member reaches the mailbox through a mailbox of their own on the mail server, which the server is told of. Answers the shared mailbox with its members, and publishes mail.shared.member.changed.",
         input: {
           type: "object", additionalProperties: false, required: ["mailbox", "user", "read", "sendAs", "manage"],
@@ -744,7 +746,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
     }, (input, context) => mail.sharedCreate(context, input as never)),
     administrative({
       id: "mail.shared.remove", kind: "command", effect: "destructive", idempotent: false, requires: { scopes: ["write"] },
-      acts: [{ act: "disconnect", resource: "mail.mailbox", reaches: ["outside"] }],
+      acts: [{ act: "disconnect", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
       description: "For the organization's administrators: removes a shared mailbox from the workspace. Its members lose it at once, in Web Mail and at the mail server; its mail stays on the mail server for its administrators. Publishes mail.shared.removed.",
       input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: { mailbox: { ...address, description: "The shared mailbox's address." } } },
       output: { type: "object", required: ["address", "removed"], properties: { address: { type: "string" }, removed: { type: "boolean" } } },

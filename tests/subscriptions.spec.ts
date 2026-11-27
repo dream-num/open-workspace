@@ -45,7 +45,7 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
     await visit(grace, "#/device");
     await grace.getByLabel("Enter the code shown on your device").fill(device.user_code);
     await grace.getByRole("button", { name: "Next", exact: true }).click();
-    await grace.getByRole("button", { name: "Allow", exact: true }).click();
+    await grace.getByRole("button", { name: /^Allow everything these permissions cover / }).click();
     await expect(grace.getByRole("heading", { name: "You're signed in" })).toBeVisible();
     const { access_token: token } = await (await grace.request.post(api("oauth/token"), form({
       grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: client, device_code: device.device_code,

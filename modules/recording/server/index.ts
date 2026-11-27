@@ -79,7 +79,8 @@ export const recording: ServerModule = {
 
     // The player and downloads read through here, and only here: every request, every range, asks for the right again (RTC-041).
     app.get<{ Params: { id: string; name: string }; Querystring: { download?: string } }>("/workspace-api/recording/recordings/:id/objects/:name", {
-      preHandler: server.allow("read"),
+      // A recording's bytes come out here: for a program it is recording.recording.export, decided as that is (AGP-070).
+      preHandler: server.allow("read", { capability: "recording.recording.export", input: (request) => ({ recording: (request.params as { id: string }).id }) }),
       schema: { summary: "Play or download a recording's file", tags: ["recording"],
         params: { type: "object", required: ["id", "name"], properties: { id: { type: "string", maxLength: 64 }, name: { type: "string", maxLength: 200 } } },
         querystring: { type: "object", properties: { download: { type: "string", enum: ["1"] } } } },

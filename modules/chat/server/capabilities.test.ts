@@ -24,17 +24,23 @@ test("Chat grants posting a file link separately from sharing the file", () => {
     assert.equal(acts(id)?.[0].undo, undefined, id);
   }
   const send = acts("chat.message.send");
-  const post = { act: "post", resource: "chat.conversation", reaches: ["people"], undo: "chat.message.remove" };
-  const reply = { act: "reply", resource: "chat.thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" };
+  const post = { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove" };
+  const reply = { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" };
   assert.deepEqual(selectCapabilityActs(send, {}), [post]);
   assert.deepEqual(selectCapabilityActs(send, { thread: "parent" }), [post, reply]);
+  // A voice message into a thread is a reply there too; reading, replying and adding members are apart (AGP-025).
   assert.deepEqual(acts("chat.voice.send"), [
     { act: "post", resource: "chat.voice", reaches: ["people", "outside"], undo: "chat.message.remove" },
+    reply,
     { act: "spend", resource: "models.use" },
   ]);
+  assert.deepEqual(acts("chat.message.list"), [{ act: "read", resource: "chat.conversation", target: "conversation" }]);
+  assert.deepEqual(acts("chat.member.add"), [{ act: "add_member", resource: "chat.conversation", target: "conversation", reaches: ["people"] }]);
+  const create = acts("chat.conversation.create");
+  assert.deepEqual(selectCapabilityActs(create, { kind: "space", name: "Plans" }).map(entry => entry.act), ["create"]);
+  assert.deepEqual(selectCapabilityActs(create, { kind: "group", people: ["bob", "eve"] }).map(entry => entry.act), ["create", "add_member"]);
   assert.deepEqual(acts("chat.file.grant"), [{ act: "share", resource: "drive.file", reaches: ["people"] }]);
   assert.equal(acts("chat.call.start")?.[0].act, "host");
-  for (const id of ["chat.notification.list", "chat.notification.get"]) {
-    assert.deepEqual(acts(id), [{ act: "read", resource: "notifications.notification" }]);
-  }
+  assert.deepEqual(acts("chat.notification.list"), [{ act: "read", resource: "notifications.notification" }]);
+  assert.deepEqual(acts("chat.notification.get"), [{ act: "read", resource: "notifications.notification", target: "notification" }]);
 });

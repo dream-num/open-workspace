@@ -1,7 +1,8 @@
 import type { Delegation } from "@open-workspace/core/api";
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
-import type { ErrorCode } from "@open-workspace/core/errors";
+import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { taskPrincipal } from "./agent-grants.ts";
 import { token } from "./module.ts";
 
 /*
@@ -57,6 +58,37 @@ export interface AuditRecord {
      */
     browser?: { key?: string; hardware?: boolean; address?: string; reason?: string; use?: string };
   };
+}
+
+/**
+ * Whose call gives its result only after its audit record is written (AGP-043, AGP-070; decided on issue 454,
+ * 2026-11-26): a call made for a person through an app, with a task's credential, which is an app's too, or as a
+ * service account, and a step of the work such a caller queued. What they did is known only from the record, so a
+ * call that cannot be recorded gives nothing. A person's own call from the page, and their own agent's, are answered
+ * whether or not the record could be kept, as before.
+ */
+export function recordedFirst(context: ExecutionContext): boolean {
+  if (context.delegation || context.actor.kind === "service") return true;
+  // A step that names no app is checked as the app whose task it is (agent-grants.ts), and recorded as strictly.
+  const task = taskPrincipal.getStore();
+  return Boolean(task?.delegation || task?.actor.kind === "service") && context.actor.kind !== "system";
+}
+
+/**
+ * What a call whose record comes first answers when the record could not be written: `unavailable`, and nothing of
+ * its result. `changed` says a change was made all the same: the caller reads it back or repeats the call with the
+ * same idempotency key, and the queue does not run such a step a second time.
+ */
+export class Unrecorded extends WorkspaceError {
+  readonly changed: boolean;
+  constructor(changed = false) {
+    super("unavailable", "This call could not be recorded in the audit log, so its result is withheld.", {
+      retryable: !changed, ...(changed ? {} : { retryAfter: 5 }),
+      hint: changed ? "The change may have been made. Read it back before sending it again, or send it again with the same idempotency key."
+        : "Ask again in a few seconds.",
+    });
+    this.changed = changed;
+  }
 }
 
 export interface AuditFilter {

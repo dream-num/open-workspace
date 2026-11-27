@@ -21,7 +21,8 @@ test("an organization administrator inspects event schemas and revokes one perso
     const tokens = await (await grace.request.post(api("oauth/token"), { form: { grant_type: deviceGrant, client_id: app.client_id, device_code: device.device_code } })).json();
     await grace.close();
     const headers = { Authorization: `Bearer ${tokens.access_token}` };
-    expect((await request.get(api("files"), { headers })).status()).toBe(200);
+    // The token is taken while the grant stands: listing files is not what was allowed (403), which is not a sign-in gone (401).
+    expect((await request.get(api("files"), { headers })).status()).toBe(403);
     await visit(hedy, "#/admin/p/console.developers");
     const nav = hedy.getByRole("navigation", { name: "Developer tools", exact: true });
     await nav.getByRole("link", { name: "Event schemas" }).click();
@@ -40,7 +41,7 @@ test("an organization administrator inspects event schemas and revokes one perso
     const dialog = hedy.getByRole("dialog", { name: "Revoke access" });
     await expect(dialog).toContainText("Grace Hopper");
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    expect((await request.get(api("files"), { headers })).status()).toBe(200);
+    expect((await request.get(api("files"), { headers })).status()).toBe(403);
     await hedy.setViewportSize({ width: 390, height: 844 });
     await grants.getByRole("button", { name: "Revoke access" }).click();
     await expect(dialog).toBeVisible();

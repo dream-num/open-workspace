@@ -7,6 +7,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { CatalogError, contentRevision, planCreate, type FileView } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { ProgramRoute } from "@open-workspace/server-core/module";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { BlobStorage, PendingBlob, PendingState } from "@open-workspace/server-core/storage";
 import {
@@ -368,7 +369,8 @@ export function uploadCapabilities(uploads: Uploads, repository: FilesRepository
   const base = { version: 1, module: "drive", channels: ["http", "mcp", "cli"], leftOut: flowsLeftOut, execution: "inline", openWorld: false } as const;
   const start: CapabilityDefinition = {
     ...base, id: "drive.upload.start", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
-    acts: [{ act: "create", resource: "drive.upload", undo: "drive.upload.cancel" }],
+    // An upload that names a file replaces that file's bytes when it completes: an edit of it, beside the upload itself.
+    acts: [{ act: "create", resource: "drive.upload", undo: "drive.upload.cancel" }, { act: "edit", resource: "drive.file", target: "file", when: "file" }],
     description: "Starts sending a file in parts, for a file too large for one request or a network that breaks. Give the size and the SHA-256 of the whole file, and either a name and folder for a new file or the id of an uploaded file whose bytes it replaces. Answers the upload: send each part with HTTP PATCH to its url, with the header Upload-Offset and the bytes as application/offset+octet-stream; each part but the last is a multiple of partSize bytes. Each answer says the offset kept; after a break, ask drive.upload.get or HEAD the url for it and go on from there. When the last byte arrives the whole is checked against the size and SHA-256, and becomes the file once. An unfinished upload expires after a week.",
     input: { type: "object", additionalProperties: false, required: ["size", "sha256"], properties: startProperties },
     output: sessionSchema,
@@ -402,14 +404,14 @@ export function uploadCapabilities(uploads: Uploads, repository: FilesRepository
 }
 
 /** The page's and the apps' routes of the protocol, in Drive's scope of routes. */
-export function uploadRoutesOf(scope: FastifyInstance, uploads: Uploads, allow: (scope: Scope) => preHandlerAsyncHookHandler, me: (request: FastifyRequest) => Caller) {
+export function uploadRoutesOf(scope: FastifyInstance, uploads: Uploads, allow: (scope: Scope, programs?: ProgramRoute) => preHandlerAsyncHookHandler, me: (request: FastifyRequest) => Caller) {
   const tags = ["files"];
   const params = { type: "object", properties: { id: { type: "string", pattern: UPLOAD_ID.source } }, required: ["id"] } as const;
   type WithId = { Params: { id: string } };
   scope.addContentTypeParser(PART_TYPE, (_request, payload, done) => done(null, payload));
 
   scope.post<{ Body: UploadStart & { preview?: string } }>(uploadRoutes.uploads, {
-    preHandler: allow("write"),
+    preHandler: allow("write", { capability: "drive.upload.start", input: (request) => { const { folder, file } = request.body as { folder?: unknown; file?: unknown }; return { ...(typeof folder === "string" ? { folder } : {}), ...(typeof file === "string" ? { file } : {}) }; } }),
     schema: {
       summary: "Start sending a file in parts", tags,
       description: "As drive.upload.start, with the page's cover of the file in `preview`. Answers 201 with the upload and its address in Location.",
@@ -424,7 +426,7 @@ export function uploadRoutesOf(scope: FastifyInstance, uploads: Uploads, allow: 
 
   // Before GET, which would otherwise answer HEAD itself.
   scope.head<WithId>(uploadRoutes.upload(":id"), {
-    preHandler: allow("read"),
+    preHandler: allow("read", { capability: "drive.upload.get", input: (request) => ({ upload: (request.params as { id: string }).id }) }),
     schema: { summary: "Where an upload stands, in Upload-Offset", tags, params },
   }, async (request, reply) => {
     try {
@@ -436,7 +438,7 @@ export function uploadRoutesOf(scope: FastifyInstance, uploads: Uploads, allow: 
   });
 
   scope.get<WithId>(uploadRoutes.upload(":id"), {
-    preHandler: allow("read"),
+    preHandler: allow("read", { capability: "drive.upload.get", input: (request) => ({ upload: (request.params as { id: string }).id }) }),
     schema: { summary: "Where an upload stands", description: "As drive.upload.get.", tags, params },
   }, async (request, reply) => {
     try {
@@ -446,7 +448,8 @@ export function uploadRoutesOf(scope: FastifyInstance, uploads: Uploads, allow: 
   });
 
   scope.patch<WithId & { Body: Readable | undefined }>(uploadRoutes.upload(":id"), {
-    preHandler: allow("write"),
+    // A part continues the upload its caller was let start: the same act, asked again for each part.
+    preHandler: allow("write", { capability: "drive.upload.start" }),
     schema: {
       summary: "Send a part of an upload", tags, params,
       description: `The bytes from the offset in ${UPLOAD_OFFSET}, as ${PART_TYPE} with their Content-Length. Answers 204 with the offset kept, or 200 with the file once the last byte arrived and the whole was verified. A part from another offset is refused with 409 and the offset kept; one sent while another request writes, with 423.`,
@@ -475,7 +478,7 @@ export function uploadRoutesOf(scope: FastifyInstance, uploads: Uploads, allow: 
   });
 
   scope.delete<WithId>(uploadRoutes.upload(":id"), {
-    preHandler: allow("write"),
+    preHandler: allow("write", { capability: "drive.upload.cancel", input: (request) => ({ upload: (request.params as { id: string }).id }) }),
     schema: { summary: "Give an upload up", description: "As drive.upload.cancel: what was sent of it goes.", tags, params },
   }, async (request, reply) => {
     try {

@@ -36,7 +36,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const status: Capability<{ call: string }> = {
     definition: {
       ...reads, id: "recording.call.get", module: "recording", version: 1,
-      acts: [{ act: "read", resource: "rtc.call" }],
+      acts: [{ act: "read", resource: "rtc.call", target: "call" }],
       description: "Whether a call you are in is being recorded: the recording's state, mode and who started it, whether you may start or stop recording and why not, and how the call's media is protected (in transit, not end to end). Everyone in the call may ask; it gives no right on the recording itself.",
       input: input({ call: callId }, ["call"]), output: callRecordingStatusSchema,
     },
@@ -45,7 +45,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const start: Capability<{ call: string; mode?: "audio" | "tracks" }> = {
     definition: {
       ...writes, id: "recording.recording.start", module: "recording", version: 1, effect: "write", idempotent: true,
-      acts: [{ act: "record", resource: "rtc.call", reaches: ["people", "outside"] }],
+      acts: [{ act: "record", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }],
       description: "Starts recording a call you host, where your organization allows recording and a recorder is configured. `audio` (the default) records each person's microphone and shared-screen audio as separate tracks on one timeline; `tracks` also records each camera and screen as its own video track. Starting a call that is being recorded answers that recording. Everyone in the call sees that it is recorded. Without Drive the recording is yours, and nobody else may read it until you share it. With Drive, once finished it is saved as Google Meet saves one: in the meeting organizer's Meet Recordings folder in Drive, owned by the organizer, and shared as viewers with the invited members of the organizer's organization when it started within the meeting's scheduled time; you keep access to it as its starter.",
       input: input({ call: callId, mode: { enum: ["audio", "tracks"], description: "What is recorded; a composed video is not offered yet." } }, ["call"]),
       output: callRecordingStatusSchema,
@@ -56,7 +56,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const stop: Capability<{ call: string }> = {
     definition: {
       ...writes, id: "recording.recording.stop", module: "recording", version: 1, effect: "write", idempotent: true,
-      acts: [{ act: "record", resource: "rtc.call", reaches: ["people", "outside"] }],
+      acts: [{ act: "record", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }],
       description: "Stops recording a call you host. The recording is then finished in the recording queue: its tracks are joined and checked, and it becomes ready, partial (some of it lost, with its gaps marked) or failed. Follow it with recording.recording.get or the recording events.",
       input: input({ call: callId }, ["call"]), output: callRecordingStatusSchema,
     },
@@ -65,7 +65,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const get: Capability<{ recording: string }> = {
     definition: {
       ...reads, id: "recording.recording.get", module: "recording", version: 1,
-      acts: [{ act: "read", resource: "recording.recording" }],
+      acts: [{ act: "read", resource: "recording.recording", target: "recording" }],
       description: "Answers a recording you may read: its state, where it is in Drive once saved there (drive), its separate tracks with whose device each came from, its timeline with joins, leaves, mutes, interruptions and the gaps that were not recorded, the files it delivered, and what you may do with it. Who a track came from says which device sent it, not who spoke.",
       input: input({ recording: recordingId }, ["recording"]), output: recordingViewSchema,
     },
@@ -86,7 +86,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const exportCapability: Capability<{ recording: string; object?: string }> = {
     definition: {
       ...reads, id: "recording.recording.export", module: "recording", version: 1, audited: true,
-      acts: [{ act: "export", resource: "recording.recording" }],
+      acts: [{ act: "export", resource: "recording.recording", target: "recording" }],
       description: "Exports a recording you may export (an editor's or its owner's right, apart from reading it): answers each delivered file with its media type, size, SHA-256 and the workspace address it is downloaded from. Every download through that address asks for your right again, so a share taken back stops it at once.",
       input: input({ recording: recordingId, object: { type: "string", minLength: 1, maxLength: 200, description: "One file by its name; all when left out." } }, ["recording"]),
       output: { type: "object", required: ["recording", "objects"], properties: { recording: id, objects: { type: "array", items: {
@@ -99,7 +99,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const share: Capability<{ recording: string; user: string; role: "viewer" | "editor" | "manager" }> = {
     definition: {
       ...writes, id: "recording.recording.share", module: "recording", version: 1, effect: "write", idempotent: true,
-      acts: [{ act: "share", resource: "recording.recording", reaches: ["people"] }],
+      acts: [{ act: "share", resource: "recording.recording", target: "recording", reaches: ["people"] }],
       description: "Shares a recording you manage with a member of your organization: viewer reads and plays it, editor also exports it and makes what is derived from it, manager also shares it. Sharing wider needs the right to share the meeting or conversation it was recorded in too. A recording saved in Drive is shared as its Drive file, by Drive's rules: whoever may share the file may share it, and its settings say whether viewers may download it.",
       input: input({ recording: recordingId, user: { ...id, description: "The member's user id." }, role: { enum: ["viewer", "editor", "manager"] } }, ["recording", "user", "role"]),
       output: recordingViewSchema,
@@ -109,7 +109,7 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
   const remove: Capability<{ recording: string }> = {
     definition: {
       ...writes, id: "recording.recording.delete", module: "recording", version: 1, effect: "destructive", idempotent: false,
-      acts: [{ act: "delete", resource: "recording.recording" }],
+      acts: [{ act: "delete", resource: "recording.recording", target: "recording" }],
       description: "Deletes a recording you own (in Drive, the owner of its Drive file), with every file it delivered. It cannot be undone. A recording still being recorded or finished is stopped and finished first.",
       input: input({ recording: recordingId }, ["recording"]), output: { type: "object", required: ["deleted"], properties: { deleted: { const: true } } },
     },

@@ -127,7 +127,7 @@ test.describe("a workspace with accounts", () => {
     });
     await grace.route(`${callback}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "Connected." }));
     await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
-    await grace.getByRole("button", { name: "Allow", exact: true }).click();
+    await grace.getByRole("button", { name: /^Allow everything these permissions cover / }).click();
     await grace.waitForURL(`${callback}**`);
     const code = new URL(grace.url()).searchParams.get("code")!;
     const tokens = await (await grace.request.post(api("oauth/token"), {

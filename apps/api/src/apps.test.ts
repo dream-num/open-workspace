@@ -48,6 +48,8 @@ test("an app signs in for a person with PKCE, calls the API and MCP as them, and
   assert.deepEqual(asked.body, {
     app: { id: client, name: "Notes app" }, workspace: { id: "default", name: "My organization" }, workspaces: [{ id: "default", name: "My organization" }],
     person: { id: "ada", name: "ada", email: "ada@example.com" }, scopes: ["read", "write"],
+    // Scopes alone name no item: the page is told of the one wide item the app would be given, to show it as a box.
+    everything: { choices: ["once", "P1D", "P7D", "P30D", "P90D"], duration: "P30D" },
   });
   const approved = await approval(request, ada);
   assert.equal((await call("POST", "/workspace-api/oauth/consent", approved, { cookie: ada.cookie, origin: "http://elsewhere.example" })).status, 403);

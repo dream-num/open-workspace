@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { TaskView } from "@open-workspace/core/task";
+import { Unrecorded } from "../audit.ts";
 import { memoryTasks } from "./memory.ts";
 import { backoff, createTasks, RetryLater, type QueueDefinition, type TaskKind } from "./queue.ts";
 
@@ -98,6 +99,23 @@ test("a failed attempt is tried again after a growing pause; a refusal no attemp
   advance(2_000); await tasks.tick(); await tasks.idle();
   assert.deepEqual([(await tasks.get(flaky.id))!.state, calls], ["done", 3]);
   assert.ok(backoff(1, () => 1) === 1000 && backoff(4, () => 1) === 8000 && backoff(20, () => 1) === 300_000 && backoff(2, () => 0) === 1000);
+});
+
+test("a change made and not recorded is not made a second time; a step with nothing done yet waits and is tried again", async () => {
+  const { tasks, advance } = setup({ concurrency: 2 });
+  let changes = 0;
+  let reads = 0;
+  tasks.define(kind(async () => { changes++; throw new Unrecorded(true); }, { maxAttempts: 3 }));
+  tasks.define(kind(async () => { reads++; if (reads < 2) throw new Unrecorded(); return "read"; }, { kind: "test.thing.read", maxAttempts: 3 }));
+  const changed = await tasks.enqueue("test.thing.do", {}, ada);
+  const read = await tasks.enqueue("test.thing.read", {}, ada);
+  await tasks.tick(); await tasks.idle();
+  const ended = (await tasks.get(changed.id))!;
+  assert.deepEqual([ended.state, ended.error?.code, ended.error?.retryable], ["failed", "unavailable", false]);
+  assert.match(ended.error?.hint ?? "", /Read it back/);
+  assert.equal((await tasks.get(read.id))!.state, "waiting");
+  advance(60_000); await tasks.tick(); await tasks.idle();
+  assert.deepEqual([(await tasks.get(read.id))!.state, changes, reads], ["done", 1, 2]);
 });
 
 test("a service that asks to be left alone is left alone, and one out of reach rests the queue", async () => {

@@ -181,7 +181,7 @@ export function startDurable(options: DurableOptions) {
     capability<{ id: string; approved: boolean; note?: string }>({
       ...base, kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] }, channels: ["http", "mcp", "cli"], leftOut: flowsOnly,
       id: decisionOperations.answer.id, input: decisionOperations.answer.input, output: decisionOperations.answer.output,
-      acts: [{ act: "respond", resource: "automation.decision" }],
+      acts: [{ act: "respond", resource: "automation.decision", target: "id" }],
       description: "Approves or declines a decision a flow's run waits for, as one of the people it names, with a note. The first answer decides and the run goes on along the path it leads to; a decision answered, expired or whose run no longer waits is refused. A person's Workspace Agent answering for them by their rules is recorded as the agent's for that person.",
     }, async ({ id, approved, note }, context) => {
       const wait = await repository.wait(context.workspace, id);

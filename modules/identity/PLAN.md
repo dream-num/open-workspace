@@ -100,6 +100,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
 - [x] List each platform's declared credentials on its card, with whether each is a secret, and name platforms and a platform's installation id by messages.
 
+## BR5 Google Chat through the same installation
+
+- [x] Take BR4's additions as they are (PR #512, cherry-picked): keys a platform publishes read and kept by the receiver, a bot named by a credential, a speaker the message does not prove asked for its membership and its agent's changes confirmed by its person, `origins` and `exchangeOrigin`. `server/chat-platform-keys.test.ts`.
+- [x] Name Google Chat and its four credentials on the Admin page in English and Chinese.
+- [x] AGP-AT-09 for Google Chat over HTTP and MCP on both databases ([the API test](../../apps/api/src/chat-platform-google-chat.test.ts)), and a body forged under a captured token whose change waits for its person's yes, with the real Copilot ([the runs test](../../apps/api/src/chat-platform-google-chat-runs.test.ts)). Slack's and Feishu's tests run unchanged.
+
 ## AP8.3 Chat platform setup (AGP-091)
 
 - [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -36,8 +37,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: one's own conversation is read by nobody else, and recipients are only what the caller may send to, over HTTP and MCP (BRG-011, BRG-012)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const matrix = await homeserver(t);
-    const { capability, mcp, person } = await accountsServer(t, {
-      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat", WORKSPACE_TESTING: "1",
+    const { capability, mcp, person, database } = await accountsServer(t, {
+      WORKSPACE_MODULES: "organization,authorization,admin,files,drive,rtc,chat", WORKSPACE_TESTING: "1",
+      WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-chat-recipient-tests",
       WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -54,9 +56,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return { isError: Boolean(result.isError), value: (result.structuredContent ?? (result.isError ? undefined : JSON.parse(result.content[0]?.text ?? "null"))) as T, text: result.content[0]?.text ?? "" };
     };
 
-    // Ada's own conversation, made on first use over HTTP and found again over MCP: one, with her alone.
+    // Nobody claims Ada's own conversation beforehand: create takes no id of its form, over HTTP or MCP, even from
+    // someone who knows the organization's key and works the id out.
+    const derived = `self:${createHmac("sha256", MATRIX_KEY).update("chat.self\u0000default\u0000ada").digest("base64url").slice(0, 32)}`;
+    const squat = await ok<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"], id: derived }, grace);
+    assert.notEqual(squat.id, derived);
+    const squatSpace = await tool<ConversationView>("chat_conversation_create", { kind: "space", name: "Squat", people: [], id: derived }, grace);
+    assert.equal(squatSpace.isError, false, squatSpace.text);
+    assert.notEqual(squatSpace.value.id, derived);
+    assert.equal(await refused("chat.conversation.create", { kind: "self", people: [] }, grace), 400);
+
+    // Ada's own conversation, made on first use over HTTP and found again over MCP: one, with her alone, never another.
     const own = await ok<ConversationView>("chat.conversation.self", {}, ada);
-    assert.deepEqual([own.kind, own.people.map((entry) => entry.id)], ["self", ["ada"]]);
+    assert.deepEqual([own.id, own.kind, own.people.map((entry) => entry.id)], [derived, "self", ["ada"]]);
     const again = await tool<ConversationView>("chat_conversation_self", {}, ada);
     assert.equal(again.isError, false, again.text);
     assert.equal(again.value.id, own.id);
@@ -75,6 +87,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await refused("chat.message.list", { conversation: own.id }, grace), 404);
     assert.equal(await refused("chat.conversation.join", { conversation: own.id }, grace), 404);
     assert.equal(await refused("chat.member.add", { conversation: own.id, people: ["grace"] }, ada), 403);
+    // Nor an administrator, and nobody is called there.
+    assert.equal(await refused("chat.admin.member.remove", { conversation: own.id, user: "ada" }, ada), 403);
+    assert.equal(await refused("chat.admin.conversation.delete", { conversation: own.id }, ada), 400);
+    assert.equal(await refused("chat.conversation.delete", { conversation: own.id }, ada), 403);
+    assert.equal(own.may.call.allowed, false);
+    assert.ok((await capability("chat.call.start", { conversation: own.id }, ada)).status >= 400);
+    assert.equal((await tool("chat_call_start", { conversation: own.id }, ada)).isError, true);
     assert.equal((await tool("chat_message_list", { conversation: own.id }, grace)).isError, true);
     assert.equal((await tool("chat_message_send", { conversation: own.id, text: "hi" }, grace)).isError, true);
     assert.deepEqual((await ok<{ results: ChatMessage[] }>("chat.message.search", { query: "quarterly" }, grace)).results, []);
@@ -110,5 +129,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await refused("chat.message.list", { conversation: own.id }, hedy), 404);
     // A source conversation is one the caller reads.
     assert.equal(await refused("chat.recipient.search", { from: own.id }, bob), 404);
+    // A rule and a shared flow are never offered Me (BRG-041).
+    assert.ok(!(await ok<{ results: Recipient[] }>("chat.recipient.search", { purpose: "rule" }, ada)).results.some((entry) => entry.kind === "me"));
+    assert.ok(!(await tool<{ results: Recipient[] }>("chat_recipient_search", { purpose: "flow", shared: true }, ada)).value.results.some((entry) => entry.kind === "me"));
+    // A suspended member is offered to nobody.
+    await database.organization.putMember("default", "bob", "member", "suspended", "test", Date.now());
+    assert.ok(!(await ok<{ results: Recipient[] }>("chat.recipient.search", { query: "bob" }, ada)).results.some((entry) => entry.id === "bob"));
+    // A message from an encrypted conversation is offered no outside recipient; inside ones stay offered (BRG-014).
+    const stored = (await database.chat.conversation("default", internal.id))!;
+    await database.chat.atomically("default", (store) => store.putConversation({ ...stored, encrypted: true }));
+    const locked = await ok<{ results: Recipient[] }>("chat.recipient.search", { from: internal.id }, ada);
+    assert.ok(locked.results.some((entry) => entry.kind === "me" && !("unavailable" in entry)));
+    assert.ok(locked.results.every((entry) => !("unavailable" in entry)), "nothing outside exists yet, and nothing inside is refused");
   });
 }

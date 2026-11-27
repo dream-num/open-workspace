@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { ChatTarget } from "@open-workspace/core/recipient";
+import type { ChatTarget, RecipientPurpose } from "@open-workspace/core/recipient";
 import { token } from "./module.ts";
 
 /*
@@ -26,7 +26,21 @@ export interface OutsidePerson {
   target: ChatTarget;
 }
 
-export interface ChatTargetQuery {
+/**
+ * What the recipients are asked for, so that the provider applies who may use which target (BRG-006: a target kept
+ * for rules alone is offered only for a rule), which targets a conversation may reach (BRG-034), and where a bridged
+ * message may go (BRG-014: outside only to its own platform).
+ */
+export interface ChatTargetUse {
+  /** Forwarding one message, a conversation's rule, or a flow's "Send message". */
+  purpose: RecipientPurpose;
+  /** The conversation in Chat the message comes from, where there is one. */
+  from?: string;
+  /** For a forward: the message forwarded, in `from`. */
+  message?: string;
+}
+
+export interface ChatTargetQuery extends ChatTargetUse {
   /** The start of a name, as typed; empty for the caller's most used. */
   text: string;
   limit: number;
@@ -34,11 +48,16 @@ export interface ChatTargetQuery {
 
 export interface ChatTargets {
   /** The caller's own accounts on platforms that allow a direct message to them, linked by signing in: "Me on Feishu". */
-  mine(context: ExecutionContext): Promise<ChatTarget[]>;
+  mine(context: ExecutionContext, use: ChatTargetUse): Promise<ChatTarget[]>;
   /** Outside conversations the caller may send to whose names match. */
   conversations(context: ExecutionContext, query: ChatTargetQuery): Promise<ChatTarget[]>;
   /** Outside people the caller may write to whose names or accounts match. */
   people(context: ExecutionContext, query: ChatTargetQuery): Promise<OutsidePerson[]>;
+  /**
+   * The targets and outside people of these ids the caller may send to for this use now, as sending checks them
+   * again (BR3): an id the caller may not use, or that is gone, is left out, as an unknown one is.
+   */
+  get(context: ExecutionContext, ids: string[], use: ChatTargetUse): Promise<(ChatTarget | OutsidePerson)[]>;
 }
 
 /** The identity module provides it once chat platform connections have targets (BR2). */

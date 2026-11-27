@@ -18,8 +18,9 @@ const message = (scope: Page | Locator, text: string) => scope.getByRole("articl
 /** Opens New chat's menu, from the drawer, which a phone's width keeps closed until the main menu opens it. */
 async function newChat(page: Page) {
   const nav = chatNav(page);
-  // Chat is ready once the drawer holds its lists, drawn or not; only then does it say whether it is open.
-  await expect(nav.getByRole("heading", { name: "Direct messages" })).toBeAttached();
+  // Chat is ready once its drawer is in the page, drawn or not (a closed one is hidden, which a role query skips);
+  // only then does it say whether it is open.
+  await expect(page.locator("nav.ch-drawer")).toBeAttached();
   const button = nav.getByRole("button", { name: "New chat" });
   if (page.viewportSize()!.width < 900 && !await button.isVisible()) await page.getByRole("button", { name: "Main menu" }).click();
   await button.click();
@@ -46,7 +47,8 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
   await expect(heading).toBeVisible();
   await expect(ada.locator(".ch-conversation-head")).toContainText("Only you can see this conversation");
   await expect(ada.getByRole("button", { name: "Add people" })).toBeDisabled();
-  const own = /#\/chat\/c\/([^/?]+)/.exec(ada.url())![1];
+  // The address holds the id as a path segment, encoded: one's own conversation's id has a colon.
+  const own = decodeURIComponent(/#\/chat\/c\/([^/?]+)/.exec(ada.url())![1]);
 
   const box = ada.getByRole("textbox", { name: "Message", exact: true });
   await box.fill(`Check the numbers ${word}`);
@@ -60,7 +62,7 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
   // Replying works as in any conversation.
   const sent = (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: own })).messages.find((entry) => entry.text.includes(word))!;
   await call(ada, "chat.message.send", { conversation: own, thread: sent.id, text: `And the forecast ${word}` });
-  await visit(ada, `#/chat/c/${own}`);
+  await visit(ada, `#/chat/c/${encodeURIComponent(own)}`);
   await expect(message(timeline(ada), `Check the numbers ${word}`).getByRole("link", { name: /1 reply/ })).toBeVisible();
 
   // Search finds it for Ada...
@@ -74,13 +76,13 @@ test("BRG-012: a person writes to themselves, finds it first in the list, replie
   await grace.getByRole("searchbox", { name: "Search in chat" }).press("Enter");
   await expect(grace.getByRole("list", { name: "Search results" }).getByRole("link")).toHaveCount(0);
   expect((await grace.request.post(api("capabilities/chat.conversation.get"), { data: { conversation: own } })).status()).toBe(404);
-  await visit(grace, `#/chat/c/${own}`);
+  await visit(grace, `#/chat/c/${encodeURIComponent(own)}`);
   await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
   await expect(chatNav(grace)).not.toContainText("Ada Lovelace (you)");
 
   // On a phone's width the conversation keeps its name and the composer.
   await ada.setViewportSize({ width: 390, height: 844 });
-  await visit(ada, `#/chat/c/${own}`);
+  await visit(ada, `#/chat/c/${encodeURIComponent(own)}`);
   await expect(heading).toBeVisible();
   await expect(ada.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
   expect(await ada.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

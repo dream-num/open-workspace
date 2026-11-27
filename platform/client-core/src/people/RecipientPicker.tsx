@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  recipientCapabilities, recipientSection, recipientSections, type Recipient, type RecipientKind, type RecipientSearchInput, type RecipientSearchResult,
-  type RecipientSection,
+  RECIPIENT_SEARCH_LIMIT, recipientCapabilities, recipientSection, recipientSections, type Recipient, type RecipientKind, type RecipientPurpose,
+  type RecipientSearchInput, type RecipientSearchResult, type RecipientSection,
 } from "@open-workspace/core/recipient";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
@@ -38,23 +38,35 @@ const HEADINGS: Record<RecipientSection, string> = {
 export interface RecipientQuery {
   /** What the place accepts; every kind when absent. */
   kinds?: RecipientKind[];
+  /** What the recipient is picked for: a forward when absent; a rule and a shared flow are never offered Me. */
+  purpose?: RecipientPurpose;
+  /** For a flow: whether it is shared in the organization. */
+  shared?: boolean;
   /** The conversation the message comes from. */
   from?: string;
+  /** For a forward: the message forwarded. */
+  message?: string;
   /** Keys (recipientKey) not to offer: those already chosen. */
   exclude?: string[];
 }
 
 /** The server's answer to what is typed, a moment after the typing stops; `undefined` while the list is closed. */
-export function useRecipientSearch(query: string | undefined, { kinds, from, exclude }: RecipientQuery, search = searchRecipients) {
+export function useRecipientSearch(query: string | undefined, { kinds, purpose, shared, from, message, exclude }: RecipientQuery, search = searchRecipients) {
+  const t = useT();
   const [state, setState] = useState<{ results: Recipient[]; more: boolean; loading: boolean; failed: boolean }>({ results: [], more: false, loading: false, failed: false });
-  const key = JSON.stringify([query, kinds, from, exclude]);
+  // What this reader calls Me finds it, as "me" does.
+  const meName = t("workspace.recipients.me");
+  const key = JSON.stringify([query, kinds, purpose, shared, from, message, exclude, meName]);
   useEffect(() => {
     if (query === undefined) { setState({ results: [], more: false, loading: false, failed: false }); return; }
     let live = true;
     setState((previous) => ({ ...previous, loading: true }));
     const timer = setTimeout(() => {
       const skip = new Set(exclude ?? []);
-      search({ query, ...(kinds ? { kinds } : {}), ...(from ? { from } : {}), limit: 20 + skip.size })
+      search({
+        query, meName, ...(kinds ? { kinds } : {}), ...(purpose ? { purpose } : {}), ...(shared ? { shared } : {}), ...(from ? { from } : {}), ...(message ? { message } : {}),
+        limit: Math.min(RECIPIENT_SEARCH_LIMIT, 20 + skip.size),
+      })
         .then(({ results, more }) => { if (live) setState({ results: results.filter((entry) => !skip.has(recipientKey(entry))).slice(0, 20), more, loading: false, failed: false }); })
         .catch(() => { if (live) setState({ results: [], more: false, loading: false, failed: true }); });
     }, WAIT);
@@ -70,7 +82,7 @@ export function useRecipientText() {
   return {
     name(recipient: Recipient) {
       if (recipient.kind !== "me") return recipient.name;
-      return recipient.target ? t("workspace.recipients.meOn", { platform: recipient.target.display.platform }) : t("workspace.recipients.meHere");
+      return recipient.target ? t("workspace.recipients.meOn", { platform: recipient.target.display.platform }) : t("workspace.recipients.me");
     },
     detail(recipient: Recipient) {
       // A reason this page knows is said in the reader's language; another is the server's English.
@@ -138,7 +150,7 @@ const ordered = (results: Recipient[]) => recipientSections.flatMap((section) =>
  * narrows from the first character. `chosen` is drawn as chips before the text, each with its way to take it back;
  * a single pick (Chat's "Find a chat") passes none.
  */
-export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRemove, kinds, from, exclude, disabled, autoFocus, search }: RecipientQuery & {
+export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRemove, kinds, purpose, shared, from, message, exclude, disabled, autoFocus, search }: RecipientQuery & {
   label: string; placeholder?: string; onPick: (recipient: Recipient) => void; chosen?: Recipient[]; onRemove?: (recipient: Recipient) => void;
   disabled?: boolean; autoFocus?: boolean; search?: (input: RecipientSearchInput) => Promise<RecipientSearchResult>;
 }) {
@@ -148,7 +160,7 @@ export function RecipientPicker({ label, placeholder, onPick, chosen = [], onRem
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const found = useRecipientSearch(open ? query : undefined, { kinds, from, exclude: [...exclude ?? [], ...chosen.map(recipientKey)] }, search);
+  const found = useRecipientSearch(open ? query : undefined, { kinds, purpose, shared, from, message, exclude: [...exclude ?? [], ...chosen.map(recipientKey)] }, search);
   const results = ordered(found.results);
   useEffect(() => setActive(Math.max(0, results.findIndex((entry) => !entry.unavailable))), [found.results]);
   const pick = (recipient: Recipient) => { if (recipient.unavailable) return; onPick(recipient); setQuery(""); setOpen(false); };

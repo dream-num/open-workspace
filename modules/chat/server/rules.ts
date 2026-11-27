@@ -86,5 +86,8 @@ export const policyFor = (history: { member: HistoryPolicy; guest: HistoryPolicy
 
 /** The key of a direct message: its two people in order. */
 export const directKey = (left: string, right: string) => [left, right].sort().join("|");
-/** The key of a person's conversation with themselves, so that they have one: their id twice, which no direct message has. */
-export const selfKey = (user: string) => directKey(user, user);
+/**
+ * The key of a person's conversation with themselves, so that they have one. It starts with a separator no direct
+ * message's key starts with (a direct key starts with a user id), so it is nobody's but theirs.
+ */
+export const selfKey = (user: string) => `\u001fself\u001f${user}`;

@@ -14,6 +14,8 @@ import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
 import type { AuditRecord, AuditRepository } from "./audit.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
+import type { RequestRecord } from "./requests/repository.ts";
+import { refusalWith, type Requests } from "./requests/service.ts";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
@@ -147,6 +149,12 @@ export interface RegistryOptions {
   audit?: AuditRepository;
   /** Where the answers to calls with an idempotency key are kept. */
   idempotency?: IdempotencyRepository;
+  /**
+   * The request service (AP3). With it, an act a rule says to ask first about is refused with a request for its
+   * confirmation and runs once that is approved (AGP-031), and an act the caller's own access falls short of is
+   * refused with a request to whoever may grant it (AGP-033). Without it such an act is refused, and nobody is asked.
+   */
+  requests?: Pick<Requests, "confirmation" | "access" | "used">;
   /**
    * The modules the organization turned off (EXT-11). A module that is off has its capabilities in the catalog as
    * `not_enabled`, out of MCP's list, and refused. Asked once per catalog and once per call.
@@ -285,7 +293,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const entry = entries.get(reach.capability);
       if (!entry) throw new WorkspaceError("not_enabled", "The task's capability is no longer installed.");
       const context: GrantContext = { ...caller, channel: reach.channel, [itemCeiling]: reach.items };
-      await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput);
+      // A rule that asks only since the task was made cannot be confirmed here: the input is not at hand.
+      const asks = await checkCaller(entry.capability, entry.definition, context, {}, reach.confirmedInput);
+      if (asks) throw new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
       await checkAccess(context, entry.definition, reach.uses);
       if (context.delegation && context.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
@@ -389,22 +399,30 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
-    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string) {
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string): Promise<AgentDecision | undefined> {
     const { id } = definition;
+    /** The rule whose asking waits for the act to be known: a confirmation, or an exception to a rule that forbids. */
+    let asks: AgentDecision | undefined;
     if (agentCall(context)) {
       const decided = await policy.decide(context, definition);
-      // "Ask first" that nobody set is the default for an agent that can ask its person. An outside app and a
-      // service account cannot be asked, and what the app may do was approved item by item: for them an unset
-      // rule lets the call through, and only a rule that a level did set asks, which refuses until it can be asked.
-      const cannotAsk = context.actor.kind === "service" || (context.delegation !== undefined && !context.actor.agent && context.actor.kind !== "agent");
-      const ruling: AgentDecision = decided.decision === "ask" && decided.rule.level === "default" && cannotAsk ? { ...decided, decision: "allowed" } : decided;
-      if (ruling.decision === "forbidden" || (ruling.decision === "ask" && context.actor.kind === "service")) {
+      // A service account has no person who could be asked: a rule nobody set does not ask it, and what it may do
+      // was given to it on each resource. A rule that a level did set asks those who answer for it.
+      const ruling: AgentDecision = decided.decision === "ask" && decided.rule.level === "default" && context.actor.kind === "service" ? { ...decided, decision: "allowed" } : decided;
+      // A person's own agent asks through Copilot, which shows its proposals. An outside app's act, and a service
+      // account's, is asked about by a request: it is made once the act is known, after every other check.
+      const own = !context.delegation && context.actor.kind !== "service";
+      if (ruling.decision === "forbidden") {
         operation.rule = auditedRule(ruling);
-        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
+        // A rule that may be excepted asks the administrator it names (AGP-011, check 1). Nobody excepts themselves:
+        // only a request's approval, which a task carries, lets the act through.
+        const excepted = ruling.exception !== undefined && !own;
+        if (!excepted || (!confirmedInput && !options.requests)) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
+        if (!confirmedInput) asks = ruling;
       }
-      if (ruling.decision === "ask" && (context.delegation || !confirmedInput)) {
+      if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
-        throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "approve_yourself" } });
+        if (own || !options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
+        asks = ruling;
       }
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
@@ -413,9 +431,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     await options.gate?.(id, definition, context);
     await capability.authorizeCaller?.(context);
+    return asks;
   }
 
-  async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[]) {
+  async function checkAccess(context: ExecutionContext, definition: CapabilityDefinition, uses: ResourceUse[], asking = false) {
     if (definition.acts && agentCall(context) && uses.length && !options.authorize) {
       throw new WorkspaceError("forbidden", "This capability requires an access decision for the named resource.", { detail: { resolution: "ask_resource_owner" } });
     }
@@ -423,6 +442,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await options.authorize?.(context, definition, uses);
     } catch (error) {
       if (agentCall(context) && error instanceof WorkspaceError && error.code === "forbidden" && !error.toBody().detail) {
+        // Where the resource's module answers requests for access, whoever may grant it is asked (AGP-033, AGP-034).
+        const request = asking ? await options.requests?.access(context, definition, uses) : undefined;
+        if (request) throw refusalWith(request, "ask_resource_owner", error.message);
         throw new WorkspaceError("forbidden", error.message, { ...error.toBody(), detail: { resolution: "ask_resource_owner" } });
       }
       throw error;
@@ -441,8 +463,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
-    const confirmedInput = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
-    await checkCaller(capability, definition, context, operation, confirmedInput);
+    const shown = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
+    // A person's own agent shows its person's answer itself (Copilot's proposals). For an app and a service account
+    // only a task carries one: that of the request approved before the task was made, kept in its admitted reach.
+    const answered = (!context.delegation && context.actor.kind !== "service") || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
+    let confirmedInput = shown && answered ? shown : undefined;
+    const asks = await checkCaller(capability, definition, context, operation, confirmedInput);
     let given = input ?? {};
     if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     // The address to tell when a task ends is the pipeline's, not the capability's.
@@ -480,7 +506,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       context = { ...context, [boundTargets]: undefined };
     }
     checkServiceTaskTargets(id, given, acts, targets, uses);
-    await checkAccess(context, definition, uses);
+    await checkAccess(context, definition, uses, !checking && !context.preview);
     if (context.delegation?.task) {
       const task = await options.mentionTask?.(context.workspace, context.delegation.task);
       if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
@@ -516,18 +542,44 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         checkAudience && (audience => checkAudience(id, values, context.workspace, audience)));
     };
     await grantCheck(false);
+    // Everything else holds: now the one act is asked about, bound to its fingerprint (AGP-031). Approved, it goes
+    // on under the confirmation's own key, so that approving twice, a retry and a resumed task run it once.
+    let confirmation: RequestRecord | undefined;
+    let askAgain: (() => Promise<WorkspaceError>) | undefined;
+    if (asks && options.requests) {
+      const requests = options.requests;
+      const act = { capability: id, input: values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
+      const resolution = asks.decision === "forbidden" || context.actor.kind === "service" ? "ask_admin" : "approve_yourself";
+      const caller = context;
+      const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)
+        : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
+      const found = await requests.confirmation(caller, definition, act, asks, { make: !checking && !caller.preview });
+      if (found?.state !== "approved") throw refused(found);
+      confirmation = found;
+      confirmedInput = fingerprintOf(id, given);
+      askAgain = async () => refused(await requests.confirmation(caller, definition, act, asks, { make: true, renew: true }));
+      context = { ...context, idempotencyKey: `confirmation:${found.id}` };
+    }
     if (agentCall(context)) {
       const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck };
+    return { entry, capability, definition, given, callback, context, grantCheck, confirmation, askAgain };
   }
 
   async function run(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]>, signal?: AbortSignal): Promise<unknown> {
-    const { entry, capability, definition, given, callback, context, grantCheck } = await admitted(id, input, caller, operation);
+    const { entry, capability, definition, given, callback, context, grantCheck, confirmation, askAgain } = await admitted(id, input, caller, operation);
     const { output: validOutput } = entry;
+    // A confirmation holds for one act (AGP-031). Once that ran, a repeat is answered from what it left, its receipt
+    // or its task, for as long as a key keeps its answer; after that the same call is a new act, and asks again.
+    const spent = !context.preview && confirmation?.usedAt !== undefined;
+    if (spent && confirmation!.usedAt! + IDEMPOTENCY_TTL <= now()) throw await askAgain!();
     // Long work answers with its task; the task's own call, which carries its id, does the work.
-    if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) return options.defer(id, given, context, callback ? { callback } : {});
+    if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) {
+      const handle = await options.defer(id, given, context, callback ? { callback } : {});
+      if (confirmation && !spent) await options.requests?.used(confirmation.id);
+      return handle;
+    }
     // A preview changes nothing, so there is nothing for a key to keep from being done twice.
     const keyed = capability.retainResult !== false && options.idempotency && context.idempotencyKey && definition.kind === "command" && !context.preview ? options.idempotency : undefined;
     // The separator is outside the public key alphabet. Older receipts have no grant provenance.
@@ -539,6 +591,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (await keyed.active(context.workspace, context.actor.id, context.idempotencyKey!, at)) throw new WorkspaceError("conflict", "This key has an older receipt whose app grant cannot be identified.", { hint: "Read back the outcome before starting another change.", retryable: false });
       const fingerprint = fingerprintOf(id, given);
       const kept = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKey, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
+      // Nothing is left of the act the confirmation was used for: this would be a second one.
+      if (!kept && spent) {
+        await keyed.release(context.workspace, context.actor.id, receiptKey);
+        throw await askAgain!();
+      }
       if (kept && (kept.capability !== id || kept.fingerprint !== fingerprint)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
       if (kept?.state === "pending") {
         if (!definition.oneTimeResult && (!needsResultCheck || capability.authorizeResult)) resumed = await capability.resumePending?.(given as Record<string, unknown>, context);
@@ -555,6 +612,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         return value;
       }
     }
+    if (!keyed && spent) throw await askAgain!();
     let output: unknown;
     try {
       if (!resumed && !context.preview) await grantCheck(true);
@@ -572,6 +630,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
     }
+    if (confirmation && !spent && !context.preview) await options.requests?.used(confirmation.id);
     if (keyed) {
       // Every successful effect completes its receipt. Images, one-time values and results without a
       // delegated read check leave a completion-only receipt and can never re-run the command.

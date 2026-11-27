@@ -7,8 +7,10 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit } from "./audit.ts";
-import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
+import { confirmedAgentCall, contextFor, createRegistry, fingerprintOf, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
+import { memoryRequests } from "./requests/memory.ts";
+import { createRequests } from "./requests/service.ts";
 import { memoryTasks } from "./tasks/memory.ts";
 import { createTasks } from "./tasks/queue.ts";
 
@@ -423,17 +425,209 @@ const organizationAsks: AgentPolicy = {
   },
 };
 
-test("a rule nobody set does not ask an app or a service account, which cannot be asked; it asks a person's own agent", async () => {
+test("a rule nobody set asks an outside app's person and a person's own agent, and does not ask a service account", async () => {
   const registry = createRegistry();
   const acts = [{ act: "read", resource: "office.input" }];
   registry.register([note({ definition: definition({ id: "notes.note.send", effect: "external", acts }) })]);
-  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
-  assert.deepEqual(await registry.execute("notes.note.send", { text: "One" }, app), { id: "n1" });
-  const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
-  await assert.rejects(registry.execute("notes.note.send", { text: "Two" }, own), (error: WorkspaceError) => {
+  const asked = async (context: ExecutionContext) => assert.rejects(registry.execute("notes.note.send", { text: "One" }, context), (error: WorkspaceError) => {
     assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
     return true;
   });
+  // Decision 0042's default applies to an app acting for a person. Without a request service nobody can be asked.
+  await asked({ ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } });
+  await asked({ ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } });
+  // A service account has no person: a rule nobody set lets it through to its own grants on the resource.
+  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "mcp");
+  assert.deepEqual(await registry.execute("notes.note.send", { text: "Two" }, service), { id: "n1" });
+});
+
+function confirming(policy?: AgentPolicy) {
+  let clock = 1_000_000;
+  const tasks = createTasks({
+    repository: memoryTasks(), now: () => clock, stillAsked: (id) => requests.waiting(id),
+    // A task an app asked for runs under the app's grant, as the server restores it.
+    contextOf: async (task) => ({ workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
+      ...(task.grantId ? { delegation: { grant: task.grantId, client: "app", name: "Notes app" } } : {}) }),
+  });
+  const requests = createRequests({ repository: memoryRequests(), tasks, now: () => clock });
+  requests.registerManagers({ type: "identity.serviceaccount", managedBy: async (context) => context.actor.id === "lead" ? ["job"] : [], people: async () => ["lead"] });
+  const registry = createRegistry({ requests, idempotency: memoryIdempotency(), now: () => clock, defer: (_id, input, context) => tasks.enqueue("notes.task.run", input, context, { ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}) }) });
+  if (policy) registry.registerAgentPolicy(policy);
+  tasks.registerAgentCheck(registry.recheckTask);
+  tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 9, maxWaitingPerOrganization: 9, organizationShare: 1 });
+  const sent: unknown[] = [];
+  const acts = [{ act: "read", resource: "office.input" }];
+  const input = { type: "object" as const, required: ["to"], properties: { to: { type: "array", items: { type: "string" } }, attachments: { type: "array", items: { type: "object", properties: { id: { type: "string" }, version: { type: "string" } } } } } };
+  registry.register([
+    note({ definition: definition({ id: "notes.note.send", effect: "external", acts, input, channels: ["http", "mcp", "automation"] }), run: (given) => { sent.push(given); return { id: `sent-${sent.length}` }; } }),
+    note({ definition: definition({ id: "notes.note.queue", effect: "external", acts, input, execution: "task" }), run: (given) => { sent.push(given); return { id: `queued-${sent.length}` }; } }),
+    note({ definition: definition({ id: "notes.note.forward", acts, input }), run: (given, context) => registry.execute("notes.note.send", given, context) }),
+  ]);
+  tasks.define({ kind: "notes.task.run", queue: "work", description: "Runs the queued send.", run: (given, { context }) => registry.execute("notes.note.queue", given, context) });
+  tasks.define({ kind: "notes.task.forward", queue: "work", description: "Sends as a step of other work.", run: (given, { context }) => registry.execute("notes.note.send", given, context) });
+  const app = (): ExecutionContext => ({ ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } });
+  const signedIn = (id = "u1", role: "member" | "admin" = "member"): ExecutionContext => contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: "default", name: "Test", role } }, "http");
+  const refused = async (work: Promise<unknown>) => {
+    try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as { code: string; message: string; detail: { resolution: string; request?: { id: string; state: string; link: string } } }; throw error; }
+    return assert.fail("it was not refused");
+  };
+  const turn = async () => { await tasks.tick(); await tasks.idle(); };
+  return { registry, requests, tasks, sent, app, signedIn, refused, turn, pass: (ms: number) => { clock += ms; } };
+}
+
+test("an act that asks first is refused with a request, and once approved the same call runs once, however often it is approved or retried (AGP-031)", async () => {
+  const { registry, requests, sent, app, signedIn, refused, pass } = confirming();
+  const quote = { to: ["chen@example.com"], attachments: [{ id: "f1", version: "3" }] };
+  const first = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  const id = first.detail.request!.id;
+  assert.equal(first.detail.request!.link, `/#/requests/${id}`);
+  // Asked again before it is decided, it is the same request; a look without doing makes none.
+  assert.equal((await refused(registry.execute("notes.note.send", quote, { ...app(), idempotencyKey: "k1" }))).detail.request!.id, id);
+  assert.deepEqual((await registry.check("notes.note.send", { to: ["new@example.com"] }, app())).refusal?.detail, { resolution: "approve_yourself" });
+  const shown = await requests.get(signedIn(), id);
+  assert.deepEqual([shown.kind, shown.capability, shown.shown, shown.mayDecide, shown.app?.name], ["confirmation", "notes.note.send", { recipients: ["chen@example.com"], attachments: [{ id: "f1", version: "3" }] }, true, "Notes app"]);
+  assert.equal(sent.length, 0);
+  // The app does not give its person's answer.
+  assert.equal((await refused(requests.decide(app(), id, "approve"))).code, "forbidden");
+
+  await requests.decide(signedIn(), id, "approve");
+  await requests.decide(signedIn(), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
+  // A retry, with a key of its own or none, does not send again: the first answer is what is left of the act.
+  for (const context of [app(), { ...app(), idempotencyKey: "k1" }, { ...app(), idempotencyKey: "k2" }]) {
+    const again = await registry.execute("notes.note.send", quote, context).catch((error: WorkspaceError) => error.toBody());
+    assert.ok((again as { id?: string }).id === "sent-1" || (again as { code?: string }).code === "conflict", JSON.stringify(again));
+  }
+  assert.deepEqual(sent, [quote]);
+  // Another recipient, another attachment's version, or one more: another act, which asks again.
+  for (const changed of [{ ...quote, to: ["li@example.com"] }, { ...quote, attachments: [{ id: "f1", version: "4" }] }, { ...quote, to: [...quote.to, "li@example.com"] }]) {
+    const other = await refused(registry.execute("notes.note.send", changed, app()));
+    assert.deepEqual([other.detail.request!.state, other.detail.request!.id === id], ["waiting", false]);
+  }
+  // Another app's same call is its own asking, as is the person's other grant.
+  assert.notEqual((await refused(registry.execute("notes.note.send", quote, { ...app(), delegation: { grant: "other-grant", client: "other", name: "Other" } }))).detail.request!.id, id);
+  // Once nothing is left of the act, the same call is a new act: the confirmation held for one.
+  pass(25 * 60 * 60 * 1000);
+  const later = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([later.detail.request!.state, later.detail.request!.id === id], ["waiting", false]);
+  assert.equal(sent.length, 1);
+});
+
+test("a declined confirmation refuses the act, and asking again is a new request", async () => {
+  const { registry, requests, sent, app, signedIn, refused } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const id = (await refused(registry.execute("notes.note.send", quote, app()))).detail.request!.id;
+  assert.equal((await requests.decide(signedIn(), id, "decline", "Not yet")).state, "declined");
+  const again = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([again.detail.request!.state, again.detail.request!.id === id], ["waiting", false]);
+  assert.equal(sent.length, 0);
+});
+
+test("work that answers with a task is queued once its confirmation is approved, and its task runs it once", async () => {
+  const { registry, requests, tasks, sent, app, signedIn, refused, turn } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const id = (await refused(registry.execute("notes.note.queue", quote, app()))).detail.request!.id;
+  await turn();
+  assert.equal(sent.length, 0, "nothing is queued before the answer");
+  await requests.decide(signedIn(), id, "approve");
+  const queued = await registry.execute("notes.note.queue", quote, app()) as { id: string };
+  assert.equal((await registry.execute("notes.note.queue", quote, app()) as { id: string }).id, queued.id, "a retry answers the same task");
+  await turn();
+  await turn();
+  const done = await tasks.get(queued.id);
+  assert.deepEqual([done?.state, done?.output, sent.length], ["done", { id: "queued-1" }, 1]);
+  assert.ok((await requests.get(signedIn(), id)).usedAt);
+});
+
+test("a task whose step asks first waits, goes on once when it is approved, and fails with the reason when it is declined (AGP-031)", async () => {
+  const { requests, tasks, sent, app, signedIn, turn } = confirming();
+  const start = async (to: string) => (await tasks.enqueue("notes.task.forward", { to: [to] }, app())).id;
+  const [approved, declined] = [await start("chen@example.com"), await start("li@example.com")];
+  await turn();
+  await turn();
+  assert.deepEqual([(await tasks.get(approved))?.state, (await tasks.get(declined))?.state], ["waiting", "waiting"]);
+  const asked = await requests.list(signedIn(), { role: "decider" });
+  const of = (task: string) => asked.find((request) => request.task === task)!.id;
+  assert.equal((await tasks.get(approved))?.waitingFor, `A decision on request ${of(approved)}.`);
+  await requests.decide(signedIn(), of(approved), "approve");
+  await requests.decide(signedIn(), of(approved), "approve");
+  await requests.decide(signedIn(), of(declined), "decline", "Wrong customer");
+  await turn();
+  await turn();
+  const done = await tasks.get(approved);
+  assert.deepEqual([done?.state, done?.output, sent], ["done", { id: "sent-1" }, [{ to: ["chen@example.com"] }]]);
+  const failed = await tasks.get(declined);
+  assert.deepEqual([failed?.state, failed?.error?.message], ["failed", `Request ${of(declined)} was declined: Wrong customer`]);
+});
+
+test("a service account is asked only by a rule a level set, and those who answer for it confirm", async () => {
+  const { registry, requests, sent, signedIn, refused } = confirming(organizationAsks);
+  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "mcp");
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, service));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_admin", "waiting"]);
+  const id = first.detail.request!.id;
+  assert.deepEqual((await requests.list(signedIn("lead"), { role: "decider" })).map((request) => [request.id, request.asker.kind, request.deciders]),
+    [[id, "service", [{ kind: "managers", type: "identity.serviceaccount", id: "job" }]]]);
+  assert.deepEqual(await requests.list(signedIn("u1"), { role: "decider" }), [], "another member is not asked");
+  await requests.decide(signedIn("lead"), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, service), { id: "sent-1" });
+  assert.equal(sent.length, 1);
+});
+
+test("a rule that forbids and may be excepted asks the administrator it names, and nobody excepts themselves (AGP-011)", async () => {
+  const policy: AgentPolicy = { async decide(_context, { effect }) {
+    return effect === "external" ? { decision: "forbidden", rule: { key: "data.leaves", level: "organization" }, because: "Quote data stays inside.", exception: { administrator: "root" } }
+      : { decision: "allowed", rule: { key: effect, level: "default" }, because: "" };
+  } };
+  const { registry, requests, sent, app, signedIn, refused } = confirming(policy);
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_admin", "waiting"]);
+  const id = first.detail.request!.id;
+  assert.equal((await refused(requests.decide(signedIn(), id, "approve"))).code, "not_found");
+  // The person's own agent cannot be excepted by its person's answer.
+  const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
+  assert.deepEqual((await refused(registry.execute("notes.note.send", quote, confirmedAgentCall(own, fingerprintOf("notes.note.send", quote))))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
+  assert.equal((await requests.decide(signedIn("root", "admin"), id, "approve")).kind, "exception");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
+  assert.equal(sent.length, 1);
+});
+
+test("an app cannot show its person's answer itself: only a task carries an approved request's", async () => {
+  const { registry, sent, app, refused } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const forged = confirmedAgentCall(app(), fingerprintOf("notes.note.send", quote));
+  assert.equal((await refused(registry.execute("notes.note.send", quote, forged))).detail.request?.state, "waiting");
+  assert.equal(sent.length, 0);
+});
+
+test("an agent whose person lacks access is refused with a request to whoever may grant it (AGP-033, AGP-034)", async () => {
+  const requests = createRequests({ repository: memoryRequests() });
+  const open = new Set<string>();
+  requests.registerAccess({ type: "test.fixture", route: async (_context, resource) => resource.id === "hidden" ? undefined : { route: [[{ kind: "person", id: "owen" }]], name: "Plan" }, approve: async (request) => { open.add(request.resource!.id); } });
+  const registry = createRegistry({ requests, authorize: async (_context, _definition, uses) => {
+    if (uses.some((use) => !open.has(use.resource.id))) throw new WorkspaceError("forbidden", "You may only read this note.");
+  } });
+  registry.register([note({ resources: (input, context) => [{ resource: { workspace: context.workspace, type: "test.fixture", id: String(input.text) }, action: "edit" }] })]);
+  registry.registerGrantStore({
+    items: async context => [{ id: "item", grant: context.delegation!.grant, acts: ["edit"], resource: { kind: "test.fixture" }, confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 }],
+    consume: async () => {}, bindTask: async () => {},
+  });
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  const first = await registry.execute("notes.note.add", { text: "plan" }, app).catch((error: WorkspaceError) => error.toBody()) as { code: string; message: string; detail: { resolution: string; request?: { id: string; state: string } } };
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_resource_owner", "waiting"]);
+  assert.match(first.message, /^You may only read this note\. Request .* waits for a decision\.$/);
+  // Where nobody can be asked, the refusal names the way out and carries no request; a person is not asked for either.
+  const hidden = await registry.execute("notes.note.add", { text: "hidden" }, app).catch((error: WorkspaceError) => error.toBody());
+  assert.deepEqual(hidden.detail, { resolution: "ask_resource_owner" });
+  assert.equal((await registry.execute("notes.note.add", { text: "plan" }, person()).catch((error: WorkspaceError) => error.toBody())).detail, undefined);
+  assert.deepEqual((await registry.check("notes.note.add", { text: "other" }, app)).refusal?.detail, { resolution: "ask_resource_owner" });
+  const owner = contextFor({ user: { id: "owen", name: "Owen" }, kind: "person", scopes: ["read", "write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
+  assert.deepEqual((await requests.list(owner, { role: "decider" })).map((request) => [request.id, request.action, request.resource]), [[first.detail.request!.id, "edit", { type: "test.fixture", id: "plan", name: "Plan" }]]);
+  await requests.decide(owner, first.detail.request!.id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "plan" }, app), { id: "n1" });
 });
 
 test("agent policy applies to every channel and records the deciding rule (AGP-070)", async () => {

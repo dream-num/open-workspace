@@ -359,6 +359,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   const registry = createRegistry({
+    requests,
     mentionTask: async (workspace, id) => started?.find(MENTION_TASK_RECORD)?.(workspace, id),
     checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
     // Each call counted, and written to the log with its request id, which its audit record keeps too (N7).

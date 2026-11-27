@@ -45,6 +45,8 @@ An administrator creates the installation with an app name alone. The workspace 
 
 The App ID is entered once, as the credential `appId`: it is also the installation's id (`installationFrom`), so the request address appears as soon as it is entered, and an App ID another installation already has is refused. Enter the Verification Token and the Encrypt Key before saving that address in the console: Feishu checks the address at once, and only the right key and token answer it. The installation receives once all four are there and the bot is identified.
 
+An administrator's agent sets it up by the runbook [`admin-feishu-lark`](skills/admin-feishu-lark/SKILL.md), which the connector adds to the server's skills as it starts (X9): the App ID may pass through the conversation, the three secrets only through Admin.
+
 ## Plan
 
 | Step | Delivers | State |

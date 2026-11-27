@@ -212,14 +212,12 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
-  const { problems: broken, report } = checkSkills(catalog);
+  const { problems: broken } = checkSkills(catalog);
   if (broken.length) {
     console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);
     return 1;
   }
-  console.log(`Every skill names capabilities and settings there are: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
-  // Reported and not refused, until every part that has something to configure ships its skill.
-  if (report.length) console.log(`${report.length} part${report.length === 1 ? " declares" : "s declare"} settings or administration and ship${report.length === 1 ? "s" : ""} no skill for it (a report, not a failure yet):\n  ${report.join("\n  ")}`);
+  console.log(`Every skill names capabilities and settings there are, and every part with something to configure has a runbook: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
   return exitCode;
 }
 

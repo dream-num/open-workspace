@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { checkSkills, RUNBOOK_RULES, RUNBOOK_SECTIONS, skillProblems, uncoveredParts } from "./skills.mjs";
 
 // The check of the skills in `pnpm check` (X9): what a skill names must exist, its frontmatter be complete, a runbook
-// for administrators have its parts and rules; parts with something to configure and no skill are reported.
+// for administrators have its parts and rules; a part with something to configure and no runbook fails it.
 
 const runbook = (body) => [
   ...RUNBOOK_SECTIONS.map((section) => `## ${section}\n\n${section === "Rules" ? RUNBOOK_RULES.join("\n") : body}\n`),
@@ -55,7 +55,7 @@ test("an incomplete frontmatter, and a runbook without its parts or its rules, a
   assert.deepEqual(skillProblems(everyone, known), []);
 });
 
-test("parts with settings or administration and no skill are reported; a part another part's skill covers is not", () => {
+test("parts with settings or administration and no runbook fail the check; a part another part's runbook covers does not", () => {
   const capabilities = [
     { id: "chat.admin.overview.get", module: "chat", administrative: true },
     { id: "outbound.sender.get", module: "outbound", administrative: true },
@@ -68,11 +68,20 @@ test("parts with settings or administration and no skill are reported; a part an
     { part: "outbound", settings: [], capabilities: ["outbound.sender.get"] },
     { part: "todos", settings: ["todos.x"], capabilities: [] },
   ]);
-  const { problems, report } = checkSkills({
-    version: "1.0.0", skills: [skill()], capabilities: [...capabilities, { id: "identity.platform.installation.list", module: "identity" }],
-    settings: [...settings.map((setting) => ({ ...setting, variable: `WORKSPACE_${setting.key.toUpperCase()}` })), { key: "workspace.url", part: "workspace", variable: "WORKSPACE_URL" }],
+  const server = (skills) => ({
+    version: "1.0.0", skills, capabilities: [...capabilities, { id: "identity.platform.installation.list", module: "identity" }],
+    settings: [...settings.map((setting) => ({ ...setting, variable: `WORKSPACE_${setting.key.toUpperCase().replaceAll(".", "_")}` })), { key: "workspace.url", part: "workspace", variable: "WORKSPACE_URL" }],
     variables: ["WORKSPACE_S3_BUCKET"],
   });
-  assert.deepEqual(problems, []);
-  assert.deepEqual(report, ["chat: 1 setting, 1 administrative capability", "outbound: 1 administrative capability", "todos: 1 setting"]);
+  const asked = "and ships no runbook for them: write skills/<name>/SKILL.md beside its code and add the folder to the server's skills as it starts (SERVER_SKILLS), or name them in the runbook of the part they serve";
+  assert.deepEqual(checkSkills(server([skill()])).problems, [
+    `chat: it declares 1 setting, 1 administrative capability ${asked}`,
+    `outbound: it declares 1 administrative capability ${asked}`,
+    `todos: it declares 1 setting ${asked}`,
+  ]);
+  // A runbook of the part's own covers it, and so does another part's that names one of its settings (by its key or
+  // its variable) or one of its administrative capabilities: then the check passes.
+  const chat = skill({ name: "admin-chat", part: "chat", frontmatter: { ...skill().frontmatter, name: "admin-chat" } });
+  const mail = skill({ name: "admin-mail", part: "notifications", frontmatter: { ...skill().frontmatter, name: "admin-mail" }, text: runbook("Read `capability:outbound.sender.get`; on the machine `WORKSPACE_TODOS_X`.") });
+  assert.deepEqual(checkSkills(server([skill(), chat, mail])).problems, []);
 });

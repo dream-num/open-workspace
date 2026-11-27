@@ -22,6 +22,7 @@ import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
@@ -808,10 +809,12 @@ export const files: ServerModule = {
 export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
-    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, SERVICE_ACCOUNTS],
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, SERVER_SKILLS],
     events: Object.values(teamDriveEvents),
   },
   start(_context, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("drive", new URL("../skills/", import.meta.url));
     const events = services.find(EVENTS);
     return {
       capabilities: teamDriveCapabilities({

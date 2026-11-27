@@ -663,6 +663,9 @@ importers:
       '@open-workspace/connector-feishu':
         specifier: workspace:*
         version: link:../../connectors/feishu
+      '@open-workspace/connector-google-chat':
+        specifier: workspace:*
+        version: link:../../connectors/google-chat
       '@open-workspace/connector-nextcloud':
         specifier: workspace:*
         version: link:../../connectors/nextcloud
@@ -838,6 +841,15 @@ importers:
         version: link:../../modules/sites/client
 
   connectors/feishu:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  connectors/google-chat:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*

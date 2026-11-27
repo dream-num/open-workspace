@@ -8,7 +8,8 @@ import { SERVER } from "./support/workspace";
  * "Agent changes need review" (AP5; AGP-050 to AGP-053), on the server with accounts, as a document's owner sees it
  * in File › Agent changes: the entry disabled with the reason until the organization offers worktrees, the review of a
  * submitted worktree with the document as merging would leave it in a read-only editor beside what merging changes,
- * at 1440×900 and 390×844, disabled with the reason for an editor who may not review it, and the page a browser agent works in with its app's token. A Copilot run, the person's
+ * at 1440×900 and 390×844, disabled with the reason for an editor who may not review it, Open disabled with the reason
+ * for a reader who may not edit, and the page a browser agent works in with its app's token. A Copilot run, the person's
  * own agent, goes through the same review on the server without accounts. What programs see, every kind of document
  * included, is tested with the server (apps/api/src/agent-review.test.ts, agent-review-copilot.test.ts).
  */
@@ -135,13 +136,25 @@ for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
         await call(hedy, "office.sheet.write", { id: quote, cell: "A4", rows: [["Chair", 70]] });
         expect(await values()).not.toContain("Lamp");
         const [worktree] = await call<Worktree[]>(hedy, "office.worktree.list", { id: quote });
+        const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
+        if (form === "desktop") {
+          // Grace may only read the quote: she sees that the agent is writing a worktree, not what it holds, and is
+          // told why she cannot open it (the owner, 2026-11-28).
+          await call(hedy, "drive.access.grant", { id: quote, subject: { kind: "user", id: graceId }, role: "viewer" });
+          await grace.setViewportSize(DESKTOP);
+          await visit(grace, `#/file/${quote}`);
+          const writing = (await openReview(grace)).getByRole("row", { name: /Being written/ });
+          const closed = writing.getByRole("button", { name: "Open", exact: true });
+          await expect(closed).toBeDisabled();
+          await expect(closed).toHaveAccessibleDescription(/^Only those who may edit the document, its reviewers and the agent that wrote it open a worktree/);
+          await visit(grace, "#/files");
+        }
         expect((await agent.as("office.worktree.submit", { id: quote, worktree: worktree.id })).ok()).toBe(true);
         expect((await agent.as("office.worktree.merge", { id: quote, worktree: worktree.id })).status()).toBe(403);
 
         if (form === "desktop") {
           // Grace may edit the quote and is not among its reviewers: she sees that the agent's changes wait for review,
           // not what merging them would make, and is told why (the owner, 2026-11-28).
-          const graceId: string = (await (await grace.request.get(api("session"))).json()).principal.user.id;
           await call(hedy, "drive.access.grant", { id: quote, subject: { kind: "user", id: graceId }, role: "editor" });
           await grace.setViewportSize(DESKTOP);
           await visit(grace, `#/file/${quote}`);

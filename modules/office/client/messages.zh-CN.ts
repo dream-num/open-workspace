@@ -299,6 +299,7 @@ export default {
   "office.review.discard": "舍弃",
   "office.review.review": "审阅更改",
   "office.review.reviewHidden": "只有文档的所有者、管理者和其审阅者可以查看合并后的结果，因为其中包含尚未合并的更改。",
+  "office.review.openHidden": "只有可以编辑文档的人、其审阅者和写入它的智能体可以打开工作树，因为其中包含尚未合并的更改。",
   "office.review.reviewTitle": "审阅智能体的更改",
   "office.review.reviewLoading": "正在计算合并后的文档…",
   "office.review.reviewWritten": "写入者：{who}",

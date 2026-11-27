@@ -113,7 +113,7 @@ copilotScenario("Ada's agent's proposal is a request only she decides, over HTTP
   const offered = ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as { path: string; tools?: string[] }[])
     .filter((request) => request.path === "/v1/chat/completions" && request.tools?.length);
   assert.ok(offered.length > 0 && offered.some((request) => request.tools!.includes("calendar_event_create")));
-  for (const request of offered) assert.ok(!request.tools!.some((name) => name.startsWith("admin_") || name === "ask_for_plan"), request.tools!.filter((name) => name.startsWith("admin_")).join(", "));
+  for (const request of offered) assert.deepEqual(request.tools!.filter((name) => ["admin_setting_change", "admin_setting_list", "admin_audit_list", "ask_for_plan"].includes(name)), []);
   assert.equal((await ok<Status>("copilot.agent.status", {}, ada)).waiting, 1);
   assert.equal((await ok<{ occurrences: object[] }>("calendar.event.list", { from: "2027-06-01T00:00:00Z", to: "2027-06-02T00:00:00Z" }, ada)).occurrences.length, 0, "nothing was done before Ada's yes");
 

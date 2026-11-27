@@ -153,6 +153,15 @@ A submitted worktree has **Review changes** in place of Merge and Ask for change
 
 The dialog is the workspace's dialog (24px padding, 28px corners, its title 24px/32px) made as large as the window allows: `min(1200px, 100vw − 32px)` by `min(840px, 100vh − 32px)`, the editor in a 1px `--ow-color-outline-variant` frame with 8px corners and 24px between it and the list. On a phone (under 600px) it takes the window less 8px on each side with 16px padding, the editor at least 280px high above the list. Merge passes the revision the review was made against; a document that moved meanwhile is reviewed again, with "The document changed while you were looking".
 
+Measured on 2026-11-27 by `tests/agent-review.spec.ts` on the production build in Chrome on the owner's Mac (run 45989968966), light theme, a submitted worktree of a sheet:
+
+| Window | Dialog | Editor | List | Text |
+| --- | --- | --- | --- | --- |
+| 1440×900 | 1248×888 at (96, 6), white, 24px padding, 28px corners | 816×704 at (120, 106) | 360×732 at (960, 78) | Title 24px/32px, list 14px/20px, Google Sans Variable then Roboto Variable |
+| 390×844 | 406×844 at (−8, 0), 16px padding, 28px corners | 374×424 at (8, 92) | 374×236 at (8, 532) | The same |
+
+The workspace's dialogs leave their padding outside their size, which made the review 48px wider and taller than meant at 1440×900 and put it 8px beyond each side of a phone's window; the same run's test failed on the phone for it. The review now includes its padding in its size, which gives 1200×840 at 1440×900 and 374×828 at 390×844, with the editor 768px wide beside the 360px list on a desktop; that was not measured again in a browser.
+
 Not compared yet: Google Docs' review of suggested edits was not captured for this step (the browser of the batch that built it had no access to Google's products), so its sizes are not recorded here, and the layout above follows the workspace's dialog and the 360px of the workspace's side panel beside an editor ([copilot.md](copilot.md)). The browser test `tests/agent-review.spec.ts` measures the dialog at 1440×900 and 390×844 and attaches the measures and the screen.
 
 ## Embedded

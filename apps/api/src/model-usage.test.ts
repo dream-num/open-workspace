@@ -9,7 +9,7 @@ test("an administrator pages same-time model calls without omitting or repeating
     await database.models.addUsage({
       id, workspace: "default", at: 100, actor: { id: "ada", name: "Ada", kind: "person" }, module: "minutes",
       use: "minutes.summary", connection: "provider", model: "small", operation: "generate",
-      outcome: "done", durationMs: 1, requestId: "request", attempt: 0,
+      outcome: "done", durationMs: 1, requestId: "request", attempt: 0, meter: "service",
     });
   }
   const page = (input: object) => capability("models.usage.list", input, admin);

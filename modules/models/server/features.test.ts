@@ -82,7 +82,7 @@ test("the upgrade keeps a feature that runs by itself on only where one of its u
   const repository = await deployment(["default", "other"]);
   await repository.putDefault({ kind: "transcription", model: { connection: "c1", model: "ears" }, changedAt: 1, changedBy: "ada" });
   // Both organizations' voice messages resolve through the default; only the first organization's were ever transcribed.
-  await repository.addUsage({ id: "u1", workspace: "default", at: 1, actor: context.actor, module: "chat", use: "chat.voiceMessage", connection: "c1", model: "ears", operation: "transcribe", durationMs: 10, outcome: "done", requestId: "r0", attempt: 1 });
+  await repository.addUsage({ id: "u1", workspace: "default", at: 1, actor: context.actor, module: "chat", use: "chat.voiceMessage", connection: "c1", model: "ears", operation: "transcribe", durationMs: 10, outcome: "done", requestId: "r0", attempt: 1, meter: "service" });
   const { features } = await setUp(repository, [chat]);
   await features.introduce();
   const on = async (workspace: string) => (await repository.features(workspace)).filter((entry) => entry.enabled).map((entry) => entry.feature);

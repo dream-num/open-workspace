@@ -85,6 +85,8 @@ const actionOf = (action: UnitAction): Action => {
     default: return "edit";
   }
 };
+/** What a read-only view allows of what the caller may do: looking, copying and printing, never a change or a comment. */
+const viewable = new Set<Action>(["read", "copy", "print"]);
 const capabilityFor: Partial<Record<Action, keyof FileCapabilities>> = {
   read: "canRead", comment: "canComment", copy: "canCopy", print: "canPrint", duplicate: "canDuplicate", export: "canExport",
   share: "canShare", manage_access: "canManageAccess", delete: "canDelete", read_history: "canReadHistory", restore_version: "canReadHistory",
@@ -452,7 +454,12 @@ export function setUpCollaboration(options: CollaborationOptions) {
   });
 
   /** Answers Univer's question of what the caller may do in documents, for its own menus and shortcuts. */
-  async function allowed(context: ExecutionContext, requests: { unitID: string; objectID: string; actions: UnitAction[] }[]) {
+  /**
+   * What the caller may do in documents, for Univer's permission points. `viewing`: as in a read-only view of the
+   * document, such as a reviewer's look at what merging a worktree would make of it (AP5), where nothing is changed
+   * or commented and the rest follows the caller's access.
+   */
+  async function allowed(context: ExecutionContext, requests: { unitID: string; objectID: string; actions: UnitAction[] }[], viewing = false) {
     const known = new Map<string, FileCapabilities | undefined>();
     const capabilities = async (unitID: string) => {
       if (!known.has(unitID)) {
@@ -466,7 +473,9 @@ export function setUpCollaboration(options: CollaborationOptions) {
     const objectActions = [];
     for (const { unitID, objectID, actions } of requests) {
       const answer = await capabilities(unitID);
-      objectActions.push({ unitID, objectID, actions: actions.map((action) => ({ action, allowed: Boolean(answer?.[capabilityFor[actionOf(action)] ?? "canEdit"]) })) });
+      objectActions.push({ unitID, objectID, actions: actions.map((action) => ({
+        action, allowed: (!viewing || viewable.has(actionOf(action))) && Boolean(answer?.[capabilityFor[actionOf(action)] ?? "canEdit"]),
+      })) });
     }
     return { error: { code: ErrorCode.OK, message: "" }, objectActions };
   }

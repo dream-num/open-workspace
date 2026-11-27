@@ -106,6 +106,15 @@ export interface EnqueueOptions {
   maxAttempts?: number;
   /** Not before this time. */
   runAfter?: number;
+  /**
+   * Internal to the module that queued the earlier task, never taken from a caller's input: an earlier task of the
+   * same organization and kind, the module's own, whose principal this one runs as: its actor with the reach it was
+   * admitted to, its scopes and the grant of the app it came through. For work that goes on after a wait, where
+   * whoever ends the wait is not whom the work is for: work an app started stays the app's (requirements for agent
+   * permissions, section 13, item 3). The caller's context is then used only for the organization, or for all of it
+   * when the earlier task is no longer kept.
+   */
+  like?: string;
 }
 
 export interface QueueStats {
@@ -456,7 +465,10 @@ export function createTasks(options: TaskOptions): Tasks {
       // Modules enqueue outbox work for committed changes under the workspace's own scope-free identity.
       const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
         && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
-      const context: GrantContext = systemEvent ? caller : withinTask(caller);
+      const earlier = enqueueOptions.like !== undefined ? await repository.get(enqueueOptions.like) : undefined;
+      // One no longer kept, its organization's retention past, leaves the work to the caller's context.
+      if (earlier && (earlier.workspace !== caller.workspace || earlier.kind !== kindId)) throw new WorkspaceError("not_found", "There is no such task to go on from.");
+      const context: GrantContext = systemEvent || earlier ? caller : withinTask(caller);
       // A queued child cannot restore a connector's live credential from the person's app grant.
       if (context.delegation?.task) throw missingGrant();
       const queue = queues.get(kind.queue)!;
@@ -474,7 +486,10 @@ export function createTasks(options: TaskOptions): Tasks {
         runAfter: enqueueOptions.runAfter ?? at, ...(enqueueOptions.idempotencyKey ? { idempotencyKey: enqueueOptions.idempotencyKey } : {}),
         actor: reach ? { ...context.actor, reach, ...(context[boundTargets] && { bindings: context[boundTargets] }), ...(rootTask && { rootTask }) } : context.actor, localization: { ...localization }, scopes: context.scopes, requestId: context.requestId, correlationId: context.correlationId ?? context.requestId,
         cancelRequested: false, createdAt: at, ...(context.delegation ? { grantId: context.delegation.grant } : {}),
+        // As the earlier task was asked for: the same principal, reach, scopes and app.
+        ...(earlier ? { actor: earlier.actor, scopes: earlier.scopes, localization: earlier.localization, correlationId: earlier.correlationId, ...(earlier.grantId ? { grantId: earlier.grantId } : {}) } : {}),
       };
+      if (earlier && !earlier.grantId) delete record.grantId;
       const task = await repository.atomically(async (store) => {
         const added = await store.add(record);
         // Asked for before under the same key: that task is the answer.

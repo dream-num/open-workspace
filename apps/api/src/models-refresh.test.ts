@@ -118,7 +118,7 @@ test("reading earlier connection health and failed usage exposes only recognizab
     await database.models.putConnection({ ...connection, health: { at: index, ok: false, message: detail } });
     await database.models.addUsage({
       id: String(index), workspace: "default", at: index, actor: { id: "ada", name: "Ada", kind: "person" }, module: "modelsfixture",
-      use: "modelsfixture.summary", connection: id, model: "gpt-4.1", operation: "generate", durationMs: 2, outcome: "failed", requestId: "fixture", attempt: 0, detail,
+      use: "modelsfixture.summary", connection: id, model: "gpt-4.1", operation: "generate", durationMs: 2, outcome: "failed", requestId: "fixture", attempt: 0, meter: "service", detail,
     });
     assert.equal((await call("models.connection.list")).body[0].health.message, safe);
     assert.equal((await call("models.usage.list", { outcome: "failed", limit: 1 })).body[0].detail, safe);

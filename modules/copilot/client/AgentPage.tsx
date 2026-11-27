@@ -3,13 +3,15 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
+import { UserText } from "@open-workspace/client-core/text";
 import { Check, CircleAlert, ExternalLink, Play, ProgressActivity, Settings, StopCircle, X } from "@open-workspace/client-core/ui/icons";
-import { CALENDAR_EVENT_RESOURCE, type FailureView, type ProposalView } from "@open-workspace/copilot-contracts";
+import { CALENDAR_EVENT_RESOURCE, type FailureView } from "@open-workspace/copilot-contracts";
+import { requestOperations, requestPage, type WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { useAgent } from "./agent-store";
 import { AgentFaceView, type FaceState } from "./face";
-import { useProposals, useWorkStatus } from "./work-store";
+import { useAsked, useWorkStatus } from "./work-store";
 import "./copilot.css";
 
 /*
@@ -79,17 +81,17 @@ export default function AgentPage({ app }: AppPageProps) {
   const t = useT();
   const { agent } = useAgent();
   const { status, error, load } = useWorkStatus();
-  const { proposals, load: loadProposals } = useProposals();
+  const { asked, load: loadAsked } = useAsked(status ? status.agent.id : undefined);
   const [busy, setBusy] = useState("");
   const [problem, setProblem] = useState("");
   const act = async (key: string, work: () => Promise<unknown>) => {
     setBusy(key); setProblem("");
     try { await work(); } catch (failure) { setProblem(failure instanceof Error ? failure.message : String(failure)); }
     setBusy("");
-    await Promise.all([load(), loadProposals()]);
+    await Promise.all([load(), loadAsked()]);
   };
   const time = (at: number) => new Date(at).toLocaleString();
-  const waiting = (proposals ?? []).filter((proposal) => proposal.state === "waiting");
+  const waiting = (asked ?? []).filter((request) => request.state === "waiting" && request.mayDecide);
 
   return <div className="cp-page ag-page">
     <ProductBar app={app}/>
@@ -128,9 +130,9 @@ export default function AgentPage({ app }: AppPageProps) {
         <section className="ag-section" aria-labelledby="ag-proposals">
           <h2 id="ag-proposals">{t("copilot.work.proposals")}{waiting.length > 0 && <span className="ag-count">{waiting.length}</span>}</h2>
           {waiting.length
-            ? <ul className="ag-list">{waiting.map((proposal) => <Proposal key={proposal.id} proposal={proposal} busy={busy !== ""}
-              onAccept={() => act(proposal.id, () => callCapability("copilot.proposal.accept", { id: proposal.id }))}
-              onDecline={() => act(proposal.id, () => callCapability("copilot.proposal.decline", { id: proposal.id }))}/>)}</ul>
+            ? <ul className="ag-list">{waiting.map((request) => <Proposal key={request.id} request={request} busy={busy !== ""}
+              onAccept={() => act(request.id, () => callCapability(requestOperations.decide.id, { id: request.id, decision: "approve" }))}
+              onDecline={() => act(request.id, () => callCapability(requestOperations.decide.id, { id: request.id, decision: "decline" }))}/>)}</ul>
             : <p className="ag-empty">{t("copilot.work.noProposals")}</p>}
         </section>
 
@@ -177,13 +179,21 @@ export default function AgentPage({ app }: AppPageProps) {
   </div>;
 }
 
-function Proposal({ proposal, busy, onAccept, onDecline }: { proposal: ProposalView; busy: boolean; onAccept: () => void; onDecline: () => void }) {
+/**
+ * A request the person's agent asked of them (AP3): what it would do, to whom, why, and the request's own page, where
+ * the same decision is made with everything it binds shown. Approving here is the same decision as there.
+ */
+function Proposal({ request, busy, onAccept, onDecline }: { request: WorkspaceRequest; busy: boolean; onAccept: () => void; onDecline: () => void }) {
   const t = useT();
-  return <li className="ag-row ag-proposal" data-capability={proposal.capability}>
+  const to = request.shown?.recipients ?? request.shown?.guests ?? [];
+  const title = request.kind === "plan" ? request.plan?.title ?? request.description ?? request.id : request.description?.split(/(?<=[.!?])\s/)[0] ?? request.capability ?? request.id;
+  return <li className="ag-row ag-proposal" data-capability={request.capability ?? request.kind}>
     <div className="ag-text">
-      <strong>{proposal.title}</strong>
-      {proposal.to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: proposal.to.join(", ") })}</span>}
-      <span className="ag-detail">{proposal.why}</span>
+      <strong><UserText>{title}</UserText></strong>
+      {to.length > 0 && <span className="ag-detail">{t("copilot.work.to", { to: to.join(", ") })}</span>}
+      {request.kind === "plan" && <span className="ag-detail">{t("copilot.work.planActs", { count: request.plan?.acts.length ?? 0 })}</span>}
+      {request.message && <span className="ag-detail"><UserText>{request.message}</UserText></span>}
+      <a className="ag-link" href={requestPage(request.id)}><ExternalLink size={16}/>{t("copilot.work.openRequest")}</a>
     </div>
     <div className="ag-buttons">
       <button type="button" className="primary" disabled={busy} onClick={onAccept}><Check size={18}/>{t("copilot.work.accept")}</button>

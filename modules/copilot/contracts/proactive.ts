@@ -6,7 +6,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
  * 0032 and 0033). A person's agent is woken on a schedule inside its person's working hours and when something that
  * concerns its person happens; each wake reads what changed since it last looked, decides by rules first, the fast
  * model next and the main model last, and acts as its person's agent under exactly the rules a run its person started
- * would. What it may not do directly waits as a proposal; what it did is in its person's activity in My agents, undone
+ * would. What it may not do directly waits as a proposal, a request its person decides (AP3); what it did is in its person's activity in My agents, undone
  * from there where its capability declares an undo; what failed is said once, with what to do about it.
  */
 
@@ -17,8 +17,6 @@ export const TRIAGE_USE = "copilot.triage";
 
 /** The agent's daily budget, in model calls (WSA-015). */
 export const DAILY_BUDGET_SETTING = "copilot.agentDailyBudget";
-/** How many days a proposal waits for its person before it lapses (WSA-012, WSA-066). */
-export const PROPOSAL_DAYS_SETTING = "copilot.agentProposalDays";
 /** How often the agent looks on its own within working hours, in minutes (WSA-014). */
 export const WAKE_MINUTES_SETTING = "copilot.agentWakeMinutes";
 /** How many times in a row a routine may fail before it is paused (WAT-20: five failing weeks for a weekly one). */
@@ -64,44 +62,12 @@ export interface AgentStatus {
   budget: { day: string; used: number; limit: number };
   /** The person's working hours the agent keeps, and where they come from (WSA-014). */
   hours: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[]; source: "calendar" | "default"; working: boolean };
-  /** How many proposals wait for the person. */
+  /** How many requests of the agent's wait for the person's decision: its proposals and what its runs ask. */
   waiting: number;
   /** What failed and is not resolved, with what to do about it (WSA-017). */
   failures: FailureView[];
   /** What it made, newest first: documents, events, drafts, each where it lives. */
   outputs: ActivityView[];
-}
-
-export const proposalStates = ["waiting", "accepted", "declined", "lapsed", "failed"] as const;
-export type ProposalState = (typeof proposalStates)[number];
-
-/** Something the agent wants to do and may not do directly: it waits for its person's yes (WSA-012, WSA-066). */
-export interface ProposalView {
-  id: string;
-  agent: string;
-  state: ProposalState;
-  /** What: the capability and its input, with the capability's first sentence. */
-  capability: string;
-  input: Record<string, unknown>;
-  title: string;
-  effect: "none" | "write" | "external" | "destructive";
-  /** To whom, as the input names them: people's ids, addresses. */
-  to: string[];
-  /** Why: the rule that asked first, and what the agent was doing. */
-  why: string;
-  rule?: { key: string; level: string };
-  source: WorkSource;
-  run?: string;
-  createdAt: number;
-  /** After this it lapses unanswered. */
-  expiresAt: number;
-  answeredAt?: number;
-  /** Who answered: the person, never their agent. */
-  answeredBy?: string;
-  /** Why it lapsed or failed. */
-  reason?: string;
-  /** The activity its acceptance made. */
-  activity?: string;
 }
 
 /** `decided`: the agent decided whether a flow runs and it does not run now (WA4): not yet, or at a later time. */
@@ -121,10 +87,11 @@ export interface ActivityView {
   title: string;
   effect: "none" | "write" | "external" | "destructive";
   outcome: ActivityOutcome;
-  /** Why it acted: the schedule, an event, its person, an accepted proposal. */
+  /** Why it acted: the schedule, an event, its person, a conversation, a routine, a flow. */
   source: WorkSource;
   run?: string;
-  proposal?: string;
+  /** The request its person was asked to decide: for a proposal, and for the act its approval ran (AP3). */
+  confirmation?: string;
   /** The rule that refused or asked, with its level. */
   rule?: { key: string; level: string };
   reason?: string;

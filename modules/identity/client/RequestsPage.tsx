@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useState } from "react";
+import { homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { ProductIcon } from "@open-workspace/client-core/shell";
+import { UserText } from "@open-workspace/client-core/text";
+import { requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
+import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
+
+/*
+ * The page a request is decided on (AP3; AGP-030, AGP-033). It is the sign-in card, which is one column at a phone's
+ * width: what is asked, by whom and through which app, what approving does, and two buttons whose text says what
+ * each does. Whoever asked sees where it stands and may take it back. Everything shown comes from the request as the
+ * server answers it to this person: a request that is not theirs to see is not there.
+ */
+
+type Translate = ReturnType<typeof useT>;
+
+/** The access a request for access asks for, by the action the resource's rules name. */
+const accessOf = (action: string | undefined) => action === "edit" || action === "create_child" ? "edit" : action === "comment" ? "comment" : "view";
+const deciderText = (decider: RequestDecider, t: Translate) => decider.kind === "administrators" ? t("identity.request.decider.administrators")
+  : decider.kind === "person" ? t("identity.request.decider.person")
+    : t(decider.type === "drive.drive" ? "identity.request.decider.driveManagers" : decider.type === SERVICE_ACCOUNT_RESOURCE ? "identity.request.decider.serviceAccount" : "identity.request.decider.managers");
+
+function titleOf(request: WorkspaceRequest, t: Translate) {
+  const who = request.app?.name ?? request.asker.name;
+  if (request.kind === "access") return t("identity.request.title.access", { who: request.asker.name, access: accessOf(request.action), named: request.resource?.name ? "yes" : "no", name: request.resource?.name ?? "" });
+  return t(`identity.request.title.${request.kind}`, { who });
+}
+
+/** What the approving button does, in its own text (AGP-030): the access given and to whom, or the one act allowed. */
+function approveText(request: WorkspaceRequest, t: Translate) {
+  if (request.kind === "access") return t("identity.request.approve.access", { who: request.asker.name, access: accessOf(request.action) });
+  const recipients = request.shown?.recipients ?? request.shown?.guests ?? [];
+  return recipients.length ? t("identity.request.approve.once.to", { recipients: recipients.join(", "), count: recipients.length }) : t("identity.request.approve.once");
+}
+
+function Facts({ request }: { request: WorkspaceRequest }) {
+  const t = useT();
+  const locale = useLocale();
+  const when = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value);
+  const { shown, resource } = request;
+  const rows: [string, string][] = [];
+  if (request.app) rows.push([t("identity.request.fact.app"), request.app.name]);
+  rows.push([t("identity.request.fact.for"), request.asker.name]);
+  if (resource) rows.push([t("identity.request.fact.resource"), resource.name ?? resource.id]);
+  if (shown?.recipients?.length) rows.push([t("identity.request.fact.recipients"), shown.recipients.join(", ")]);
+  if (shown?.guests?.length) rows.push([t("identity.request.fact.guests"), shown.guests.join(", ")]);
+  if (shown?.attachments?.length) {
+    rows.push([t("identity.request.fact.attachments"), shown.attachments.map((file) => file.version
+      ? t("identity.request.fact.attachmentVersion", { name: file.name ?? file.id, version: file.version }) : file.name ?? file.id).join(", ")]);
+  }
+  if (shown?.audience) rows.push([t("identity.request.fact.audience"), shown.audience]);
+  if (shown?.targetVersion) rows.push([t("identity.request.fact.targetVersion"), shown.targetVersion]);
+  if (request.rule) rows.push([t("identity.request.fact.rule"), t("identity.request.fact.ruleLevel", { rule: request.rule.key, level: request.rule.level })]);
+  if (request.state === "waiting") {
+    rows.push([t("identity.request.fact.deciders"), request.deciders.map((decider) => deciderText(decider, t)).join(", ")]);
+    rows.push([t("identity.request.fact.until"), when(request.expiresAt)]);
+  }
+  if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), request.decidedBy.name]);
+  return <dl className="consent-organization">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><UserText>{value}</UserText></dd></div>)}</dl>;
+}
+
+function One({ id }: { id: string }) {
+  const t = useT();
+  const [request, setRequest] = useState<WorkspaceRequest>();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    let live = true;
+    setRequest(undefined);
+    setError(undefined);
+    callCapability<WorkspaceRequest>(ops.get.id, { id }).then((found) => { if (live) setRequest(found); },
+      (cause: unknown) => { if (live) setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : "loadFailed"); });
+    return () => { live = false; };
+  }, [id]);
+
+  async function act(action: "approve" | "decline" | "cancel") {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      setRequest(action === "cancel" ? await callCapability<WorkspaceRequest>(ops.cancel.id, { id })
+        : await callCapability<WorkspaceRequest>(ops.decide.id, { id, decision: action, ...(action === "decline" && reason.trim() ? { reason: reason.trim() } : {}) }));
+    } catch (cause) {
+      // A refusal says why in words a person can act on: a shared drive that takes nobody from outside it, say.
+      setError(cause instanceof CapabilityRefusal && cause.code === "not_found" ? "missing" : cause instanceof CapabilityRefusal ? `:${cause.message}` : "actionFailed");
+    } finally { setBusy(false); }
+  }
+
+  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
+    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
+    <div>
+      <h1>{request ? <UserText>{titleOf(request, t)}</UserText> : t("identity.request.heading")}</h1>
+      {request?.description && request.kind !== "access" && <p><UserText>{request.description}</UserText></p>}
+      {request?.message && <><h2>{t("identity.request.message")}</h2><p><UserText>{request.message}</UserText></p></>}
+      {request && <Facts request={request}/>}
+      {request?.kind === "access" && request.resource && request.mayDecide && <p><a href={`/d/${encodeURIComponent(request.resource.id)}`}>{t("identity.request.openFile")}</a></p>}
+    </div>
+    <div className="sign-in-ways">
+      {request ? <>
+        <p role="status">{t(`identity.request.state.${request.state}`)}{request.state === "declined" && request.reason ? <> <UserText>{request.reason}</UserText></> : null}</p>
+        {request.mayDecide && <>
+          <p>{t(`identity.request.effect.${request.kind}`)}</p>
+          <label className="sign-in-field"><span>{t("identity.request.reason")}</span>
+            <input value={reason} disabled={busy} maxLength={1000} autoComplete="off" onChange={(event) => setReason(event.target.value)}/></label>
+          <div className="consent-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.request.decline")}</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void act("approve")}><UserText>{approveText(request, t)}</UserText></button>
+          </div>
+        </>}
+        {!request.mayDecide && request.state === "waiting" && <div className="consent-actions">
+          <button type="button" className="secondary" disabled={busy} onClick={() => void act("cancel")}>{t("identity.request.cancel")}</button>
+        </div>}
+      </> : !error && <p role="status">{t("identity.request.loading")}</p>}
+      {error && <p role="alert">{error.startsWith(":") ? <UserText>{error.slice(1)}</UserText> : t(`identity.request.${error}`)}</p>}
+      <p><a href="#/requests">{t("identity.request.all")}</a></p>
+    </div>
+  </div></main>;
+}
+
+function All() {
+  const t = useT();
+  const [lists, setLists] = useState<{ decide: WorkspaceRequest[]; asked: WorkspaceRequest[] }>();
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    Promise.all([callCapability<WorkspaceRequest[]>(ops.list.id, { role: "decider" }), callCapability<WorkspaceRequest[]>(ops.list.id, { role: "asker", limit: 50 })])
+      .then(([decide, asked]) => setLists({ decide, asked }), () => setFailed(true));
+  }, []);
+  useEffect(load, [load]);
+  const row = (request: WorkspaceRequest) => <li key={request.id}>
+    <a href={`#/requests/${encodeURIComponent(request.id)}`}><UserText>{titleOf(request, t)}</UserText></a> <span>{t(`identity.request.state.${request.state}`)}</span>
+  </li>;
+  return <main className="sign-in"><div className="sign-in-card consent consent-grants">
+    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
+    <div><h1>{t("identity.request.heading")}</h1></div>
+    <div className="sign-in-ways">
+      {failed ? <p role="alert">{t("identity.request.loadFailed")}</p> : !lists ? <p role="status">{t("identity.request.loading")}</p> : <>
+        <h2>{t("identity.request.toDecide")}</h2>
+        {lists.decide.length ? <ul aria-label={t("identity.request.toDecide")}>{lists.decide.map(row)}</ul> : <p>{t("identity.request.noneToDecide")}</p>}
+        <h2>{t("identity.request.asked")}</h2>
+        {lists.asked.length ? <ul aria-label={t("identity.request.asked")}>{lists.asked.map(row)}</ul> : <p>{t("identity.request.noneAsked")}</p>}
+      </>}
+    </div>
+  </div></main>;
+}
+
+export default function RequestsPage({ route }: AppPageProps) {
+  const segment = /^\/requests\/([^/?]+)/.exec(route)?.[1];
+  let id: string | undefined;
+  try { id = segment ? decodeURIComponent(segment) : undefined; } catch { id = undefined; }
+  return id ? <One key={id} id={id}/> : <All/>;
+}

@@ -14,6 +14,7 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { INDEXING_CONTROLS, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { RetryLater, TASKS } from "@open-workspace/server-core/tasks";
 import { knowledgeAnswers } from "./answer.ts";
 import { KNOWLEDGE_REPOSITORY, type GraphFact } from "./repository.ts";
@@ -26,7 +27,7 @@ import { passageSources } from "./sources.ts";
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, MEMBERSHIPS, SERVER_SKILLS], provides: [PASSAGE_SOURCES, INDEXING_CONTROLS],
     events: [{ type: "knowledge.indexing.changed", version: 1, description: "An organization changed the indexing of a module or place.", data: {
       type: "object", required: ["module", "enabled", "version"], properties: { module: { type: "string" }, enabled: { type: "boolean" }, version: { type: "integer" }, place: indexingTargetProperties.place },
     } }],
@@ -46,6 +47,8 @@ export const knowledge: ServerModule = {
     ],
   },
   start(host, services) {
+    // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("knowledge", new URL("../skills/", import.meta.url));
     const { port, types } = passageSources();
     services.provide(PASSAGE_SOURCES, port);
     const store = services.get(KNOWLEDGE_REPOSITORY);

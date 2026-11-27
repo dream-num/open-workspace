@@ -1,6 +1,6 @@
 # Open Workspace supplementary requirements: permissions and consent for agents
 
-Version: 1.2
+Version: 1.3
 Date: 2026-11-26
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: identity, authorization, every module's capabilities, Copilot and the Workspace Agent, Office, the protocols, the command line, automation, testing
@@ -10,6 +10,8 @@ Written in English from the owner's statement of 2026-11-26 on permissions for a
 Version 1.1, of the same day, adds section 12 with AGP-080 to AGP-091 and AGP-AT-07 to AGP-AT-09: the owner accepted the lead's proposal for one open way to bring outside agents and tools in, met first in the workspace's own Chat and then in outside chat platforms ([decision 0070](decisions/0070-outside-agents-and-tools-in-places.md)).
 
 Version 1.2, of the same day, changes AGP-011: the owner answered that a person's own Workspace Agent is not granted item by item (section 11, item 17).
+
+Version 1.3, of 2026-11-27, says in AGP-023 how the consent page's boxes start, and adds the owner's answers on trusting the command line's terminal and on those boxes (section 11, items 23 and 24).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -77,7 +79,7 @@ A grant records at least: the organization; who granted it; the agent or app; th
 A grant on a folder or a shared drive covers the files and folders inside it, including those added later, for as long as they are inside, as Drive's sharing does. A file moved out of it leaves the grant's reach at once.
 
 **AGP-023 P0 Grants are kept by the server, not in tokens**
-A token identifies the person, the app and the organization, and carries only coarse scopes (`read`, `write`, `administer`). The grants on resources are kept by the server and checked at each call. The consent page asks for them as a list of acts on resources (OAuth's Rich Authorization Requests, RFC 9396, `authorization_details`), each of which the person may untick. Revoking one grant changes no token.
+A token identifies the person, the app and the organization, and carries only coarse scopes (`read`, `write`, `administer`). The grants on resources are kept by the server and checked at each call. The consent page asks for them as a list of acts on resources (OAuth's Rich Authorization Requests, RFC 9396, `authorization_details`), each with a box of its own. An app's own request starts with every box empty, as Google's selection screen does ([docs/ui/sign-in.md](ui/sign-in.md)); the first consent a mention asks for (`response_type=task_consent`) starts with its boxes ticked, since its author chose them by mentioning the agent there with those files. Revoking one grant changes no token.
 
 **AGP-024 P0 Each capability declares what it acts on**
 Each capability declares in the catalog its act, the kind of resource it acts on, whom else it may reach (people, outside systems), and whether and how it can be undone. "Post a file's link in a chat" and "give the whole chat access to the file" are different capabilities, and the first never does the second. A connector to an outside Drive, mailbox or CRM also obeys what the connected account may do there, at the moment of the call.
@@ -253,6 +255,11 @@ Answered on 2026-11-27, on the arrangements made while AP1, AP2, AP6 and AP8 wer
 20. Work an app started stays the app's; work a module queues itself is checked at each call against grants and access as they stand then; the steps of a flow a person's own agent started are the flow's.
 21. The reply an outside bot posts in the thread where its person mentioned it counts as that person's own asking and is not confirmed again; elsewhere it is asked (section 13.1).
 22. An administrator's own Workspace Agent may administer whatever `workspace.mcpAdministration` says, confirmed once for the whole set of administration acts it plans, not act by act (section 13.1).
+
+Answered on 2026-11-27, while K1 and AP3 were finished:
+
+23. The workspace's own command line is an outside app: it asks first for acts that cannot be undone or leave the workspace, as built (section 13, item 2). When the person confirms its device sign-in, the consent page offers "Trust this terminal" for 1 hour, 8 hours, 1 day or 7 days; the organization sets the default (8 hours) and the longest (7 days). While the terminal is trusted, a rule that says "ask first" counts as the person's own asking for the calls through that grant, and no confirmation is made; a rule that forbids still forbids, and nothing else changes. The trust is that sign-in's: its tokens and their refreshes carry it, no other token of the app does, and the organization's longest cuts it at each call from when it started, or, turned off, ends every trust; My agents shows "Trusted until …" with "Stop trusting" (`identity.app.trust.end`, which publishes `identity.app.trust.ended`); the command line's `status` shows it; the audit records that a call ran under trust. It is offered only for the device flow, a terminal, never for an app that signs in in a browser or could, nor for a mention task's credential. Google Workspace and Microsoft publish no figure for this; 8 hours and 7 days are AWS IAM Identity Center's default interactive session and its longest until September 2023.
+24. Consent defaults: an app's own consent request starts with its boxes empty, as Google's selection screen does; a mention's first consent (`response_type=task_consent`) starts with them ticked (AGP-023). The one item a request for scopes alone is given stays as item 18 and section 13, item 1 say. The trust box of item 23 starts empty.
 
 ## 12. Outside agents and tools, and the places they are met
 

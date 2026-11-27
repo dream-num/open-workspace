@@ -63,7 +63,10 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const selected = conversation.kind === "space" && !event.message.everyone
       ? [...mentioned, ...(thread ? [sender, rootMessage?.sender ?? "", ...follows.filter(follow => follow.following).map(follow => follow.user)] : [])]
       : undefined;
-    const members = await store.projectionMembers(workspace, conversation.id, selected);
+    // A message confirmed for some members is told to those alone: anyone added while it was on its way was not
+    // approved, and is given the conversation from after it (below).
+    const audience = event.message.audience ? new Set(event.message.audience) : undefined;
+    const members = (await store.projectionMembers(workspace, conversation.id, selected)).filter((member) => !audience || audience.has(member.user));
     // Resolve before any write or event. A concurrently expanded audience can require a fresh organization role snapshot.
     const roles = await deps.roles(workspace, members.map(member => member.user));
     const position = await store.nextPosition(workspace);
@@ -82,6 +85,15 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     await store.putConversation({
       ...conversation, ...(thread ? {} : { lastPosition: position }), lastActivityAt: Math.max(conversation.lastActivityAt, event.at), changedAt: deps.now(),
     });
+    if (audience) {
+      // Someone added between the approval and this message, given none of the earlier history, would read it: they
+      // are given what follows it instead, as if added just after it (AGP-031, issue #479). Whoever was added with
+      // earlier history reads it as part of that history, which is what the one adding them gave.
+      for (const member of await store.members(workspace, conversation.id)) {
+        if (member.state !== "active" || audience.has(member.user) || member.history.mode !== "none" || member.firstPosition > position) continue;
+        await store.putMember({ ...member, firstPosition: position + 1, changedAt: deps.now() });
+      }
+    }
     // Whoever writes has read up to what they wrote (Google Chat marks a conversation read when you send).
     if (sender && !app) {
       await store.putRead({ workspace, conversation: conversation.id, user: sender, thread, position, at: deps.now() });

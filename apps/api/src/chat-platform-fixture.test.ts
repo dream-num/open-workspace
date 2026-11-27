@@ -48,11 +48,14 @@ for (const testing of [false, true]) test(`sqlite: the private task page module 
     assert.equal(first.status, 200);
     const view = await ws.capability(taskOps.get.id, first.body, owner);
     assert.deepEqual(view.body, { id: first.body.id, state: "waiting_for_input", platform: "test-chat", installation: "Monthly reports",
-      conversation: "fixture-room", mention: "Prepare the monthly summary.", question: "Which month should I use?" });
-    const answered = await ws.capability(taskOps.answer.id, { ...first.body, answer: "November" }, owner);
+      conversation: "fixture-room", mention: "Prepare the monthly summary.", question: "May the agent send the monthly summary to the finance team?",
+      ask: "browser-fixture-ask" });
+    assert.equal((await ws.capability(taskOps.answer.id, { ...first.body, ask: "another-ask", allow: true }, owner)).status, 409);
+    const answered = await ws.capability(taskOps.answer.id, { ...first.body, ask: view.body.ask, allow: true }, owner);
     assert.equal(answered.body.state, "done");
     assert.equal(answered.body.question, undefined);
-    assert.equal((await ws.capability(taskOps.answer.id, { ...first.body, answer: "November" }, owner)).status, 409);
+    assert.equal(answered.body.ask, undefined);
+    assert.equal((await ws.capability(taskOps.answer.id, { ...first.body, ask: view.body.ask, allow: true }, owner)).status, 409);
     const second = await seed(installation);
     assert.equal((await ws.capability(taskOps.cancel.id, second.body, owner)).body.state, "cancelled");
   } finally {

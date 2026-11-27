@@ -60,6 +60,14 @@ How people sign in is the **deployment's**: variables of the server, read when i
 
 `setting:identity.sessionMaxHours`: hours after signing in that a person signs in again in this organization, 336 (14 days) unless changed, between an hour and 30 days.
 
+### Failed attempts, recovery links and signing keys, the deployment's
+
+Each is a `WORKSPACE_` variable of the server, read at the next start, and holds for every organization; propose a change only with the administrator's reason, since each trades safety for ease:
+
+- `setting:identity.credentialAttempts` (10): how many times in a row a password, a code or a service account's credential may be given wrongly before attempts are refused for a while; an address is allowed ten times as many. `setting:identity.credentialLockoutSeconds` (60): the first delay then, doubling with each further failure up to 15 minutes.
+- `setting:identity.recoveryLinkMinutes` (60): how long a recovery link sent by mail works, once; `setting:identity.administratorLinkHours` (24): how long a recovery link an administrator issues works, once. Shorter is safer: a link is a way into the account.
+- `setting:identity.signingKeyRotationDays` (90): how many days one key signs the ID tokens the workspace issues to sign-in apps before the next, published an hour ahead, takes over. The previous key stays published for the tokens it signed.
+
 ## Outside the workspace
 
 1. **At the identity provider**, in its administration console, a new application of the kind web application that signs in with OpenID Connect and the authorization code flow:

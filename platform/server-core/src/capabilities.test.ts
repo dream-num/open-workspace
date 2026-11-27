@@ -7,8 +7,8 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
-import { memoryIdempotency } from "./idempotency.ts";
+import { askedInPerson, confirmedActOf, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, holdToConfirmed, itemCovers, Picture, type Capability } from "./capabilities.ts";
+import { memoryIdempotency, type IdempotencyRepository } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
 import { memoryTasks } from "./tasks/memory.ts";
@@ -444,7 +444,7 @@ test("a rule nobody set asks an outside app's person and a person's own agent, a
   assert.deepEqual(await registry.execute("notes.note.send", { text: "Two" }, service), { id: "n1" });
 });
 
-function confirming(policy?: AgentPolicy) {
+function confirming(policy?: AgentPolicy, idempotency: IdempotencyRepository = memoryIdempotency()) {
   let clock = 1_000_000;
   const tasks = createTasks({
     repository: memoryTasks(), now: () => clock, asked: (id) => requests.standing(id),
@@ -454,7 +454,7 @@ function confirming(policy?: AgentPolicy) {
   });
   const requests = createRequests({ repository: memoryRequests(), tasks, now: () => clock });
   requests.registerManagers({ type: "identity.serviceaccount", managedBy: async (context) => context.actor.id === "lead" ? ["job"] : [], people: async () => ["lead"] });
-  const registry = createRegistry({ requests, idempotency: memoryIdempotency(), now: () => clock, defer: (_id, input, context) => tasks.enqueue("notes.task.run", input, context, { ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}) }) });
+  const registry = createRegistry({ requests, idempotency, now: () => clock, defer: (_id, input, context) => tasks.enqueue("notes.task.run", input, context, { ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}) }) });
   if (policy) registry.registerAgentPolicy(policy);
   tasks.registerAgentCheck(registry.recheckTask);
   tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 9, maxWaitingPerOrganization: 9, organizationShare: 1 });
@@ -524,6 +524,110 @@ test("an act that asks first is refused with a request, and once approved the sa
   const later = await refused(registry.execute("notes.note.send", quote, app()));
   assert.deepEqual([later.detail.request!.state, later.detail.request!.id === id], ["waiting", false]);
   assert.equal(sent.length, 2);
+});
+
+test("a confirmed act is handed what was approved, and one that changes after the last check asks again and does nothing (issue #479)", async () => {
+  const { registry, requests, app, signedIn, refused } = confirming();
+  // A draft kept on the server: the input names it, the state says whom it reaches.
+  const drafts = new Map<string, string[]>([["d1", ["chen@example.com"]]]);
+  const sent: { to: string[]; confirmed?: unknown }[] = [];
+  const reach = (draft: string) => ({ shown: { recipients: drafts.get(draft) ?? [] }, bound: { draft } });
+  // What lands between the pipeline's last check and the send: a recipient added to the draft.
+  let landing: (() => void) | undefined;
+  const acts = [{ act: "read", resource: "office.input" }];
+  registry.register([
+    note({
+      definition: definition({ id: "notes.draft.send", effect: "external", acts, input: { type: "object", required: ["draft"], properties: { draft: { type: "string" } } } }),
+      confirmation: (input) => reach(String(input.draft)),
+      run: async (input, context) => {
+        landing?.();
+        const draft = String(input.draft);
+        // The send holds the very recipients it sends to against the approval.
+        holdToConfirmed(context, reach(draft));
+        sent.push({ to: drafts.get(draft)!, confirmed: confirmedActOf(context) });
+        // A capability it calls in turn is not handed this one's approval.
+        await registry.execute("notes.note.add", { text: "sent" }, { ...context, idempotencyKey: undefined });
+        return { id: `sent-${sent.length}` };
+      },
+    }),
+    note({ definition: definition({ acts }), run: (_input, context) => { assert.equal(confirmedActOf(context), undefined); return { id: "n1" }; } }),
+  ]);
+  const first = (await refused(registry.execute("notes.draft.send", { draft: "d1" }, app()))).detail.request!.id;
+  assert.deepEqual((await requests.get(signedIn(), first)).shown, { recipients: ["chen@example.com"] });
+  await requests.decide(signedIn(), first, "approve");
+
+  // The draft gains a recipient after the last check and before the send: nothing is sent, and the person is asked
+  // about the act as it would now be.
+  landing = () => { drafts.set("d1", ["chen@example.com", "li@example.com"]); landing = undefined; };
+  const again = await refused(registry.execute("notes.draft.send", { draft: "d1" }, app()));
+  assert.deepEqual([again.code, again.detail.resolution, again.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  assert.notEqual(again.detail.request!.id, first);
+  assert.deepEqual((await requests.get(signedIn(), again.detail.request!.id)).shown, { recipients: ["chen@example.com", "li@example.com"] });
+  assert.equal(sent.length, 0);
+
+  // Approved as it is, it is sent once, and the capability was handed what was approved.
+  await requests.decide(signedIn(), again.detail.request!.id, "approve");
+  assert.deepEqual(await registry.execute("notes.draft.send", { draft: "d1" }, app()), { id: "sent-1" });
+  assert.deepEqual(sent, [{ to: ["chen@example.com", "li@example.com"], confirmed: reach("d1") }]);
+  // A call nobody confirmed is handed nothing, and holding it to nothing refuses nothing.
+  assert.equal(confirmedActOf(app()), undefined);
+  holdToConfirmed(app(), reach("d1"));
+});
+
+test("a key whose confirmed act ran answers what it answered, without asking again, and only for the app that gave it (issue 483)", async () => {
+  const { registry, requests, sent, app, signedIn, refused } = confirming();
+  // What the act resolves to can change after it ran, as a draft's recipients can: the same key is still that act.
+  let recipients = ["chen@example.com"];
+  registry.register([note({ definition: definition({ id: "notes.draft.send", effect: "external", acts: [{ act: "read", resource: "office.input" }], input: { type: "object", properties: { draft: { type: "string" } } }, channels: ["http", "mcp"] }),
+    confirmation: () => ({ shown: { recipients: [...recipients] } }), run: (given) => { sent.push(given); return { id: `draft-${sent.length}` }; } })]);
+  const keyed = { ...app(), idempotencyKey: "send-once" };
+  const asked = (await refused(registry.execute("notes.draft.send", { draft: "d1" }, keyed))).detail.request!;
+  await requests.decide(signedIn(), asked.id, "approve");
+  assert.deepEqual(await registry.execute("notes.draft.send", { draft: "d1" }, keyed), { id: "draft-1" });
+  recipients = ["chen@example.com", "li@example.com"];
+  const waiting = async () => (await requests.list(signedIn(), { role: "decider" })).filter((request) => request.state === "waiting").length;
+  const before = await waiting();
+  for (let retry = 0; retry < 2; retry++) assert.deepEqual(await registry.execute("notes.draft.send", { draft: "d1" }, keyed), { id: "draft-1" });
+  assert.equal(await waiting(), before, "no new request for an act that already ran");
+  // The key with another input is a conflict, not a new act to ask about.
+  assert.equal((await refused(registry.execute("notes.draft.send", { draft: "d2" }, keyed))).code, "conflict");
+  // Another app's same key and input is its own call: it is asked about, never answered the first app's result.
+  const other = { ...keyed, delegation: { grant: "other-grant", client: "other", name: "Other" } };
+  const theirs = await refused(registry.execute("notes.draft.send", { draft: "d1" }, other));
+  assert.deepEqual([theirs.code, theirs.detail.request?.state], ["forbidden", "waiting"]);
+  assert.equal(sent.length, 1);
+});
+
+test("looking for what a key answered claims nothing, so a repeat meanwhile is not told it is still running (issue 483)", async () => {
+  const store = memoryIdempotency();
+  const claimed: string[] = [];
+  const watched: IdempotencyRepository = { ...store, claim: (entry) => { claimed.push(entry.key); return store.claim(entry); } };
+  const { registry, requests, app, signedIn, refused } = confirming(undefined, watched);
+  const keyed = { ...app(), idempotencyKey: "look-only" };
+  const quote = { to: ["chen@example.com"] };
+  // Asked about, nothing is claimed: a repeat that comes meanwhile asks about the same act and is not told a key is running.
+  const [asked, meanwhile] = await Promise.all([refused(registry.execute("notes.note.send", quote, keyed)), refused(registry.execute("notes.note.send", quote, keyed))]);
+  assert.deepEqual([asked.code, meanwhile.code, meanwhile.detail.request?.id === asked.detail.request?.id], ["forbidden", "forbidden", true]);
+  assert.deepEqual(claimed, []);
+  await requests.decide(signedIn(), asked.detail.request!.id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, keyed), { id: "sent-1" });
+  // Run, the act claims its keys; its repeat is answered from them by a look alone.
+  const afterRun = claimed.length;
+  assert.ok(afterRun > 0);
+  assert.deepEqual(await registry.execute("notes.note.send", quote, keyed), { id: "sent-1" });
+  assert.equal(claimed.length, afterRun);
+});
+
+test("a trusted terminal's call runs without asking first, and a task's credential is never trusted (K1)", async () => {
+  const { registry, sent, app, refused } = confirming();
+  const trusted = (extra: object = {}): ExecutionContext => ({ ...app(), delegation: { ...app().delegation!, trust: "trust-1", trustedUntil: Number.MAX_SAFE_INTEGER, ...extra } });
+  assert.deepEqual(await registry.execute("notes.note.send", { to: ["chen@example.com"] }, trusted()), { id: "sent-1" });
+  // Run out, or carried by a mention task's credential, it asks as any app's call does.
+  for (const extra of [{ trustedUntil: 1 }, { task: "mention-task" }]) {
+    const asked = await refused(registry.execute("notes.note.send", { to: ["li@example.com"] }, trusted(extra)));
+    assert.equal(asked.code, "forbidden", JSON.stringify(extra));
+  }
+  assert.equal(sent.length, 1);
 });
 
 test("a declined confirmation refuses the act, and asking again is a new request", async () => {

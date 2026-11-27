@@ -40,6 +40,21 @@ export interface AppGrant {
 }
 
 /**
+ * A terminal its person trusts (K1): made when they confirm one device sign-in with "Trust this terminal". It holds for
+ * the tokens issued for that sign-in and the refreshes of them alone, never for another token of the grant; the
+ * organization's longest, read at each call, cuts it from when it started (trust.ts). Ended by "Stop trusting", by
+ * another device sign-in of the same app, and with the grant.
+ */
+export interface TerminalTrust {
+  id: string;
+  grant: string;
+  startedAt: number;
+  /** The end the person chose. */
+  until: number;
+  endedAt?: number;
+}
+
+/**
  * A code waiting to be exchanged: an authorization code (`code`), handed to the app's redirect address, or a device
  * code (`device`), which a program polls with while its person approves it elsewhere.
  */
@@ -84,6 +99,8 @@ export interface TokenHolder {
   kind: "access" | "refresh" | "task-reference" | "task-access";
   /** Present only for a mention's reference or the access token exchanged for it. */
   task?: string;
+  /** The terminal trust the token was issued under, with whether it ended: present only for a device sign-in's tokens. */
+  trust?: TerminalTrust;
   expiresAt: number;
   revokedAt?: number;
   grant: AppGrant;
@@ -222,10 +239,22 @@ export interface AppsRepository {
   narrowGrantItem(id: string, acts: string[], expiresAt: number | undefined, confirm: boolean): Promise<void>;
   putGrant(grant: AppGrant): Promise<void>;
   /** A person's grants that stand, with their apps and the name of the organization each is for. */
-  grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient; workspaceName?: string }[]>;
+  grantsOf(userId: string): Promise<{ grant: AppGrant; client: AppClient; workspaceName?: string; trust?: TerminalTrust }[]>;
   /** Active grants to one app in this organization, ordered by grant ID. Includes former members. */
   grantsIn(workspace: string, app: string, after: string, limit: number): Promise<OrganizationAppGrant[]>;
-  /** Takes the grant back, and every token made from it. */
+  /** Keeps a trust a person gave on the device sign-in of `code`, the SHA-256 of its device code, for the tokens issued for it. */
+  putTrust(trust: TerminalTrust, code: string): Promise<void>;
+  /** The trust given on a device sign-in, by its code's id, for issuing its tokens. */
+  trustOfCode(code: string): Promise<TerminalTrust | undefined>;
+  trust(id: string): Promise<TerminalTrust | undefined>;
+  /** Ends every trust of the grant not ended yet, and answers them as they were before. */
+  endTrusts(grantId: string, now: number): Promise<TerminalTrust[]>;
+  /**
+   * Ends every trust not ended yet of the organization's grants, and answers them as they were before, each with its app.
+   * It takes part in the transaction it is called in, a setting's change turning trust off.
+   */
+  endTrustsIn(workspace: string, now: number): Promise<(TerminalTrust & { app: string })[]>;
+  /** Takes the grant back, and every token made from it, and ends every trust in its terminals. */
   revokeGrant(id: string, now: number): Promise<void>;
 
   putCode(code: AppCode): Promise<void>;
@@ -236,7 +265,8 @@ export interface AppsRepository {
   pollCode(id: string, now: number): Promise<void>;
 
   /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */
-  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string): Promise<void>;
+  /** `trust` is the terminal trust the token is issued under: a device sign-in's, carried on by its refreshes. */
+  putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string, trust?: string): Promise<void>;
   taskDecision(workspace: string, task: string): Promise<"approved" | "ended" | undefined>;
   approveTaskOnce(workspace: string, task: string): Promise<boolean>;
   /** Return the nonce of the standing dispatch, renewing only an expired, unspent reference. Use inside atomically. */

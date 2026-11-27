@@ -1,6 +1,5 @@
 import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import { createHash } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ConfirmedAct } from "@open-workspace/core/request";
@@ -8,7 +7,7 @@ import { administers } from "@open-workspace/core/organization";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
-import type { Mail } from "./service.ts";
+import { confirmedSend, type Mail } from "./service.ts";
 
 /*
  * Mail's capabilities in E1. What a person does in Mail a program does too: each is served over HTTP, to MCP clients,
@@ -225,21 +224,12 @@ const sharedSchema: JsonSchema = {
 
 
 /**
- * What a send will send, for its confirmation (AGP-031): every recipient, the files with a version each, and, bound
- * without being shown, the sender, the headers each recipient is in, the subject and a digest of the text. A draft is
- * read as it is now, so that approving "send this draft" approves its recipients, not only its id.
+ * What a send will send, for its confirmation (AGP-031). A draft is read as it is now, so that approving "send this
+ * draft" approves its recipients, not only its id; the send then sends exactly that or nothing (`confirmedSend`).
  */
 const sending = (mail: Mail, capability: Parameters<Mail["outgoing"]>[1]) => async (input: Record<string, unknown>, context: ExecutionContext): Promise<ConfirmedAct> => {
   const { from, message } = await mail.outgoing(context, capability, input);
-  const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
-  const attachments = (message.attachments ?? []).map((file) => "bytes" in file
-    ? { id: digest(file.bytes).slice(0, 32), name: file.name, version: `sha256:${digest(file.bytes)}` }
-    : { id: file.blobId, name: file.name, version: `${file.size}` });
-  const to = message.to, cc = message.cc ?? [], bcc = message.bcc ?? [];
-  return {
-    shown: { recipients: [...new Set([...to, ...cc, ...bcc])], ...(attachments.length ? { attachments } : {}) },
-    bound: { from, to, cc, bcc, subject: message.subject, text: digest(message.text), inReplyTo: message.inReplyTo ?? null },
-  };
+  return confirmedSend(from, message);
 };
 
 export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capability[] {

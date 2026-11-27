@@ -7,12 +7,12 @@
 //   - every capability it names, as `capability:<id>` between backticks, to be in the catalog;
 //   - every setting it names, as `setting:<key>` between backticks, to be a declared setting, and every `WORKSPACE_`
 //     variable it names to be a setting's variable, or one an optional service under services/ documents;
-//   - when it is for administrators, the parts of a runbook, each under its heading, and the three rules every such
-//     skill states: never ask for a secret, ask before what changes sign-in or deletes, restores or moves data, and
-//     say what could not be verified.
-// A broken rule fails the check. Besides, it reports the parts that declare settings or administrative capabilities
-// and ship no skill: as a report and not a failure for now, since most parts were written before skills were asked
-// of them; it becomes a failure once the list is empty.
+//   - when it is for administrators, the parts of a runbook, each under its heading and none empty, steps that name
+//     what an agent calls or sets, and under its Rules the three rules every such skill states: never ask for a
+//     secret, ask before what changes sign-in or deletes, restores or moves data, and say what could not be verified.
+// Besides, every setting and every administrative capability is named by some runbook for administrators, unless it
+// is exempted below with its reason: an administrator's agent would otherwise have nothing to operate it by (X9; the
+// owner on 2026-11-26, issue #473). A broken rule fails the check.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -65,41 +65,93 @@ export function skillProblems(skill, known) {
     else if (known.settings.has(id)) found.push(`it names the setting ${id} without its mark: write \`setting:${id}\``);
   }
   if (metadata.audience === "administrators") {
-    const headings = [...text.matchAll(/^## (.+)$/gm)].map((match) => match[1].trim());
+    const sections = sectionsOf(text);
+    const headings = [...sections.keys()];
     const places = RUNBOOK_SECTIONS.map((section) => headings.indexOf(section));
     const missing = RUNBOOK_SECTIONS.filter((_, index) => places[index] < 0);
     if (missing.length) found.push(`a skill for administrators is a runbook with the sections ${RUNBOOK_SECTIONS.join(", ")}: it lacks ${missing.join(", ")}`);
     else if (places.some((place, index) => index > 0 && place < places[index - 1])) found.push(`its sections come in the order ${RUNBOOK_SECTIONS.join(", ")}`);
-    for (const rule of RUNBOOK_RULES) if (!text.includes(rule)) found.push(`a skill for administrators states the rule ${rule}`);
+    // A heading over nothing is a placeholder, not a runbook: each section says something, and the steps name what
+    // an agent calls or sets, so that they can be held against the catalog.
+    for (const section of RUNBOOK_SECTIONS) if (sections.has(section) && !sections.get(section).trim()) found.push(`its section ${section} is empty`);
+    const steps = namedIn(sections.get("Steps") ?? "");
+    if (sections.has("Steps") && sections.get("Steps").trim() && !steps.capabilities.length && !steps.settings.length) {
+      found.push("its Steps name no `capability:` and no `setting:`: a runbook's steps are what an agent calls and sets");
+    }
+    const rules = sections.get("Rules") ?? "";
+    for (const rule of RUNBOOK_RULES) if (!rules.includes(rule)) found.push(`a skill for administrators states the rule ${rule} under its Rules`);
   }
   return found.map((problem) => `${skill.part}: skills/${name}: ${problem}`);
 }
 
+/** The text under each `## ` heading of a skill, by heading, in their order. */
+export function sectionsOf(text) {
+  const sections = new Map();
+  for (const part of text.split(/^## /m).slice(1)) {
+    const end = part.indexOf("\n");
+    sections.set((end < 0 ? part : part.slice(0, end)).trim(), end < 0 ? "" : part.slice(end + 1));
+  }
+  return sections;
+}
+
 /**
- * The parts that have something to configure and ship no skill for it. A part is a module (by its manifest's id, for
- * its settings; by its capabilities' `module`, for administration) or the platform itself (`workspace`). It is
- * covered when it added a skill, or when a skill of another part names one of its settings (by its key, or by the
- * deployment's variable for it) or administrative capabilities, as the skill for signing in names the organization's
- * domains.
+ * What no runbook for administrators needs to name, by part and item, each with why. Everything else a part declares
+ * that an administrator sets, every setting and every administrative capability, is named by some runbook, so that
+ * an administrator's agent finds how to operate it (X9; the owner on 2026-11-26, issue #473). Keep a reason true: an
+ * item that is named after all, or that no part declares, is refused here.
  */
-export function uncoveredParts(skills, capabilities, settings) {
-  const parts = new Map();
-  const of = (part) => parts.get(part) ?? parts.set(part, { part, settings: [], capabilities: [] }).get(part);
-  for (const { key, part } of settings) of(part).settings.push(key);
-  for (const definition of capabilities) if (definition.administrative) of(definition.module).capabilities.push(definition.id);
-  const added = new Set(skills.map((skill) => skill.part));
-  const named = { capabilities: new Set(), settings: new Set(), variables: new Set() };
+export const EXEMPTIONS = {
+  copilot: {
+    "copilot.agentApprovalFlows": "A person's own setting (scope user): the approvals their agent gives for them, chosen in their own settings and never by an administrator.",
+  },
+  models: {
+    "models.voice.language": "A person's own setting (scope user): the language they speak into composers, chosen in their own settings.",
+    "models.personal.model": "A person's own setting (scope user): the model they chose for Copilot, within what the organization allows, which admin-models sets.",
+  },
+  workspace: {
+    "workspace.testing": "Only the end-to-end tests set it, to add what they need; a deployment never does, so no runbook may tell an agent to.",
+  },
+};
+
+/**
+ * The settings and administrative capabilities that no runbook for administrators names, by part. A part is a module
+ * (by its manifest's id, for its settings; by its capabilities' `module`, for administration) or the platform itself
+ * (`workspace`). Only a skill for administrators covers, and only by the marks the check holds against the catalog:
+ * `setting:<key>` and `capability:<id>`. A variable named in prose, a skill for everyone and a part's own runbook
+ * that names none of its items cover nothing.
+ */
+export function uncoveredItems(skills, capabilities, settings, exemptions = EXEMPTIONS) {
+  const named = { capabilities: new Set(), settings: new Set() };
   for (const skill of skills) {
+    if (skill.audience !== "administrators" && skill.frontmatter?.metadata?.audience !== "administrators") continue;
     const names = namedIn(skill.text);
     for (const id of names.capabilities) named.capabilities.add(id);
     for (const key of names.settings) named.settings.add(key);
-    for (const variable of names.variables) named.variables.add(variable);
   }
-  const variableOf = new Map(settings.map((setting) => [setting.key, setting.variable]));
-  const settingNamed = (key) => named.settings.has(key) || named.variables.has(variableOf.get(key));
-  return [...parts.values()]
-    .filter((entry) => !added.has(entry.part) && !entry.settings.some(settingNamed) && !entry.capabilities.some((id) => named.capabilities.has(id)))
-    .sort((left, right) => left.part.localeCompare(right.part));
+  const parts = new Map();
+  const of = (part) => parts.get(part) ?? parts.set(part, { part, settings: [], capabilities: [] }).get(part);
+  const exempt = (part, id) => Object.hasOwn(exemptions[part] ?? {}, id);
+  for (const { key, part } of settings) if (!named.settings.has(key) && !exempt(part, key)) of(part).settings.push(key);
+  for (const definition of capabilities) {
+    if (definition.administrative && !named.capabilities.has(definition.id) && !exempt(definition.module, definition.id)) of(definition.module).capabilities.push(definition.id);
+  }
+  return [...parts.values()].sort((left, right) => left.part.localeCompare(right.part));
+}
+
+/** What is wrong with the list of exemptions: an item no part declares, one a runbook names after all, a missing reason. */
+export function exemptionProblems(skills, capabilities, settings, exemptions = EXEMPTIONS) {
+  const declared = new Map([...settings.map(({ key, part }) => [key, part]), ...capabilities.filter((definition) => definition.administrative).map(({ id, module }) => [id, module])]);
+  const covered = uncoveredItems(skills, capabilities, settings, {});
+  const open = new Set(covered.flatMap((entry) => [...entry.settings, ...entry.capabilities]));
+  const found = [];
+  for (const [part, items] of Object.entries(exemptions)) {
+    for (const [id, reason] of Object.entries(items)) {
+      if (declared.get(id) !== part) found.push(`${part}: the exemption of ${id} names nothing ${part} declares as a setting or an administrative capability`);
+      else if (!open.has(id)) found.push(`${part}: ${id} is exempted and a runbook names it: remove the exemption`);
+      if (typeof reason !== "string" || reason.trim().length < 20) found.push(`${part}: the exemption of ${id} says why in a sentence`);
+    }
+  }
+  return found;
 }
 
 /** The variables the optional services document for themselves (services/<name>/README.md), which a runbook may name. */
@@ -116,11 +168,10 @@ export function serviceVariables(root) {
 }
 
 /**
- * Checks every skill of a server against what the server has. Answers the broken rules and the report's lines.
- * `server` is what scripts/capabilities.mjs read: its skills, its capabilities, its settings each with the part that
- * declares it and its variable, the variables besides, and its version.
+ * Checks every skill of a server against what the server has, and that a runbook for administrators names every
+ * setting and administrative capability that is not exempted. Answers the broken rules.
  */
-export function checkSkills(server) {
+export function checkSkills(server, exemptions = EXEMPTIONS) {
   const known = {
     version: server.version,
     capabilities: new Set(server.capabilities.map((definition) => definition.id)),
@@ -128,12 +179,10 @@ export function checkSkills(server) {
     variables: new Set([...server.settings.map((setting) => setting.variable), ...server.variables]),
   };
   const problems = server.skills.flatMap((skill) => skillProblems(skill, known));
-  const report = uncoveredParts(server.skills, server.capabilities, server.settings).map((entry) => {
-    const has = [
-      ...(entry.settings.length ? [`${entry.settings.length} setting${entry.settings.length === 1 ? "" : "s"}`] : []),
-      ...(entry.capabilities.length ? [`${entry.capabilities.length} administrative capabilit${entry.capabilities.length === 1 ? "y" : "ies"}`] : []),
-    ].join(", ");
-    return `${entry.part}: ${has}`;
-  });
-  return { problems, report };
+  for (const entry of uncoveredItems(server.skills, server.capabilities, server.settings, exemptions)) {
+    const items = [...entry.settings.map((key) => `setting:${key}`), ...entry.capabilities.map((id) => `capability:${id}`)];
+    problems.push(`${entry.part}: no runbook for administrators names ${items.join(", ")}: name each in the runbook that sets it up, or exempt it with its reason in scripts/skills.mjs (EXEMPTIONS)`);
+  }
+  problems.push(...exemptionProblems(server.skills, server.capabilities, server.settings, exemptions));
+  return { problems };
 }

@@ -75,7 +75,7 @@
 - { name: "area:contacts", color: "c8e6c9", description: "modules/contacts" }
 - { name: "area:media", color: "c8e6c9", description: "modules/media" }
 - { name: "area:protocols", color: "ffe0b2", description: "protocols/http, protocols/mcp, protocols/ag-ui" }
-- { name: "area:connectors", color: "ffe0b2", description: "connectors/storage, connectors/nextcloud" }
+- { name: "area:connectors", color: "ffe0b2", description: "connectors/storage, connectors/nextcloud, connectors/slack, connectors/feishu" }
 - { name: "area:interfaces", color: "ffe0b2", description: "interfaces/" }
 - { name: "area:web", color: "ffe0b2", description: "apps/web" }
 - { name: "area:api", color: "ffe0b2", description: "apps/api, apps/worker, apps/collab" }

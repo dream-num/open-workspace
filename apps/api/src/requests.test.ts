@@ -229,21 +229,35 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const quotes = () => mails.filter((mail) => mail.kind === "quote").length;
         const sentBefore = quotes();
         assert.deepEqual(await done("apfixture.quote.send", quote, assistant.headers), { sent: sentBefore + 1 });
+        // A retry is answered what the approved act answered, without doing it again (issue 483).
         for (let retry = 0; retry < 2; retry++) {
           const retried = await call("apfixture.quote.send", quote, assistant.headers);
-          assert.ok(retried.ok ? retried.value.sent === sentBefore + 1 : retried.value.code === "conflict", JSON.stringify(retried.value));
+          assert.deepEqual([retried.ok, retried.value], [true, { sent: sentBefore + 1 }]);
         }
         // Under an idempotency key of its own the same quote is another operation, which is asked about on its own.
         const keyed = await call("apfixture.quote.send", quote, assistant.headers, "another-operation");
         assert.deepEqual([keyed.ok, keyed.value.detail?.request?.state, keyed.value.detail?.request?.id === asked.id], [false, "waiting", false]);
         assert.equal(quotes(), sentBefore + 1);
         assert.ok((await ok<WorkspaceRequest>("workspace.request.get", { id: asked.id }, member)).usedAt);
+        // Issue 483: under a key of the app's own, once approved and done, the same call with the same input answers
+        // what it answered and is not done again; the key with another input is a conflict, not a new act to ask about.
+        const ownKey = `quote-once-${channel}`;
+        const keyedQuote = { ...quote, subject: "Quote, keyed" };
+        const askedKeyed = await call("apfixture.quote.send", keyedQuote, assistant.headers, ownKey);
+        assert.deepEqual([askedKeyed.ok, askedKeyed.value.detail?.request?.state], [false, "waiting"], JSON.stringify(askedKeyed.value));
+        await ok("workspace.request.decide", { id: askedKeyed.value.detail.request.id, decision: "approve" }, member);
+        const sentKeyed = await done("apfixture.quote.send", keyedQuote, assistant.headers, ownKey);
+        assert.deepEqual(sentKeyed, { sent: sentBefore + 2 });
+        for (let retry = 0; retry < 2; retry++) assert.deepEqual(await done("apfixture.quote.send", keyedQuote, assistant.headers, ownKey), sentKeyed);
+        const otherInput = await call("apfixture.quote.send", { ...keyedQuote, subject: "Something else" }, assistant.headers, ownKey);
+        assert.deepEqual([otherInput.ok, otherInput.value.code], [false, "conflict"], JSON.stringify(otherInput.value));
+        assert.equal(quotes(), sentBefore + 2);
         // Another recipient, or another version of the attachment, is another act: it asks again.
         for (const changed of [{ ...quote, to: ["li@customer.example"] }, { ...quote, attachments: [{ id: sheet, version: "2" }] }]) {
           const other = (await refused("apfixture.quote.send", changed, assistant.headers, "approve_yourself")).detail!.request!;
           assert.deepEqual([other.state, other.id === asked.id], ["waiting", false]);
         }
-        assert.equal(quotes(), sentBefore + 1);
+        assert.equal(quotes(), sentBefore + 2);
         // Two calls at once under one approval: the one that claims it runs, the other is asked again (AGP-031).
         const notice = { mailbox, to: ["chen@customer.example"], subject: "Notice" };
         const notices = () => mails.filter((mail) => mail.kind === "notice").length;
@@ -305,7 +319,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         assert.equal((await ok<WorkspaceRequest>("workspace.request.get", { id: pending }, member)).state, "lapsed");
         await undecidable();
         assert.equal((await call("apfixture.quote.send", quote, assistant.headers, "another-operation")).ok, false);
-        assert.equal(quotes(), sentBefore + 1);
+        assert.equal(quotes(), sentBefore + 2);
 
         // The mail grant is taken back alone: the assistant still edits the sheet and cannot send.
         const items = await ok<GrantItem[]>("identity.app.grant.list", { app: assistant.client }, member);
@@ -314,7 +328,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         assert.equal((await done("drive.file.update", { id: sheet, name: "Quote for Chen" }, assistant.headers)).name, "Quote for Chen");
         assert.equal((await refused("apfixture.mail.send", { mailbox, to: ["grace"], subject: "Again" }, assistant.headers, "approve_yourself")).detail!.act, "send_as");
         assert.equal((await refused("apfixture.quote.send", quote, assistant.headers, "approve_yourself")).detail!.request, undefined, "without the grant nobody is asked to confirm");
-        assert.equal(mails.length, before + 4);
+        assert.equal(mails.length, before + 5);
       });
 
       await t.test(`${channel}: a request routed and kept (AGP-AT-05)`, async () => {

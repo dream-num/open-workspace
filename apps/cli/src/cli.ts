@@ -147,6 +147,8 @@ export const usage = `Open Workspace from a terminal.
                                   Sign in: confirm the code it shows in your browser. Add administer to the scope
                                   to administer, if you may. A workspace of one's own needs no login.
   logout                          Take this terminal's access back.
+  status | whoami [--json]        Where this terminal is signed in, as whom, with what, and until when you
+                                  trust it, if you chose to when you confirmed its sign-in.
   backup [--to <directory>] [--key-file <file>]
                                   On the server's machine, with its settings: one consistent backup set while it runs.
   backup verify <directory> [--key-file <file>]
@@ -247,7 +249,7 @@ async function login(terminal: Terminal, args: string[], defaultServer: string) 
   if (!started.ok) throw new CliError(`The server would not start signing in: ${String(device.error_description ?? device.error ?? started.status)}`);
   terminal.out(`To sign in, open ${String(device.verification_uri)} and enter the code ${String(device.user_code)}`);
   if (device.verification_uri_complete) terminal.out(`or open ${String(device.verification_uri_complete)}`);
-  terminal.out("Waiting for you to confirm it…");
+  terminal.out("Waiting for you to confirm it… There you may also trust this terminal for a while, so that what asks you first runs without asking.");
 
   let interval = Number(device.interval ?? 5) * 1000;
   const until = terminal.now() + Number(device.expires_in ?? 600) * 1000;
@@ -264,6 +266,8 @@ async function login(terminal: Terminal, args: string[], defaultServer: string) 
       if (organization?.ok) stored.organization = String((organization.body as { name?: string }).name ?? "");
       await save(terminal, stored);
       terminal.out(`Signed in to ${server}${stored.organization ? `, in ${stored.organization}` : ""}, to ${stored.scope.split(" ").join(", ")}.`);
+      const connection = await connectionOf(terminal, { server, stored });
+      if (connection?.trustedUntil) terminal.out(trustLine(connection.trustedUntil));
       return exitCodes.ok;
     }
     if (answer.error === "authorization_pending") continue;
@@ -328,6 +332,33 @@ async function call(terminal: Terminal, session: Session, path: string, input?: 
     ? { headers: { Accept: "application/json", ...headers } }
     : { method: "POST", body: JSON.stringify(input), headers: { Accept: "application/json", "Content-Type": "application/json", ...headers } });
   return { ok: response.ok, status: response.status, body: await json(response) };
+}
+
+/** The connection this terminal signed in with, as the server has it now (identity.connection.get), when it answers. */
+interface Connection { app: string; name: string; grant: string; person: { id: string; name: string; email?: string }; workspace: { id: string; name?: string }; scopes: string[]; trustedUntil?: number }
+async function connectionOf(terminal: Terminal, session: Session): Promise<Connection | undefined> {
+  const answer = await call(terminal, session, routes.capability("identity.connection.get"), {}).catch(() => undefined);
+  return answer?.ok ? answer.body as Connection : undefined;
+}
+const trustLine = (until: number) => `This terminal is trusted until ${new Date(until).toISOString()}: what would ask you first runs without asking, and what is forbidden stays forbidden. Stop trusting it in My agents.`;
+
+/** `status` and `whoami`: where this terminal is signed in, as whom, with what, and until when it is trusted. */
+async function status(terminal: Terminal, session: Session, json: boolean) {
+  if (!session.stored) {
+    if (json) terminal.out(JSON.stringify({ server: session.server, signedIn: false }));
+    else terminal.out(`Not signed in to ${session.server}: commands act as the person of a workspace of one's own, or run open-workspace login.`);
+    return exitCodes.ok;
+  }
+  const connection = await run(terminal, session, "identity.connection.get", {}) as Connection;
+  if (json) {
+    terminal.out(JSON.stringify({ server: session.server, signedIn: true, ...connection }, null, 2));
+    return exitCodes.ok;
+  }
+  terminal.out(`Signed in to ${session.server} as ${connection.person.email ?? connection.person.name}${connection.workspace.name ? `, in ${connection.workspace.name}` : ""}, through ${connection.name}.`);
+  terminal.out(`Allowed to: ${connection.scopes.join(", ")}.`);
+  terminal.out(connection.trustedUntil ? trustLine(connection.trustedUntil)
+    : "Not trusted: acts that cannot be undone or that leave the workspace ask you first. Sign in again to trust this terminal for a while.");
+  return exitCodes.ok;
 }
 
 async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
@@ -846,7 +877,11 @@ async function skills(terminal: Terminal, session: Session, args: string[]) {
   if (sub === "list" || sub === undefined) {
     const listed = await run(terminal, session, "workspace.skills.list", {}) as { name: string; description: string; version: string }[];
     if (asJson) print(terminal, listed);
-    else for (const skill of listed) terminal.out(`${skill.name.padEnd(12)} ${skill.description}`);
+    else {
+      // One column for the names, as wide as the longest: the administrators' runbooks have long names.
+      const width = Math.max(12, ...listed.map((skill) => skill.name.length));
+      for (const skill of listed) terminal.out(`${skill.name.padEnd(width)} ${skill.description}`);
+    }
     return exitCodes.ok;
   }
   if (sub === "get") {
@@ -914,6 +949,9 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
         terminal.out(`Signed out of ${stored.server}.`);
         return exitCodes.ok;
       }
+      case "status":
+      case "whoami":
+        return await status(terminal, await sessionOf(terminal, server), jsonErrors);
       case "capabilities": {
         for (const entry of await catalogOf(terminal, await sessionOf(terminal, server))) {
           terminal.out(`${entry.id.padEnd(36)} ${entry.kind.padEnd(8)} ${entry.availability.state === "ready" ? "ready" : `${entry.availability.state}: ${entry.availability.reason ?? ""}`}`);

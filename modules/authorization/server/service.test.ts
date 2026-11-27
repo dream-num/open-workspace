@@ -434,3 +434,35 @@ test("a person's agent holds its person's access at most, cut to its rules, and 
   accounts.set("agent-bob", { person: "bob", active: false });
   assert.match((await refused(authorization.check(agentOf("bob"), file("budget"), "read"))).message, /suspended/);
 });
+
+test("who gains by a move: those the new place gives a role or a higher one, the mover left out, told only to who may list access (issue #481)", async () => {
+  const authorization = setup();
+  const at = (parents: string[], boundary?: Placement["boundary"]): Placement => ({ owner: "ada", parents, ...(boundary ? { boundary } : {}) });
+  // Ada's budget is in plans and shared with Grace as a viewer; Ada's archive gives Grace editor and Hedy viewer.
+  await authorization.grant(as("ada"), file("budget"), { kind: "user", id: "grace" }, "viewer");
+  await authorization.grant(as("ada"), file("archive"), { kind: "user", id: "hedy" }, "viewer");
+  await authorization.grant(as("ada"), file("archive"), { kind: "user", id: "grace" }, "editor");
+  const before = tree.get("budget")!;
+  assert.deepEqual(await authorization.gains!(as("ada"), file("budget"), before, at(["archive"])), [
+    { subject: { kind: "user", id: "grace" }, role: "editor", had: "viewer" },
+    { subject: { kind: "user", id: "hedy" }, role: "viewer" },
+  ]);
+  // Back to where it is, or into a folder that gives nobody more, nobody gains.
+  assert.deepEqual(await authorization.gains!(as("ada"), file("budget"), before, before), []);
+  assert.deepEqual(await authorization.gains!(as("ada"), file("budget"), before, at([])), []);
+
+  // A shared drive's members come with the drive: those who see the file already at that role gain nothing, and the
+  // mover, a member as well, is not counted.
+  const drive = (members: [string, Role][]) => ({ id: "drive", role: "manager" as const, members: async () => members.map(([id, role]) => ({ subject: { kind: "user" as const, id }, role })) });
+  assert.deepEqual(await authorization.gains!(as("ada"), file("budget"), before, at(["drive"], drive([["ada", "manager"], ["grace", "viewer"], ["bob", "editor"]]))), [
+    { subject: { kind: "user", id: "bob" }, role: "editor" },
+  ]);
+  // Out of a shared drive into the mover's own files, the mover becomes its owner and nobody else gains.
+  assert.deepEqual(await authorization.gains!(as("ada"), file("budget"), at(["drive"], drive([["ada", "manager"], ["bob", "editor"]])), at([])), []);
+
+  // Who may not list who has access where the file would go is told nothing of it.
+  await authorization.setSetting(as("ada"), file("archive"), "collaborators.view", "manager", 0);
+  await authorization.grant(as("ada"), file("plans"), { kind: "user", id: "grace" }, "editor");
+  assert.equal((await refused(authorization.gains!(as("grace"), file("budget"), before, at(["archive"])))).code, "forbidden");
+  assert.equal((await refused(authorization.gains!(as("stranger"), file("budget"), before, at(["archive"])))).code, "not_found");
+});

@@ -19,7 +19,9 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { inverseCall, reversibleAct } from "@open-workspace/server-core/undo";
 import type { OwnAgentAccounts } from "./agents.ts";
-import type { AppsRepository } from "./apps-repository.ts";
+import type { AppClient, AppsRepository, TerminalTrust } from "./apps-repository.ts";
+import type { ConfigReader } from "@open-workspace/server-core/config/service";
+import { heldUntil, mayBeTrusted, trustLongest } from "./trust.ts";
 
 /*
  * "My agents" (AP4; AGP-003, AGP-040 to AGP-044; decision 0069, item 7): each person's agents, what each may do and
@@ -66,6 +68,8 @@ export interface MyAgentsOptions {
   events?: Events;
   /** Looked up at each call: the module that runs the inside agent starts after this one, and may be absent. */
   feed(): InsideAgentFeed | undefined;
+  /** The settings, for the organization's longest trust in a terminal, which cuts the trust shown (trust.ts). */
+  configuration?: ConfigReader;
   now?(): number;
 }
 
@@ -93,6 +97,13 @@ export function myAgents(options: MyAgentsOptions) {
     // What a person's agents may do, and taking it back, is the person's own to decide: never an agent's or an app's.
     if (context.delegation || context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", `Only a person themselves can ${what}.`, { detail: { resolution: "sign_in" } });
     return context.actor.id;
+  }
+
+  /** Until when the person trusts a terminal of the app now, as its tokens' calls are trusted (trust.ts). */
+  async function trustShown(client: AppClient, trust: TerminalTrust | undefined, workspace: string): Promise<{ trustedUntil?: number }> {
+    if (!trust || !mayBeTrusted(client)) return {};
+    const until = heldUntil(trust, await trustLongest(options.configuration, workspace), now());
+    return until ? { trustedUntil: until } : {};
   }
 
   /** The names of the Drive files and folders among these that the reader may see now, read as the reader. */
@@ -159,12 +170,13 @@ export function myAgents(options: MyAgentsOptions) {
     const granters = new Map((await memberships.people(context.workspace, [...new Set(here.map((item) => item.grantedBy))])).map((entry) => [entry.id, entry.name]));
     // Every organization's grants are listed, each under its organization's name (AGP-040, AGF-030). Only the
     // organization the person works in now can change them: the grant's items are managed in their own organization.
-    for (const { grant, client, workspaceName } of granted) {
+    for (const { grant, client, workspaceName, trust } of granted) {
       const signIn = Boolean(await apps!.ssoApp(client.id));
       const organizationName = workspaceName ?? organizations.find((entry) => entry.id === grant.workspace)?.name;
       found.push({
         kind: "app", id: client.id, name: client.name, workspace: grant.workspace, ...(organizationName ? { workspaceName: organizationName } : {}), ...(client.uri ? { uri: client.uri } : {}),
-        grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}), state: "active",
+        grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
+        ...await trustShown(client, trust, grant.workspace), state: "active",
         items: await Promise.all(items.get(grant.id)!.map(async (item) => {
           const name = (grant.workspace === context.workspace && item.resource.id ? names.get(item.resource.id) : undefined)
             ?? await ownName(person, organizations, grant.workspace, item.resource.kind, item.resource.id);
@@ -259,6 +271,7 @@ export function myAgents(options: MyAgentsOptions) {
         id: latest.id, operation, at: latest.at, capability: latest.capability, title: note?.title ?? firstSentence(definition?.description ?? latest.capability), acts,
         ...(detail.reaches?.length ? { reaches: detail.reaches } : {}), outcome, ...(code ? { code } : {}), ...(resolution ? { resolution } : {}),
         ...(note?.reason ? { reason: note.reason } : {}), ...(detail.rule ?? note?.rule ? { rule: { key: (detail.rule ?? note!.rule!).key, level: (detail.rule ?? note!.rule!).level } } : {}),
+        ...(detail.trusted ? { trusted: true } : {}),
         ...(request ? { request } : {}), ...(detail.resource ?? note?.resource ? { resource: detail.resource ?? note!.resource! } : {}),
         ...(detail.resourceRevision !== undefined ? { revision: detail.resourceRevision } : {}), ...(note?.sources?.length ? { sources: note.sources } : {}), ...(detail.recipients?.length ? { recipients: detail.recipients } : {}),
         ...(detail.connection ? { outside: detail.connection } : {}),
@@ -403,7 +416,7 @@ export function myAgents(options: MyAgentsOptions) {
     define<Record<string, never>>({
       ...base, id: "identity.agent.list", kind: "query", effect: "none", idempotent: true, channels: everywhere, requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: AGENT_RESOURCE }],
-      description: "Lists the caller's agents (My agents): their own Workspace Agent in each organization they belong to, with whether it is active, paused or suspended, and every outside agent or app they connected, one entry for each organization its grant is for. Each app has its grant, its scopes, when it was granted and last used, and its items: the acts allowed, on which resource and toward whom, who granted each, when it ends, when it was last used and whether it was taken back. `rules` are the rules in effect for the caller's agents in the active organization, each with the level that set it and whether a level above locked it. Narrow or take back an item with identity.app.grant.narrow and identity.app.grant.revoke, disconnect an app with identity.app.revoke, pause the Workspace Agent with identity.agent.pause.",
+      description: "Lists the caller's agents (My agents): their own Workspace Agent in each organization they belong to, with whether it is active, paused or suspended, and every outside agent or app they connected, one entry for each organization its grant is for. Each app has its grant, its scopes, when it was granted and last used, and its items: the acts allowed, on which resource and toward whom, who granted each, when it ends, when it was last used and whether it was taken back. `rules` are the rules in effect for the caller's agents in the active organization, each with the level that set it and whether a level above locked it. Narrow or take back an item with identity.app.grant.narrow and identity.app.grant.revoke, disconnect an app with identity.app.revoke, pause the Workspace Agent with identity.agent.pause. An app signed in from a terminal its person trusts has `trustedUntil`: until then a rule that says ask first does not ask for its calls; stop trusting it with identity.app.trust.end.",
       input: { type: "object", additionalProperties: false, properties: {} }, output: agentListSchema,
     }, (_input, context) => list(context)),
     define<Record<string, never>>({

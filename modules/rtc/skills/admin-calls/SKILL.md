@@ -40,23 +40,33 @@ Almost everything here is the **deployment's**: `WORKSPACE_` variables of the se
 ### Audio and video
 
 1. The administrator runs a media service (Outside the workspace, 1): the project's own, on mediasoup, or any that speaks the workspace's media protocol.
-2. On the workspace's machine: `WORKSPACE_RTC_MEDIA_URL`, the service's private address; `WORKSPACE_RTC_MEDIA_SECRET`, a secret of at least 32 bytes that both sides have; `WORKSPACE_RTC_GRANT_KEY`, the key every workspace machine signs and checks join grants with. The two secrets are made and typed by the administrator on the machines, the same media secret on both sides. Restart the workspace.
+2. On the workspace's machine: `setting:rtc.mediaUrl` (`WORKSPACE_RTC_MEDIA_URL`), the service's private address; `setting:rtc.mediaSecret` (`WORKSPACE_RTC_MEDIA_SECRET`), a secret of at least 32 bytes that both sides have; `setting:rtc.grantKey` (`WORKSPACE_RTC_GRANT_KEY`), the key every workspace machine signs and checks join grants with. `setting:rtc.provider` names the implementation that carries the media, `mediasoup` unless another is registered. The two secrets are made and typed by the administrator on the machines, the same media secret on both sides. Restart the workspace.
 3. `WORKSPACE_RTC_MEDIA_REGION`: the region the media service runs in, by its id in Admin › Account › Data regions. Left empty, an organization whose policy limits where its data is processed has calls without audio or video.
 4. Read `capability:rtc.deployment.check`: `media`, `grantKey`, `network` and `lease` should be `ok`.
 
 ### Networks that block media: STUN and TURN
 
 1. The administrator runs a TURN server (Outside, 2); the workspace has none of its own.
-2. On the workspace's machine: `WORKSPACE_RTC_TURN_URLS`, the addresses by commas, such as `stun:stun.example.com:3478` and `turns:turn.example.com:443?transport=tcp`; `WORKSPACE_RTC_TURN_SECRET`, the secret the TURN server shares, from which each device gets a short-lived credential of its own (`setting:rtc.turnCredentialSeconds`, a day unless changed). Restart.
+2. On the workspace's machine: `setting:rtc.turnUrls` (`WORKSPACE_RTC_TURN_URLS`), the addresses by commas, such as `stun:stun.example.com:3478` and `turns:turn.example.com:443?transport=tcp`; `setting:rtc.turnSecret` (`WORKSPACE_RTC_TURN_SECRET`), the secret the TURN server shares, from which each device gets a short-lived credential of its own (`setting:rtc.turnCredentialSeconds`, a day unless changed). Restart.
 3. Read the checks `turn` and `relay`. Offer TURN over TCP or TLS besides UDP: a network that lets only TCP or TLS out cannot use a relay set over UDP alone.
 
 ### Recording
 
 1. The administrator runs a recorder (Outside, 3) and allows its receiving address at the media service.
-2. On the workspace's machine: `WORKSPACE_RECORDING_URL`, the recorder's private address; `WORKSPACE_RECORDING_SECRET`, at least 32 bytes, shared with the recorder; `WORKSPACE_RECORDING_REGION`, where it runs; and `setting:recording.exitAddresses` (`WORKSPACE_RECORDING_EXIT_ADDRESSES`), the addresses a recorder may ask tracks to be sent to. Restart.
+2. On the workspace's machine: `setting:recording.recorderUrl` (`WORKSPACE_RECORDING_URL`), the recorder's private address; `setting:recording.recorderSecret` (`WORKSPACE_RECORDING_SECRET`), at least 32 bytes, shared with the recorder, typed by the administrator on the machines; `WORKSPACE_RECORDING_REGION`, where it runs; and `setting:recording.exitAddresses` (`WORKSPACE_RECORDING_EXIT_ADDRESSES`), the addresses a recorder may ask tracks to be sent to. Restart.
 3. `setting:recording.allowed`: whether an authorized host may record. It is a limit: off unless the deployment turns it on (`WORKSPACE_RECORDING_ALLOWED=true`), and an organization may turn it off for itself, never on beyond the deployment. Ask first: from then on calls may be recorded, and everyone in a recorded call sees that it is.
 4. `setting:recording.retentionDays`: the most days a recording is kept; an organization may shorten the deployment's limit.
 5. `setting:recording.transcription`: whether a transcript is made by itself once a recording ends: `off`, `ready` (after a complete recording) or `ready-or-partial`. Nothing starts by itself unless an administrator says so; where no transcript can be made, the recording says `not_configured` and stays as it is.
+
+### Limits and times, the deployment's
+
+Leave them as they are unless a check or the administrator's measurements say otherwise; each is a `WORKSPACE_` variable read at the next start:
+
+- `setting:rtc.mediaTimeoutSeconds` (5): how long the workspace waits for the media service before asking what became of a request; `setting:recording.recorderTimeoutSeconds` (10), the same for the recorder.
+- `setting:rtc.signalingBurst` (120) and `setting:rtc.signalingPerSecond` (20): how many signaling requests one device may send at once and then each second. Joining a call of sixteen takes about sixty: raise the burst only for larger calls.
+- `setting:rtc.mediaLeaseSeconds` (5): how long the media service lets a device's media go on without the workspace renewing it, the longest a removal takes to stop media when the workspace cannot reach the service.
+- `setting:rtc.reconnectGraceSeconds` (30): how long a device whose connection dropped keeps its place in a call.
+- `setting:rtc.joinGrantSeconds` (60): how long a join grant stays valid.
 
 ### The organization's own choices
 

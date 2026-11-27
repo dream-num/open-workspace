@@ -47,7 +47,9 @@ function descendants(catalog: OwnedFile[], id: string) {
 }
 
 /** Check the planned placement, then recheck permissions and placement in the write transaction. */
-export async function prepareMove(repository: FilesRepository, access: FilesAccess, caller: Caller, id: string, patch: FilePatch) {
+export async function prepareMove(repository: FilesRepository, access: FilesAccess, caller: Caller, id: string, patch: FilePatch,
+  /** Run in the write transaction after the checks, with the store and where the file goes: a confirmed move's hold. */
+  hold?: (store: FilesRepository, parentId: string | null) => Promise<void>) {
   const { workspace, user } = caller;
   const catalog = await repository.catalog(workspace);
   const previous = catalog.find((file) => file.id === id);
@@ -81,7 +83,7 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
     if (next.parentId !== entry.parentId || JSON.stringify(pathOf(current, ids)) !== expectedPath) {
       throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");
     }
-    await access.checkMove(store, caller, id, next.parentId, "parentId" in patch ? [...actions, "move"] : actions);
+    await access.checkMove(store, caller, id, next.parentId, "parentId" in patch ? [...actions, "move"] : actions, hold && (() => hold(store, next.parentId)));
     const currentDrives = source || target ? await store.teamDrives(workspace, user) : [];
     if (JSON.stringify(teamState(currentDrives)) !== expectedDrives) {
       throw new WorkspaceError("conflict", "Access or the destination changed. Try moving the file again.");

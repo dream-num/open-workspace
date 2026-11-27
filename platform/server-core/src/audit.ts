@@ -58,6 +58,11 @@ export interface AuditRecord {
     /** For a call a person's agent was refused or asked about: the rule of the agent's that decided, and who set it (decision 0042). */
     rule?: { key: string; level: string; decision: "forbidden" | "ask" };
     /**
+     * For a call that ran without asking under a rule that says "ask first", because its person trusts the terminal
+     * its app signed in from (a device sign-in): the rule, its level, and until when the trust holds.
+     */
+    trusted?: { rule: string; level: string; until: number };
+    /**
      * For a machine joining, leaving or removed from the cluster (N2): which machine, what it asked to run, where it
      * called from, and for a refused join, why (`JoinRefusal` in platform/core/src/cluster.ts).
      */

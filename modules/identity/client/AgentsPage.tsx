@@ -16,7 +16,8 @@ import "./agents.css";
  * My agents (AGP-040 to AGP-042), from the account menu: the person's own Workspace Agent and every outside agent or
  * app they connected, in each organization. Permissions says, for each, what it may do, on which resources and toward
  * whom, who granted it, when it ends and when it was last used, and which rules the organization locked; the person
- * narrows a permission, takes one back, disconnects the app, or pauses their own agent. Activity says what each did,
+ * narrows a permission, takes one back, disconnects the app, stops trusting a terminal they trusted, or pauses their own
+ * agent. Activity says what each did,
  * by task (AgentActivity.tsx). The page follows the account pages beside it, after Google Account's "Your connections
  * to third-party apps & services": a title, a lead, then cards (docs/ui/sign-in.md, "My agents").
  *
@@ -165,6 +166,14 @@ function AgentCard({ agent, here, onChange, attempt }: { agent: AgentView; here:
         {agent.signIn && <p>{t("identity.agents.signInOnly")}</p>}
         {!agent.signIn && !live.length && <p>{t("identity.agents.noItems")}</p>}
       </div>
+      {agent.trustedUntil !== undefined && <div className="ca-row ma-trusted">
+        <p><strong>{t("identity.agents.trustedUntil", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(agent.trustedUntil) })}</strong></p>
+        <p className="ma-note">{t("identity.agents.trustedLead")}</p>
+        {here && <div className="ma-actions">
+          <button type="button" className="secondary" aria-label={t("identity.agents.stopTrustingOf", { agent: name, organization })}
+            onClick={() => attempt(() => callCapability("identity.app.trust.end", { grant: agent.grant }))}>{t("identity.agents.stopTrusting")}</button>
+        </div>}
+      </div>}
       {live.length > 0 && <ul className="ma-items" aria-label={t("identity.agents.itemsOf", { agent: name })}>
         {live.map((item) => <Item key={item.id} item={item} agent={agent} here={here} organization={organization} onChange={onChange} attempt={attempt}/>)}
       </ul>}

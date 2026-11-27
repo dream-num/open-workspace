@@ -186,8 +186,12 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     const task = realTask.id;
     const posted = { ...target, id: task + "-answer-0", text: "@Poll has an answer", task };
     const reply = posted.id;
-    const answer = await read(reply, member);
+    // A guest is in this room, and the reply item is for the organization's people: the task kept its answer (CHAT-103).
+    assert.equal((await call("chat.message.get", { conversation, message: reply }, member)).error, true);
+    assert.equal((await registry.mentionTask("default", task))?.kept, "audience");
+    // An app's post without a limit on whom it reaches goes in, as before.
     assert.equal(await getPosts().post(posted), reply);
+    const answer = await read(reply, member);
     assert.deepEqual(answer.sender, { kind: "app", id, name: "Poll" });
     assert.equal(answer.text, posted.text);
     const orderedTask = "sequences-" + task;

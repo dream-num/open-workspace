@@ -37,6 +37,10 @@ import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-co
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { join } from "node:path";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
+import { MENTIONABLE, type Mentionable } from "@open-workspace/server-core/mentionable";
+import { MENTION_TASK_RECORD, TASK_BEARER, TASK_CREDENTIALS, type AuthenticateTaskBearer, type ReadMentionTask, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import { grantStore } from "./grant-store.ts";
 import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
@@ -45,7 +49,7 @@ import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, ty
 import { serviceAccountSettings } from "./service-accounts.ts";
 import { ownAccounts, ownAccountSettings } from "./own-accounts.ts";
 import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
-import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
+import { secretKey, SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { agentAccounts } from "./agents.ts";
 import { signInServiceSettings } from "./openid.ts";
@@ -115,8 +119,8 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
@@ -128,8 +132,12 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
+        readTask: async (workspace, task, purpose) => services.find(MENTION_TASK_RECORD)?.(workspace, task, purpose),
+        mentionable: () => services.find(MENTIONABLE), authorization: () => services.find(AUTHORIZATION),
       });
       services.provide(IDENTITY, signIn.identity);
+      services.provide(TASK_CREDENTIALS, signIn.taskCredentials);
+      services.provide(TASK_BEARER, signIn.authenticateTask);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
       // People's approved browsers (EN2): without a store of them, no browser stands and none is approved.
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
@@ -213,8 +221,8 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
-  { identity: Identity; sessionCookie: string; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
+  extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail; readTask?: ReadMentionTask; mentionable?: () => Mentionable | undefined; authorization?: () => Authorization | undefined } = {}):
+  { identity: Identity; sessionCookie: string; taskCredentials: TaskCredentials; authenticateTask: AuthenticateTaskBearer; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
@@ -328,7 +336,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
   const apps = extra.apps && appsServer({
     page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf,
-    secrets: extra.secrets,
+    secrets: extra.secrets, readTask: extra.readTask, mentionable: extra.mentionable, authorization: extra.authorization,
+    taskKey: () => secretKey(config.secretKey, join(config.data, "secret.key")),
     // A tool signing the person out ends this browser's session, as signing out on the page does (K8).
     async endSession(request) {
       const token = readCookie(request.headers.cookie, sessionCookie);
@@ -541,7 +550,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       browserSide?.serve(app);
       return {
         capabilities: [
-          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
         ],
         notes: () => installation ? [] : [
@@ -552,5 +561,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
       };
     },
   };
-  return { identity, sessionCookie, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
+  const taskCredentials = apps?.taskCredentials ?? {
+    async end() {}, async grantItems() { return []; }, async consentUrl() { return undefined; },
+    async reference() { throw new SettingError("Task credentials require the store of apps."); },
+  };
+  return { identity, sessionCookie, serviceAccounts, taskCredentials, authenticateTask: apps?.authenticateTask ?? (async () => undefined),
+    ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
 }

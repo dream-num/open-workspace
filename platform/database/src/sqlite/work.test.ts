@@ -1,8 +1,9 @@
 import { outboxContract } from "@open-workspace/server-core/events/testing";
+import { requestRepositoryContract } from "@open-workspace/server-core/requests/testing";
 import { taskRepositoryContract } from "@open-workspace/server-core/tasks/testing";
 import { auditContract, idempotencyContract } from "@open-workspace/server-core/work/testing";
 import { openTestDatabase } from "../testing/sqlite.ts";
-import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteTasks } from "./work.ts";
+import { sqliteAudit, sqliteIdempotency, sqliteOutbox, sqliteRequests, sqliteTasks } from "./work.ts";
 import { automationRepositoryContract } from "@open-workspace/automation-server/testing";
 import { sqliteAutomation } from "./automation.ts";
 import { calendarRepositoryContract } from "@open-workspace/calendar-server/testing";
@@ -23,6 +24,7 @@ function database() {
 }
 
 taskRepositoryContract("sqlite", () => sqliteTasks(database()));
+requestRepositoryContract("sqlite", () => sqliteRequests(database()));
 outboxContract("sqlite", () => sqliteOutbox(database()));
 auditContract("sqlite", () => sqliteAudit(database()));
 idempotencyContract("sqlite", () => sqliteIdempotency(database()));

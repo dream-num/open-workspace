@@ -178,6 +178,9 @@ export const agentAccountRow = (row: AgentAccountRow) => ({
 });
 // AGP-041: a person pauses their own agent in My agents. The account stays, with its name and its history.
 const agentPause = (big: string) => `ALTER TABLE agent_accounts ADD COLUMN paused_at ${big};`;
+// Whose verified address an address is, for a grant limited to the organization (AGP-020): looked up by address in lower case.
+const addressIndex = "CREATE INDEX users_address ON users (lower(email)) WHERE email IS NOT NULL;";
+accountsMigrations.push({ id: 263, name: "accounts by their address", sqlite: addressIndex, postgres: addressIndex });
 accountsMigrations.push({ id: 254, name: "identity: a person's agent paused by them", sqlite: agentPause("INTEGER"), postgres: agentPause("BIGINT") });
 /** An agent's account with its person's name, as every read of one answers. */
 export const agentAccountSelect = "SELECT a.*, u.name AS person_name FROM agent_accounts a LEFT JOIN users u ON u.id = a.person_id";

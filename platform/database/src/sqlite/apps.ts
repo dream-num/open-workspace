@@ -23,7 +23,7 @@ export const itemColumns = "id,grant_id,acts,resource_kind,resource_id,audience,
 export const itemValues = (item: GrantItem, once = false) => [item.id, item.grant, JSON.stringify(item.acts), item.resource.kind, item.resource.id ?? null,
   item.audience ? JSON.stringify(item.audience) : null, item.expiresAt ?? null, Number(item.confirm), Number(once), item.source, item.grantedBy,
   item.createdAt, item.usedAt ?? null, item.revokedAt ?? null];
-interface GrantRow { id: string; workspace_id: string; user_id: string; client_id: string; scopes: string; created_at: number; used_at: number | null; revoked_at: number | null }
+interface GrantRow { id: string; workspace_id: string; user_id: string; client_id: string; scopes: string; created_at: number; used_at: number | null; revoked_at: number | null; trusted_until?: number | null }
 interface CodeRow {
   authorization_details: string | null;
   id: string; kind: string; client_id: string; scopes: string; user_code: string | null; redirect_uri: string | null; challenge: string | null;
@@ -36,6 +36,7 @@ export const clientOf = (row: ClientRow): AppClient => ({
 export const grantOf = (row: GrantRow): AppGrant => ({
   id: row.id, workspace: row.workspace_id, userId: row.user_id, clientId: row.client_id, scopes: row.scopes.split(" ").filter(Boolean),
   createdAt: Number(row.created_at), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}), ...(row.revoked_at !== null ? { revokedAt: Number(row.revoked_at) } : {}),
+  ...(row.trusted_until !== null && row.trusted_until !== undefined ? { trustedUntil: Number(row.trusted_until) } : {}),
 });
 export const codeOf = (row: CodeRow): AppCode => ({
   id: row.id, kind: row.kind as AppCode["kind"], clientId: row.client_id, scopes: row.scopes.split(" ").filter(Boolean), state: row.state as AppCode["state"],
@@ -48,7 +49,7 @@ export const codeOf = (row: CodeRow): AppCode => ({
 /** A code's columns in the order putCode writes them, the same on both databases. */
 export const codeColumns = (entry: AppCode) => [entry.id, entry.kind, entry.clientId, entry.scopes.join(" "), entry.userCode ?? null, entry.redirectUri ?? null,
   entry.challenge ?? null, entry.state, entry.grantId ?? null, entry.createdAt, entry.expiresAt, entry.polledAt ?? null, entry.nonce ?? null, entry.authTime ?? null, entry.authorizationDetails ? JSON.stringify(entry.authorizationDetails) : null];
-const grantColumns = "oauth_grants.id, oauth_grants.workspace_id, oauth_grants.user_id, oauth_grants.client_id, oauth_grants.scopes, oauth_grants.created_at, oauth_grants.used_at, oauth_grants.revoked_at";
+const grantColumns = "oauth_grants.id, oauth_grants.workspace_id, oauth_grants.user_id, oauth_grants.client_id, oauth_grants.scopes, oauth_grants.created_at, oauth_grants.used_at, oauth_grants.revoked_at, oauth_grants.trusted_until";
 const clientColumns = "oauth_clients.id AS c_id, oauth_clients.name AS c_name, oauth_clients.redirect_uris AS c_redirect_uris, oauth_clients.uri AS c_uri, oauth_clients.created_at AS c_created_at, oauth_clients.task_only AS c_task_only";
 type Joined = GrantRow & { c_id: string; c_name: string; c_redirect_uris: string; c_uri: string | null; c_created_at: number; c_task_only: number };
 export const joinedClient = (row: Joined) => clientOf({ id: row.c_id, name: row.c_name, redirect_uris: row.c_redirect_uris, uri: row.c_uri, created_at: row.c_created_at, task_only: row.c_task_only });
@@ -204,7 +205,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     ON CONFLICT (id) DO UPDATE SET scopes = excluded.scopes, created_at = excluded.created_at, used_at = excluded.used_at, revoked_at = excluded.revoked_at`);
   const grantsOf = database.prepare(grantsOfQuery("?"));
   const grantsIn = database.prepare(grantsInQuery("sqlite"));
-  const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL");
+  const revokeGrant = database.prepare("UPDATE oauth_grants SET revoked_at = ?, trusted_until = NULL WHERE id = ? AND revoked_at IS NULL");
+  const trustGrant = database.prepare("UPDATE oauth_grants SET trusted_until = ? WHERE id = ? AND revoked_at IS NULL");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
   const putCode = database.prepare(`INSERT INTO oauth_codes (id, kind, client_id, scopes, user_code, redirect_uri, challenge, state, grant_id, created_at, expires_at, polled_at,
     nonce, auth_time, authorization_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -308,6 +310,7 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
     putGrant: (entry) => void putGrant.run(entry.id, entry.workspace, entry.userId, entry.clientId, entry.scopes.join(" "), entry.createdAt, entry.usedAt ?? null, entry.revokedAt ?? null),
     grantsOf: (userId) => (grantsOf.all(userId) as GrantsOfRow[]).map(grantsOfEntry),
     grantsIn: (workspace, app, after, limit) => (grantsIn.all(workspace, app, after, limit) as OrganizationGrantRow[]).map(organizationGrantOf),
+    trustGrant: (id, until) => trustGrant.run(until ?? null, id).changes === 1,
     revokeGrant(id, now) {
       revokeGrant.run(now, id);
       endItems.run(now, id);

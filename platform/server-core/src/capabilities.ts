@@ -126,6 +126,16 @@ export interface CapabilityRegistry {
    */
   check(id: string, input: unknown, context: ExecutionContext): Promise<CheckResult>;
   authorizeResult(id: string, input: unknown, context: ExecutionContext, output: unknown): Promise<void>;
+  /**
+   * For a route that stands for a capability (`ProgramRoute` in module.ts): takes the call a program's request
+   * amounts to through the pipeline up to the implementation, as `execute` would, and records it, so that one place
+   * decides for every way in (AGP-070). `input` is what of the capability's input the request names, enough to find
+   * the call's resources; it is not checked against the whole schema, since the route takes the rest its own way.
+   * A refusal is thrown, recorded as a refused call is. Admitted, the call's audit record is written before this
+   * answers, whatever the capability's kind, and the route's handler runs only then: a call that cannot be recorded
+   * is refused with `unavailable` before anything was done.
+   */
+  admitRoute(id: string, input: Record<string, unknown>, context: ExecutionContext): Promise<void>;
 }
 
 /** The catalog and its pipeline, for a module that runs other modules' capabilities, as automation does. */
@@ -363,6 +373,19 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
     },
 
+    async admitRoute(id, input, context) {
+      const operation: NonNullable<AuditRecord["operation"]> = {};
+      try {
+        const { grantCheck } = await admitted(id, input, context, operation, false, true);
+        // A single use is spent by the call it lets through, here as in `execute`.
+        await grantCheck(true);
+      } catch (error) {
+        await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", operation);
+        throw error;
+      }
+      await audit(id, context, "done", operation, false, true);
+    },
+
     async execute(id, input, context, signal) {
       const operation: NonNullable<AuditRecord["operation"]> = {};
       let output: unknown;
@@ -379,11 +402,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     },
   };
 
-  /** `changed`: a change this call caused was already made, whatever the outcome recorded here. */
-  async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"], changed = false) {
+  /**
+   * `changed`: a change this call caused was already made, whatever the outcome recorded here. `always`: recorded
+   * also when it only read, as a program's call on a route is, which hands its result over outside `execute`.
+   */
+  async function audit(id: string, context: ExecutionContext, outcome: ExecutionRecord["outcome"], operation: AuditRecord["operation"], changed = false, always = false) {
     options.onExecuted?.({ requestId: context.requestId, capability: id, workspace: context.workspace, actor: context.actor, channel: context.channel, outcome });
     const definition = entries.get(id)?.definition;
-    if (!options.audit || (outcome === "done" && !context.delegation?.task && definition?.kind !== "command" && !definition?.audited)) return;
+    if (!options.audit || (!always && outcome === "done" && !context.delegation?.task && definition?.kind !== "command" && !definition?.audited)) return;
     const taskId = context.delegation?.task ?? context.taskId;
     const written = options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
@@ -441,7 +467,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
-  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}, checking = false) {
+  async function admitted(id: string, input: unknown, caller: ExecutionContext, operation: NonNullable<AuditRecord["operation"]> = {}, checking = false, fromRoute = false) {
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
@@ -455,7 +481,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const confirmedInput = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
     await checkCaller(capability, definition, context, operation, confirmedInput);
     let given = input ?? {};
-    if (!validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
+    // A route checks its own request; of the capability's input it gives what names the resources.
+    if (!fromRoute && !validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
     // The address to tell when a task ends is the pipeline's, not the capability's.
     let callback: string | undefined;
     if (definition.execution === "task" && typeof (given as { callback?: unknown }).callback === "string") {

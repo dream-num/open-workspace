@@ -1,8 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, Server } from "node:http";
 import { resolve } from "node:path";
-import type { FastifyInstance, preHandlerAsyncHookHandler } from "fastify";
+import type { FastifyInstance, FastifyRequest, preHandlerAsyncHookHandler } from "fastify";
 import type { Principal, Scope } from "@open-workspace/core/api";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import type { KnowledgeDeclaration } from "@open-workspace/core/ontology";
@@ -50,8 +51,12 @@ export interface ServerContext {
    * Guards a route, as its `preHandler`: the request goes on only when its principal has the scope and works in an
    * organization, with the principal in `request.principal`. Without a principal the answer is 401; without the
    * scope, or without an organization, 403.
+   *
+   * A route is the page's: a person's own session. A program, which is an app acting for a person or a service
+   * account, is refused with the capability to call instead, unless the route says with `programs` what it is for
+   * them; then the pipeline's own admission decides the call and records it (AGP-070, `ProgramRoute`).
    */
-  allow(scope: Scope): preHandlerAsyncHookHandler;
+  allow(scope: Scope, programs?: ProgramRoute): preHandlerAsyncHookHandler;
   /** Guards a route that a signed-in person may use before they belong to any organization, such as answering an invitation. */
   signedIn(): preHandlerAsyncHookHandler;
   /** A folder of the module's own inside the data directory, made when first asked for. */
@@ -196,6 +201,36 @@ export interface ServerModule {
   start(context: ServerContext, services: Services): RunningModule | Promise<RunningModule>;
 }
 
+/**
+ * What a route is for a program (AGP-070: one decision for every way in). Programs call capabilities; a route that
+ * they need as a route, because bytes go in or come out of it or a protocol fixes it, declares one of these:
+ *
+ * - `capability`: the capability the route stands for, by its id or from the request, with `input`: what of the
+ *   capability's input the request names, which is how the call's resources are found (the acts' `target` and `when`
+ *   read it, and the capability's `resources` hook). The pipeline's admission then decides the call as it decides
+ *   the capability's own: the policy, the caller's access, the app's grant item, a task's reach, with the same
+ *   refusals and `detail.resolution`, and writes its audit record before the route's handler runs. The route's own
+ *   checks still run after it. Without a capability for a request, the route is refused as an undeclared one is.
+ * - `pipeline`: the route is a protocol's adapter and its handler does everything for the caller by running
+ *   capabilities through the registry, which decides each of them.
+ * - `instead`: the capability a program calls in place of a route that stays the page's, named in the refusal.
+ */
+export interface ProgramRoute {
+  capability?: string | ((request: FastifyRequest) => string | undefined);
+  input?(request: FastifyRequest): Record<string, unknown>;
+  pipeline?: true;
+  instead?: string;
+}
+
+/** Decides and records a program's call on a route as the pipeline does the capability's own; throws the refusal. */
+export type AdmitRoute = (capability: string, input: Record<string, unknown>, principal: RequestPrincipal, requestId: string) => Promise<void>;
+
+/** The status a refusal is sent with on a route, as the capability routes send it (protocols/http). */
+const refusalStatus: Record<ErrorCode, number> = {
+  invalid_input: 400, unauthenticated: 401, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412,
+  unsupported: 501, not_enabled: 403, not_configured: 503, unavailable: 503, rate_limited: 429, internal: 500,
+};
+
 declare module "fastify" {
   interface FastifyRequest {
     /** Who the request acts for, once a route's `allow` guard has let it through. */
@@ -217,7 +252,7 @@ export type RequestPrincipal = Principal & { [principalLocalization]?: Localizat
  * provided by a module that starts after the others.
  */
 export function createContext(config: Config, app: FastifyInstance, identity: () => Identity,
-  modulesOff?: (workspace: string) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver): HostContext {
+  modulesOff?: (workspace: string) => Promise<ReadonlySet<string>>, localize?: LocalizationResolver, admitRoute?: AdmitRoute): HostContext {
   app.decorateRequest("principal", null);
   async function localized(principal: Principal): Promise<RequestPrincipal> {
     if (!principal.workspace || !localize) return principal;
@@ -225,13 +260,31 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     return { ...principal, [principalLocalization]: localization };
   }
   const isOn = async (module: string | undefined, workspace: string) => !module || !(await modulesOff?.(workspace))?.has(module);
-  const allow = (module?: string) => (scope: Scope): preHandlerAsyncHookHandler => async (request, reply) => {
+  const allow = (module?: string) => (scope: Scope, programs?: ProgramRoute): preHandlerAsyncHookHandler => async (request, reply) => {
     const principal = await identity().identify(request.raw);
     if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
     if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
     if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
     if (!await isOn(module, principal.workspace.id)) return reply.code(403).send({ code: "not_enabled", message: turnedOffReason(module!) });
-    request.principal = await localized(principal);
+    const admitted = await localized(principal);
+    // The page's routes are a person's own session's. A program is decided by the pipeline or not let in at all.
+    if ((principal.via || principal.kind === "service") && !programs?.pipeline) {
+      const capability = typeof programs?.capability === "function" ? programs.capability(request) : programs?.capability;
+      try {
+        if (!capability || !admitRoute) {
+          const instead = programs?.instead;
+          throw new WorkspaceError("forbidden", "This address is for the workspace's own page. A program calls a capability.", {
+            hint: instead ? `Call ${instead} instead.` : "Find the capability for this in the catalog at GET /workspace-api/capabilities, or among the MCP tools.",
+            ...(instead ? { hintCapabilities: [instead] } : {}),
+          });
+        }
+        await admitRoute(capability, programs?.input?.(request) ?? {}, admitted, request.id);
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        return reply.code(refusalStatus[error.code]).header("Cache-Control", "no-store").send(error.toBody());
+      }
+    }
+    request.principal = admitted;
   };
   const context: HostContext = {
     config, app, http: app.server,

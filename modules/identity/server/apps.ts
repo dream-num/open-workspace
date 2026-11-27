@@ -19,7 +19,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import { chosen, type Memberships } from "@open-workspace/server-core/memberships";
 import type { AppClient, AppCode, AppGrant, AppPolicy, AppsRepository } from "./apps-repository.ts";
 import type { AccountsRepository, SessionHolder } from "./repository.ts";
-import { approvedItems, grantOffers, recordGrants, revokeAppGrant } from "./grants.ts";
+import { approvedItems, grantOffers, grantRevoked, recordGrants, revokeAppGrant } from "./grants.ts";
 import { basicCredentials, CredentialsError, serviceAccounts } from "./service-accounts.ts";
 import { signedInAfter, signInParameters, SignInRefusal, signInScopes, signInService, SigningUnavailable, type SignInParameters } from "./openid.ts";
 import type { SsoAppEntry } from "./apps-repository.ts";
@@ -309,9 +309,11 @@ export function appsServer(options: AppsOptions) {
     const admission = await admitted(workspace.id, client.id);
     // Administration can be given only by someone who administers the organization.
     const scopes = asked.scopes.filter((scope) => scope !== "administer" || administers(workspace.role) || false);
-    const reader = asked.details.length ? await configuration?.snapshot({ organization: workspace.id }) : undefined;
+    const reader = await configuration?.snapshot({ organization: workspace.id });
     const items = asked.details.length ? await grantOffers(reader, workspace.id, client.id, asked.details) : undefined;
-    return { client, workspace, workspaces, scopes, items, refusal: admission.ok ? undefined : admission.reason };
+    // A request for scopes alone would be given one item for everything they allow: the page shows it to be unticked.
+    const everything = items ? undefined : (await grantOffers(reader, workspace.id, client.id, [scopeWideDetail]))[0];
+    return { client, workspace, workspaces, scopes, items, everything, refusal: admission.ok ? undefined : admission.reason };
   }
 
   /**
@@ -650,13 +652,15 @@ export function appsServer(options: AppsOptions) {
       if (checked.app) return { holder, checked, ...await describedSignIn(holder, checked.client, checked.app, checked.scopes, checked.parameters) };
       return { holder, checked, ...await described(holder, { clientId: checked.client.id, scopes: checked.scopes, details: checked.details }, wanted(body)) };
     };
-    type Found = { items?: ConsentRequestView["items"]; client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string; signIn?: true; granted?: boolean; reauthenticate?: boolean };
+    type Found = { items?: ConsentRequestView["items"]; everything?: NonNullable<ConsentRequestView["items"]>[number]; client: AppClient; workspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; scopes: string[]; refusal?: string; signIn?: true; granted?: boolean; reauthenticate?: boolean };
     const view = (found: Found, holder: SessionHolder): ConsentRequestView => ({
       app: { id: found.client.id, name: found.client.name, ...(found.client.uri ? { uri: found.client.uri } : {}) },
       workspace: { id: found.workspace.id, name: found.workspace.name },
       workspaces: found.workspaces.map(({ id, name }) => ({ id, name })),
       person: { id: holder.user.id, name: holder.user.name, ...(holder.user.email ? { email: holder.user.email } : {}) },
-      scopes: found.scopes, ...(found.items ? { items: found.items } : {}), ...(found.refusal ? { refusal: found.refusal } : {}),
+      scopes: found.scopes, ...(found.items ? { items: found.items } : {}),
+      ...(found.everything ? { everything: { choices: found.everything.choices, duration: found.everything.duration } } : {}),
+      ...(found.refusal ? { refusal: found.refusal } : {}),
       ...(found.signIn ? { signIn: true, granted: found.granted === true, reauthenticate: found.reauthenticate === true } : {}),
     });
     const answerError = (reply: FastifyReply, error: unknown) => {
@@ -699,19 +703,26 @@ export function appsServer(options: AppsOptions) {
           return reply.send({ done: true, approved: false });
         }
         if ("reauthenticate" in found && found.reauthenticate) throw new OAuthError("login_required", "Sign in again to continue.", 401);
-        // A request for scopes alone is given one item for everything those scopes cover, for the organization's
-        // default duration: a client that knows no authorization details would otherwise be approved and able to
-        // do nothing. A request with details is given exactly what the person ticked.
+        // A request for scopes alone is given one item for everything those scopes cover: a client that knows no
+        // authorization details would otherwise be approved and able to do nothing. The page shows that item as a
+        // box of its own and sends what the person left: the item with the duration they chose, or nothing, which
+        // connects the app with no item. An answer that says nothing about it takes the organization's default
+        // duration. A request with details is given exactly what the person ticked.
         const asksDetails = "items" in found && found.items !== undefined;
+        const everything = "everything" in found ? found.everything : undefined;
         const items = asksDetails ? approvedItems(found.items!, body.selected)
-          : "signIn" in found && found.signIn ? [] : (await grantOffers(await configuration?.snapshot({ organization: found.workspace.id }), found.workspace.id, found.client.id, [scopeWideDetail]))
-            .map(({ detail, duration }) => ({ detail, duration }));
+          : !everything ? [] : body.selected === undefined ? [{ detail: everything.detail, duration: everything.duration }] : approvedItems([everything], body.selected);
+        // Unticked on the page: the person connects the app without it, so one that stood from before ends too.
+        const withdrawn = Boolean(everything) && Array.isArray(body.selected) && !items.length;
         const context: ExecutionContext = { workspace: found.workspace.id, role: found.workspace.role,
           actor: { kind: "person", id: found.holder.user.id, name: found.holder.user.name }, scopes: ["write"], channel: "page", requestId: request.id };
         const result = await repository.atomically(async store => {
           const grant = await grantTo(store, found.holder.user.id, found.workspace.id, found.client.id, found.scopes, now);
           // Approving the same scopes again renews nothing while the scope-wide item still stands.
           const standing = asksDetails ? [] : (await store.grantItems(grant.id)).filter(item => isScopeWide(item) && item.revokedAt === undefined && (item.expiresAt === undefined || item.expiresAt > now));
+          if (withdrawn) {
+            for (const item of standing) if (await store.revokeGrantItem(item.id, now)) await options.events?.publish(context, grantRevoked.type, { grant: grant.id, item: item.id }, { subject: item.id });
+          }
           await recordGrants(store, options.events, context, grant.id, standing.length ? [] : items, now);
           if (device) {
             if (!await store.moveCode(device.id, "pending", "approved", grant.id)) throw new OAuthError("invalid_request", "That code was answered already.", 409);

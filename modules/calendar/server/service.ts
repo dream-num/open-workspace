@@ -723,7 +723,12 @@ export function eventCapabilities(options: {
       records.sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
       return { ics: exportICalendar(records.map(exported), { productId: "-//Open Workspace//Calendar//EN", stamp: time.now() }), events: records.length };
     }),
-    capability<{ people?: string[]; calendars?: string[]; from: Instant; to: Instant; timeZone?: TimeZoneId }>(ops.freeBusy, async (input, context) => {
+    // Free and busy is granted calendar by calendar (AGP-025): the call acts on each calendar it names and on each
+    // named person's own, so an app's item on one calendar lets through a question about that calendar and no other.
+    // Whether the caller may see a calendar's free and busy at all is still answered below, calendar by calendar.
+    { resources: (input: { people?: string[]; calendars?: string[] }, context: ExecutionContext) => ({
+      targets: [...new Set([...(input.people ?? []).map(primaryId), ...input.calendars ?? []])].map(id => ({ workspace: context.workspace, type: CALENDAR, id })), uses: [],
+    }), ...capability<{ people?: string[]; calendars?: string[]; from: Instant; to: Instant; timeZone?: TimeZoneId }>(ops.freeBusy, async (input, context) => {
       const { from, to } = range(input);
       const viewerZone = zoneOf(input.timeZone, context);
       const targets = [...new Set([...(input.people ?? []).map(primaryId), ...input.calendars ?? []])];
@@ -764,7 +769,7 @@ export function eventCapabilities(options: {
         });
       }
       return { from: instant(from), to: instant(to), calendars: answers };
-    }),
+    }) } as Capability,
     capability<{ calendar: string }>(ops.listAccess, async (input, context) => {
       const { calendar } = await access.require(context, input.calendar, "manage");
       return accessList(context, calendar);

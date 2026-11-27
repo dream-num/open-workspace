@@ -15,23 +15,86 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
-test("A request for scopes alone lists each requested permission (AGP-023)", async ({}, testInfo) => {
+test("A request for scopes alone shows the one wide item it would be given as a box Grace can untick (AGP-023, AGP-030, AGP-032)", async ({ browser }, testInfo) => {
   const [, grace] = accounts;
-  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: "Sales assistant", redirect_uris: [CALLBACK] } });
-  expect(registered.status()).toBe(201);
-  const { client_id } = await registered.json();
-  const query = new URLSearchParams({
-    response_type: "code", client_id, redirect_uri: CALLBACK, scope: "read write",
-    code_challenge: randomBytes(32).toString("base64url"), code_challenge_method: "S256",
-  });
-  await grace.setViewportSize({ width: 1440, height: 900 });
+  const everything = "everything these permissions cover";
+  const register = async (name: string) => {
+    const registered = await grace.request.post(api("oauth/register"), { data: { client_name: name, redirect_uris: [CALLBACK] } });
+    expect(registered.status()).toBe(201);
+    return (await registered.json() as { client_id: string }).client_id;
+  };
+  /** Sends Grace to the consent page for scopes alone; answers with what turns the code she leaves with into a token. */
+  const ask = async (client: string) => {
+    const verifier = randomBytes(32).toString("base64url");
+    const query = new URLSearchParams({
+      response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+    });
+    await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
+    return async () => {
+      await grace.waitForURL(`${CALLBACK}**`);
+      const tokens = await (await grace.request.post(api("oauth/token"), form({
+        grant_type: "authorization_code", client_id: client, code: new URL(grace.url()).searchParams.get("code")!, redirect_uri: CALLBACK, code_verifier: verifier,
+      }))).json() as { access_token: string };
+      return (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${tokens.access_token}` } })).request;
+    };
+  };
+  const items = async (client: string) => await (await grace.request.post(api("capabilities/identity.app.grant.list"), { headers: { origin: PAGE }, data: { app: client } })).json() as
+    { acts: string[]; resource: { kind: string; id?: string }; createdAt: number; expiresAt?: number; revokedAt?: number }[];
+  await grace.route(`${CALLBACK}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "You can close this tab." }));
   await grace.emulateMedia({ colorScheme: "light" });
-  await grace.goto(`${PAGE}/workspace-api/oauth/authorize?${query}`);
-  const scopes = grace.getByRole("listitem");
-  await expect(scopes).toHaveText(["See your files and what is in them, and your organization's directory", "Make, change and organize files, as you can"]);
-  await expect(grace.getByRole("checkbox")).toHaveCount(0);
-  await expect(grace.getByRole("button", { name: "Allow", exact: true })).toBeEnabled();
-  await grace.screenshot({ path: testInfo.outputPath("consent-1440-scopes-only.png") });
+
+  // The page lists what the scopes mean, and under them the item the app would be given: ticked, and said to be wide.
+  const narrow = await register("Sales assistant");
+  let signedIn = await ask(narrow);
+  const box = grace.getByRole("checkbox", { name: /^Let Sales assistant do everything the permissions above cover, on everything you can reach in / });
+  const duration = grace.getByRole("combobox", { name: "Duration" });
+  const warning = grace.getByText(/^This is wide\. Sales assistant named nothing in particular, so it would not ask again/);
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await grace.setViewportSize(viewport);
+    await expect(grace.getByRole("list").first().getByRole("listitem")).toHaveText(["See your files and what is in them, and your organization's directory", "Make, change and organize files, as you can"]);
+    await expect(grace.getByRole("checkbox")).toHaveCount(1);
+    await expect(box).toBeChecked();
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("Untick it to connect Sales assistant with no access; it then has to ask you for each thing it needs.");
+    await expect(duration).toHaveValue("P30D");
+    await expect(grace.getByRole("button", { name: `Allow ${everything} for 30 days` })).toBeEnabled();
+    expect(await grace.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await grace.screenshot({ path: testInfo.outputPath(`consent-${viewport.width}-scopes-only.png`), fullPage: viewport.width === 390 });
+  }
+  await grace.setViewportSize({ width: 1440, height: 900 });
+
+  // Unticked, the duration goes and the button says what is left: the app is connected and may do nothing yet.
+  await box.uncheck();
+  await expect(duration).toHaveCount(0);
+  await expect(grace.getByRole("button", { name: /^Allow / })).toHaveCount(0);
+  await grace.screenshot({ path: testInfo.outputPath("consent-1440-scopes-only-unticked.png") });
+  await grace.getByRole("button", { name: "Connect with no access" }).click();
+  let app = await signedIn();
+  expect(await items(narrow)).toEqual([]);
+  const refused = await app.post(api("capabilities/drive.file.list"), { data: {} });
+  expect(refused.status()).toBe(403);
+  expect((await refused.json()).detail.resolution).toBe("approve_yourself");
+
+  // Left ticked with a shorter time, the app is given that one item for that long, and its calls run.
+  const wide = await register("Wide assistant");
+  signedIn = await ask(wide);
+  await expect(grace.getByRole("checkbox", { name: /^Let Wide assistant do everything/ })).toBeChecked();
+  await duration.selectOption("P7D");
+  await grace.getByRole("button", { name: `Allow ${everything} for 7 days` }).click();
+  app = await signedIn();
+  const given = await items(wide);
+  expect(given).toEqual([expect.objectContaining({ acts: ["*"], resource: { kind: "*" } })]);
+  expect(given[0].expiresAt! - given[0].createdAt).toBe(7 * 86_400_000);
+  expect((await app.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(200);
+
+  // Asked again and unticked, the item that stood is taken back.
+  signedIn = await ask(wide);
+  await grace.getByRole("checkbox", { name: /^Let Wide assistant do everything/ }).uncheck();
+  await grace.getByRole("button", { name: "Connect with no access" }).click();
+  app = await signedIn();
+  expect((await items(wide)).filter((item) => item.revokedAt === undefined)).toEqual([]);
+  expect((await app.post(api("capabilities/drive.file.list"), { data: {} })).status()).toBe(403);
 });
 
 test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an app on the consent screen, it works as her, and stops once she removes it; a program signs in with a device code (K1)", async ({ browser }, testInfo) => {
@@ -40,7 +103,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   const [hedy, grace] = accounts;
 
   // The app registers itself and sends Grace's browser to the workspace with a PKCE challenge.
-  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: "Sales assistant", redirect_uris: [CALLBACK] } });
+  const registered = await grace.request.post(api("oauth/register"), { data: { client_name: `Sales assistant ${stamp}`, redirect_uris: [CALLBACK] } });
   expect(registered.status()).toBe(201);
   const { client_id: client, client_name: name } = await registered.json() as { client_id: string; client_name: string };
   const verifier = randomBytes(32).toString("base64url");
@@ -176,7 +239,10 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   }))).json() as { access_token: string };
   const asApp = async () => (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${tokens.access_token}` } })).request;
   const app = await asApp();
-  expect((await app.get(api("files"))).status()).toBe(200);
+  // The token is taken; the list of files is not what Grace allowed, so the pipeline refuses it and says how to ask.
+  const listing = await app.get(api("files"));
+  expect(listing.status()).toBe(403);
+  expect((await listing.json()).detail.resolution).toBe("approve_yourself");
 
   await grace.setViewportSize({ width: 1440, height: 900 });
   // In her account menu she finds the app and removes its access; its next call is refused.
@@ -211,7 +277,8 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
 
   // Hedy, an administrator, blocks the program in Admin: its token stops at once.
   const program = await (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${polled.access_token}` } })).request;
-  expect((await program.get(api("files"))).status()).toBe(200);
+  // Its token is taken; it was allowed to read the organization, not to list files, and is told so (403, not 401).
+  expect((await program.get(api("files"))).status()).toBe(403);
   await visit(hedy, "#/admin");
   await hedy.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "App access control", exact: true }).click();
   await hedy.getByRole("combobox", { name: `Access of Workspace CLI ${stamp}`, exact: true }).selectOption("blocked");

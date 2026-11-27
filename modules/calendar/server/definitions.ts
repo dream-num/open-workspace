@@ -211,7 +211,7 @@ export const eventOperations = {
   },
   updateCalendar: {
     ...command, id: "calendar.calendar.update",
-    acts: [{ act: "edit", resource: "calendar.calendar", reaches: ["people"] }],
+    acts: [{ act: "edit", resource: "calendar.calendar", target: "calendar", reaches: ["people"] }],
     description: "Changes a calendar's name, description, color, time zone, or what every member of the organization sees of it (none, freeBusy or read). Needs manage access and the version the change was made from. Answers with the calendar.",
     input: {
       type: "object", additionalProperties: false, required: ["calendar", "expectedVersion"],
@@ -224,7 +224,7 @@ export const eventOperations = {
   },
   deleteCalendar: {
     ...command, id: "calendar.calendar.delete", effect: "destructive",
-    acts: [{ act: "delete", resource: "calendar.calendar" }],
+    acts: [{ act: "delete", resource: "calendar.calendar", target: "calendar" }],
     description: "Deletes a calendar the caller made, with all of its events, and stops it being shared. A person's own calendar is not deleted. Answers with the calendar's id.",
     input: { type: "object", additionalProperties: false, required: ["calendar"], properties: { calendar: calendarId } },
     output: { type: "object", additionalProperties: false, required: ["calendar", "deleted"], properties: { calendar: calendarId, deleted: { type: "boolean" } } },
@@ -247,7 +247,7 @@ export const eventOperations = {
   },
   getEvent: {
     ...query, id: "calendar.event.get",
-    acts: [{ act: "read", resource: "calendar.event" }],
+    acts: [{ act: "read", resource: "calendar.event", target: "event" }],
     description: "Reads one event with its series: its kind of time, zone and policy, its rule, exceptions and changed occurrences, its details, attendees and linked files, and whether the caller may change it. Needs read access to its calendar, or an invitation; invitations give no access to the files it links.",
     input: { type: "object", additionalProperties: false, required: ["event"], properties: { event: eventId } },
     output: eventSchema,
@@ -275,8 +275,8 @@ export const eventOperations = {
   updateEvent: {
     ...command, id: "calendar.event.update",
     acts: [
-      { act: "edit", resource: "calendar.event", reaches: ["people"] },
-      { act: "change_guests", resource: "calendar.event", reaches: ["people"], when: "attendees" },
+      { act: "edit", resource: "calendar.event", target: "event", reaches: ["people"] },
+      { act: "change_guests", resource: "calendar.event", target: "event", reaches: ["people"], when: "attendees" },
       { act: "send_invitation", resource: "calendar.invitation", reaches: ["people", "outside"], when: "attendees" },
       { act: "send_invitation", resource: "calendar.invitation", reaches: ["people", "outside"], when: "time" },
       { act: "send_invitation", resource: "calendar.invitation", reaches: ["people", "outside"], when: "recurrence" },
@@ -300,7 +300,7 @@ export const eventOperations = {
   deleteEvent: {
     ...command, id: "calendar.event.delete", effect: "destructive",
     acts: [
-      { act: "delete", resource: "calendar.event", reaches: ["people"] },
+      { act: "delete", resource: "calendar.event", target: "event", reaches: ["people"] },
       { act: "cancel_invitation", resource: "calendar.invitation", reaches: ["people", "outside"] },
     ],
     description: "Deletes an event, or for one that repeats only the occurrence named by recurrenceId (scope this) or it and the ones after it (scope following). Whoever is invited is told: of the whole event, or of that one occurrence only. Needs write access to its calendar. Answers with what is left of the event, if anything.",
@@ -329,7 +329,7 @@ export const eventOperations = {
   },
   importEvents: {
     ...command, id: "calendar.event.import",
-    acts: [{ act: "import", resource: "calendar.calendar", reaches: ["people"] }],
+    acts: [{ act: "import", resource: "calendar.calendar", target: "calendar", reaches: ["people"] }],
     description: "Reads iCalendar text (RFC 5545) into a calendar the caller may write to. Each event keeps its kind of time, its zone, its rule, its exceptions and its UID; an event whose UID is there already is updated, never doubled. Answers with the events made and updated, and what of the source could not be kept as it was.",
     input: { type: "object", additionalProperties: false, required: ["ics"], properties: { calendar: { ...calendarId, description: "Left out: the caller's own." }, ics: { type: "string", maxLength: 2_000_000, description: "The iCalendar text." } } },
     output: {
@@ -382,21 +382,21 @@ export const eventOperations = {
   },
   listAccess: {
     ...query, id: "calendar.access.list",
-    acts: [{ act: "read", resource: "calendar.calendar" }],
+    acts: [{ act: "read", resource: "calendar.calendar", target: "calendar" }],
     description: "Lists whom a calendar is shared with and how far (freeBusy, read, write or manage), and what every member of the organization sees of it. Needs manage access to the calendar.",
     input: { type: "object", additionalProperties: false, required: ["calendar"], properties: { calendar: calendarId } },
     output: accessListSchema,
   },
   share: {
     ...command, id: "calendar.access.share",
-    acts: [{ act: "share", resource: "calendar.calendar", reaches: ["people"] }],
+    acts: [{ act: "share", resource: "calendar.calendar", target: "calendar", reaches: ["people"] }],
     description: "Shares a calendar with a person or a group of the organization: freeBusy shows only when it is busy, read every event's details, write lets them change events, manage also lets them share it. A second share changes the level. Needs manage access. Answers with whom it is shared with.",
     input: { type: "object", additionalProperties: false, required: ["calendar", "subject", "level"], properties: { calendar: calendarId, subject: subjectSchema, level } },
     output: accessListSchema,
   },
   unshare: {
     ...command, id: "calendar.access.remove",
-    acts: [{ act: "revoke", resource: "calendar.calendar" }],
+    acts: [{ act: "revoke", resource: "calendar.calendar", target: "calendar" }],
     description: "Stops sharing a calendar with a person or a group of the organization, at every level. Needs manage access, or it is the caller's own access. Answers with whom it is shared with now.",
     input: { type: "object", additionalProperties: false, required: ["calendar", "subject"], properties: { calendar: calendarId, subject: subjectSchema } },
     output: accessListSchema,

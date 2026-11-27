@@ -150,3 +150,6 @@ The registry asks the policy provider for delegated and service calls. For a del
 - [x] Use AP1's `acts.target` for resource IDs in declared inputs and retain per-act bindings through queue retries.
 - [x] Share a root receipt with descendant sends and refuse reuse by a second delivery.
 - [x] Keep hidden resources at 404 and direct service accounts to their administrator or the deciding policy.
+- [x] Write the audit record of a call made through an app, with a task's credential or as a service account before its result is given; answer `unavailable` and nothing else where it cannot be written; do not run a queued change a second time for the want of its record (AGP-043, AGP-070, issue 454).
+- [x] Cover the task credential's reach where it was not: a call that names no resource, an ended or waiting task, another author, connector, organization or task, queued work, the audit of a refusal.
+- [x] Keep the page's routes for a person's session: `allow` refuses an app's token and a service account, and a route that programs need declares the capability it stands for, which the pipeline's admission decides and records (`ProgramRoute`, `admitRoute`; AGP-070).

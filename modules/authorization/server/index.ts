@@ -15,6 +15,7 @@ import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
 import { protectionEvent } from "@open-workspace/core/protection";
+import { withinAudience } from "./audience.ts";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAuthorization, initialAgentTargets, type AccessPolicy } from "./service.ts";
@@ -137,14 +138,9 @@ export const authorization: ServerModule = {
     }
     registry?.registerAgentResources({
       covers: service.grantCovers!, targets: initialAgentTargets,
-      async audience(capability, input, workspace, audience) {
-        // Calendar creates invitations for precisely these member IDs. Updates can also notify earlier guests.
-        if (capability !== "calendar.event.create" || !Array.isArray(input.attendees) || !input.attendees.length
-          || !input.attendees.every(id => typeof id === "string") || !memberships) return false;
-        const attendees = input.attendees;
-        const roles = await memberships.roles?.(workspace, attendees);
-        return attendees.every(id => roles?.has(id) && (audience === "organization" ? roles.get(id) !== "guest" : audience.includes(id)));
-      },
+      // Whom a call reaches against the audience an item is limited to: Calendar's guests, Mail's recipients (audience.ts).
+      audience: (capability, input, workspace, audience) => withinAudience(capability, input, audience,
+        memberships?.roles && (ids => memberships.roles!(workspace, ids))),
     });
     const capabilities: Capability[] = [{
       definition: grantList,

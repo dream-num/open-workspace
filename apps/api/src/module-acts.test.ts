@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import { actTargetProblems, type CatalogEntry } from "@open-workspace/core/capability";
+import { actTargetProblems, selectCapabilityActs, type CatalogEntry } from "@open-workspace/core/capability";
 import { isFixtureGrantResourceKind, isGrantAct, isGrantResourceKind } from "@open-workspace/core/grant";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -83,7 +83,7 @@ if (process.platform === "win32" && !data) {
       }
     }
   });
-  assert.deepEqual(actsOf("recording.recording.export"), [{ act: "export", resource: "recording.recording" }]);
+  assert.deepEqual(actsOf("recording.recording.export"), [{ act: "export", resource: "recording.recording", target: "recording" }]);
   assert.deepEqual(actsOf("admin.audit.export"), [{ act: "export", resource: "admin.audit" }]);
   assert.deepEqual(actsOf("admin.setting.change"), [{ act: "change", resource: "workspace.setting" }]);
   assert.deepEqual(actsOf("workspace.module.turn"), [{ act: "turn", resource: "workspace.module" }]);
@@ -122,10 +122,71 @@ if (process.platform === "win32" && !data) {
   const conditions = (id: string) => actsOf(id)
     .filter(entry => entry.when !== undefined).map(({ act, when }) => [act, when]);
   assert.deepEqual(conditions("chat.message.send"), [["reply", "thread"]]);
-  assert.deepEqual(conditions("chat.voice.send"), []);
+  assert.deepEqual(conditions("chat.voice.send"), [["reply", "thread"]]);
+  assert.deepEqual(conditions("chat.conversation.create"), [["add_member", "people"]]);
   assert.deepEqual(conditions("calendar.event.create"), [["change_guests", "attendees"], ["send_invitation", "attendees"]]);
   assert.deepEqual(conditions("calendar.event.update"), [
     ["change_guests", "attendees"], ["send_invitation", "attendees"], ["send_invitation", "time"], ["send_invitation", "recurrence"],
   ]);
   assert.deepEqual(conditions("calendar.event.delete"), []);
+
+  // The grain of AGP-025's table, module by module: what is granted apart is declared apart (modules/authorization/DESIGN.md).
+  const grain = (id: string, input: Record<string, unknown> = {}) => selectCapabilityActs(actsOf(id), input).map(({ act, resource, target }) => `${act} ${resource}${target ? ` ${target}` : ""}`);
+  // Drive and Office: reach, read, edit, export, share and changing members are each their own act.
+  assert.deepEqual(grain("drive.file.list"), ["reach drive.file"]);
+  assert.deepEqual(grain("drive.file.read"), ["read drive.file id"]);
+  assert.deepEqual(grain("office.sheet.write"), ["edit drive.file id"]);
+  assert.deepEqual(grain("office.document.export"), ["export drive.file id"]);
+  assert.deepEqual(grain("drive.access.grant"), ["share drive.file id"]);
+  assert.deepEqual(grain("drive.drive.member.add"), ["add_member drive.drive id"]);
+  assert.deepEqual(grain("drive.upload.start", { name: "a.bin" }), ["create drive.upload"]);
+  assert.deepEqual(grain("drive.upload.start", { file: "f1" }), ["create drive.upload", "edit drive.file file"]);
+  // Mail: a given mailbox, attachments, drafts, sending as and forwarding; whole messages attached are forwarded.
+  assert.deepEqual(grain("mail.message.search"), ["read mail.mailbox mailbox"]);
+  assert.deepEqual(grain("mail.attachment.get"), ["read mail.attachment attachment"]);
+  assert.deepEqual(grain("mail.draft.save"), ["write_draft mail.draft draft"]);
+  assert.deepEqual(grain("mail.message.send", { to: ["a@example.com"] }), ["send_as mail.mailbox mailbox"]);
+  assert.deepEqual(grain("mail.message.send", { to: ["a@example.com"], messages: ["m1"] }), ["send_as mail.mailbox mailbox", "forward mail.message"]);
+  assert.deepEqual(grain("mail.message.forward"), ["forward mail.message message"]);
+  for (const id of ["mail.message.send", "mail.message.reply", "mail.message.forward", "mail.draft.send"]) {
+    assert.ok(actsOf(id).every(act => act.reaches?.includes("people")), `${id} says it reaches people, so an item limited to an audience can bound it`);
+  }
+  // Calendar: free and busy is not reading events, and its answer holds time spans and nothing else of an event.
+  assert.deepEqual(grain("calendar.freebusy.query"), ["read_freebusy calendar.calendar"]);
+  assert.deepEqual(grain("calendar.event.get"), ["read calendar.event event"]);
+  const busy = (definitions.find(entry => entry.id === "calendar.freebusy.query")!.output as { properties: { calendars: { items: { properties: Record<string, { items?: { additionalProperties?: boolean; properties?: object } }> } } } }).properties.calendars.items.properties.busy.items!;
+  assert.deepEqual([busy.additionalProperties, Object.keys(busy.properties!)], [false, ["start", "end"]]);
+  assert.deepEqual(grain("calendar.event.update", { event: "e1", attendees: [] }), ["edit calendar.event event", "change_guests calendar.event event", "send_invitation calendar.invitation"]);
+  // Chat: reading a conversation, replying in a thread, making a room and adding members.
+  assert.deepEqual(grain("chat.message.list"), ["read chat.conversation conversation"]);
+  assert.deepEqual(grain("chat.message.send", { thread: "t1" }), ["post chat.conversation conversation", "reply chat.thread thread"]);
+  assert.deepEqual(grain("chat.conversation.create", { kind: "space" }), ["create chat.conversation"]);
+  assert.deepEqual(grain("chat.member.add"), ["add_member chat.conversation conversation"]);
+  // Posting a file's link and giving the chat access to the file are two capabilities with two acts (AGP-024).
+  assert.ok(!actsOf("chat.message.send").some(act => act.act === "share" || act.resource === "drive.file"));
+  assert.deepEqual(grain("chat.file.grant"), ["share drive.file"]);
+  // To-dos: a given list, and assigning apart from changing.
+  assert.deepEqual(grain("todos.list.update"), ["edit todos.list list"]);
+  assert.deepEqual(grain("todos.item.assign"), ["assign todos.todo item"]);
+  // Flows: editing, running once, turning on, using a connection and sending outside are each their own act.
+  assert.deepEqual(grain("automation.flow.update", { id: "f1", definition: {} }), ["edit automation.flow id"]);
+  assert.deepEqual(grain("automation.flow.update", { id: "f1", enabled: true }), ["edit automation.flow id", "enable automation.flow id"]);
+  assert.deepEqual(grain("automation.flow.update", { id: "f1", enabled: false }), ["edit automation.flow id"]);
+  assert.deepEqual(grain("automation.flow.run"), ["run_once automation.flow id"]);
+  assert.deepEqual(grain("automation.flow.turnon"), ["enable automation.flow id"]);
+  assert.deepEqual(grain("automation.connection.read"), ["use_connection automation.connection connection"]);
+  assert.deepEqual(grain("automation.connection.write"), ["send_external automation.connection connection"]);
+  assert.deepEqual(grain("automation.connection.list"), ["read automation.connection"]);
+  // Sites: a draft, a preview and a publication are apart.
+  assert.deepEqual(["sites.draft.update", "sites.preview.create", "sites.release.publish"].map(id => grain(id)[0]), ["write_draft sites.site site", "preview sites.site site", "publish sites.site site"]);
+  // Admin: apps, service accounts, policies and settings are each granted on their own.
+  const administration = ["identity.client.policy", "identity.serviceaccount.create", "identity.serviceaccount.rotate", "identity.serviceaccount.revoke",
+    "copilot.policy.update", "admin.setting.change", "workspace.module.turn", "organization.member.update", "organization.member.remove", "models.default.set"].map(id => grain(id)[0]);
+  assert.equal(new Set(administration).size, administration.length, administration.join("; "));
+
+  // Every capability that changes something, or reaches outside, says the act and the kind of resource it is on.
+  for (const { id, effect, acts } of definitions) {
+    if (effect === "none") continue;
+    assert.ok(acts.length > 0 && acts.every(({ act, resource }) => typeof act === "string" && act.length > 0 && typeof resource === "string" && resource.length > 0), `${id} has the effect ${effect} and must declare its act and resource kind`);
+  }
 });

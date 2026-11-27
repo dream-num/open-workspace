@@ -34,8 +34,7 @@ export function ConsentItems({ items, selected, onChange, busy }: {
   const t = useT();
   const listId = useId();
   const count = items.filter((_, index) => selected[index]).length;
-  const durationLabel = (value: GrantDuration) => value === "once" ? t("workspace.grantOnce")
-    : value === "until_revoked" ? t("workspace.grantUntilRevoked") : t("workspace.grantDays", { count: Number(value.slice(1, -1)) });
+  const durationLabel = (value: GrantDuration) => durationText(t, value);
   function choose(index: number, duration?: GrantDuration) {
     onChange(items.map((_, i) => i === index ? duration : selected[i]));
   }
@@ -86,7 +85,53 @@ export function ConsentItems({ items, selected, onChange, busy }: {
   </>;
 }
 
-/** A scopes-only request omits items and uses the ordinary Allow action. */
+const durationText = (t: ReturnType<typeof useT>, value: GrantDuration) => value === "once" ? t("workspace.grantOnce")
+  : value === "until_revoked" ? t("workspace.grantUntilRevoked") : t("workspace.grantDays", { count: Number(value.slice(1, -1)) });
+
+/**
+ * The one item a request for scopes alone is given: everything its scopes allow. A box of its own, ticked when the
+ * page opens, with a plain warning of how wide it is and the duration it is given for. `selected` is its duration
+ * while it is ticked.
+ */
+export function ConsentEverything({ app, organization, choices, initial, selected, onChange, busy }: {
+  app: string;
+  organization: string;
+  choices: readonly GrantDuration[];
+  initial: GrantDuration;
+  selected: GrantDuration | undefined;
+  onChange: (selected: GrantDuration | undefined) => void;
+  busy: boolean;
+}) {
+  const t = useT();
+  const id = useId();
+  return <ul className="consent-items consent-everything">
+    <li>
+      <ShieldCheck size={22}/>
+      <div>
+        <label htmlFor={id}>{translateParts("workspace.grantEverything", { app: <strong key="app"><UserText>{app}</UserText></strong>, organization: embedded(organization) })}</label>
+        <p className="consent-wide" id={`${id}-warning`}>{t("workspace.grantEverythingWarning", { app: embedded(app) })}</p>
+        {selected && <label className="consent-duration">{t("workspace.grantDuration")}
+          <select value={selected} disabled={busy} onChange={event => onChange(event.target.value as GrantDuration)}>
+            {choices.map(value => <option key={value} value={value}>{durationText(t, value)}</option>)}
+          </select>
+        </label>}
+      </div>
+      <Checkbox id={id} aria-describedby={`${id}-warning`} checked={Boolean(selected)} disabled={busy}
+        onChange={event => onChange(event.target.checked ? initial : undefined)}/>
+    </li>
+  </ul>;
+}
+
+/** The answer to a request for scopes alone, in words: everything for how long, or connecting with nothing. */
+export function ConsentEverythingAction({ selected, onClick, busy }: { selected: GrantDuration | undefined; onClick: () => void; busy: boolean }) {
+  const t = useT();
+  const action = t("workspace.grantEverythingAction");
+  const text = !selected ? t("workspace.grantConnectOnly") : selected === "once" ? t("workspace.grantAllowOnce", { action })
+    : selected === "until_revoked" ? t("workspace.grantAllowUntilRevoked", { action }) : t("workspace.grantAllowDays", { action, count: Number(selected.slice(1, -1)) });
+  return <button type="button" className="primary" disabled={busy} onClick={onClick}>{text}</button>;
+}
+
+/** A sign-in asks for no item and uses the ordinary Allow action. */
 export function ConsentPrimaryAction({ items, selected, onClick, busy }: {
   items?: readonly ConsentItem[];
   selected: Selection;

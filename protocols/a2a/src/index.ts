@@ -29,7 +29,8 @@ export const a2a: ServerModule = {
     app.get(CARD_PATH, { schema: { hide: true } }, async (_request, reply) => reply.header("Cache-Control", "public, max-age=3600").send(cardOf(origin())));
 
     app.post(A2A_ROUTE, {
-      preHandler: allow("write"),
+      // An adapter: everything below runs capabilities through the registry, which decides each call (AGP-070).
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Runs flows for an A2A client", tags: ["a2a"],
         description: "The Agent2Agent protocol 1.0, JSON-RPC binding, with the header A2A-Version: 1.0: SendMessage runs the caller's flow that the message's metadata.skill names (or their only one) with its data part, or its text for a flow that asks for one text value; GetTask and CancelTask follow and cancel that run; GetExtendedAgentCard lists the caller's flows offered to agents as skills. Streaming and push notifications are not offered.",

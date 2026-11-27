@@ -103,7 +103,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource 
       assert.deepEqual(await ok("identity.app.grant.revoke", { id: items[0].id }), { revoked: true });
       assert.deepEqual((await asked.items()).filter(item => !item.revokedAt), [items[1]]);
       assert.equal((await invoke(list, {}, bearer(tokens.body.access_token))).error.code, "forbidden");
-      assert.equal((await api.call("GET", "/workspace-api/files", undefined, bearer(tokens.body.access_token))).status, 200);
+      // Taking back one item changes no token: it is still taken, and refused only for the want of an item to list with.
+      assert.equal((await api.call("GET", "/workspace-api/files", undefined, bearer(tokens.body.access_token))).status, 403);
       for (const [type, ids] of [["created", items.map(item => item.id)], ["revoked", [items[0].id]]] as const) {
         const events = await ok("admin.event.list", { type: `identity.grant.item.${type}` });
         assert.deepEqual(events.filter((e: { data: { grant: string } }) => e.data.grant === items[0].grant)
@@ -163,6 +164,59 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: resource 
         assert.equal((await invoke(narrow, { id: item.id, ...wider })).error.code, "forbidden");
       }
       assert.deepEqual(await asked.items(), [{ ...item, ...changes }]);
+    });
+    await t.test("a request for scopes alone is offered one wide item, which the person may leave out or take back (AGP-023)", async () => {
+      const grantType = "urn:ietf:params:oauth:grant-type:device_code";
+      const form = { "content-type": "application/x-www-form-urlencoded" };
+      const begin = async (app?: string) => {
+        app ??= (await api.call("POST", "/workspace-api/oauth/register", { client_name: "Scopes only", grant_types: [grantType, "refresh_token"] })).body.client_id as string;
+        const device = await api.call("POST", "/workspace-api/oauth/device", api.form({ client_id: app, scope: "read write" }), form);
+        assert.equal(device.status, 200, JSON.stringify(device.body.error_description));
+        const code = { userCode: device.body.user_code };
+        const view = (await api.call("POST", "/workspace-api/oauth/request", code, person)).body;
+        const answer = (selected?: { index: number; duration: GrantDuration }[]) => api.call("POST", "/workspace-api/oauth/consent",
+          { ...code, approve: true, account: view.person.id, workspace: view.workspace.id, ...(selected && { selected }) }, person);
+        const token = async () => bearer((await api.token({ grant_type: grantType, client_id: app!, device_code: device.body.device_code })).body.access_token);
+        return { app, view, answer, token };
+      };
+      const live = async (app: string): Promise<GrantItem[]> => (await ok(list, { app }) as GrantItem[]).filter(item => item.revokedAt === undefined);
+      const asks = async (headers: Record<string, string>) => (await invoke("drive.file.list", {}, headers)).error?.detail?.resolution;
+
+      // The page is told of the item and the durations the organization offers for it; no item was named.
+      const first = await begin();
+      assert.equal(first.view.items, undefined);
+      assert.deepEqual(first.view.everything, { choices: ["once", "P1D", "P7D", "P30D", "P90D"], duration: "P30D" });
+      // Left out: the app is connected with no item, and each call is told to ask the person.
+      assert.equal((await first.answer([])).status, 200);
+      const unticked = await first.token();
+      assert.deepEqual(await live(first.app), []);
+      assert.equal(await asks(unticked), "approve_yourself");
+
+      // Asked again and kept, for a time within the organization's limit and for no other item.
+      const second = await begin(first.app);
+      assert.equal((await second.answer([{ index: 0, duration: "until_revoked" }])).status, 403);
+      assert.equal((await second.answer([{ index: 1, duration: "P7D" }])).status, 400);
+      assert.equal((await second.answer([{ index: 0, duration: "P7D" }])).status, 200);
+      const [item] = await live(first.app);
+      assert.deepEqual([item.acts, item.resource, item.expiresAt! - item.createdAt], [["*"], { kind: "*" }, 7 * 86_400_000]);
+      assert.equal(await asks(unticked), undefined, "the item is the grant's, whichever token the app holds");
+
+      // Asked once more and unticked: the item that stood is taken back.
+      const third = await begin(first.app);
+      assert.equal((await third.answer([])).status, 200);
+      assert.deepEqual(await live(first.app), []);
+      assert.equal(await asks(unticked), "approve_yourself");
+
+      // An answer that says nothing about the item, as a program's own approval does, takes the default duration.
+      const plain = await begin();
+      assert.equal((await plain.answer()).status, 200);
+      const [given] = await live(plain.app);
+      assert.deepEqual([given.acts, given.resource, given.expiresAt! - given.createdAt], [["*"], { kind: "*" }, 30 * 86_400_000]);
+      // A request that names its items is told of no wide item.
+      const named = await request([detail([read])]);
+      assert.deepEqual(await live(named.app), []);
+      const described = await api.call("POST", "/workspace-api/oauth/device", api.form({ client_id: named.app, scope: "read", authorization_details: JSON.stringify([detail([read])]) }), form);
+      assert.equal((await api.call("POST", "/workspace-api/oauth/request", { userCode: described.body.user_code }, person)).body.everything, undefined);
     });
     await t.test("a second organization sees no items", async () => {
       const asked = await approve([detail([read])]);

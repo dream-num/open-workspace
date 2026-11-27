@@ -138,14 +138,14 @@ export const calendarOperations = {
   },
   getBusinessCalendar: {
     ...query, id: "calendar.businesscalendar.get",
-    acts: [{ act: "read", resource: "calendar.businesscalendar" }],
+    acts: [{ act: "read", resource: "calendar.businesscalendar", target: "id" }],
     description: "Reads a business calendar by id: its working days, hours, holidays with their source and the organization's exceptions. Give version for the rules as they were at that version, which never change; without it, the newest.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id, version: versionNumber } },
     output: calendarSchema,
   },
   compareBusinessCalendar: {
     ...query, id: "calendar.businesscalendar.compare",
-    acts: [{ act: "read", resource: "calendar.businesscalendar" }],
+    acts: [{ act: "read", resource: "calendar.businesscalendar", target: "id" }],
     description: "Shows what a change of a business calendar moves, without changing anything: the days that are worked under one version and not the other, and for each working-day deadline given, its date under both. Compare a version with a later one, or with rules not saved yet.",
     input: {
       type: "object", additionalProperties: false, required: ["id", "version"],

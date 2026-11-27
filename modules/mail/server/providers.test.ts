@@ -90,7 +90,7 @@ test("every Mail capability declares its grantable acts and resources", () => {
   assert.deepEqual(definitions.find(entry => entry.id === "mail.admin.connection.test")?.acts,
     [{ act: "test_connection", resource: "mail.server", reaches: ["people", "outside"] }]);
   assert.deepEqual(definitions.find(entry => entry.id === "mail.message.original.get")?.acts,
-    [{ act: "export", resource: "mail.message", reaches: ["outside"] }]);
+    [{ act: "export", resource: "mail.message", target: "message", reaches: ["outside"] }]);
   for (const { id, input, acts } of definitions) {
     assert.ok(acts?.length, id);
     assert.deepEqual(actConditionProblems(acts, input), [], id);

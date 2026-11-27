@@ -37,7 +37,8 @@ test("the consent page names Hedy's account and the organization, lets her choos
     async function connect(choose?: string, extra: Record<string, string> = {}) {
       const verifier = randomBytes(32).toString("base64url");
       const query = new URLSearchParams({
-        authorization_details: organizationDetails, response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "s",
+        // Listing files through the page's route is decided as drive.file.list is: the assistant asks for that too.
+        authorization_details: JSON.stringify([...JSON.parse(organizationDetails), { type: "open_workspace_grant", actions: ["reach"], resource: { kind: "drive.file" } }]), response_type: "code", client_id: client, redirect_uri: CALLBACK, scope: "read write", state: "s",
         code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", ...extra,
       });
       await hedy.goto("about:blank");

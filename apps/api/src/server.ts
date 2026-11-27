@@ -57,7 +57,7 @@ import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MENTION_TASK_RECORD, TASK_BEARER, type AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
-import { CAPABILITIES, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, contextFor, createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { createEvents, EVENTS, type Events } from "@open-workspace/server-core/events";
 import { BUS, createMemoryBus, type Bus } from "@open-workspace/server-core/bus";
 import { createCache, createNotices, noticeTopics, readSettingNotice } from "@open-workspace/server-core/bus/notices";
@@ -536,7 +536,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   await app.register(swagger, { openapi: { info: { title: "Open Workspace server", version } } });
   setup?.serve(app);
   let identity: Identity | undefined;
-  const context = createContext(config, app, () => identity!, modulesOff, localize);
+  // A program on a route that stands for a capability is decided and recorded by the pipeline (AGP-070).
+  const context = createContext(config, app, () => identity!, modulesOff, localize,
+    (capability, input, principal, requestId) => registry.admitRoute(capability, input, contextFor(principal, "http", requestId)));
   // The SDK's own HTTP transport and WebSocket endpoints bypass Fastify's route hooks.
   const identifyWorkspace = context.identify;
   context.identify = (request) => isContentHost(request?.headers.host) ? Promise.resolve(undefined) : identifyWorkspace(request);

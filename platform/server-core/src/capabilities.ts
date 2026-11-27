@@ -428,9 +428,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         // A confirmation holds for one act (AGP-031), and a route keeps no receipt to answer a repeat from: once it
         // was used, the same call on the route is a new act and asks again.
         if (confirmation?.usedAt !== undefined) throw await askAgain!();
+        // The confirmation is claimed before anything is done: of two calls under one approval, the one that marks it
+        // goes on and the other is asked again (AGP-031).
+        if (confirmation && !await options.requests?.used(confirmation.id)) throw await askAgain!();
         // A single use is spent by the call it lets through, here as in `execute`.
         await grantCheck(true);
-        if (confirmation) await options.requests?.used(confirmation.id);
       } catch (error) {
         noteRefusal(error, context, recording);
         await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", recording);
@@ -718,10 +720,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // or its task, for as long as a key keeps its answer; after that the same call is a new act, and asks again.
     const spent = !context.preview && confirmation?.usedAt !== undefined;
     if (spent && confirmation!.usedAt! + IDEMPOTENCY_TTL <= now()) throw await askAgain!();
+    // An approved act is claimed before it is done, never after: of two calls under one approval at once, the one that
+    // marks it runs and the other is asked again, so that the act happens once (AGP-031). An act that fails once
+    // claimed is asked about again, as one that ran is.
+    const claim = async () => {
+      if (!confirmation || spent || context.preview) return;
+      if (!await options.requests?.used(confirmation.id)) throw await askAgain!();
+    };
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) {
+      await claim();
       const handle = await options.defer(id, given, context, callback ? { callback } : {});
-      if (confirmation && !spent) await options.requests?.used(confirmation.id);
       const queued = handle && typeof handle === "object" ? (handle as { task?: unknown }).task : undefined;
       if (typeof queued === "string") operation.queued = queued;
       return handle;
@@ -761,6 +770,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!keyed && spent) throw await askAgain!();
     let output: unknown;
     try {
+      if (!resumed) await claim();
       if (!resumed && !context.preview) await grantCheck(true);
       const invoke = () => capability.run(given as Record<string, unknown>, context, signal);
       output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(context, invoke) : invoke());
@@ -776,7 +786,6 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw new WorkspaceError("internal", error instanceof Error ? error.message : String(error));
     }
-    if (confirmation && !spent && !context.preview) await options.requests?.used(confirmation.id);
     if (keyed) {
       // Every successful effect completes its receipt. Images, one-time values and results without a
       // delegated read check leave a completion-only receipt and can never re-run the command.

@@ -70,7 +70,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
           return { sent: mails.filter((mail) => mail.kind === kind).length };
         },
       });
-      return { capabilities: [send("mail", "write"), send("quote", "external"), {
+      // A notice keeps no answer under a key (`retainResult: false`), and takes a moment to send: two calls at once
+      // under one approval both reach it, and only the confirmation itself can tell them apart.
+      const notice = send("notice", "external");
+      const slow = { ...notice, retainResult: false as const, async run(input: Record<string, unknown>) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return notice.run(input);
+      } };
+      return { capabilities: [send("mail", "write"), send("quote", "external"), slow, {
         definition: {
           id: "apfixture.file.work", module: "apfixture", version: 1, kind: "command", effect: "write", execution: "inline", idempotent: false, openWorld: false,
           description: "Queues work on a file, which renames it as one of its steps and answers with the task to follow.",
@@ -197,6 +204,18 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
           assert.deepEqual([other.state, other.id === asked.id], ["waiting", false]);
         }
         assert.equal(quotes(), sentBefore + 1);
+        // Two calls at once under one approval: the one that claims it runs, the other is asked again (AGP-031).
+        const notice = { mailbox, to: ["chen@customer.example"], subject: "Notice" };
+        const notices = () => mails.filter((mail) => mail.kind === "notice").length;
+        const noticesBefore = notices();
+        const noticeAsked = (await refused("apfixture.notice.send", notice, assistant.headers, "approve_yourself")).detail!.request!;
+        await ok("workspace.request.decide", { id: noticeAsked.id, decision: "approve" }, member);
+        const both = await Promise.all([call("apfixture.notice.send", notice, assistant.headers), call("apfixture.notice.send", notice, assistant.headers)]);
+        assert.deepEqual(both.map((answer) => answer.ok).sort(), [false, true], JSON.stringify(both));
+        const askedAgain = both.find((answer) => !answer.ok)!.value as Refusal;
+        assert.deepEqual([askedAgain.detail?.resolution, askedAgain.detail?.request?.state, askedAgain.detail?.request?.id === noticeAsked.id], ["approve_yourself", "waiting", false]);
+        assert.equal(notices(), noticesBefore + 1, "the act ran once");
+
         // A person's confirmation is theirs alone: the organization's owner, an administrator, neither sees nor
         // decides it, at any time; undecided within its life it lapses, and the quote stays unsent.
         const pending = keyed.value.detail.request.id as string;
@@ -219,7 +238,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         assert.equal((await done("drive.file.update", { id: sheet, name: "Quote for Chen" }, assistant.headers)).name, "Quote for Chen");
         assert.equal((await refused("apfixture.mail.send", { mailbox, to: ["grace"], subject: "Again" }, assistant.headers, "approve_yourself")).detail!.act, "send_as");
         assert.equal((await refused("apfixture.quote.send", quote, assistant.headers, "approve_yourself")).detail!.request, undefined, "without the grant nobody is asked to confirm");
-        assert.equal(mails.length, before + 2);
+        assert.equal(mails.length, before + 3);
       });
 
       await t.test(`${channel}: a request routed and kept (AGP-AT-05)`, async () => {

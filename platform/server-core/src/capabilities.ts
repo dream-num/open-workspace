@@ -327,7 +327,8 @@ export function withinPlan(context: ExecutionContext, request: string, index: nu
 /**
  * Server-only mark of a call a person's own Workspace Agent makes in a conversation with them, there and then, as
  * Copilot's conversation runs make theirs. Never on a task, a mention's run, a flow's step or work the agent does on
- * its own: there nobody is present to review what it administers.
+ * its own: there nobody is present to review what it administers. The run that sets it decides from what started it
+ * (Copilot's `talksWithItsPerson`); a context with a task or over flows is refused it here as well.
  */
 export function inOwnConversation(context: ExecutionContext): ExecutionContext {
   return Object.assign({ ...context }, { [ownConversation]: true as const });
@@ -339,7 +340,7 @@ export function inOwnConversation(context: ExecutionContext): ExecutionContext {
  * `workspace.mcpAdministration` governs apps and everything else.
  */
 export function administratorsOwnAgent(context: ExecutionContext): boolean {
-  return (context as GrantContext)[ownConversation] === true && context.taskId === undefined && context.actor.kind === "person" && Boolean(context.actor.agent)
+  return (context as GrantContext)[ownConversation] === true && context.taskId === undefined && context.channel !== "automation" && context.actor.kind === "person" && Boolean(context.actor.agent)
     && !context.delegation && (administers(context.role) || context.scopes.includes("admin"));
 }
 /** The rule an administrator's own agent's administration act is asked by, outside an approved plan. */

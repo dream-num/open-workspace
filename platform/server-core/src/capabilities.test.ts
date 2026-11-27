@@ -818,6 +818,7 @@ test("an administrator's own agent, in a conversation with them, administers wha
   assert.equal((await refused(registry.execute("notes.setting.list", {}, member))).code, "unsupported");
   assert.equal((await refused(registry.execute("notes.setting.list", {}, agentOf(admin)))).code, "unsupported", "the shape of the context is not enough");
   assert.equal((await refused(registry.execute("notes.setting.list", {}, { ...talking(), taskId: "t1" }))).code, "unsupported", "nor in a task");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, { ...talking(), channel: "automation" }))).code, "unsupported", "nor over flows");
   // In a conversation, the administrator's own agent reads at once, and a change outside a plan is asked about on its own.
   assert.deepEqual(await registry.execute("notes.setting.list", {}, talking()), { settings: [] });
   const alone = await refused(registry.execute("notes.setting.change", { key: "a", value: 1 }, talking()));
@@ -837,6 +838,10 @@ test("an administrator's own agent, in a conversation with them, administers wha
   assert.equal((await requests.plan(talking(), draft("Again"))).id, plan.id, "the same set asked again by the same run is the same plan");
   assert.notEqual((await requests.plan(talking("copilot.run:r2"), draft("Another run"))).id, plan.id, "another run's is another");
   await assert.rejects(requests.plan(admin, { title: "x", acts: [] }), /own Workspace Agent/);
+  // Only in a conversation with its person: not without the server-only mark, nor in a task or over flows with it.
+  await assert.rejects(requests.plan(agentOf(admin), draft("Unmarked")), /own Workspace Agent/);
+  await assert.rejects(requests.plan({ ...talking(), taskId: "t1" }, draft("In a task")), /own Workspace Agent/);
+  await assert.rejects(requests.plan({ ...talking(), channel: "automation" }, draft("A flow's step")), /own Workspace Agent/);
   const view = await requests.get(signedIn(), plan.id);
   assert.deepEqual([view.kind, view.plan?.acts.map((act) => act.input), view.plan?.runbook, view.mayDecide], ["plan", acts, "admin-notes", true]);
   // Before it is approved, an act of it is asked about as any.

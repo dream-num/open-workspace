@@ -9,6 +9,7 @@ import {
 } from "@open-workspace/core/request";
 import type { ResourceUse } from "@open-workspace/core/resource";
 import type { AgentDecision } from "../agents.ts";
+import { ownConversation, type GrantContext } from "../agent-grants.ts";
 import type { Events } from "../events/bus.ts";
 import { token } from "../module.ts";
 import { waitingForRequest, type Tasks } from "../tasks/queue.ts";
@@ -439,7 +440,10 @@ export function createRequests(options: RequestsOptions): Requests {
     },
 
     async plan(context, draft) {
-      if (context.actor.kind !== "person" || !context.actor.agent || context.delegation || context.taskId !== undefined || !context.correlationId) {
+      // Asked only in a conversation of its person's with it, there and then (the server-only mark), never in a task
+      // or a flow's step: nobody would be there to review the plan it asks for.
+      if (context.actor.kind !== "person" || !context.actor.agent || context.delegation || context.taskId !== undefined || !context.correlationId
+        || context.channel === "automation" || (context as GrantContext)[ownConversation] !== true) {
         throw new WorkspaceError("forbidden", "Only a person's own Workspace Agent, in a conversation with them, asks them for a plan.", { detail: { resolution: "approve_yourself" } });
       }
       if (!draft.acts.length) throw new WorkspaceError("invalid_input", "A plan holds at least one act.");

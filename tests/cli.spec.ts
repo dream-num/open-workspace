@@ -164,13 +164,13 @@ test("LAT-11: a to-do is made from the terminal as Grace with todos item create 
     await call(page, "workspace.request.decide", { id: request, decision: "approve" });
     expect(await removed.ended, removed.errors()).toBe(0);
     expect(JSON.parse(removed.output())).toEqual({ item: todo.id, deleted: true });
-    // It is gone, and the same command under the same key does nothing again: the server says it was done.
+    // It is gone, and the same command under the same key does nothing again: it answers what it answered (#483).
     const after = cli(home, "todos", "item", "list", "--view", "open");
     expect(await after.ended, after.errors()).toBe(0);
     expect(after.output()).not.toContain(todo.id);
     const again = cli(home, "todos", "item", "delete", todo.id, "--key", key!);
-    expect(await again.ended).toBe(6);
-    expect(again.errors()).toContain("This operation completed.");
+    expect(await again.ended, again.errors()).toBe(0);
+    expect(JSON.parse(again.output())).toEqual({ item: todo.id, deleted: true });
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

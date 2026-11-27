@@ -6,10 +6,17 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
   test(`${engine}: chat installations scope concurrent claims, rollback and expiry`, async t => {
     const repo = await open(t);
     const installation: StoredInstallation = { id: "first", appName: "Test", installation: "test-team", platform: "test-chat", workspace: "default",
-      state: "pending", botUserId: "test-bot", createdBy: "test-admin", createdAt: 10, updatedAt: 10 };
+      state: "pending", botUserId: "test-bot", credentials: {}, createdBy: "test-admin", createdAt: 10, updatedAt: 10 };
     assert.ok(await repo.create(installation));
     assert.equal(await repo.create({ ...installation, id: "second" }), false);
     assert.equal(await repo.installation("elsewhere", "first"), undefined);
+    // Credentials are kept by the ids a connector declares: a secret by its reference, any other value as it is.
+    assert.deepEqual((await repo.installation("default", "first"))?.credentials, {});
+    const credentials = { appId: { value: "test-public-id" }, appSecret: { ref: "secret:test-reference" } };
+    await repo.update({ ...installation, credentials, updatedAt: 11 });
+    assert.deepEqual((await repo.installation("default", "first"))?.credentials, credentials);
+    assert.deepEqual((await repo.destination("test-chat", "test-team"))?.credentials, credentials);
+    assert.deepEqual((await repo.installations("default")).map(row => row.credentials), [credentials]);
     const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "ignored", outcome: "from_a_bot" };
     assert.deepEqual((await Promise.all([repo.claim(row), repo.claim(row)])).sort(), [false, true]);
     assert.ok(await repo.create({ ...installation, id: "second", installation: "another-team" }));

@@ -4,6 +4,7 @@ import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import { readCredentials } from "./chat-platform-credentials.ts";
 import { resolvePlatformMentionLink } from "./chat-platform-grants.ts";
 import { privateLinkRequest, type SendPrivate } from "./chat-platform-links.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
@@ -17,7 +18,7 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
   void app.register(async scope => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit }, (_request, body, done) => done(null, body));
-    // The platform authenticates the exact body with the installation's signing secret, in place of a user session.
+    // The platform authenticates the exact body with the installation's credentials, in place of a user session.
     scope.post<{ Params: { platform: string; installation: string }; Body: Buffer }>(chatEventsRoute, {
       bodyLimit,
       schema: { summary: "Receive a signed chat platform event", tags: ["identity"],
@@ -33,15 +34,16 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         // A replacement character introduced by decoding would change the bytes the connector verifies.
         if (!request.body || !isUtf8(request.body)) return { status: 401 };
         const received = { headers: request.headers, rawBody: request.body.toString("utf8") };
-        const secret = row.signingRef && await secrets.read(row.signingRef);
         const connector = registered.connect(row.botUserId);
+        const credentials = await readCredentials(secrets, connector, row);
         const at = now();
-        if (!secret || !connector.verify(received, secret, at)) return { status: 401 };
-        // A platform that encrypts its deliveries is read from the plain body the same secret opens.
-        const delivery = connector.open ? connector.open(received, secret) : received;
+        // An installation whose credentials were not entered yet verifies nothing.
+        if (!connector.verify(received, credentials, at)) return { status: 401 };
+        // A platform that encrypts its deliveries is read from the plain body the same credentials open.
+        const delivery = connector.open ? connector.open(received, credentials) : received;
         if (!delivery) return { status: 401 };
         const event = connector.read(delivery);
-        // One signing secret may serve multiple installations. Verify the destination before recording contact.
+        // One app's credentials may serve multiple installations. Verify the destination before recording contact.
         const deliveryId = event.kind === "challenge" ? undefined : connector.deliveryId(delivery);
         if (event.kind !== "challenge" && registered.installation(delivery) !== row.installation) {
           if (row.state === "pending") return { status: 200 };

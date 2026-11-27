@@ -1,17 +1,21 @@
-import type { PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformIgnoreReason, PlatformLink, PlatformMention, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import { token } from "@open-workspace/server-core/module";
 
-export interface StoredInstallation extends Omit<ChatInstallation, "signingSecretSet" | "botTokenSet" | "manifest" | "requestUrl"> {
+/** A credential as an installation keeps it: a secret by its reference in the secret store, any other value as it is. */
+export type StoredCredential = { ref: string } | { value: string };
+
+export interface StoredInstallation extends Omit<ChatInstallation, "credentials" | "manifest" | "requestUrl"> {
   workspace: string;
-  signingRef?: string;
-  tokenRef?: string;
+  /** By the ids the platform's connector declares. */
+  credentials: Record<string, StoredCredential>;
 }
 
-export function enabledState(row: StoredInstallation) {
-  return row.signingRef && row.tokenRef && row.botUserId ? "active" : "pending";
+/** An installation that is not off receives once every credential its connector declares and the bot's id are there. */
+export function enabledState(row: StoredInstallation, connector: Pick<ChatPlatformConnector, "credentials">) {
+  return connector.credentials.every(({ id }) => row.credentials[id] !== undefined) && row.botUserId ? "active" : "pending";
 }
 
 export interface StoredChatDelivery {

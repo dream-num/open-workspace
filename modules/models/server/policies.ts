@@ -179,16 +179,22 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
         return { key, ...(effective.value !== undefined ? { value: effective.value } : {}), source: effective.source, ...(effective.locked ? { locked: effective.locked } : {}), version: own.version };
       }));
       const allowed = settings.find((entry) => entry.key === policyKeys.allowedModels)?.value as string[] | undefined;
-      const budget = await budgetOf(configuration, repository, context, now());
+      // One moment for the whole answer, and the month's spend read once, by line: the lines always add up to it,
+      // even when a call is recorded while this is read (AGP-073).
+      const moment = now();
+      const month = monthStart(moment);
+      const budget = await budgetOf(configuration, repository, context, moment);
+      const lines = await repository.spentByMeter(context.workspace, month);
+      const meters = Object.fromEntries(modelMeters.map((meter) => [meter, lines[meter] ?? 0])) as Record<(typeof modelMeters)[number], number>;
+      const spentMicros = Object.values(meters).reduce((sum, micros) => sum + micros, 0);
       // The organization's own standing, whatever the reader's own quota says.
       const limit = budget.limitMicros;
-      const state = limit === undefined ? "ok" : budget.spentMicros >= limit ? "reached" : budget.spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
+      const state = limit === undefined ? "ok" : spentMicros >= limit ? "reached" : spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
       const connections = new Map((await repository.connections()).map((connection) => [connection.id, connection]));
-      const lines = await repository.spentByMeter(context.workspace, monthStart(now()));
       return {
         settings, dataKinds: [...dataKinds],
         budget: {
-          month: monthStart(now()), spentMicros: budget.spentMicros, meters: Object.fromEntries(modelMeters.map((meter) => [meter, lines[meter] ?? 0])),
+          month, spentMicros, meters,
           ...(limit !== undefined ? { limitMicros: limit } : {}),
           ...(budget.personLimitMicros !== undefined ? { personLimitMicros: budget.personLimitMicros } : {}), state, warnPercent: budget.warnPercent, interactive: budget.interactive,
         },

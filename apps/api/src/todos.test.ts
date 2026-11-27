@@ -64,7 +64,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return { refused: Boolean(body.result.isError), text: body.result.content[0].text as string, body: body.result.isError ? body.result.structuredContent : JSON.parse(body.result.content[0].text) };
     };
     const mcp = async <T = Todo>(id: string, input: object): Promise<T> => {
-      const answer = await tool(id, input);
+      let answer = await tool(id, input);
+      // What cannot be undone is asked about first when an app does it (AGP-031): Grace confirms, and the same call runs.
+      if (answer.refused && await app.confirm(answer.body, grace)) answer = await tool(id, input);
       assert.ok(!answer.refused, `${id}: ${answer.text}`);
       return answer.body as T;
     };

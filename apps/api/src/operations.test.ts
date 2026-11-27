@@ -115,7 +115,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await before.database.accounts.addAdministrator("hedy@example.com", Date.now());
     await before.database.accounts.claimAdministrator("hedy@example.com", "hedy");
     const adas = await before.app("Ada's sync", ada);
-    assert.equal((await before.capability("workspace.subscription.create", { address: hook.url, types: ["files.file.created"] }, adas.headers)).status, 200);
+    // Sending events outside is asked about first when an app does it (AGP-031): Ada confirms, and the same call runs.
+    const subscribing = { address: hook.url, types: ["files.file.created"] };
+    assert.equal(await before.confirm((await before.capability("workspace.subscription.create", subscribing, adas.headers)).body, ada), true);
+    assert.equal((await before.capability("workspace.subscription.create", subscribing, adas.headers)).status, 200);
     const budget = await upload(before, ada, "Budget 2027.txt", "Budget: 42");
     assert.equal((await before.capability("drive.access.grant", { id: budget.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
     assert.equal((await before.call("GET", routes.fileContent(budget.id), undefined, grace)).status, 200);

@@ -345,6 +345,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // On: Ada adds hers, over MCP, connected with her key at once.
     await ok("admin.setting.change", { key: "automation.peopleAddServers", value: true, expectedVersion: 0 }, hedy);
     assert.equal((await w.offeredTo(ada)).mayAdd, true);
+    // Adding a server reaches outside, so her assistant is asked first: Ada confirms, and the same call adds it once.
+    const asked = await tool<{ detail: { resolution: string; request: { id: string; state: string } } }>("automation_connector_add", own, assistant.headers);
+    assert.deepEqual([asked.isError, asked.value.detail.resolution, asked.value.detail.request.state], [true, "approve_yourself", "waiting"]);
+    await ok("workspace.request.decide", { id: asked.value.detail.request.id, decision: "approve" }, ada);
     const hers = await done<Connector>("automation_connector_add", own, assistant.headers);
     assert.deepEqual([hers.addedBy?.id, hers.operations.find((operation) => operation.name === "list_opportunities")?.state], ["ada", "allowed"]);
     assert.deepEqual((await w.offeredTo(ada)).connectors.map((entry) => [entry.name, entry.own, entry.connection?.state]), [["My notes server", true, "connected"]]);

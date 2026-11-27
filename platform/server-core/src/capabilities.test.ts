@@ -483,7 +483,7 @@ test("an act that asks first is refused with a request, and once approved the sa
   const id = first.detail.request!.id;
   assert.equal(first.detail.request!.link, `/#/requests/${id}`);
   // Asked again before it is decided, it is the same request; a look without doing makes none.
-  assert.equal((await refused(registry.execute("notes.note.send", quote, { ...app(), idempotencyKey: "k1" }))).detail.request!.id, id);
+  assert.equal((await refused(registry.execute("notes.note.send", quote, app()))).detail.request!.id, id);
   assert.deepEqual((await registry.check("notes.note.send", { to: ["new@example.com"] }, app())).refusal?.detail, { resolution: "approve_yourself" });
   const shown = await requests.get(signedIn(), id);
   assert.deepEqual([shown.kind, shown.capability, shown.shown, shown.mayDecide, shown.app?.name], ["confirmation", "notes.note.send", { recipients: ["chen@example.com"], attachments: [{ id: "f1", version: "3" }] }, true, "Notes app"]);
@@ -494,12 +494,21 @@ test("an act that asks first is refused with a request, and once approved the sa
   await requests.decide(signedIn(), id, "approve");
   await requests.decide(signedIn(), id, "approve");
   assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
-  // A retry, with a key of its own or none, does not send again: the first answer is what is left of the act.
-  for (const context of [app(), { ...app(), idempotencyKey: "k1" }, { ...app(), idempotencyKey: "k2" }]) {
-    const again = await registry.execute("notes.note.send", quote, context).catch((error: WorkspaceError) => error.toBody());
+  // A retry does not send again: the first answer is what is left of the act.
+  for (let retry = 0; retry < 2; retry++) {
+    const again = await registry.execute("notes.note.send", quote, app()).catch((error: WorkspaceError) => error.toBody());
     assert.ok((again as { id?: string }).id === "sent-1" || (again as { code?: string }).code === "conflict", JSON.stringify(again));
   }
+  // Under a key of its own the same act is another operation: it asks on its own, and runs once under that key.
+  const keyed = { ...app(), idempotencyKey: "k1" };
+  const other = (await refused(registry.execute("notes.note.send", quote, keyed))).detail.request!;
+  assert.deepEqual([other.state, other.id === id], ["waiting", false]);
   assert.deepEqual(sent, [quote]);
+  await requests.decide(signedIn(), other.id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, keyed), { id: "sent-2" });
+  const repeated = await registry.execute("notes.note.send", quote, keyed).catch((error: WorkspaceError) => error.toBody());
+  assert.ok((repeated as { id?: string }).id === "sent-2" || (repeated as { code?: string }).code === "conflict", JSON.stringify(repeated));
+  assert.deepEqual(sent, [quote, quote]);
   // Another recipient, another attachment's version, or one more: another act, which asks again.
   for (const changed of [{ ...quote, to: ["li@example.com"] }, { ...quote, attachments: [{ id: "f1", version: "4" }] }, { ...quote, to: [...quote.to, "li@example.com"] }]) {
     const other = await refused(registry.execute("notes.note.send", changed, app()));
@@ -511,7 +520,7 @@ test("an act that asks first is refused with a request, and once approved the sa
   pass(25 * 60 * 60 * 1000);
   const later = await refused(registry.execute("notes.note.send", quote, app()));
   assert.deepEqual([later.detail.request!.state, later.detail.request!.id === id], ["waiting", false]);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
 });
 
 test("a declined confirmation refuses the act, and asking again is a new request", async () => {

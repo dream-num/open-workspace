@@ -182,10 +182,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const quotes = () => mails.filter((mail) => mail.kind === "quote").length;
         const sentBefore = quotes();
         assert.deepEqual(await done("apfixture.quote.send", quote, assistant.headers), { sent: sentBefore + 1 });
-        for (const key of [undefined, "retry-1"]) {
-          const retried = await call("apfixture.quote.send", quote, assistant.headers, key);
+        for (let retry = 0; retry < 2; retry++) {
+          const retried = await call("apfixture.quote.send", quote, assistant.headers);
           assert.ok(retried.ok ? retried.value.sent === sentBefore + 1 : retried.value.code === "conflict", JSON.stringify(retried.value));
         }
+        // Under an idempotency key of its own the same quote is another operation, which is asked about on its own.
+        const keyed = await call("apfixture.quote.send", quote, assistant.headers, "another-operation");
+        assert.deepEqual([keyed.ok, keyed.value.detail?.request?.state, keyed.value.detail?.request?.id === asked.id], [false, "waiting", false]);
         assert.equal(quotes(), sentBefore + 1);
         assert.ok((await ok<WorkspaceRequest>("workspace.request.get", { id: asked.id }, member)).usedAt);
         // Another recipient, or another version of the attachment, is another act: it asks again.
@@ -272,6 +275,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         const passed = await ok<WorkspaceRequest>("workspace.request.get", { id: own.id }, member);
         assert.deepEqual([passed.state, passed.stage, passed.deciders], ["waiting", 1, [{ kind: "administrators" }]]);
         assert.ok((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, owner)).some((request) => request.id === own.id), "the organization's owner administers it");
+        // The owner was told as a manager of the drive, and is told again as an administrator when it passes on.
+        const passedOn = await ok<{ notifications: { link?: string }[] }>("notifications.notification.list", { app: "requests", limit: 100 }, owner);
+        assert.equal(passedOn.notifications.filter((entry) => entry.link === `/#/requests/${own.id}`).length, 2);
         assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, grace)).some((request) => request.id === own.id), false, "the managers' turn is over");
         assert.ok((await requests.sweep(Date.now() + 14 * DAY_MS + 2000)).lapsed >= 1);
         assert.equal((await done("workspace.request.get", { id: own.id }, agent.headers)).state, "lapsed");

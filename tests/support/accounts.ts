@@ -30,6 +30,11 @@ export async function visit(page: Page, route: string) {
   await page.goto(`${PAGE}/${route}`);
 }
 
+/** The name of the organization the page's session works in now, as the page names it. */
+export async function organizationName(page: Page): Promise<string> {
+  return (await (await page.request.get(api("session"))).json() as { principal: { workspace: { name: string } } }).principal.workspace.name;
+}
+
 /** Selects an organization, defaulting to the deployment's first. */
 export async function workIn(page: Page, workspace = "default") {
   expect((await page.request.put(api("session/workspace"), { data: { workspace } })).ok()).toBe(true);

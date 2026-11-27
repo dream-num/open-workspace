@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { api, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, closeAccounts, PAGE, prepareAccounts, remove, visit, organizationName } from "./support/accounts";
 import { SERVER, startEmpty } from "./support/workspace";
 
 /*
@@ -165,7 +165,7 @@ test.describe("a workspace with accounts", () => {
     // My agents lists the app with what it may do, at both widths, and disconnects it.
     const connected = grace.getByRole("region", { name: registered.client_name, exact: true });
     await expect(connected.getByText("Everything your account can do, within read and write", { exact: true })).toBeVisible();
-    const disconnect = connected.getByRole("button", { name: `Disconnect ${registered.client_name}`, exact: true });
+    const disconnect = connected.getByRole("button", { name: `Disconnect ${registered.client_name} in ${await organizationName(grace)}`, exact: true });
     await disconnect.focus();
     for (const width of [1440, 390]) {
       await grace.setViewportSize({ width, height: width === 1440 ? 900 : 844 });

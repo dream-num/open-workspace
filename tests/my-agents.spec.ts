@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { api, call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, organizationName, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
  * My agents in the page (AP4; AGP-040 to AGP-044): from the account menu, a person finds every agent and app that
@@ -41,6 +41,7 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   const name = `OpenClaw ${stamp}`;
   const folder = `Quotes ${stamp}`;
   const { token } = await connect(grace, name);
+  const organization = await organizationName(grace);
   const agent = (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } })).request;
   const made = await capability(agent, "drive.folder.create", { name: folder });
   expect(made.ok(), await made.text()).toBe(true);
@@ -54,7 +55,7 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   await expect(grace.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
   await expect(grace.getByRole("tab", { name: "Permissions", exact: true })).toHaveAttribute("aria-selected", "true");
   const connected = grace.getByRole("region", { name, exact: true });
-  await expect(connected.getByText("Connected app", { exact: false })).toBeVisible();
+  await expect(connected.getByText(`Connected app · In ${organization}`, { exact: true })).toBeVisible();
   const may = connected.getByRole("list", { name: `What ${name} may do`, exact: true });
   await expect(may.getByRole("listitem")).toHaveCount(2);
   const creating = may.getByRole("listitem").filter({ hasText: "Create all accessible folders" });
@@ -118,13 +119,13 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   await test.info().attach("my-agents-permissions-390.png", { body: await grace.locator(".ca-page").screenshot(), contentType: "image/png" });
 
   // Still on the phone, she narrows one permission, so that it asks her each time, and takes the other back.
-  await connected.getByRole("button", { name: `Narrow for ${name}: Browse all accessible files`, exact: true }).click();
+  await connected.getByRole("button", { name: `Narrow for ${name} in ${organization}: Browse all accessible files`, exact: true }).click();
   const narrowing = grace.getByRole("dialog", { name: "Narrow this permission" });
   await narrowing.getByRole("checkbox", { name: "Ask me before each use" }).check();
   await narrowing.getByRole("button", { name: "Save", exact: true }).click();
   await expect(narrowing).toHaveCount(0);
   await expect(may.getByRole("listitem").filter({ hasText: "Browse all accessible files" }).getByText("Asks you before each use", { exact: true })).toBeVisible();
-  await connected.getByRole("button", { name: `Take back from ${name}: Create all accessible folders`, exact: true }).click();
+  await connected.getByRole("button", { name: `Take back from ${name} in ${organization}: Create all accessible folders`, exact: true }).click();
   await expect(may.getByRole("listitem")).toHaveCount(1);
   await expect(connected.getByText("1 permission ended or taken back", { exact: true })).toBeVisible();
 
@@ -142,8 +143,9 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   await expect(latest.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
 
   // Her own Workspace Agent is listed too, and she pauses and resumes it; what the app did stays in Activity.
+  // Her agent's account is made at her first use of it: the page, opened again, lists it.
   const own = await call<{ name: string }>(grace, "copilot.agent.get");
-  await grace.getByRole("tab", { name: "Permissions", exact: true }).click();
+  await visit(grace, "#/agents");
   const inside = grace.getByRole("region", { name: own.name, exact: true });
   await expect(inside.getByText("Your Workspace Agent", { exact: false })).toBeVisible();
   await inside.getByRole("button", { name: `Pause ${own.name}`, exact: true }).click();
@@ -152,7 +154,7 @@ test("Grace sees what her agent may do and what it did, undoes an act, narrows a
   await expect(inside.locator(".ma-chip")).toHaveText("Active");
 
   // She disconnects the app: its token stops, and what it did is still in her activity.
-  await connected.getByRole("button", { name: `Disconnect ${name}`, exact: true }).click();
+  await connected.getByRole("button", { name: `Disconnect ${name} in ${organization}`, exact: true }).click();
   await expect(connected).toHaveCount(0);
   expect((await agent.get(api("files"))).status()).toBe(401);
   await grace.getByRole("tab", { name: "Activity", exact: true }).click();

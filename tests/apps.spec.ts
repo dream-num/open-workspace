@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit, organizationName } from "./support/accounts";
 
 /*
  * Apps and programs signing in (K1; modules/identity/server/apps.ts), on the server with accounts. Grace gives an
@@ -252,7 +252,7 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   await expect(grace.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
   const connected = grace.getByRole("region", { name, exact: true });
   await expect(connected).toBeVisible();
-  await connected.getByRole("button", { name: `Disconnect ${name}`, exact: true }).click();
+  await connected.getByRole("button", { name: `Disconnect ${name} in ${await organizationName(grace)}`, exact: true }).click();
   await expect(connected).toHaveCount(0);
   expect((await app.get(api("files"))).status()).toBe(401);
 

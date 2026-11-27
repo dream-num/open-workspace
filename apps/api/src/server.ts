@@ -33,6 +33,7 @@ import { CHAT_REPOSITORY } from "@open-workspace/chat-server/repository";
 import { COPILOT_REPOSITORY } from "@open-workspace/copilot-server/repository";
 import { FILES_REPOSITORY } from "@open-workspace/drive-server/repository";
 import { GLOSSARY_REPOSITORY } from "@open-workspace/server-core/glossaries";
+import { SETUP_PROBES, SETUP_REPOSITORY, setupProbes } from "@open-workspace/server-core/setup";
 import { LANGUAGE_PACK_REPOSITORY } from "@open-workspace/server-core/language-packs";
 import { MODELS_REPOSITORY } from "@open-workspace/models-server/repository";
 import { SITES_REPOSITORY } from "@open-workspace/sites-server/repository";
@@ -462,6 +463,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
+    .bind(SETUP_REPOSITORY, database.setup)
+    .bind(SETUP_PROBES, setupProbes())
     .bind(LANGUAGE_PACK_REPOSITORY, database.languagePacks)
     .bind(MODELS_REPOSITORY, database.models)
     .bind(CHAT_REPOSITORY, database.chat)

@@ -26,15 +26,35 @@ export function checkAddress(address: string, rule: AddressRule, platform: strin
   if (!rule.path.test(url.pathname)) return `This is not a ${platform} webhook's address.`;
   const names = [...url.searchParams.keys()];
   if (!rule.query) return names.length ? `A ${platform} webhook's address has no query.` : undefined;
+  // A key given twice may be read as either value by whoever reads the address: the platform's never repeats one.
+  if (new Set(names).size !== names.length) return `This is not a ${platform} webhook's address.`;
   if (!rule.query.required.every(name => url.searchParams.get(name))) return `This ${platform} webhook's address is incomplete.`;
   if (rule.query.others === "refused" && names.some(name => !rule.query!.required.includes(name))) return `This is not a ${platform} webhook's address.`;
   return undefined;
 }
 
-/** A text no longer than a platform takes: cut at a whole character, ending with an ellipsis (BRG-053). */
-export function within(text: string, limit: number): string {
+/** The UTF-8 bytes a text takes as a JSON string, as a post's body carries it. */
+export const encodedBytes = (text: string) => Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+
+/**
+ * A text no longer than a platform takes, in characters and, where it counts its message in bytes, in UTF-8 bytes
+ * as the post encodes it (`measure`, a JSON string's by default): cut at a whole character, ending with an ellipsis
+ * (BRG-053).
+ */
+export function within(text: string, limit: number, bytes?: number, measure: (text: string) => number = encodedBytes): string {
   const characters = [...text];
-  return characters.length <= limit ? text : characters.slice(0, Math.max(0, limit - 1)).join("") + "…";
+  const fits = (count: number) => {
+    const cut = count === characters.length ? text : characters.slice(0, count).join("") + "…";
+    return bytes === undefined || measure(cut) <= bytes ? cut : undefined;
+  };
+  if (characters.length <= limit && fits(characters.length) !== undefined) return text;
+  // The most characters whose cut fits: found by halving, since a character takes one to four bytes, or six escaped.
+  let low = 0, high = Math.min(characters.length, limit) - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(middle) !== undefined) low = middle; else high = middle - 1;
+  }
+  return fits(Math.max(0, low)) ?? "…";
 }
 
 export const json = { "content-type": "application/json; charset=utf-8" };

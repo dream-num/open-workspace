@@ -44,9 +44,12 @@ export const slackWebhook = webhook("slack", "Slack", { hosts: ["hooks.slack.com
  * Teams"): Office 365 connectors were retired in May 2026, and a workflow made from the "Post to a channel when a
  * webhook request is received" template takes a message whose attachment is an Adaptive Card. Its address is a Power
  * Automate trigger, on a Logic Apps host of a region (`prod-NN.<region>.logic.azure.com`) or on an environment's
- * Power Platform host (`<environment>.environment.api.powerplatform.com`), and is signed by its `sig` parameter. Teams
- * takes four requests a second and 28 KB a message; the card's text is kept well within it. The post shows as
- * "Workflows", without the sender's name.
+ * Power Platform host (`<environment>.environment.api.powerplatform.com`), and is signed by its `sig` parameter. Only
+ * Microsoft's commercial cloud is accepted: the government clouds' hosts (GCC High and DoD, `logic.azure.us`, and
+ * their Power Platform hosts) and 21Vianet's are refused until someone verifies them. Teams takes four requests a
+ * second and 28 KB a message; the card's text is kept within 27 KB, leaving room for the card around it. A text is
+ * not read for mentions: an Adaptive Card mentions someone only through `msteams.entities`, which is never sent. The
+ * post shows as "Workflows", without the sender's name.
  */
 export const teamsWebhook = webhook("teams", "Microsoft Teams", {
   hosts: [/^prod-\d+\.[a-z0-9]+\.logic\.azure\.com$/, /^[a-z0-9]+\.[a-z0-9]+\.environment\.api\.powerplatform\.com$/],
@@ -54,13 +57,13 @@ export const teamsWebhook = webhook("teams", "Microsoft Teams", {
   query: { required: ["api-version", "sig"], others: "allowed" },
 }, {
   secrets: [],
-  limits: { text: 7_000, windows: [{ posts: 4, seconds: 1 }] },
+  limits: { text: 28_000, bytes: 27_000, windows: [{ posts: 4, seconds: 1 }] },
   post: (address, text) => ({ url: address, headers: json, body: JSON.stringify({
     type: "message",
     attachments: [{
       contentType: "application/vnd.microsoft.card.adaptive", contentUrl: null,
       content: { $schema: "http://adaptivecards.io/schemas/adaptive-card.json", type: "AdaptiveCard", version: "1.2",
-        body: [{ type: "TextBlock", text: within(text, 7_000), wrap: true }] },
+        body: [{ type: "TextBlock", text: within(text, 28_000, 27_000), wrap: true }] },
     }],
   }) }),
   // The trigger answers 202 Accepted; a removed or turned off flow 404; a wrong signature 401 or 403.
@@ -70,14 +73,23 @@ export const teamsWebhook = webhook("teams", "Microsoft Teams", {
 /**
  * A Google Chat space's incoming webhook (developers.google.com, "Build a Google Chat app as a webhook"): a POST of
  * `text` to `https://chat.googleapis.com/v1/spaces/<space>/messages?key=…&token=…`, answered by the message, or by a
- * `google.rpc.Status` with its HTTP code. Every webhook of a space shares one message a second.
+ * `google.rpc.Status` with its HTTP code. Every webhook of a space shares one message a second, so the rate is
+ * counted on the space.
+ *
+ * In Chat's own markup, which a webhook's text is read in (developers.google.com, "Format messages": `markupSyntax`,
+ * MARKUP_SYNTAX_CHAT by default for webhooks, sent here so that it stays so), `<users/all>` mentions everyone in the
+ * space and `<users/…>` one person. A zero-width space after each `<` that opens such a name keeps the text as people
+ * wrote it and mentions nobody; Markdown's `<chat-user …>` is not read in this markup.
  */
+const googleChatSpace = /^\/v1\/spaces\/([A-Za-z0-9_-]+)\/messages$/;
+export const googleChatText = (text: string) => text.replace(/<(?=\s*users\/)/gi, "<\u200b");
 export const googleChatWebhook = webhook("google-chat", "Google Chat", {
-  hosts: ["chat.googleapis.com"], path: /^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages$/, query: { required: ["key", "token"], others: "refused" },
+  hosts: ["chat.googleapis.com"], path: googleChatSpace, query: { required: ["key", "token"], others: "refused" },
 }, {
   secrets: [],
   limits: { text: 4_096, windows: [{ posts: 1, seconds: 1 }] },
-  post: (address, text) => ({ url: address, headers: json, body: JSON.stringify({ text: within(text, 4_096) }) }),
+  unit: address => "space:" + (googleChatSpace.exec(new URL(address).pathname)?.[1] ?? address),
+  post: (address, text) => ({ url: address, headers: json, body: JSON.stringify({ text: within(googleChatText(text), 4_096), markupSyntax: "MARKUP_SYNTAX_CHAT" }) }),
   posted: byStatus,
 });
 
@@ -98,11 +110,14 @@ export const discordWebhook = webhook("discord", "Discord", {
 });
 
 /**
- * A Feishu or Lark group's custom bot (open.feishu.cn, "Custom bot usage guide"): a POST of a text message to
+ * A Feishu or Lark group's custom bot (open.feishu.cn, "Custom bot usage guide"): a POST of a message to
  * `/open-apis/bot/v2/hook/<token>` on the service's own host. Where the bot checks signatures, the body carries the
  * time in seconds and `sign`: HMAC-SHA256 keyed with "<time>\n<secret>" over nothing, in Base64; Feishu refuses a time
  * more than an hour away. It answers 200 with a code: 0 when sent. A custom bot takes 100 messages a minute and 5 a
- * second, and a body of 20 KB; the text is kept within it.
+ * second, and a body of 20 KB; the text is kept within 19 KB, leaving room for the rest of the body.
+ *
+ * A text message reads `<at user_id="all">` in its text as a mention of everyone, so the text goes as a rich text
+ * ("post") of `text` elements, one a line, which mention nobody: a mention there is an element of its own, never sent.
  */
 const feishuRefusals: Record<number, TargetFailure> = {
   19001: "removed", 19002: "removed", 19021: "credentials_refused", 19022: "may_not_post", 19024: "may_not_post", 11232: "rate_limited", 9499: "unknown",
@@ -119,12 +134,16 @@ function feishuPosted(response: PlatformResponse): TargetSent {
   if (code === 0) return response.status === 200 ? { sent: true } : failed("unknown");
   return failed(Object.hasOwn(feishuRefusals, code) ? feishuRefusals[code] : "unknown");
 }
+/** A text as a rich text's paragraphs: one `text` element a line. */
+export const feishuLines = (text: string) => text.split("\n").map(line => [{ tag: "text", text: line }]);
+/** The bytes those paragraphs take in the body. */
+const feishuBytes = (text: string) => Buffer.byteLength(JSON.stringify(feishuLines(text)), "utf8");
 function feishuWebhook(platform: "feishu" | "lark", name: string, host: string): ChatWebhook {
   return webhook(platform, name, { hosts: [host], path: /^\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]+$/ }, {
     secrets: [{ id: "signingSecret", required: false }],
-    limits: { text: 6_000, windows: [{ posts: 5, seconds: 1 }, { posts: 100, seconds: 60 }] },
+    limits: { text: 20_000, bytes: 19_000, windows: [{ posts: 5, seconds: 1 }, { posts: 100, seconds: 60 }] },
     post(address, text, secrets, now) {
-      const message = { msg_type: "text", content: { text: within(text, 6_000) } };
+      const message = { msg_type: "post", content: { post: { [platform === "feishu" ? "zh_cn" : "en_us"]: { title: "", content: feishuLines(within(text, 20_000, 19_000, feishuBytes)) } } } };
       const secret = secrets.signingSecret;
       if (!secret) return { url: address, headers: json, body: JSON.stringify(message) };
       const seconds = Math.floor(now / 1000);

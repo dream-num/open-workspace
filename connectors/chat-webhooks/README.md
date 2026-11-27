@@ -21,15 +21,15 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Offers to others
 
-`chatWebhooks`, a server module that registers each webhook with `CHAT_PLATFORMS.registerWebhook`. Each is a `ChatWebhook` of [`platform/core/src/chat-platform-targets.ts`](../../platform/core/src/chat-platform-targets.ts): `check(address)`, `post(address, text, secrets, now)`, `posted(response)`, `secrets` and `limits`. `./testing` exports an address of each platform's shape for tests; none is a real webhook.
+`chatWebhooks`, a server module that registers each webhook with `CHAT_PLATFORMS.registerWebhook`. Each is a `ChatWebhook` of [`platform/core/src/chat-platform-targets.ts`](../../platform/core/src/chat-platform-targets.ts): `check(address)`, `post(address, text, secrets, now)`, `posted(response)`, `secrets`, `limits` and, for Google Chat, `unit(address)`. `./testing` exports an address of each platform's shape for tests; none is a real webhook.
 
 | Platform | Address | Post | Rate |
 | --- | --- | --- | --- |
 | Slack | `https://hooks.slack.com/services/T…/B…/…` | `text`, escaped | 1 a second |
-| Microsoft Teams | A Workflows trigger on `prod-NN.<region>.logic.azure.com` or `<environment>.environment.api.powerplatform.com`, signed by `sig` | A message with one Adaptive Card | 4 a second |
-| Google Chat | `https://chat.googleapis.com/v1/spaces/<space>/messages?key=…&token=…` | `text` | 1 a second per space |
+| Microsoft Teams | A Workflows trigger on `prod-NN.<region>.logic.azure.com` or `<environment>.environment.api.powerplatform.com`, signed by `sig`; the commercial cloud only | A message with one Adaptive Card | 4 a second |
+| Google Chat | `https://chat.googleapis.com/v1/spaces/<space>/messages?key=…&token=…` | `text` in Chat's markup, no `<users/…>` read | 1 a second per space |
 | Discord | `https://discord.com/api/webhooks/<id>/<token>` | `content` with no mentions allowed, `wait=true` | 5 in 2 seconds, 30 a minute |
-| Feishu, Lark | `https://open.feishu.cn/open-apis/bot/v2/hook/<token>`, `open.larksuite.com` for Lark | A text message, with `timestamp` and `sign` where the bot checks signatures | 5 a second, 100 a minute |
+| Feishu, Lark | `https://open.feishu.cn/open-apis/bot/v2/hook/<token>`, `open.larksuite.com` for Lark | A rich text of `text` elements, with `timestamp` and `sign` where the bot checks signatures | 5 a second, 100 a minute |
 
 ## Plan
 

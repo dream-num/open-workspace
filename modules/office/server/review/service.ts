@@ -88,6 +88,21 @@ export async function seesMerge(documents: Documents, context: ExecutionContext,
 }
 export const mergeHidden = "Only the document's owner, whoever manages it and the reviewers its setting names see what merging a worktree would make: it holds changes nobody has merged yet. Ask without content to see whether it fits.";
 
+/**
+ * Whether the caller may read what a worktree holds, on its snapshot routes, in its room or through a capability
+ * (the owner, 2026-11-28): its author, for its own; a person who may edit the document; and those who see its merge's
+ * result by `seesMerge`, so that a reviewer the setting names reads the worktree they review with read access alone,
+ * as the review's editor does where the main document did not move. Every other reader of the document sees that the
+ * worktree exists and its state, not its content. Whether the caller may read the document at all is asked apart.
+ */
+export async function readsWorktree(documents: Documents, context: ExecutionContext, kept: Pick<WorktreeRecord, "file" | "author">, setting: DocumentReviewRecord | undefined) {
+  if (kept.author === authorOf(context)) return true;
+  if (agentCall(context)) return false;
+  if (await documents.allowed(callerOf(context), kept.file, "edit")) return true;
+  return seesMerge(documents, context, kept, setting);
+}
+export const worktreeHidden = "Reading or joining an agent's worktree requires edit access to its document, or being one of its reviewers: it holds changes nobody has merged yet. Its state is shown by office.worktree.get.";
+
 export type DocumentReviews = ReturnType<typeof documentReviews>;
 
 export function documentReviews(options: ReviewOptions) {
@@ -146,6 +161,7 @@ export function documentReviews(options: ReviewOptions) {
       canMerge: kept.state === "submitted" && merger,
       canPreview: kept.state === "submitted" && (merger || await seesMerge(documents, context, kept, setting)),
       canDiscard: (kept.state === "written" || kept.state === "submitted") && (own || merger),
+      canRead: own || merger || await readsWorktree(documents, context, kept, setting),
     };
   }
 

@@ -102,3 +102,26 @@ test("the merge preview is refused to a reader who may not review or merge, and 
   assert.equal(await sees(writer, "mine"), true, "the agent that wrote it");
   assert.equal(await sees(other, "mine"), false, "another agent");
 });
+
+test("a worktree's content and room need edit access or a reviewer's place; its state needs read access (the owner, 2026-11-28)", async () => {
+  const person = (id: string): ExecutionContext => ({ ...ada, actor: { id, name: id, kind: "person" } });
+  // Bob may edit the document, Carol only reads it, Dan only reads it and is a reviewer its setting names.
+  const rights: Record<string, string[]> = { ada: ["read", "edit", "manage_access"], bob: ["read", "edit"], carol: ["read"], dan: ["read"] };
+  const { call, guard } = setup((caller, _file, action) => rights[caller.user]?.includes(action) ?? false, ["dan"]);
+  const reads = (who: ExecutionContext) => call("readUnitData", who, "mine").then(() => true, (error: Error) => {
+    assert.match(error.message, /requires edit access to its document, or being one of its reviewers|do not have access/);
+    return false;
+  });
+  assert.deepEqual([await reads(person("ada")), await reads(person("bob")), await reads(person("carol")), await reads(person("dan")), await reads(person("eve"))],
+    [true, true, false, true, false]);
+  assert.deepEqual([
+    await guard.joins({ context: person("bob") }, "mine", "quote"), await guard.joins({ context: person("carol") }, "mine", "quote"),
+    await guard.joins({ context: person("dan") }, "mine", "quote"), await guard.joins({ context: person("bob") }, "mine", "elsewhere"),
+  ], [true, false, true, false]);
+  // A reader who may not edit still sees that the worktree exists and its state, which hold no content.
+  assert.equal(await call("readWorktreeData", person("carol"), "mine"), true);
+  await assert.rejects(call("readWorktreeData", person("eve"), "mine"), /do not have access/);
+  // The agent that wrote it reads its own with read access alone; Dan does not write, since a draft needs edit access.
+  assert.equal(await call("readUnitData", writer, "mine"), true);
+  await assert.rejects(call("submitChangeset", person("dan"), "mine"), /view this worktree but not change it/);
+});

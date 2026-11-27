@@ -175,6 +175,8 @@ It applies to sheets, documents, slides, smart documents, bases and boards: ever
 | Off (default) | Edit the main document with edit access | Agents that may edit it, a person's own by its rules and an outside one by its grant, edit the main document |
 | On | People with edit access keep editing the main document, and may join an agent's worktree | Every change by Copilot, the agent working on its own and outside agents to this document's content goes into a worktree, even an agent acting for the owner |
 
+Reading or joining an agent's worktree, its content, its room and its snapshots, needs edit access to the document. Two exceptions stay: the agent that wrote it reads its own, and the document's owner, whoever manages it and the reviewers its setting names, who see what merging it would make (section 11, item 25), read the worktree they review with read access alone. Every other reader of the document sees that the worktree exists and its state, not its content, and any control that would open it is shown disabled with the reason. Another agent never reads it.
+
 **AGP-052 P0 Reviewing and merging**
 One task keeps writing to the same worktree. An agent may submit it for review; it never approves or merges its own changes, whatever its edit access. The owner, or a reviewer given the right to merge, merges; merging checks the merger's access and the target version at that moment. Turning the setting off keeps existing worktrees for review: none is merged on its own, and no task queued before may then write to the main document.
 
@@ -264,6 +266,7 @@ Answered on 2026-11-27, while K1 and AP3 were finished:
 Answered on 2026-11-28, while AP5 was finished:
 
 25. The document a merge would make, which holds an agent's unmerged changes, is shown only to those who may review or merge the worktree: the document's owner, whoever manages it and its named reviewers, and to the agent that wrote it, for its own. Every other reader of the document sees the worktree's state and whether it fits, not that result (AGP-052).
+26. Reading or joining an agent's worktree, its snapshot routes, its collaboration room and its content through the `office.worktree.*` capabilities, needs at least edit access to the document, not read access alone. The worktree's own author, the agent, still reads its own, and those who see the merge's result by item 25 still read the worktree they review: a reviewer the setting names who may only read the document reads it, since the review shows the worktree's own draft where the main document did not move. Readers who are not editors see that a worktree exists and its state, not its content; a control shown to them is disabled with its reason (AGP-051).
 
 ## 12. Outside agents and tools, and the places they are met
 

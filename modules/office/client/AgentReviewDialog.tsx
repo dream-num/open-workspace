@@ -6,7 +6,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import type { EditorDialogProps } from "@open-workspace/client-core/editor/session";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { can, formatWhen } from "@open-workspace/client-core/model";
+import { formatWhen } from "@open-workspace/client-core/model";
 import { MergeReview } from "./MergeReview";
 import "./settings.css";
 
@@ -114,8 +114,14 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
             <td>{worktree.reviewed ? `${step(worktree.reviewed)} · ${t(worktree.reviewed.decision === "approved" ? "office.review.approved" : "office.review.changesRequested")}` : t("office.review.none")}</td>
             <td>{step(worktree.merged)}</td>
             <td>
-              {worktree.state === "written" && can(file, "canEdit") && <button type="button" disabled={busy}
+              {/* What a worktree holds is read by who may edit the document or reviews it, and by its own agent; other
+                  readers see that it exists and its state, and why they cannot open it (the owner, 2026-11-28). */}
+              {worktree.state === "written" && worktree.canRead && <button type="button" disabled={busy}
                 onClick={() => { location.hash = `#/file/${file.id}/worktree/${encodeURIComponent(worktree.id)}`; location.reload(); }}>{t("office.review.join")}</button>}
+              {worktree.state === "written" && !worktree.canRead && <>
+                <button type="button" disabled title={t("office.review.openHidden")} aria-describedby={`${id}-closed-${worktree.id}`}>{t("office.review.join")}</button>
+                <span className="office-settings-limit" id={`${id}-closed-${worktree.id}`}>{t("office.review.openHidden")}</span>
+              </>}
               {worktree.canSubmit && <button type="button" disabled={busy} onClick={() => { void act(ids.submit, worktree.id); }}>{t("office.review.submit")}</button>}
               {/* A submitted worktree is merged, or given back, from its review, where the result is shown first (AGP-052).
                   The result holds changes nobody merged yet, so it is shown only to those who may review or merge it;

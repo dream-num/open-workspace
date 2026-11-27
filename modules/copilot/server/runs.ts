@@ -409,6 +409,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     return undefined;
   }
 
+  /**
+   * A mention through a chat platform whose statement of who spoke does not cover the message (Teams) may read and
+   * answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a captured
+   * token can carry another body naming them (requirements-agent-permissions 13.1, the owner on 2026-11-28).
+   */
+  function confirmed(live: Live, effect: string, ruled: AgentDecision): AgentDecision {
+    if (live.mention?.tools !== "own" || !live.mention.confirmChanges || effect === "none" || ruled.decision !== "allowed") return ruled;
+    return { ...ruled, decision: "ask", because: "This was asked in a chat whose platform does not prove who wrote the message, so each change waits for your yes in Open Workspace." };
+  }
+
   function hooks(live: Live): AgentHooks {
     const decide = (call: string, answer: GateAnswer) => {
       if (!answer.allow) forgetTaskReads(live.record);
@@ -434,7 +444,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return decide(id, { allow: false, outcome: "refused", reason: ruled.because });
         };
         const capability = { id: tool.capability, effect: tool.effect };
-        const ruled = await registry.agentDecision(deciding, capability);
+        const ruled = confirmed(live, tool.effect, await registry.agentDecision(deciding, capability));
         if (ruled.decision === "forbidden") return forbidden(ruled);
         if (ruled.decision === "ask" && live.background && options.work) {
           // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).

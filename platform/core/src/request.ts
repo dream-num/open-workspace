@@ -78,11 +78,29 @@ export interface ActShown {
   targetVersion?: string;
 }
 
+/**
+ * What an act will really do, as its capability resolves it from the state its input points at (AGP-031): the
+ * recipients a draft holds now, the files it carries at their versions, the members of the conversation a message is
+ * posted in, the guests an event's invitations go to, the version a change is made to. An input that only names a
+ * draft or a file says nothing of these, so a confirmation bound to the input alone would confirm nothing real.
+ */
+export interface ConfirmedAct {
+  /** What the person is shown, in place of what the input names. */
+  shown: ActShown;
+  /**
+   * What else decides the effect and is bound by the fingerprint, never shown: a digest of the content to be written
+   * or sent, the ids and sizes of what it carries, who sends it.
+   */
+  bound?: Record<string, unknown>;
+}
+
 /** One act as it is about to run: the capability, its input once checked, and the resources it was resolved to. */
 export interface Act {
   capability: string;
   input: Record<string, unknown>;
   targets: { type: string; id: string }[];
+  /** What the capability resolved the act to do, when it resolves it (`ConfirmedAct`). */
+  resolved?: ConfirmedAct;
 }
 
 const ordered = (value: unknown): unknown => Array.isArray(value) ? value.map(ordered)
@@ -92,12 +110,16 @@ const ordered = (value: unknown): unknown => Array.isArray(value) ? value.map(or
  * The text an act's fingerprint is the SHA-256 of (AGP-031): the capability, its input with every object's keys in
  * order, and its targets in order, once each. Two acts have one fingerprint exactly when nothing an approval covered
  * differs: another recipient, another attachment or version, or a resource more, is another act and asks again.
- * Lists keep their order: the input is the caller's, and the same call is made with the same input.
+ * Lists keep their order: the input is the caller's, and the same call is made with the same input. What the
+ * capability resolved the act to do is part of it: a draft whose recipients changed is another act.
  */
 export function actCanonical(act: Act): string {
   const targets = [...new Set(act.targets.map((target) => `${target.type}\u0000${target.id}`))].sort();
-  return JSON.stringify([act.capability, ordered(act.input ?? {}), targets]);
+  return JSON.stringify([act.capability, ordered(act.input ?? {}), targets, ...(act.resolved ? [ordered(act.resolved)] : [])]);
 }
+
+/** The text what a capability resolved an act to do is compared by, every object's keys in order. */
+export const confirmedCanonical = (resolved: ConfirmedAct) => JSON.stringify(ordered(resolved));
 
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value
   : typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;

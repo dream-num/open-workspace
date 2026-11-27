@@ -4,7 +4,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError, type Resolution } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  actCanonical, DAY_MS, deciderKey, deciderOf, REQUEST_LIFE_DAYS, requestPage, shownOf,
+  actCanonical, confirmedCanonical, DAY_MS, deciderKey, deciderOf, REQUEST_LIFE_DAYS, requestPage, shownOf, type ConfirmedAct,
   type Act, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
 } from "@open-workspace/core/request";
 import type { ResourceUse } from "@open-workspace/core/resource";
@@ -70,6 +70,11 @@ export interface RequestDraft {
   message?: string;
   fingerprint?: string;
   payload?: unknown;
+  /**
+   * When the newest request with the same key was made. The new one is made after it, so that it is the newest
+   * however soon it follows: a request taken back and asked anew in the same millisecond is still found as the new one.
+   */
+  after?: number;
 }
 
 export interface Requests {
@@ -90,8 +95,13 @@ export interface Requests {
    * For the pipeline: the confirmation of one act (AGP-031), or the exception to a rule that forbids it. Answers the
    * request made for this act by this caller: approved, waiting, or, for the task that asked, as it ended. `make`
    * false only looks; `renew` asks again although an approved one exists, once that one's act has run.
+   *
+   * Where the capability resolves what the act will do (`act.resolved`), a request is bound to that as well: one
+   * waiting that shows what would no longer happen is taken back and asked anew, and one approved for what no longer
+   * would happen is not answered. `unresolved` says the capability could not resolve it now, as for a draft sent and
+   * gone: only a confirmation whose act ran already is answered then, for the pipeline to answer from what it left.
    */
-  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean }): Promise<RequestRecord | undefined>;
+  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean }): Promise<RequestRecord | undefined>;
   /** Marks an approved confirmation's act as run. Answers whether this call marked it. */
   used(id: string): Promise<boolean>;
   /** Where a request stands, for the task that waits for it: its state, until when it waits, and how it ended in words. */
@@ -127,6 +137,10 @@ export interface RequestsOptions {
 
 /** The SHA-256 of an act's canonical text (AGP-031). */
 export const fingerprintOfAct = (act: Act) => createHash("sha256").update(actCanonical(act)).digest("hex");
+/** The SHA-256 of what a capability resolved an act to do, which a queued act is held to when it runs. */
+export const digestOfConfirmed = (resolved: ConfirmedAct) => createHash("sha256").update(confirmedCanonical(resolved)).digest("hex");
+/** A digest of content a capability binds without showing it: text to be sent, a snapshot to be written. */
+export const contentDigest = (value: unknown) => createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(value ?? null)).digest("hex");
 
 export const refOf = (request: Pick<RequestRecord, "id" | "state" | "expiresAt">): RequestRef => ({
   id: request.id, state: request.state, link: requestPage(request.id), ...(request.state === "waiting" ? { expiresAt: request.expiresAt } : {}),
@@ -297,9 +311,9 @@ export function createRequests(options: RequestsOptions): Requests {
     listen(listener) { listeners.push(listener); },
 
     async ask(context, draft) {
-      const at = now();
+      const { route, after, ...rest } = draft;
+      const at = Math.max(now(), after === undefined ? -Infinity : after + 1);
       const lifeMs = await lifeOf(context.workspace);
-      const { route, ...rest } = draft;
       const record: RequestRecord = {
         id: randomUUID(), workspace: context.workspace, state: "waiting", ...rest,
         asker: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind },
@@ -342,28 +356,49 @@ export function createRequests(options: RequestsOptions): Requests {
       return undefined;
     },
 
-    async confirmation(context, definition, act, ruling, { make, renew }) {
+    async confirmation(context, definition, act, ruling, { make, renew, unresolved }) {
       const kind: RequestKind = ruling.decision === "forbidden" ? "exception" : "confirmation";
       const fingerprint = fingerprintOfAct(act);
       // A caller's idempotency key names one operation: the same act under another key is another operation, asked
       // about on its own, and a repeat under the same key, or under none, is a retry of the one that was confirmed.
-      const key = `${kind}:${context.actor.id}:${context.delegation?.grant ?? ""}:${fingerprint}:${context.idempotencyKey ?? ""}`;
-      const latest = await repository.latest(context.workspace, key);
-      if (latest?.state === "waiting") return latest;
-      if (latest && !renew) {
-        if (latest.state === "approved") return latest;
-        if (context.taskId && latest.task === context.taskId) return latest;
+      // The key is the call's; what the capability resolved it to do is bound by the request's fingerprint.
+      const called = act.resolved ? fingerprintOfAct({ capability: act.capability, input: act.input, targets: act.targets }) : fingerprint;
+      const key = `${kind}:${context.actor.id}:${context.delegation?.grant ?? ""}:${called}:${context.idempotencyKey ?? ""}`;
+      let latest = await repository.latest(context.workspace, key);
+      const current = !unresolved && latest?.fingerprint === fingerprint;
+      let stale = false;
+      if (latest?.state === "waiting") {
+        if (current) return latest;
+        if (unresolved || !make) return undefined;
+        // What it shows would no longer happen, a recipient added to the draft meanwhile: nobody may approve that.
+        const ended = await repository.atomically(async (store) => {
+          const after = await store.end(latest!.id, { state: "cancelled", at: now() });
+          if (after) await publish(systemContext(latest!.workspace), "cancelled", after);
+          return after;
+        });
+        if (ended) await wake(ended);
+        latest = ended;
+        stale = true;
       }
-      if (!make) return undefined;
+      if (latest && !renew && !stale) {
+        // Its act ran: the pipeline answers from what it left, or asks again, without resolving it anew.
+        if (latest.state === "approved" && latest.usedAt !== undefined) return latest;
+        if (unresolved) return undefined;
+        if (latest.state === "approved") {
+          if (current) return latest;
+          // Approved for what would no longer happen: asked anew below.
+        } else if (context.taskId && latest.task === context.taskId) return latest;
+      }
+      if (!make || unresolved) return undefined;
       // A person is asked themselves. A service account has no person: those who answer for it are asked (decision
       // 0056), then the administrators. An exception goes to the administrator the rule names (AGP-033).
       const route: RequestRoute = kind === "exception" ? (ruling.exception?.administrator ? [[{ kind: "person", id: ruling.exception.administrator }]] : [])
         : context.actor.kind === "service" ? [[{ kind: "managers", type: "identity.serviceaccount", id: context.actor.id }]]
           : [[{ kind: "person", id: context.actor.id }]];
       const first = act.targets[0];
-      const shown = shownOf(act.input);
+      const shown = act.resolved?.shown ?? shownOf(act.input);
       return service.ask(context, {
-        kind, key, route, fingerprint, capability: definition.id, description: definition.description, rule: { ...ruling.rule },
+        kind, key, route, fingerprint, capability: definition.id, description: definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
       });
     },

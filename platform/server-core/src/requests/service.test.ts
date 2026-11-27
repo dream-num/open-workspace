@@ -161,7 +161,8 @@ test("a confirmation is its person's to decide, a service account's goes to thos
   // A person's confirmation is theirs alone: no administrator sees or decides it, and undecided it lapses.
   assert.deepEqual((await requests.list(person("root", "admin"), { role: "decider" })).map((request) => request.id), []);
   assert.equal((await refusal(requests.decide(person("root", "admin"), wider.id, "approve"))).code, "not_found");
-  pass(7 * DAY_MS);
+  // The asking made anew is a millisecond younger than the one it follows, so that it is the newest of its key.
+  pass(7 * DAY_MS + 1);
   assert.deepEqual(await requests.sweep(), { escalated: 0, lapsed: 2 });
   assert.equal((await requests.get(person("ada"), wider.id)).state, "lapsed");
   assert.equal((await refusal(requests.decide(person("root", "admin"), wider.id, "approve"))).code, "not_found");
@@ -239,6 +240,30 @@ test("nobody decides their own request for access or exception, except where the
     // Another administrator decides the access; the exception is the named administrator's alone.
     if (!alone) assert.equal((await requests.decide(person("rae", "admin"), access.id, "approve")).state, "approved");
   }
+});
+
+test("a confirmation is bound to what its capability resolved the act to do, not to its input alone (AGP-031)", async () => {
+  const { requests, published } = setup();
+  const definition = { id: "mail.draft.send", description: "Sends a draft." };
+  const asks = { decision: "ask" as const, rule: { key: "external", level: "default" }, because: "It reaches outside the workspace." };
+  const ada = person("ada", "member", { delegation: app });
+  const act = (to: string[]) => ({ capability: definition.id, input: { mailbox: "m1", draft: "d1" }, targets: [], resolved: { shown: { recipients: to }, bound: { text: "digest" } } });
+  const first = (await requests.confirmation(ada, definition, act(["chen@example.com"]), asks, { make: true }))!;
+  assert.deepEqual(first.shown, { recipients: ["chen@example.com"] }, "what the draft holds is shown, not its id");
+  assert.equal((await requests.confirmation(ada, definition, act(["chen@example.com"]), asks, { make: true }))!.id, first.id);
+  // The draft gained a recipient while it waited: what it showed would no longer happen, so it is taken back.
+  const wider = (await requests.confirmation(ada, definition, act(["chen@example.com", "li@example.com"]), asks, { make: true }))!;
+  assert.notEqual(wider.id, first.id);
+  assert.equal((await requests.get(person("ada"), first.id)).state, "cancelled");
+  assert.ok(published.includes("cancelled"));
+  await requests.decide(person("ada"), wider.id, "approve");
+  // Approved for those two, it answers for those two only.
+  assert.equal((await requests.confirmation(ada, definition, act(["chen@example.com", "li@example.com"]), asks, { make: false }))!.id, wider.id);
+  assert.equal(await requests.confirmation(ada, definition, act(["chen@example.com", "evil@example.com"]), asks, { make: false }), undefined);
+  // What cannot be resolved now is answered only by a confirmation whose act ran: an unused one lets nothing through.
+  assert.equal(await requests.confirmation(ada, definition, act([]), asks, { make: true, unresolved: true }), undefined);
+  assert.equal(await requests.used(wider.id), true);
+  assert.equal((await requests.confirmation(ada, definition, act([]), asks, { make: true, unresolved: true }))!.id, wider.id);
 });
 
 test("whoever asked takes a request back, and nobody else does", async () => {

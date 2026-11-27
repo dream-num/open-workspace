@@ -17,7 +17,8 @@ import { recordedFirst, Unrecorded, withAuditNotes, type AuditRecord, type Audit
 import { actedResource, reversibleAct } from "./undo.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import type { RequestRecord } from "./requests/repository.ts";
-import { refusalWith, type Requests } from "./requests/service.ts";
+import { digestOfConfirmed, refusalWith, type Requests } from "./requests/service.ts";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
@@ -63,6 +64,15 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * worktree (AP5, AGP-025). Answers a subset of `definition.acts`. Absent: the acts `when` selects from the input.
    */
   acts?(input: Input, context: ExecutionContext): CapabilityAct[] | Promise<CapabilityAct[]>;
+  /**
+   * What the act will really do, resolved from the server-side state its input points at (AGP-031): the recipients,
+   * files and content a draft holds now, the members a message reaches, the guests an invitation goes to, the version
+   * a change is made to, with a digest of what is written or sent. Asked where a rule says "ask first": the
+   * confirmation shows it and its fingerprint binds it, and it is asked again just before the act runs; an act that
+   * would do otherwise than was approved is asked about again. Absent: the input alone is what is confirmed, which
+   * holds only for a capability whose input says everything its act does.
+   */
+  confirmation?(input: Input, context: ExecutionContext): ConfirmedAct | Promise<ConfirmedAct>;
   /** A caller-level access rule the module can decide before checking delegated consent. */
   authorizeCaller?(context: ExecutionContext): void | Promise<void>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
@@ -563,6 +573,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
     caller = withinTask(caller);
+    // What a queued task was admitted with, before this call's own reach takes its place below.
+    const carried = (caller as GrantContext)[admittedReach];
     // A step of a task that repeats the call the task was queued for is that call's act, also when it is refused
     // before its grant is looked at.
     const queuedFor = (caller as GrantContext)[admittedReach]?.operation;
@@ -684,25 +696,39 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // Everything else holds: now the one act is asked about, bound to its fingerprint (AGP-031). Approved, it goes
     // on under the confirmation's own key, so that approving twice, a retry and a resumed task run it once.
     let confirmation: RequestRecord | undefined;
-    let askAgain: (() => Promise<WorkspaceError>) | undefined;
+    let askAgain: ((resolved?: ConfirmedAct) => Promise<WorkspaceError>) | undefined;
+    let foreseen: ConfirmedAct | undefined;
     if (asks && options.requests) {
       const requests = options.requests;
+      // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
+      let unresolved: unknown;
+      if (capability.confirmation) {
+        try { foreseen = await capability.confirmation(values, context); } catch (error) { unresolved = error ?? new Error("unresolved"); }
+      }
       // The address told when a task ends receives its outcome: it is part of what is confirmed.
-      const act = { capability: id, input: callback ? { ...values, callback } : values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
+      const called = { capability: id, input: callback ? { ...values, callback } : values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
+      const act = foreseen ? { ...called, resolved: foreseen } : called;
       const resolution = asks.decision === "forbidden" || context.actor.kind === "service" ? "ask_admin" : "approve_yourself";
       const caller = context;
       const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)
         : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
-      const found = await requests.confirmation(caller, definition, act, asks, { make: !checking && !caller.preview });
+      const found = await requests.confirmation(caller, definition, act, asks, { make: !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}) });
+      // What cannot be resolved now, a draft gone, is refused for its reason, unless its act ran already.
+      if (found?.state !== "approved" && unresolved !== undefined) throw unresolved;
       if (found?.state !== "approved") throw refused(found);
       confirmation = found;
       confirmedInput = fingerprintOf(id, given);
-      askAgain = async () => refused(await requests.confirmation(caller, definition, act, asks, { make: true, renew: true }));
+      askAgain = async (again?: ConfirmedAct) => {
+        if (!again && unresolved !== undefined) return unresolved instanceof WorkspaceError ? unresolved : new WorkspaceError("conflict", "What this act would do can no longer be told, so it is not done again.");
+        return refused(await requests.confirmation(caller, definition, again ? { ...called, resolved: again } : act, asks, { make: true, renew: true }));
+      };
       context = { ...context, idempotencyKey: `confirmation:${found.id}` };
     }
     if (agentCall(context)) {
       const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
-      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }),
+      // What was confirmed the act would do, which it is held to when it runs, here or as a queued task's step.
+      const confirmedAct = confirmation && foreseen ? digestOfConfirmed(foreseen) : confirmedInput && context.taskId ? carried?.confirmedAct : undefined;
+      context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
     return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain };
@@ -771,6 +797,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let output: unknown;
     try {
       if (!resumed) await claim();
+      // Just before the act: what it would do now must be what was confirmed (AGP-031). A recipient added to the
+      // draft since, or a member to the conversation, asks again.
+      const bound = (context as GrantContext)[admittedReach]?.confirmedAct;
+      if (bound && capability.confirmation && !resumed && !context.preview) {
+        const now = await capability.confirmation(given as Record<string, unknown>, context);
+        if (digestOfConfirmed(now) !== bound) {
+          throw confirmation ? await askAgain!(now) : new WorkspaceError("forbidden", "What this act would do changed since it was confirmed. Make the call again to be asked about it as it is now.", {
+            detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" }, retryable: false,
+          });
+        }
+      }
       if (!resumed && !context.preview) await grantCheck(true);
       const invoke = () => capability.run(given as Record<string, unknown>, context, signal);
       output = resumed ? resumed.output : await (context.delegation?.task ? taskPrincipal.run(context, invoke) : invoke());

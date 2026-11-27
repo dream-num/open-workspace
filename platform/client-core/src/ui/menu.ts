@@ -15,8 +15,9 @@ import { filesPlace } from "../storage";
  * - `access`: the file’s permissions disable the action.
  * - `organization`: the workspace server does it, and the person's organization does not offer it; an administrator
  *   turns it on in Admin. An editor reads that from the server once it opens, so its entry follows the setting.
+ * - `agent`: the page works for an app, as a browser agent's page does, and the action is the person's own.
  */
-export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local" | "access" | "organization";
+export type UnavailableReason = "plugin" | "server" | "offline" | "files" | "planned" | "unsupported" | "pages" | "pageless" | "local" | "access" | "organization" | "agent";
 
 export interface MenuAction<C> {
   id: string;
@@ -72,6 +73,7 @@ const reasons: Record<UnavailableReason, string> = {
   local: "workspace.unavailable.local",
   access: "workspace.askForAccess",
   organization: "workspace.unavailable.organization",
+  agent: "workspace.unavailable.agent",
 };
 
 /** The label of a menu entry in `locale`, under its id in the namespace of the app's messages. */

@@ -454,6 +454,7 @@ export default {
   "workspace.thisWorkspaceHasNoWayOf": "This workspace has no way of signing in set up.",
   "workspace.toContinueToOpenWorkspace": "to continue to Open Workspace",
   "workspace.tryAgain": "Try again",
+  "workspace.unavailable.agent": "This page works for an app. Open the document yourself to do this",
   "workspace.unavailable.files": "Available from the file list",
   "workspace.unavailable.local": "Files in this workspace are stored on this device and open without a connection.",
   "workspace.unavailable.offline": "Start the workspace server (pnpm serve) to use this",

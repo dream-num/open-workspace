@@ -456,6 +456,7 @@ export default {
   "workspace.thisWorkspaceHasNoWayOf": "这个工作区还没有配置登录方式。",
   "workspace.toContinueToOpenWorkspace": "以继续使用 Open Workspace",
   "workspace.tryAgain": "重试",
+  "workspace.unavailable.agent": "此页面以应用身份工作。请自己打开文档后再执行此操作",
   "workspace.unavailable.files": "请在文件列表中操作",
   "workspace.unavailable.local": "此工作区的文件保存在本设备上，无需联网即可打开。",
   "workspace.unavailable.offline": "运行 pnpm serve 启动工作区服务后可用",

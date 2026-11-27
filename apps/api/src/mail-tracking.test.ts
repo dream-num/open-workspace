@@ -25,7 +25,8 @@ const taskStandIn: ServerModule = {
     const identity = services.get(IDENTITY);
     services.provide(TASK_BEARER, async request => {
       const credential = credentials.get(request.headers.authorization?.split(" ")[1] ?? "");
-      const principal = credential && await identity.delegation!(credential.grant, { id: "ada", name: "ada" });
+      if (!credential) return;
+      const principal = await identity.delegation!(credential.grant, { id: "ada", name: "ada" });
       if (principal?.via) return { ...principal, via: { ...principal.via, task: credential.task } };
     });
     services.provide(MENTION_TASK_RECORD, async (workspace, task) => {

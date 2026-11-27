@@ -658,6 +658,27 @@ test("a step its module runs itself makes the request, and claims the approved c
   assert.deepEqual(await registry.claim("notes.note.send", quote, { ...signedIn(), channel: "automation" }), {});
 });
 
+test("what its module verified to be its person's own asking is not asked back; a rule that forbids still forbids (section 13.1)", async () => {
+  const policy = (decision: "ask" | "forbidden"): AgentPolicy => ({ async decide() { return { decision, rule: { key: "copilot.agentExternalActions", level: "organization" }, because: `The rule says ${decision}.` }; } });
+  for (const decision of ["ask", "forbidden"] as const) {
+    const { registry, requests, sent, app, refused } = confirming(policy(decision));
+    const replies: unknown[] = [];
+    registry.register([note({
+      definition: definition({ id: "notes.reply.post", effect: "external", acts: [{ act: "read", resource: "office.input" }], input: { type: "object", required: ["delivery"], properties: { delivery: { type: "string" } } }, channels: ["http", "mcp"] }),
+      askedByItsPerson: ({ delivery }) => delivery === "mentioned-here",
+      run: (given) => { replies.push(given); return { posted: replies.length }; },
+    })]);
+    if (decision === "ask") {
+      assert.deepEqual(await registry.execute("notes.reply.post", { delivery: "mentioned-here" }, app()), { posted: 1 });
+      assert.equal((await refused(registry.execute("notes.reply.post", { delivery: "elsewhere" }, app()))).detail.request?.state, "waiting", "anywhere else it is asked");
+      assert.equal((await requests.list(app(), {})).length, 1);
+    } else {
+      assert.equal((await refused(registry.execute("notes.reply.post", { delivery: "mentioned-here" }, app()))).detail.resolution, "forbidden_by_policy");
+    }
+    assert.equal(sent.length, 0);
+  }
+});
+
 test("an app cannot show its person's answer itself: only a task carries an approved request's", async () => {
   const { registry, sent, app, refused } = confirming();
   const quote = { to: ["chen@example.com"] };

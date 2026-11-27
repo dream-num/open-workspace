@@ -73,6 +73,14 @@ export interface Capability<Input = Record<string, unknown>, Output = unknown> {
    * holds only for a capability whose input says everything its act does.
    */
   confirmation?(input: Input, context: ExecutionContext): ConfirmedAct | Promise<ConfirmedAct>;
+  /**
+   * Whether this call is, by what its module verified on the server, its person's own asking (section 13.1 of the
+   * agent permissions): the reply a chat platform's bot posts in the thread where its linked speaker mentioned it
+   * answers what that person asked there. A rule that says "ask first" has its answer in the asking, so the person is
+   * not asked back, as for `askedInPerson`; a rule that forbids still forbids, and every other check is made. Asked
+   * only of an agent's or an app's call, before the input is checked: it answers `false` for any input it cannot verify.
+   */
+  askedByItsPerson?(input: Record<string, unknown>, context: ExecutionContext): boolean | Promise<boolean>;
   /** A caller-level access rule the module can decide before checking delegated consent. */
   authorizeCaller?(context: ExecutionContext): void | Promise<void>;
   /** Rechecks access to the contents of an already-produced command result without executing that command. */
@@ -675,6 +683,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (context.preview && !definition.preview) throw new WorkspaceError("unsupported", `${id} cannot show what it would do without doing it.`);
     if (context.channel !== "page" && !channelsFor(definition, definition.administrative ? await opened(context) : false).includes(context.channel as Channel)) {
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
+    }
+    // What its module verified to be its person's own asking is not asked back (section 13.1).
+    if (!context[inPerson] && capability.askedByItsPerson && agentCall(context) && input && typeof input === "object"
+      && await Promise.resolve(capability.askedByItsPerson(input as Record<string, unknown>, context)).catch(() => false)) {
+      context = askedInPerson(context, fingerprintOf(id, input)) as GrantContext;
     }
     const shown = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
     // Only a task carries an answer: that of the request approved before the task was made, kept in its admitted

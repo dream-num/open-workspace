@@ -15,7 +15,7 @@ import "./chat.css";
 import { chatApi } from "./api";
 import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
-import { NewConversationDialog, NewSpaceDialog } from "./Dialogs";
+import { FindChatDialog, NewConversationDialog, NewSpaceDialog } from "./Dialogs";
 import { ChatSettings } from "./Settings";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar } from "./Message";
@@ -41,7 +41,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [status, setStatus] = useState<Status>();
   const [conversations, setConversations] = useState<ConversationView[]>();
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
-  const [dialog, setDialog] = useState<"conversation" | "space">();
+  const [dialog, setDialog] = useState<"conversation" | "space" | "find">();
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
@@ -177,6 +177,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <nav className="ch-drawer" aria-label={t("chat.navigation")}>
         <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
           <button type="button" onClick={() => setDialog("conversation")}>{t("chat.startConversation")}</button>
+          <button type="button" onClick={() => setDialog("find")}>{t("chat.find.open")}</button>
+          <button type="button" onClick={() => void chatApi.self().then((view) => { load(); location.hash = `#${chatRoute({ conversation: view.id })}`; })}>{t("chat.self.open")}</button>
           <button type="button" onClick={() => setDialog("space")}>{t("chat.createSpace")}</button>
           <a href="#/chat/browse">{t("chat.browseSpaces")}</a>
         </Popover>
@@ -205,6 +207,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     {settingsOpen && offered && <ChatSettings automatic={offered.automatic} onClose={() => setSettingsOpen(false)}
       onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
     {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
+    {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={(id) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>}
     {dialog === "space" && <NewSpaceDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
   </main>;
 }

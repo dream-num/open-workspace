@@ -1,5 +1,7 @@
 import type { ChatPerson, ConversationView, HistoryGrant, HistoryMode } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
+import { RecipientPicker } from "@open-workspace/client-core/people/RecipientPicker";
+import type { Recipient } from "@open-workspace/core/recipient";
 import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal, ProductIcon } from "@open-workspace/client-core/shell";
 import { X } from "@open-workspace/client-core/ui/icons";
@@ -11,9 +13,9 @@ import { findPeople } from "./people";
 
 /* The dialogs of Chat, in the arrangement of Google Chat's: a title, the fields, and text buttons on the right. */
 
-function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+function Dialog({ title, onClose, children, wide, className = "" }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string }) {
   const id = useMemo(() => `ch-dialog-${Math.random().toString(36).slice(2)}`, []);
-  return <Modal className={`ch-dialog ${wide ? "wide" : ""}`} labelledBy={id} onClose={onClose}>
+  return <Modal className={`ch-dialog ${wide ? "wide" : ""} ${className}`} labelledBy={id} onClose={onClose}>
     <h2 id={id}>{title}</h2>
     {children}
   </Modal>;
@@ -69,6 +71,30 @@ export function NewConversationDialog({ me, onClose, onMade }: { me: string; onC
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
         <button className="text-button" disabled={busy || !people.length}>{t("chat.start")}</button></div>
     </form>
+  </Dialog>;
+}
+
+/**
+ * Goes to a conversation by its name or its person's, or to one's own (BRG-011, BRG-012), with the recipient picker
+ * every app shares: Me first, then people and conversations. Choosing a person opens the direct message with them,
+ * starting it if there is none, as Google Chat's "Find people, spaces and apps" does.
+ */
+export function FindChatDialog({ onClose, onFound }: { onClose: () => void; onFound: (conversation: string) => void }) {
+  const t = useT();
+  const [error, setError] = useState("");
+  async function go(recipient: Recipient) {
+    try {
+      if (recipient.kind === "me") onFound((await chatApi.self()).id);
+      else if (recipient.kind === "member" && recipient.id) onFound((await chatApi.create({ kind: "direct", people: [recipient.id] })).id);
+      else if (recipient.kind === "conversation" && recipient.id) onFound(recipient.id);
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+  return <Dialog title={t("chat.find.title")} onClose={onClose} className="ch-find">
+    <RecipientPicker label={t("chat.find.label")} placeholder={t("chat.find.label")} kinds={["me", "member", "conversation"]} onPick={(recipient) => void go(recipient)} autoFocus/>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button></div>
   </Dialog>;
 }
 

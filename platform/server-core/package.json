@@ -31,6 +31,7 @@
     "./calls": "./src/calls.ts",
     "./call-exits": "./src/call-exits.ts",
     "./chat-posts": "./src/chat-posts.ts",
+    "./chat-targets": "./src/chat-targets.ts",
     "./capabilities": "./src/capabilities.ts",
     "./chat-platform/testing": "./src/testing/chat-platform.ts",
     "./outside-transport": "./src/outside-transport.ts",

@@ -37,6 +37,8 @@ export const chatApi = {
   status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
+  /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
+  self: () => callCapability<ConversationView>("chat.conversation.self"),
   create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; discoverable?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.create", input),
   update: (input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) =>

@@ -67,6 +67,11 @@ export const trustOf = (row: TrustRow): TerminalTrust | undefined => row.tr_id =
 };
 const trustField = (row: TrustRow) => { const trust = trustOf(row); return trust ? { trust } : {}; };
 export const trustQuery = (where: string) => `SELECT ${trustColumns} FROM oauth_trusts WHERE ${where}`;
+/** The trusts of an organization's grants that have not ended, each with its app, which ending them answers. */
+export const standingTrustsInQuery = (placeholder: string) => `SELECT ${trustColumns}, oauth_grants.client_id AS tr_app FROM oauth_trusts
+  JOIN oauth_grants ON oauth_grants.id = oauth_trusts.grant_id WHERE oauth_grants.workspace_id = ${placeholder} AND oauth_trusts.ended_at IS NULL ORDER BY oauth_trusts.started_at, oauth_trusts.id`;
+export const endTrustsInStatement = (at: string, workspace: string) => `UPDATE oauth_trusts SET ended_at = ${at}
+  WHERE ended_at IS NULL AND grant_id IN (SELECT id FROM oauth_grants WHERE workspace_id = ${workspace})`;
 /** The trusts of a grant that have not ended, which ending them answers. */
 export const standingTrustsQuery = (placeholder: string) => trustQuery(`grant_id = ${placeholder} AND ended_at IS NULL ORDER BY started_at, id`);
 
@@ -228,6 +233,8 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
   const trustById = database.prepare(trustQuery("id = ?"));
   const standingTrusts = database.prepare(standingTrustsQuery("?"));
   const endTrusts = database.prepare("UPDATE oauth_trusts SET ended_at = ? WHERE grant_id = ? AND ended_at IS NULL");
+  const standingTrustsIn = database.prepare(standingTrustsInQuery("?"));
+  const endTrustsIn = database.prepare(endTrustsInStatement("?", "?"));
   // A trust that ended, or ran out by its person's choice, is kept a day and then forgotten, as an ended token is.
   const oldTrusts = database.prepare("DELETE FROM oauth_trusts WHERE ended_at <= ?1 OR chosen_until <= ?1");
   const revokeTokensOf = database.prepare("UPDATE oauth_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL");
@@ -341,6 +348,11 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       endTrusts.run(now, grantId);
       return standing;
     },
+    endTrustsIn(workspace, now) {
+      const standing = (standingTrustsIn.all(workspace) as unknown as (TrustRow & { tr_app: string })[]).map((row) => ({ ...trustOf(row)!, app: row.tr_app }));
+      endTrustsIn.run(now, workspace);
+      return standing;
+    },
     revokeGrant(id, now) {
       revokeGrant.run(now, id);
       endTrusts.run(now, id);
@@ -448,5 +460,5 @@ export function sqliteApps(database: SqliteDatabase): AppsRepository {
       oldAttempts.run(now, now - 24 * 60 * 60 * 1000);
       oldAssertions.run(now);
     },
-  }, { joinMethods: platformAppMethods });
+  }, { joinMethods: [...platformAppMethods, "endTrustsIn"] });
 }

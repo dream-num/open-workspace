@@ -759,11 +759,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // The caller's key already answered a confirmed act with another input: that is a conflict, as for any key,
       // not a new act to ask about (issue 483).
       // The same key and input after the act ran is answered what it answered, without asking about it again.
+      // It is a look, not a claim: a claim released at once would show a repeat that comes meanwhile a key still running.
       if (callerKey && options.idempotency && definition.kind === "command" && capability.retainResult !== false && !context.preview) {
-        const at = now();
-        const there = await options.idempotency.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKeyOf(context, callerKey), capability: id, fingerprint: fingerprintOf(id, given), createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
-        if (!there) await options.idempotency.release(context.workspace, context.actor.id, receiptKeyOf(context, callerKey));
-        else {
+        const there = await options.idempotency.get(context.workspace, context.actor.id, receiptKeyOf(context, callerKey), now());
+        if (there) {
           const answered = await keptAnswer(there, id, given, capability, context);
           return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, answered };
         }

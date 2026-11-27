@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { trustDurationMs, trustDurations, trustMaximums, type TrustDuration, type TrustMaximum } from "@open-workspace/core/grant";
 import type { JsonSchema } from "@open-workspace/core/capability";
-import type { ExecutionContext } from "@open-workspace/core/context";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
-import type { ConfigReader } from "@open-workspace/server-core/config/service";
+import type { ConfigReader, ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
@@ -27,8 +27,8 @@ import type { AppClient, AppGrant, AppsRepository, TerminalTrust } from "./apps-
  * code alone. Work queued by a trusted call keeps the trust's id and reads it again at each step.
  *
  * It holds until the end the person chose, cut at each call to its start plus the organization's longest as it is
- * then: an administrator who shortens the longest shortens every trust from its next call, and while it is off no
- * terminal is trusted.
+ * then: an administrator who shortens the longest shortens every trust from its next call. Turning it off ends every
+ * trust of the organization as the change is kept (`endTrustsWhenOff`), so that turning it on again revives none.
  * Another device sign-in of the same app ends the trust that stood, with or without a new one; so do "Stop trusting"
  * (identity.app.trust.end) and revoking the grant. Starting and ending are events and audit records.
  *
@@ -45,7 +45,7 @@ export const trustSettings: ServerConfigDefinition[] = [
   { ...setting, key: DEFAULT_KEY, type: "enum", options: [...trustDurations], default: "PT8H", label: "Trusting a terminal: default",
     description: "The duration first offered when a person trusts a terminal they sign a program in from: PT1H, PT8H, P1D or P7D. While trusted, what asks first does not ask; what is forbidden stays forbidden." },
   { ...setting, key: MAXIMUM_KEY, type: "enum", options: [...trustMaximums], default: "P7D", label: "Trusting a terminal: longest",
-    description: "The longest a person may trust a terminal for, counted from when they trusted it: PT1H, PT8H, P1D or P7D, or off to offer none. Shortened, it shortens the trusts that stand from their next call; off, no terminal is trusted while it is. A shorter longest also shortens the default." },
+    description: "The longest a person may trust a terminal for, counted from when they trusted it: PT1H, PT8H, P1D or P7D, or off to offer none. Shortened, it shortens the trusts that stand from their next call; off ends them all. A shorter longest also shortens the default." },
 ];
 
 /** The audit's name for a person trusting a terminal on its device sign-in, which no capability does. */
@@ -97,12 +97,31 @@ export const trustEvents = {
 
 interface Recorders { events?: Events; audit?: AuditRepository }
 
-/** The audit record of a trust started or ended outside a capability: on the consent page, by the person. */
-async function audited(audit: AuditRepository | undefined, context: ExecutionContext, capability: string, grant: AppGrant, now: number) {
+/** The audit record of a trust started or ended outside a capability: on the consent page, or by a setting's change. */
+async function audited(audit: AuditRepository | undefined, context: ExecutionContext, capability: string, grant: Pick<AppGrant, "id" | "workspace">, now: number) {
   await audit?.add({
     id: randomUUID(), workspace: grant.workspace, at: now, actor: context.actor, channel: context.channel, capability, outcome: "done", requestId: context.requestId,
     operation: { service: "identity", resource: { workspace: grant.workspace, type: "identity.grant", id: grant.id } },
   }).catch(() => undefined);
+}
+
+/**
+ * Turning the organization's longest trust off ends every trust that stands in it, in the change's own transaction:
+ * each that still held is told as identity.app.trust.ended and recorded in the audit as the administrator's doing.
+ */
+export function endTrustsWhenOff(configuration: ConfigurationService, repository: AppsRepository, recorders: Recorders, now: () => number = Date.now) {
+  configuration.onChange("identity", async (scope, at, changes, reader, context) => {
+    const workspace = at.organization;
+    if (scope !== "organization" || !workspace || !changes.some(({ key }) => key === MAXIMUM_KEY)) return;
+    if (await trustLongest(reader, workspace) !== "off") return;
+    const when = now();
+    const teller: ExecutionContext = { ...(context ?? { actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() }), workspace };
+    for (const trust of await repository.endTrustsIn(workspace, when)) {
+      if (trust.until <= when) continue;
+      await recorders.events?.publish(teller, trustEvents.ended.type, { grant: trust.grant, app: trust.app }, { subject: trust.grant });
+      await audited(recorders.audit, teller, TRUST_END, { id: trust.grant, workspace }, when);
+    }
+  });
 }
 
 /** Ends the grant's trusts, and tells of it where one still held. Answers whether one held. */

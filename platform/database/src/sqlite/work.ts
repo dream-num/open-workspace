@@ -168,6 +168,10 @@ export function sqliteIdempotency(database: SqliteDatabase): IdempotencyReposito
         .get(workspace, actor, key, temporaryResultKind, now) as { output: string } | undefined;
       return row?.output;
     },
+    get(workspace, actor, key, now) {
+      const there = get.get(workspace, actor, key) as IdempotencyRow | undefined;
+      return there && Number(there.expires_at) > now ? idempotencyRow(there) : undefined;
+    },
     active: (workspace, actor, key, now) => Boolean(active.get(workspace, actor, key, now)),
     claim: (entry) => {
       if (put.run(entry.workspace, entry.actor, entry.key, entry.capability, entry.fingerprint, entry.createdAt, entry.expiresAt).changes) return undefined;

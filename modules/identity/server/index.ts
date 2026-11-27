@@ -40,7 +40,7 @@ import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
-import { trustCapabilities, trustEvents, trustSettings } from "./trust.ts";
+import { endTrustsWhenOff, trustCapabilities, trustEvents, trustSettings } from "./trust.ts";
 import { join } from "node:path";
 import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
 import { MENTIONABLE, type Mentionable } from "@open-workspace/server-core/mentionable";
@@ -137,6 +137,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const apps = services.find(APPS_REPOSITORY);
       const repository = services.find(CHAT_PLATFORM_REPOSITORY);
       if (apps && catalog) catalog.registerGrantStore(platformReplyGrants(grantStore(apps), repository));
+      // An organization that turns trusting terminals off ends every trust it had (trust.ts).
+      const settings = services.find(CONFIGURATION);
+      if (apps && settings) endTrustsWhenOff(settings, apps, { events: services.find(EVENTS), audit: services.find(AUDIT_LOG) });
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),

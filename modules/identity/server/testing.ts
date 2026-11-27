@@ -299,6 +299,12 @@ export function appsRepositoryContract(name: string, make: () => Promise<{ apps:
     assert.deepEqual(await apps.endTrusts(grant.id, 8), []);
     assert.deepEqual((await apps.token("t-trusted"))?.trust, { ...trust, endedAt: 7 });
     assert.equal((await apps.grantsOf(ada.id)).find((entry) => entry.grant.id === grant.id)?.trust, undefined);
+    // Ended for the whole organization, as turning trust off does, only that organization's are.
+    await apps.putTrust({ id: "tr-3", grant: grant.id, startedAt: 8, until: 800 }, "code-3");
+    assert.deepEqual(await apps.endTrustsIn("elsewhere", 9), []);
+    assert.deepEqual(await apps.endTrustsIn("default", 9), [{ id: "tr-3", grant: grant.id, startedAt: 8, until: 800, app: app.id }]);
+    assert.equal((await apps.trust("tr-3"))?.endedAt, 9);
+    assert.deepEqual(await apps.endTrustsIn("default", 9), []);
     // Revoked, the grant's trusts end with it.
     await apps.putTrust({ id: "tr-2", grant: grant.id, startedAt: 9, until: 900 }, "code-2");
     await apps.revokeGrant(grant.id, 10);

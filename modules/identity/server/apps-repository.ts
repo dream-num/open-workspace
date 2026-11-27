@@ -249,6 +249,11 @@ export interface AppsRepository {
   trust(id: string): Promise<TerminalTrust | undefined>;
   /** Ends every trust of the grant not ended yet, and answers them as they were before. */
   endTrusts(grantId: string, now: number): Promise<TerminalTrust[]>;
+  /**
+   * Ends every trust not ended yet of the organization's grants, and answers them as they were before, each with its app.
+   * It takes part in the transaction it is called in, a setting's change turning trust off.
+   */
+  endTrustsIn(workspace: string, now: number): Promise<(TerminalTrust & { app: string })[]>;
   /** Takes the grant back, and every token made from it, and ends every trust in its terminals. */
   revokeGrant(id: string, now: number): Promise<void>;
 

@@ -131,6 +131,10 @@ export interface ClusterRepository {
   lease(name: string): Promise<LeaseRecord | undefined>;
   /** Lets the lease go, if `holder` still holds it. */
   releaseLease(name: string, holder: string): Promise<void>;
+  /** The leases whose names start with `prefix`, lapsed or not, by name. */
+  leases(prefix: string): Promise<LeaseRecord[]>;
+  /** Forgets the leases whose names start with `prefix` and that lapsed before `before`; answers how many. */
+  forgetLeases(prefix: string, before: number): Promise<number>;
   /** The database's time, in milliseconds: leases and heartbeats use it rather than each machine's clock (design, section 5, rule 6). */
   now(): Promise<number>;
   atomically<T>(change: (store: ClusterRepository) => Promise<T>): Promise<T>;
@@ -221,6 +225,14 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
     async lease(name) { const found = leases.get(name); return found && copy(found); },
     async releaseLease(name, holder) {
       if (leases.get(name)?.holder === holder) leases.delete(name);
+    },
+    async leases(prefix) {
+      return [...leases.values()].filter((lease) => lease.name.startsWith(prefix)).sort((left, right) => left.name.localeCompare(right.name)).map(copy);
+    },
+    async forgetLeases(prefix, before) {
+      let forgotten = 0;
+      for (const [name, lease] of leases) if (name.startsWith(prefix) && lease.expiresAt < before) { leases.delete(name); forgotten++; }
+      return forgotten;
     },
     async now() { return clock(); },
     async atomically(change) {

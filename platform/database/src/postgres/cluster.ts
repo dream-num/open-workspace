@@ -74,6 +74,12 @@ export function postgresCluster(database: PostgresDatabase): ClusterRepository {
     async releaseLease(on, name, holder) {
       await on.query("DELETE FROM cluster_leases WHERE name = $1 AND holder = $2", [name, holder]);
     },
+    async leases(on, prefix) {
+      return (await on.query<LeaseRow>("SELECT * FROM cluster_leases WHERE substr(name, 1, length($1)) = $1 ORDER BY name COLLATE \"C\"", [prefix])).rows.map(leaseRow);
+    },
+    async forgetLeases(on, prefix, before) {
+      return (await on.query("DELETE FROM cluster_leases WHERE substr(name, 1, length($1)) = $1 AND expires_at < $2", [prefix, before])).rowCount ?? 0;
+    },
     async now(on) {
       return Number((await on.query<{ now: string }>("SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now")).rows[0].now);
     },

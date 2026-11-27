@@ -32,6 +32,8 @@ export function sqliteCluster(database: SqliteDatabase): ClusterRepository {
   const takeLease = sql(takeLeaseStatement(() => "?"));
   const lease = sql("SELECT * FROM cluster_leases WHERE name = ?");
   const releaseLease = sql("DELETE FROM cluster_leases WHERE name = ? AND holder = ?");
+  const leasesOf = sql("SELECT * FROM cluster_leases WHERE substr(name, 1, length(?1)) = ?1 ORDER BY name");
+  const forgetLeases = sql("DELETE FROM cluster_leases WHERE substr(name, 1, length(?1)) = ?1 AND expires_at < ?2");
   const oneLease = (row: unknown) => row ? leaseRow(row as LeaseRow) : undefined;
   const now = sql("SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS now");
   const oneNode = (row: unknown) => row ? nodeRow(row as NodeRow) : undefined;
@@ -80,6 +82,8 @@ export function sqliteCluster(database: SqliteDatabase): ClusterRepository {
     },
     lease: (name) => oneLease(lease.get(name)),
     releaseLease: (name, holder) => void releaseLease.run(name, holder),
+    leases: (prefix) => (leasesOf.all(prefix) as unknown as LeaseRow[]).map(leaseRow),
+    forgetLeases: (prefix, before) => Number(forgetLeases.run(prefix, before).changes),
     now: () => (now.get() as { now: number }).now,
   }, { joins: true });
 }

@@ -120,6 +120,14 @@ export function clusterRepositoryContract(name: string, make: () => ClusterRepos
     await store.releaseLease("upgrade", "n2");
     assert.equal(await store.lease("upgrade"), undefined);
     assert.equal((await store.takeLease("upgrade", "n1", 127, 142)).holder, "n1", "let go: free at once");
+    // Leases by a prefix of their names, and those that lapsed long ago forgotten (BR6's kept connections).
+    await store.takeLease("kept:a", "n1", 130, 140);
+    await store.takeLease("kept:b", "n2", 130, 160);
+    await store.takeLease("keptother", "n2", 130, 140);
+    assert.deepEqual((await store.leases("kept:")).map((lease) => [lease.name, lease.holder]), [["kept:a", "n1"], ["kept:b", "n2"]]);
+    assert.equal(await store.forgetLeases("kept:", 150), 1);
+    assert.deepEqual((await store.leases("kept")).map((lease) => lease.name), ["kept:b", "keptother"]);
+    assert.equal((await store.lease("upgrade"))?.holder, "n1", "other leases stay");
   });
 
   test(`${name}: what a change does inside atomically is undone when it fails`, async () => {

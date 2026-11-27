@@ -138,7 +138,7 @@ export const setupCapabilities = {
       type: "object", required: ["name", "email", "organization"], additionalProperties: false,
       properties: {
         name: { type: "string", minLength: 1, maxLength: 100, description: "The administrator's name." },
-        email: { type: "string", format: "email", maxLength: 320, description: "The address they sign in with." },
+        email: { type: "string", minLength: 3, maxLength: 320, description: "The address they sign in with." },
         password: { type: "string", minLength: 1, maxLength: 128, description: "Their password, at least 12 characters. Never shown or kept but as its hash." },
         passkey: { type: "boolean", description: "They add a passkey next instead of a password; the step is done once they did." },
         organization: { type: "string", minLength: 1, maxLength: 100, description: "The organization's name." },

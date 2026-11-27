@@ -163,6 +163,20 @@ A native app opens documents on the page's mobile editors in a WebView (decision
 
 The capability is identity's in name and contract (`platform/core/src/embedding.ts`), and served by `apps/api/src/embedding.ts`, which already owns the session store, the embedded endpoints and the check that a kind of file has an editor (which needs the Office module, and a module may not reach another). The page's side, the WebView's entry and the messages over the app's bridge, is W10's embedded entry in `platform/client-core/src/embed/` ([guide](../../docs/guides/embedding.md#in-a-native-apps-webview)).
 
+## The first administrator from the set-up link (FR1)
+
+SET-002, SET-004, SET-010 and SET-051 of [the first run](../../docs/requirements-first-run.md); ACC-002 for the ways in. A deployment with accounts of its own and nobody named its administrator yet (no `pnpm admin:first`, no provider's administrator) is set up from a link the server prints when it listens:
+
+```text
+Set up the workspace: http://127.0.0.1:3010/#/setup/<link>
+```
+
+- **The link.** 32 random bytes in the fragment, kept as their SHA-256 (`account_links`, kind `install`, no address), working once within 24 hours like the set-up link of `pnpm admin:first`. Each start prints a new one while the administrator has no account, and the ones before it stop working, so a link lost with a browser is replaced by starting again on the server's machine. Making the administrator's account withdraws every one that is left.
+- **Opening it** (`POST /workspace-api/setup/begin`, `setupRoutes.begin`, from the workspace's own page or a program that names it as its origin) takes the link in one statement and starts a session for the person who will be the administrator: the local person's id (`local-user`), as K7 gives the first account made from the server's machine, the owner of the deployment's first organization while it has none. That person can do one thing: make the administrator. A second opening is refused with the words of a used link (SUT-01).
+- **The step** `identity.administrator` (order 10, required) is `identity.setup.administrator`: with that session, the name, the address, a password or the choice of a passkey, the organization's name and the language, format region and time zone the browser proposed. It renames the organization (`organization.organization.update`) and sets the organization's language, formats and time zone (`admin.setting.change` of `localization.*`), each through the pipeline as the caller, then makes the account of the workspace's own for the same id, with the address taken as verified (the server's machine vouched for whoever held the link), names it the deployment's administrator and starts nothing else. With a password the step is done; with a passkey the page then adds it as a signed-in person adds one (`accountRoutes.passkeyCreation`, `accountRoutes.passkeys`), and the step is done once the account has a way in. A program gives a password.
+- **Done** is derived (`setup.derive`): an administrator of the deployment has an account with a way in, or, with a company's provider, has signed in.
+- **Channels.** The capability is administrative, as Admin's are: HTTP and the command line; MCP where the organization opened administration; not a step of flows, since no flow exists before an administrator.
+
 ## Interface
 
 The sign-in page and the account menu follow Google's: the account chooser, and the panel under the account picture (measured). The sign-in page itself is not measured yet.

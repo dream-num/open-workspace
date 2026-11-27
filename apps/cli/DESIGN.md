@@ -36,6 +36,20 @@ pnpm cli events tail [--type <type>] [--interval <seconds>] [--once]
 - **Backing up and restoring** (EN3, `src/operations.ts`, [decision 0045](../../docs/decisions/0045-restore-keeps-revocations.md)). `backup`, `backup verify` and `restore` do not call the server: they read the deployment's settings from the environment, as the server does, and reach its database, data directory, object store and journal directly, the backup while the server runs and the restore into an empty place before it starts. `main` imports them only for those commands, so the others start without the databases' drivers. A key the customer holds is read from a file (`--key-file`), never from an argument.
 - **Logging out** revokes the refresh token (RFC 7009), which ends the grant, and removes the file.
 
+## The installer's choices and the set-up from a terminal (FR1)
+
+SET-001 and SET-004 of [the first run](../../docs/requirements-first-run.md), on N0's one-machine start (`apps/server`).
+
+**Choices** (`src/installer.ts`). `open-workspace start` on a data directory it has not set up asks two things in the terminal, then starts: where data is kept (`~/.open-workspace` proposed), and which features, as `pnpm install` asks in a checkout (scripts/features.mjs): the core ones listed and fixed, every other built one chosen to begin with, planned ones not offered, a feature that needs another bringing it along. The same choices are flags and a file, and then nothing is asked: `--data`, `--features drive,office` (the core added), `--yes` for what the list proposes, and `--answers FILE`:
+
+```json
+{ "data": "/srv/workspace", "features": ["drive", "office", "copilot", "mail"], "settings": { "workspace.mcpAdministration": true } }
+```
+
+`settings` become the deployment file beside the data (`deployment.json`, read as `WORKSPACE_CONFIG_FILE` unless that is set), with any setting the server knows. What was chosen is kept in `installation.json` in the data directory, and a later start asks nothing. Without a terminal and without flags or a file, every built feature is installed, as `pnpm install` does in CI. The server then runs with accounts of the workspace's own (`WORKSPACE_AUTH=accounts`) at `http://127.0.0.1:<port>` (`WORKSPACE_URL`), each only where the environment does not set it, and loads the modules of the chosen features (`WORKSPACE_MODULES`, from `featureOf` and `featureCatalog`, which scripts/modules.mjs writes beside the server's list). Its last lines are the address and the link that opens the set-up pages once (identity's "The first administrator from the set-up link").
+
+**The set-up from a terminal.** `open-workspace setup <link> --name <name> --email <address> --organization <name> [--password-stdin]` opens the link (`setupRoutes.begin`) and makes the administrator (`identity.setup.administrator`), as the first page does. The terminal then keeps that session, its cookie and the page's origin, in `cli.json` as its sign-in, readable by its owner alone, so that every step's capability runs as the administrator from the same terminal: `open-workspace models setup connect --preset openai --key-stdin`, `models setup main`, `models setup confirm --features copilot.assistant`. `open-workspace setup` alone prints the steps of `admin.setup.get` with their states. `login` replaces it with an app's sign-in, `logout` removes it. A script does the whole set-up this way with no page opened (SUT-11).
+
 ## Open
 
 - Paging, once capabilities answer in pages with a cursor (`--all` to follow them).

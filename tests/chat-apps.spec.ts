@@ -1,163 +1,242 @@
+import { fork, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { ChatAuthor, ChatConnector, ChatMessage, ChatTaskState, ConversationView, ThreadTask } from "@open-workspace/chat-contracts";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import type { ChatMessage, ConversationView } from "../modules/chat/contracts/index.ts";
+import { mentionTaskCapabilities } from "../platform/core/src/mention.ts";
 
-const capability = (name: string) => api(`capabilities/${name}`);
-const picture = "https://chat-app.example.invalid/icon.png";
-const poll: ChatConnector = { id: "poll", kind: "agent", name: "Poll", description: "Create a poll in Chat" };
-const apps: ChatConnector[] = [poll, {
-  id: "meeting-notes", kind: "mcp", name: "Meeting notes",
-  description: "Find notes from meetings and share the decisions, action items and follow-up questions with your team in this conversation.",
-}];
-const author: ChatAuthor = { kind: "app", id: poll.id, name: poll.name };
-const posted = "The poll is open. Which day works best for the team?";
-let accounts: Page[];
-let ada: Page;
-let grace: Page;
-let room: ConversationView;
-let root: ChatMessage;
-let reply: ChatMessage;
+let origin: string, directory: string, child: ChildProcess, exited: Promise<unknown>, tool: string;
+let sessions: Record<string, string>;
+const api = (name: string) => origin + "/workspace-api/capabilities/" + name;
 
-test.beforeAll(async ({ browser }) => {
-  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
-  [, ada, grace] = accounts;
-  const { principal } = await (await grace.request.get(api("session"))).json();
-  room = await call(ada, "chat.conversation.create", { kind: "space", name: "Team planning", people: [principal.user.id] });
-  root = await call(ada, "chat.message.send", { conversation: room.id, text: "Let's pick a day for our next review." });
-  reply = await call(ada, "chat.message.send", { conversation: room.id, thread: root.id, text: posted });
+test.setTimeout(300_000);
+
+test.beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "workspace-chat-apps-"));
+  child = fork(resolve("tests/support/chat-apps-server.ts"), [directory], { execArgv: ["--experimental-strip-types"] });
+  exited = once(child, "exit");
+  const [ready] = await Promise.race([once(child, "message"), exited.then(() => { throw new Error("Chat fixture exited before listening"); })]);
+  ({ origin, sessions, tool } = ready);
 });
-test.afterAll(async () => { await closeAccounts(accounts ?? []); });
-test.afterEach(async () => { for (const page of [ada, grace]) await page.unrouteAll({ behavior: "wait" }); });
+test.afterEach(async () => {
+  if (child?.connected) child.send("stop");
+  await exited;
+  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+});
 
-const roomRoute = () => `#/chat/c/${room.id}`;
-const threadRoute = () => roomRoute() + `/t/${root.id}`;
-
-// Project only the fields supplied by MENTION_TASKS admission and CHAT_POSTS onto a real conversation and reply.
-async function offerApps(page: Page) {
-  await page.route(capability("chat.conversation.get"), async (route) => {
-    const response = await route.fetch();
-    const view: ConversationView = await response.json();
-    await route.fulfill({ response, json: { ...view, mentionableConnectors: apps.map((app) => ({ ...app, picture })) } });
-  });
+async function command(input: object | string) {
+  const answer = once(child, "message");
+  child.send(input);
+  const [body] = await answer;
+  expect(body.error).toBeUndefined();
+  return body;
 }
-async function appReply(page: Page, project: () => Partial<ChatMessage> = () => ({})) {
-  const asApp = (message: ChatMessage) => message.id === reply.id
-    ? { ...message, sender: { ...author, picture }, ...project() } : message;
-  await page.route(capability("chat.message.list"), async (route) => {
-    const response = await route.fetch();
-    const list = await response.json();
-    await route.fulfill({ response, json: { ...list, messages: list.messages.map(asApp) } });
-  });
-  await page.route(capability("chat.message.get"), async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: asApp(await response.json()) });
-  });
+async function call<T>(page: Page, name: string, data: object): Promise<T> {
+  const response = await page.request.post(api(name), { data, headers: { origin } });
+  if (!response.ok()) throw new Error(name + " " + response.status() + " " + (await response.json()).message);
+  return response.json();
 }
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-  test(`PEO-004: pick an app and read its post at ${viewport.width}x${viewport.height}`, async () => {
-    await ada.setViewportSize(viewport);
-    const pictures: string[] = [];
-    await ada.route(picture, async (route) => { pictures.push(route.request().url()); await route.abort(); });
-    await visit(ada, roomRoute());
-    const field = ada.getByRole("textbox", { name: "Message", exact: true });
-    await field.fill("@");
-    const picker = ada.getByRole("listbox", { name: "Mention someone" });
-    await expect(picker.getByRole("option", { name: /Grace Hopper/ })).toBeVisible();
-    await expect(picker.getByText("Apps", { exact: true })).toHaveCount(0);
+  test(`AGP-AT-07/08, CHAT-102/103: real connector tasks at ${viewport.width}x${viewport.height}`, async ({ browser, page }) => {
+    const grace = await browser.newPage({ viewport });
+    try {
+      await page.setViewportSize(viewport);
+      for (const [reader, id] of [[page, "ada"], [grace, "grace"]] as const) {
+        await reader.context().addCookies([{ name: "ow_session", value: sessions[id], url: origin, httpOnly: true }]);
+      }
+      const room = await call<ConversationView>(page, "chat.conversation.create", { kind: "space", name: "Team planning", people: ["grace"] });
+      const href = origin + "/#/chat/c/" + room.id;
+      const details = (id: string) => origin + "/#/chat/" + room.id + "/task/" + id;
+      async function approve(task: string, files = 0) {
+        await page.goto(details(task));
+        await page.getByRole("link", { name: "Review access" }).click();
+        // Reading the thread and replying in it to the organization's people are two items, each ticked (AGP-083).
+        const asked = page.locator(".consent-items").getByRole("checkbox");
+        await expect(asked).toHaveCount(2 + files);
+        for (const item of await asked.all()) await expect(item).toBeChecked();
+        await page.getByRole("button", { name: "Allow", exact: true }).click();
+        await expect(page).toHaveURL(details(task));
+      }
+      const list = async (thread: string, reader = page) =>
+        (await call<{ messages: ChatMessage[] }>(reader, "chat.message.list", { conversation: room.id, thread })).messages;
+      async function taskOf(thread: string, state: string) {
+        let id = "";
+        await expect.poll(async () => {
+          const row = (await list(thread)).find(entry => entry.task)?.task;
+          id = row?.task ?? "";
+          if (row?.state === "failed" && state !== "failed") {
+            const detail = await call<{ reason?: string }>(page, mentionTaskCapabilities.get, { id });
+            return detail.reason ?? "failed";
+          }
+          return row?.state;
+        }, { timeout: 25_000 }).toBe(state);
+        return id;
+      }
+      const send = (text: string, files: string[] = []) => call<ChatMessage>(page, "chat.message.send", { conversation: room.id, text, files, mentions: [{
+        ref: { kind: "connector", id: "poll", resource: { workspace: "default", type: "chat.conversation", id: room.id } }, start: 0, length: 5,
+      }] });
+      const field = page.getByRole("textbox", { name: "Message", exact: true });
+      const picker = page.getByRole("listbox", { name: "Mention someone" });
+      const status = page.getByRole("group", { name: "Task status" });
+      const answer = "<b>Poll results</b> https://poll.example/results";
+      const outsidePictures: string[] = [];
+      page.on("request", request => { if (request.url() === "https://poll.example/icon.png") outsidePictures.push(request.url()); });
+      await grace.goto(href);
+      await grace.getByRole("textbox", { name: "Message", exact: true }).fill("@");
+      const memberPicker = grace.getByRole("listbox", { name: "Mention someone" });
+      await expect(memberPicker.getByRole("option", { name: /Ada Lovelace/ })).toBeVisible();
+      await expect(memberPicker.getByText("Apps", { exact: true })).toHaveCount(0);
 
-    await offerApps(ada);
-    await visit(ada, roomRoute());
-    await field.fill("@");
-    await expect(picker.locator(".ch-mention-heading")).toHaveText(["People", "Apps"]);
-    const option = picker.getByRole("option", { name: /Poll Create a poll in Chat/ });
-    await expect(option).toBeVisible();
-    await expect(option).toHaveCSS("height", "44px");
-    await expect(option.locator(".ch-avatar")).toHaveCSS("width", "32px");
-    await expect(picker.getByText("App", { exact: true })).toHaveCount(0);
-    expect((await picker.boundingBox())?.width).toBe((await field.boundingBox())?.width);
-    const detail = picker.getByText(apps[1].description);
-    await expect(detail).toHaveCSS("white-space", "nowrap");
-    await expect(detail).toHaveCSS("text-overflow", "ellipsis");
-    if (viewport.width === 390) expect(await detail.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
-
-    if (viewport.width === 390) {
+      await page.goto(href);
+      await field.fill("@");
+      await expect(picker.locator(".ch-mention-heading")).toHaveText(["People", "Apps"]);
+      const disabled = picker.getByRole("option", { name: /Sales/ });
+      await expect(disabled).toBeDisabled();
+      await expect(disabled).toContainText(/No model is (configured|enabled)/);
+      const poll = picker.getByRole("option", { name: /Poll Create a poll in Chat/ });
+      await expect(poll).toHaveCSS("height", "44px");
+      await expect(poll.locator(".ch-avatar")).toHaveCSS("width", "32px");
+      expect((await picker.boundingBox())?.width).toBe((await field.boundingBox())?.width);
       await field.fill("@po");
-      await expect(option).toHaveAttribute("aria-selected", "true");
-      await option.click();
-    } else {
-      await field.press("ArrowDown");
-      await expect(picker.getByRole("option", { name: "Everyone" })).toHaveAttribute("aria-selected", "true");
-      await field.press("ArrowDown");
-      await expect(option).toHaveAttribute("aria-selected", "true");
+      if (viewport.width === 390) await poll.click();
+      else await field.press("Enter");
+      await expect(field).toHaveValue("@Poll ");
+      await field.press("End");
+      await field.pressSequentially("Ask a question.");
+      await command("holdQueue");
+      const sent = page.waitForResponse(api("chat.message.send"));
       await field.press("Enter");
-    }
-    await expect(field).toHaveValue("@Poll ");
-    // The real send refuses this connector until the handler exists. Observe the draft and echo its accepted shape.
-    await ada.route(capability("chat.message.send"), async (route) => {
-      const draft = route.request().postDataJSON();
-      await route.fulfill({ json: { ...root, id: draft.id, text: draft.text, mentions: draft.mentions } });
-    });
-    const sending = ada.waitForRequest(capability("chat.message.send"));
-    await field.press("Enter");
-    expect((await sending).postDataJSON().mentions).toEqual([{
-      ref: { kind: "connector", id: poll.id, resource: { workspace: "default", type: "chat.conversation", id: room.id } }, start: 0, length: 5,
-    }]);
+      const response = await sent;
+      expect(response.ok()).toBe(true);
+      const root: ChatMessage = await response.json();
+      expect(root.mentions[0].ref.id).toBe("poll");
+      const task = await taskOf(root.id, "queued");
+      const thread = href + "/t/" + root.id;
+      await page.goto(thread);
+      await expect(status.getByRole("status")).toHaveText("Queued");
+      await command("releaseQueue");
+      await taskOf(root.id, "waiting_for_input");
+      await page.reload();
+      await expect(status.getByRole("link", { name: "Review access" })).toBeVisible();
+      await status.getByRole("link", { name: "Open task" }).click();
+      await expect(page).toHaveURL(details(task));
+      // The link names what it asks by a digest; the consent page shows the items themselves.
+      await expect(page.getByRole("link", { name: "Review access" })).toHaveAttribute("href", /response_type=task_consent.*nonce=/);
+      await grace.goto(details(task));
+      await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Waiting for input");
+      await expect(grace.getByRole("link", { name: "Review access" })).toHaveCount(0);
+      await expect(grace.getByRole("button", { name: "Cancel task" })).toHaveCount(0);
 
-    const text = "<b>Poll results</b> https://chat-app.example.invalid/icon.png";
-    await appReply(ada, () => ({ text }));
-    await visit(ada, threadRoute());
-    const post = ada.getByRole("log", { name: "Replies" }).getByRole("article", { name: /^Message from Poll/ });
-    const label = post.getByText("App", { exact: true });
-    await expect(label).toBeVisible();
-    await expect(label).toHaveCSS("width", "31px");
-    await expect(label).toHaveCSS("height", "12px");
-    await expect(label).toHaveCSS("font-size", "12px");
-    await expect(label).toHaveCSS("font-weight", "500");
-    await expect(label).toHaveCSS("line-height", "12px");
-    await expect(label).toHaveCSS("color", "rgb(68, 71, 70)");
-    await expect(label).toHaveCSS("background-color", "rgb(225, 227, 225)");
-    await expect(label).toHaveCSS("border-radius", "4px");
-    await expect(label).toHaveCSS("padding", "0px 4px");
-    await expect(post.getByText(text, { exact: true })).toBeVisible();
-    await expect(post.locator("img, .ch-text b, .ch-text a")).toHaveCount(0);
-    expect(pictures).toEqual([]);
-  });
-}
+      await approve(task);
+      await expect.poll(async () => (await call<{ question?: string }>(page, mentionTaskCapabilities.get, { id: task })).question, { timeout: 20_000 }).toBe("Which day should the poll suggest?");
+      await page.reload();
+      await page.getByRole("textbox", { name: "Your answer" }).fill("Thursday");
+      await page.getByRole("button", { name: "Send answer" }).click();
+      await taskOf(root.id, "completed");
+      await page.reload();
+      await expect(page.getByText(answer, { exact: true })).toBeVisible();
+      await expect(page.locator(".ch-task-view b")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
+      await page.goto(thread);
+      const post = page.getByRole("article", { name: /^Message from Poll/ }).filter({ hasText: answer });
+      const badge = post.getByText("App", { exact: true });
+      for (const [property, value] of Object.entries({ width: "31px", height: "12px", "font-size": "12px", "font-weight": "500",
+        "line-height": "12px", color: "rgb(68, 71, 70)", "background-color": "rgb(225, 227, 225)", "border-radius": "4px", padding: "0px 4px" })) {
+        await expect(badge).toHaveCSS(property, value);
+      }
+      await expect(post.locator("img, .ch-text b, .ch-text a")).toHaveCount(0);
+      expect(outsidePictures).toEqual([]);
 
-const states: Record<ChatTaskState, string> = {
-  queued: "Queued", running: "Running", waiting_for_input: "Waiting for input", completed: "Completed", failed: "Failed", cancelled: "Cancelled",
-};
+      const silent = await send("@Poll ask a silent question");
+      const silentTask = await taskOf(silent.id, "waiting_for_input");
+      await approve(silentTask);
+      const silentView = () => call<{ waitReason?: string; question?: string }>(page, mentionTaskCapabilities.get, { id: silentTask });
+      await expect.poll(async () => (await silentView()).waitReason, { timeout: 20_000 }).toBe("input");
+      expect((await silentView()).question).toBeUndefined();
+      await page.goto(details(silentTask));
+      await page.getByRole("textbox", { name: "Your answer" }).fill("Friday");
+      await page.getByRole("button", { name: "Send answer" }).click();
+      await taskOf(silent.id, "completed");
 
-for (const requester of [true, false]) {
-  test(`CHAT-102: all six states for the ${requester ? "requester" : "other member"}`, async () => {
-    const page = requester ? ada : grace;
-    let task: ThreadTask = { task: "poll-task", state: "queued", requester: root.sender.id, canCancel: true };
-    await appReply(page, () => ({ task, text: "" }));
-    const status = page.getByRole("group", { name: "Task status" });
-    const cancel = status.getByRole("button", { name: "Cancel task" });
-    for (const [state, label] of Object.entries(states)) {
-      const active = ["queued", "running", "waiting_for_input"].includes(state);
-      task = { ...task, state: state as ChatTaskState, canCancel: active };
-      await visit(page, threadRoute());
-      await expect(status.getByRole("status")).toHaveText(label);
-      await expect(cancel).toHaveCount(requester && active ? 1 : 0);
-    }
-    if (requester) {
-      task = { ...task, state: "running", canCancel: false };
-      await visit(page, threadRoute());
-      await expect(status.getByRole("status")).toHaveText("Running");
-      await expect(cancel).toHaveCount(0);
-      task.canCancel = true;
-      await visit(page, threadRoute());
-      await page.route(capability("workspace.task.cancel"), async (route) => {
-        expect(route.request().postDataJSON()).toEqual({ id: task.task });
-        task = { ...task, state: "cancelled", canCancel: false };
-        await route.fulfill({ json: { id: task.task, state: "cancelled" } });
-      });
-      await cancel.click();
-      await expect(status.getByRole("status")).toHaveText("Cancelled");
-      await expect(cancel).toHaveCount(0);
-    }
+      const file = await call<{ id: string }>(page, "office.document.create", { kind: "sheet", name: "Private planning sheet" });
+      const privateRoot = await send("@Poll use my private sheet", [file.id]);
+      const held = await taskOf(privateRoot.id, "waiting_for_input");
+      await approve(held, 1);
+      await taskOf(privateRoot.id, "completed");
+      await page.goto(details(held));
+      await expect(page.getByText(answer, { exact: true })).toBeVisible();
+      await grace.goto(details(held));
+      await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
+      await expect(grace.getByText(answer, { exact: true })).toHaveCount(0);
+      expect((await list(privateRoot.id, grace)).some(row => row.text === answer)).toBe(false);
+
+      const active = await send("@Poll keep running");
+      const current = await taskOf(active.id, "waiting_for_input");
+      await approve(current);
+      await taskOf(active.id, "running");
+      await expect.poll(async () => (await command({ started: current })).started).toBe(true);
+      await page.goto(href + "/t/" + active.id);
+      if (viewport.width === 390) await status.getByRole("link", { name: "Open task" }).click();
+      await status.getByRole("button", { name: "Cancel task" }).click();
+      await taskOf(active.id, "cancelled");
+      await expect.poll(async () => (await command({ checkCancel: current })).cancelled).toBe(true);
+
+      const failure = await send("@Poll fail");
+      await approve(await taskOf(failure.id, "waiting_for_input"));
+      await taskOf(failure.id, "failed");
+      await page.goto(href + "/t/" + failure.id);
+      await expect(status.getByRole("status")).toHaveText("Failed");
+
+      const denied = await send("@Poll check the policy");
+      const deniedTask = await taskOf(denied.id, "waiting_for_input");
+      await command({ externalActions: "forbidden" });
+      try {
+        await approve(deniedTask);
+        await taskOf(denied.id, "failed");
+        await page.goto(details(deniedTask));
+        await expect(page.getByText(/copilot\.agentExternalActions/)).toBeVisible();
+        await grace.goto(details(deniedTask));
+        await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Failed");
+        await expect(grace.getByText(/copilot\.agentExternalActions/)).toHaveCount(0);
+      } finally { await command({ externalActions: "allowed" }); }
+
+      await command("enableTool");
+      await page.goto(href);
+      await field.fill("@Sales");
+      const option = picker.getByRole("option", { name: /Sales/ });
+      await expect(option).toBeEnabled();
+      await option.click();
+      await field.press("End");
+      await field.pressSequentially("Review my opportunities and create a follow-up.");
+      const toolSent = page.waitForResponse(api("chat.message.send"));
+      await field.press("Enter");
+      const message: ChatMessage = await (await toolSent).json();
+      expect(message.mentions[0].ref.id).toBe(tool);
+      const toolTask = await taskOf(message.id, "waiting_for_input");
+      expect((await command("calls")).calls).toEqual([["ada", "list_opportunities"]]);
+      await page.goto(details(toolTask));
+      const allow = page.getByRole("button", { name: "Allow", exact: true });
+      await expect(allow).toBeVisible();
+      await expect(page.getByRole("button", { name: "Decline" })).toBeVisible();
+      await grace.goto(details(toolTask));
+      await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Waiting for input");
+      await expect(grace.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
+      await allow.click();
+      await taskOf(message.id, "completed");
+      const salesAnswer = "The Acme renewal was reviewed.";
+      await page.goto(details(toolTask));
+      await expect(page.getByText(salesAnswer, { exact: true })).toBeVisible();
+      await grace.goto(href + "/t/" + message.id);
+      const notice = grace.getByRole("link", { name: "View answer in task" });
+      await expect(notice).toHaveAttribute("href", new URL(details(toolTask)).hash);
+      expect((await list(message.id, grace)).some(row => row.text.includes(salesAnswer))).toBe(false);
+      await notice.click();
+      await expect(grace.getByRole("group", { name: "Task status" }).getByRole("status")).toHaveText("Completed");
+      await expect(grace.getByText(salesAnswer)).toHaveCount(0);
+      expect((await command("calls")).calls).toEqual([["ada", "list_opportunities"], ["ada", "create_task"]]);
+    } finally { await grace.close(); }
   });
 }

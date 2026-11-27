@@ -8,7 +8,9 @@ import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
 import type { ModelUseDeclaration } from "@open-workspace/server-core/models";
 import type { RegionPolicyService, ResidencyAction, ResidencyTarget } from "@open-workspace/server-core/region";
+import type { Calls } from "./calls.ts";
 import { memoryModels } from "./memory.ts";
+import { policyCapabilitiesOf } from "./policies.ts";
 import { budgetOf, monthStart, organizationPolicy, policyKeys, policySettings } from "./policy.ts";
 import type { ModelConnection, ModelEntry } from "./repository.ts";
 
@@ -34,7 +36,7 @@ function setUp(region?: RegionPolicyService) {
   };
   const spend = (micros: number, actor = context.actor, at = NOW) => models.addUsage({
     id: crypto.randomUUID(), workspace: "default", at, actor, module: "minutes", use: "minutes.summary", connection: "c1", model: "big",
-    operation: "generate", costMicros: micros, durationMs: 1, outcome: "done", requestId: "r", attempt: 0,
+    operation: "generate", costMicros: micros, durationMs: 1, outcome: "done", requestId: "r", attempt: 0, meter: "service",
   });
   return { configuration, models, policy, set, spend };
 }
@@ -110,4 +112,21 @@ test("a hard budget refuses batch work and warns interactive work as configured;
   assert.equal(await policy.spent(use(), hedy, "batch"), undefined);
   const state = await budgetOf(configuration, models, hedy, NOW);
   assert.deepEqual([state.state, state.spentMicros, state.limitMicros, state.personSpentMicros, state.personLimitMicros], ["ok", 10_000_000, 100_000_000, 0, 5_000_000]);
+});
+
+test("the month's spend in models.policy.get is the sum of its lines, even when a call is recorded between two reads (AGP-073)", async () => {
+  const { configuration, models, policy, spend } = setUp();
+  await spend(1_000);
+  await models.addUsage({ id: "talk", workspace: "default", at: NOW, actor: context.actor, module: "copilot", use: "copilot.chat", connection: "c1", model: "big",
+    operation: "generate", costMicros: 2_500, durationMs: 1, outcome: "done", requestId: "r", attempt: 0, meter: "conversation" });
+  // A call recorded after the total was read and before the lines were: the total read alone would not match them.
+  const racing: typeof models = { ...models, spentByMeter: async (workspace, since) => {
+    await spend(4_000);
+    return models.spentByMeter(workspace, since);
+  } };
+  const get = policyCapabilitiesOf({ configuration, repository: racing, calls: {} as Calls, uses: new Map(), policy, now: () => NOW })
+    .find((entry) => entry.definition.id === "models.policy.get")!;
+  const { budget } = await get.run({}, { ...context, role: "owner" }) as { budget: { spentMicros: number; meters: Record<string, number> } };
+  assert.deepEqual(budget.meters, { conversation: 2_500, onItsOwn: 0, organizationAgent: 0, service: 5_000 });
+  assert.equal(budget.spentMicros, 7_500);
 });

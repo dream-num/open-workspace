@@ -1,8 +1,8 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
   type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
@@ -95,17 +95,6 @@ export function postgresCopilot(database: PostgresDatabase): CopilotRepository {
       if (!ids.length) return 0;
       return (await on.query("DELETE FROM copilot_agent_inbox WHERE workspace_id = $1 AND person_id = $2 AND id = ANY($3)", [workspace, person, ids])).rowCount ?? 0;
     },
-    async putProposal(on, entry, expectedState) {
-      const result = expectedState === undefined
-        ? await on.query("INSERT INTO copilot_proposals (workspace_id, id, person_id, state, created_at, body) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING", proposalValues(entry))
-        : await on.query("UPDATE copilot_proposals SET state = $1, body = $2 WHERE workspace_id = $3 AND id = $4 AND person_id = $5 AND state = $6",
-          [entry.state, JSON.stringify(entry), entry.workspace, entry.id, entry.person, expectedState]);
-      return Boolean(result.rowCount);
-    },
-    proposal: async (on, workspace, id) => one<StoredProposal>((await on.query<BodyRow>("SELECT body FROM copilot_proposals WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows),
-    proposals: async (on, workspace, person, filter) => all<StoredProposal>((await on.query<BodyRow>(
-      "SELECT body FROM copilot_proposals WHERE workspace_id = $1 AND person_id = $2 AND ($3::text IS NULL OR state = $3) ORDER BY created_at DESC, id DESC LIMIT $4",
-      [workspace, person, filter.state ?? null, filter.limit])).rows),
     async addActivity(on, entry) {
       await on.query("INSERT INTO copilot_activity (workspace_id, id, person_id, at, undone_at, body) VALUES ($1, $2, $3, $4, $5, $6)", activityValues(entry));
     },

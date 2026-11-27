@@ -321,7 +321,8 @@ const runStep = shape({
   preview: { const: true }, confirm: { const: true }, path: text, error,
   waiting: shape({ for: { enum: ["approval", "callback", "signIn"] }, connection: id, reason: text, until: time, approval: id }, ["for", "connection", "reason"]),
   awaiting: shape({
-    for: { enum: ["time", "event", "decision"] }, reason: text, until: time, event: text, decision: id, approvers: list(shape({ id, name: text }, ["id"])),
+    for: { enum: ["time", "event", "decision", "request"] }, reason: text, until: time, event: text, decision: id, approvers: list(shape({ id, name: text }, ["id"])),
+    request: id, link: text,
   }, ["for", "reason"]),
 }, ["pointer", "state", "attempt"]);
 const summaryFields = { id, flow: id, name: text, actor: person, revision, mode: runMode, state: runState, at: time, event: id, task: id, reason: text, error };

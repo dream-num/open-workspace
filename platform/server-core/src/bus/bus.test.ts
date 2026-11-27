@@ -7,6 +7,8 @@ import { createCache, createNotices } from "./notices.ts";
 /* The bus between machines (bus.ts) and the notices that drop cached copies (notices.ts), on the bus in memory. */
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+/** Waits, at most a second, until what is expected has been heard: on a loaded machine 10 ms is not always enough. */
+const heardAll = async (done: () => boolean) => { for (let tries = 0; tries < 100 && !done(); tries++) await settle(); };
 
 test("a message published reaches every machine subscribed to its channel, the publisher's included, and no other channel", async () => {
   const network = createBusNetwork();
@@ -16,10 +18,12 @@ test("a message published reaches every machine subscribed to its channel, the p
   const stop = second.subscribe("notes", (message) => heard.push(`second ${message}`));
   second.subscribe("other", (message) => heard.push(`other ${message}`));
   assert.equal(await first.publish("notes", "one"), true);
+  await heardAll(() => heard.length >= 2);
   await settle();
   assert.deepEqual(heard.sort(), ["first one", "second one"]);
   stop();
   await second.publish("notes", "two");
+  await heardAll(() => heard.length >= 3);
   await settle();
   assert.deepEqual(heard.slice(2), ["first two"], "a machine that stopped listening hears nothing more");
   await second.close();

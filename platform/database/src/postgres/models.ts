@@ -43,13 +43,14 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     },
     async addUsage(on, entry) {
       await on.query(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
-        duration_ms, outcome, detail, request_id, attempt, audio_seconds) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`, usageValues(entry));
+        duration_ms, outcome, detail, request_id, attempt, audio_seconds, meter, app) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`, usageValues(entry));
     },
-    usage: async (on, workspace, { use: useId, outcome, before, limit }) => {
+    usage: async (on, workspace, { use: useId, outcome, meter, before, limit }) => {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (useId) { values.push(useId); where.push(`use_id = $${values.length}`); }
       if (outcome) { values.push(outcome); where.push(`outcome = $${values.length}`); }
+      if (meter) { values.push(meter); where.push(`meter = $${values.length}`); }
       if (typeof before === "number") where.push(`at < $${values.push(before)}`);
       else if (before) {
         const time = values.push(before.at);
@@ -81,6 +82,8 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     spent: async (on, workspace, since, actor) => Number((await on.query<{ micros: number | string }>(
       `SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2${actor ? " AND (actor::jsonb ->> 'id') = $3" : ""}`,
       actor ? [workspace, since, actor] : [workspace, since])).rows[0].micros),
+    spentByMeter: async (on, workspace, since) => Object.fromEntries((await on.query<{ meter: string; micros: number | string }>(
+      "SELECT meter, COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2 GROUP BY meter", [workspace, since])).rows.map((row) => [row.meter, Number(row.micros)])),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
   }, { lock: "models", late: ["usage"] });

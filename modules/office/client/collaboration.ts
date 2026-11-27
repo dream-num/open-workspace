@@ -8,9 +8,14 @@ import { catchError, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
 import { flushCollaborationCache } from "./collaboration-cache";
-import type { CollaborationState, MountOptions } from "@open-workspace/client-core/editor/session";
+import type { CollaborationState } from "@open-workspace/client-core/editor/session";
 import type { Locale } from "@open-workspace/client-core/i18n";
+import { routes } from "@open-workspace/core/api";
+import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
+import type { OfficeMountOptions } from "./session";
+import { agentApp, onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
+import { translateText } from "@open-workspace/client-core/i18n";
 import { packLanguage, univerLocale } from "./commands";
 
 /*
@@ -65,32 +70,37 @@ type Entry = [PluginCtor<Plugin>, object | undefined];
  * Facade of the client needs them from its start. `withCore` adds the collaboration core, for a Univer that does
  * not have it yet. Answers them and the command that opens the version history.
  */
-export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false, unit?: string) {
+export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false, unit?: string, view?: OfficeMountOptions["view"]) {
   // The session's ticket and WebSocket name the unit, as its other requests do in their paths, so that the way in of
   // a cluster sends them to the collab process its consistent hashing gives the unit (N4, cluster/gateway.ts): the
   // sessions of one document meet on one process, which is also what a Univer license for one node needs.
   const forUnit = unit ? `?unitID=${encodeURIComponent(unit)}` : "";
   // A worktree of the document (AP5), opened at `#/file/<id>/worktree/<worktree id>`: the SDK's Worktree client gives
   // the worktree's own snapshot, changeset and session addresses, so a person with edit access works in an agent's
-  // worktree as in the document, beside the agent. Loaded only then, so that no other document carries it.
-  const worktree = unit ? worktreeIn(unit) : undefined;
+  // worktree as in the document, beside the agent. On a browser agent's page, the worktree is the agent's own, which
+  // the workspace answers its app. Loaded only then, so that no other document carries it.
+  const worktree = view ? undefined : unit && onAgentPage(unit, window.location.hash) ? await agentWorktree(unit) : unit ? worktreeIn(unit) : undefined;
   const branch = worktree ? (await import("@univerjs-pro/collaboration-worktree-client")).createWorktreeCollaborationConfig({ origin: window.location.origin, worktreeID: worktree }) : undefined;
-  // The history viewer mounts inside the editor's container, which it finds by id.
+  // The history viewer mounts inside the editor's container, which it finds by id. A document only shown has none.
   container.id ||= `univer-${crypto.randomUUID()}`;
-  const history = await historyOf(kind)?.();
-  await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
+  const history = view ? undefined : await historyOf(kind)?.();
+  if (history) await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
   const plugins: Entry[] = [
     ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
     [UniverCollaborationClientPlugin, {
       socketService: BrowserCollaborationSocketService,
       // A protected file keeps nothing in the browser (EN2, ENT-025): no offline editing, and its own Univer, so that
-      // other documents keep theirs. Whether one instance could hold both is to be confirmed with the SDK.
-      enableOfflineEditing: !protectedFile,
+      // other documents keep theirs. Whether one instance could hold both is to be confirmed with the SDK. Nor does a
+      // document that is only shown, which has the same unit as the document open beside it.
+      enableOfflineEditing: !protectedFile && !view,
       // Several tabs of one person each take part on their own, as several people do.
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
-      authzUrl: `${base()}/authz`,
-      snapshotServerUrl: branch?.snapshotServerUrl ?? `${base()}/snapshot`,
+      // A document only shown is held as a viewer's by the workspace's answer, whatever else the person may do in it.
+      authzUrl: view ? `${base()}/authz/view` : `${base()}/authz`,
+      // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
+      ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
+      snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,
       collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
       collabWebSocketUrl: `${branch?.collabWebSocketUrl ?? `${base().replace(/^http/, "ws")}/comb/connect`}${forUnit}`,
       loginUrlKey: `${window.location.origin}/`,
@@ -109,6 +119,32 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
   return { plugins, openHistory: history?.open };
 }
 
+/**
+ * The worktree a browser agent's page writes (AGP-053): the workspace answers the app whose token the page holds with
+ * its own worktree of the document. Where the document keeps none for it, because its agent changes need no review or
+ * the organization offers no worktrees, the page opens the document itself, still as the app, and the server decides
+ * what the app may change there, as it does for every request of this page.
+ */
+async function agentWorktree(unit: string): Promise<string | undefined> {
+  // The page's token is taken once, here, and kept from now on by this editor alone (`prepare` takes it next).
+  const token = takeHeldToken(unit);
+  if (!token) throw new Error("This page is for a browser agent: open it with ?token= and the access token of the app the agent is.");
+  appTokens.set(unit, token);
+  const response = await fetch(routes.capability(officeReviewCapabilities.open), {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ id: unit }), cache: "no-store",
+  });
+  const body = await response.json().catch(() => ({})) as Partial<DocumentWorktree> & { code?: string; message?: string };
+  const by = body.written?.by;
+  // The page says whom it works as: the app, or for a service account the account itself.
+  setAgentApp(unit, response.ok ? by?.app?.name ?? by?.agent?.name ?? by?.name ?? "" : "");
+  if (response.ok && body.id) return body.id;
+  if (body.code === "invalid_input" || body.code === "not_enabled") return undefined;
+  throw new Error(body.message ?? response.statusText);
+}
+
+/** The app's token of an agent's page, between taking it from the page and handing it to its editor's HTTP service. */
+const appTokens = new Map<string, string>();
+
 /** The worktree of `unit` the page's address opens, if it names one: `#/file/<unit>/worktree/<worktree id>`. */
 export function worktreeIn(unit: string) {
   const [, first, id, part, worktree] = window.location.hash.replace(/^#/, "").split("?")[0].split("/");
@@ -121,11 +157,12 @@ export function register(univer: Univer, plugins: Entry[]) {
 }
 
 /** The person the client works as, and its texts in the editor's language. */
-export async function prepare(univer: Univer, kind: OfficeKind, options: MountOptions, file?: { id: string; protected?: boolean }) {
+export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }, container?: HTMLElement) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
   // A protected file: the local cache is off before anything loads, and whatever an earlier session left is cleared.
-  if (file?.protected) {
+  // A document only shown keeps nothing either, and clears nothing: its unit is the one of the editor beside it.
+  if (file?.protected || options.view) {
     const cache = injector.get(ILocalCacheService);
     cache.disableLocalCache();
     // Turned off, the SDK's cache still saves a tab's waiting changes, and copies them aside, when a change meets a
@@ -134,7 +171,15 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: MountOp
     cache.updateOfflineData = () => undefined;
     cache.backupOfflineData = async () => undefined;
     cache.loadOfflineData = async () => null;
-    await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
+    if (file?.protected) await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
+  }
+  // A browser agent's page: every request of the collaboration client, its session's ticket first, carries the app's
+  // token, so that the server sees the app the agent is and not the person whose browser it drives (AGP-053).
+  const token = file && !options.view ? appTokens.get(file.id) : undefined;
+  if (file && token) {
+    appTokens.delete(file.id);
+    await asTheApp(univer, token);
+    if (container) univer.onDispose(workingAs(container, file.id, options.locale));
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
@@ -151,11 +196,51 @@ const types: Record<OfficeKind, UniverInstanceType> = {
   slide: UniverInstanceType.UNIVER_SLIDE, base: UniverInstanceType.UNIVER_BASE, board: UniverInstanceType.UNIVER_BOARD, pdf: UniverInstanceType.UNIVER_PDF,
 };
 
-/** Loads the file's unit from the server and waits until it takes part; answers whether it was there. */
-export async function loadUnit(univer: Univer, kind: OfficeKind, id: string) {
+/**
+ * The line over a browser agent's page that says whom it works as (AGP-053), so that a person who opened someone's
+ * link with a token sees that what they change here is the app's. Answers how to take it away.
+ */
+function workingAs(container: HTMLElement, file: string, locale: Locale) {
+  const name = agentApp(file);
+  const banner = document.createElement("div");
+  banner.className = "office-agent-banner";
+  banner.setAttribute("role", "status");
+  banner.appendChild(document.createElement("span")).textContent = name
+    ? translateText("office.agent.banner", "Working as {app}: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.", locale, { app: name })
+    : translateText("office.agent.bannerUnnamed", "Working as an app: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.", locale);
+  // The line stands over the editor's top edge, whatever the product draws there.
+  if (getComputedStyle(container).position === "static") container.style.position = "relative";
+  container.append(banner);
+  return () => banner.remove();
+}
+
+/**
+ * The collaboration client's requests with an app's token. The client asks through Univer's HTTP service, whose
+ * interceptors see each request; only those to this workspace get the token, and the person's own requests of the
+ * page, which do not go through this editor's Univer, stay theirs.
+ */
+async function asTheApp(univer: Univer, token: string) {
+  // Univer's network package is the docs preset's; this chunk loads on a browser agent's page alone.
+  const { HTTPService } = await import("@univerjs/preset-docs-core");
+  const interceptor = univer.__getInjector().get(HTTPService).registerHTTPInterceptor({
+    priority: 100,
+    interceptor: (request, next) => {
+      if (new URL(request.url, window.location.href).origin === window.location.origin) request.headers.set("Authorization", `Bearer ${token}`);
+      return next(request);
+    },
+  });
+  // The token goes with the editor.
+  univer.onDispose(() => interceptor.dispose());
+}
+
+/**
+ * Loads the file's unit from the server and, unless it is only shown, waits until it takes part; answers whether it
+ * was there.
+ */
+export async function loadUnit(univer: Univer, kind: OfficeKind, id: string, together = true) {
   const injector = univer.__getInjector();
   if (!await injector.get(DataLoaderService).loadUnit(id, types[kind])) return false;
-  await injector.get(CollaborationController).readyForCollab(id);
+  if (together) await injector.get(CollaborationController).readyForCollab(id);
   return true;
 }
 

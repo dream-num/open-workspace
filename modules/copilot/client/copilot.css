@@ -51,6 +51,7 @@
 .cp-ask-title { font-weight: var(--ow-font-weight-medium); }
 .cp-ask-effect { color: var(--ow-color-on-surface-variant); }
 .cp-ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.cp-ask .cp-ask-elsewhere { margin: 8px 0 0; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .cp-failed, .cp-error, .cp-unavailable { margin: 0 16px 8px; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font-size: var(--ow-font-size-13); }
 .cp-failed { margin: 0; }
 .cp-error { display: flex; align-items: center; gap: 8px; } .cp-error button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; }

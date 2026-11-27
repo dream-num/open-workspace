@@ -161,12 +161,13 @@ export function postgresAutomation(database: PostgresDatabase): AutomationReposi
     addWait: async (on, wait) => ((await on.query(`INSERT INTO automation_waits (${waitColumns}) VALUES (${places(waitColumns)}) ON CONFLICT DO NOTHING`, waitValues(wait))).rowCount ?? 0) > 0,
     waitOf: async (on, run, step) => { const row = (await on.query<WaitRow>("SELECT * FROM automation_waits WHERE run_id = $1 AND step_key = $2", [run, step])).rows[0]; return row && waitRow(row); },
     wait: async (on, workspace, id) => { const row = (await on.query<WaitRow>("SELECT * FROM automation_waits WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && waitRow(row); },
-    async waits(on, workspace, { kind, state, eventType, limit }) {
+    async waits(on, workspace, { kind, state, eventType, run, limit }) {
       const where = ["workspace_id = $1"];
       const values: unknown[] = [workspace];
       if (kind) { values.push(kind); where.push(`kind = $${values.length}`); }
       if (state) { values.push(state); where.push(`state = $${values.length}`); }
       if (eventType) { values.push(eventType); where.push(`event_type = $${values.length}`); }
+      if (run) { values.push(run); where.push(`run_id = $${values.length}`); }
       values.push(limit);
       return (await on.query<WaitRow>(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values)).rows.map(waitRow);
     },

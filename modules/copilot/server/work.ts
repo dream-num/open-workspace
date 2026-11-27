@@ -5,12 +5,13 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, PROPOSAL_DAYS_SETTING, TRIAGE_USE, WAKE_MINUTES_SETTING,
-  type ActivityOutcome, type ActivityView, type AgentStatus, type CurrentWork, type FailureAction, type FailureKind, type FailureView, type ProposalState,
-  type ProposalView, type WorkSource, type WorkState,
+  AGENT_PAGE, AUTONOMOUS_USE, DAILY_BUDGET_SETTING, FAILURES_BEFORE_PAUSE, PROACTIVE_RULE, TRIAGE_USE, WAKE_MINUTES_SETTING,
+  type ActivityOutcome, type ActivityView, type AgentStatus, type CurrentWork, type FailureAction, type FailureKind, type FailureView,
+  type WorkSource, type WorkState,
 } from "@open-workspace/copilot-contracts";
 import { agentLabel } from "@open-workspace/server-core/agents";
-import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { askFirst, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { agentClient, type Requests } from "@open-workspace/server-core/requests";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
@@ -21,7 +22,7 @@ import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/s
 import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { dayOf, isWorking, nextWorking, workingHours } from "./hours.ts";
-import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredWork } from "./repository.ts";
 import type { Agents } from "./workspace-agent.ts";
 
 /*
@@ -35,8 +36,10 @@ import type { Agents } from "./workspace-agent.ts";
  * working hours, without a model for `copilot.autonomous`, or past the day's budget. Then routines decide by rules,
  * with no model; what changed since the agent last looked is sorted by the fast use `copilot.triage`; and only what
  * needs judgment is given to the main use, in a run of the agent's own (`runs.ts`), whose every call is checked by the
- * same gate a conversation's is, again at the moment of the call. What its rules say to ask first becomes a proposal
- * that waits for its person; what it did is noted for its person's activity in My agents; what failed is kept once per
+ * same gate a conversation's is, again at the moment of the call. What its rules say to ask first becomes a proposal:
+ * a request for the confirmation of that act, which its person decides on the request's page, and a task of the queue
+ * `copilot.agents` that waits for it, runs the act once when it is approved, and fails with the reason when it is
+ * declined or lapses (AP3). What it did is noted for its person's activity in My agents; what failed is kept once per
  * cause with a count, told once, and a routine that keeps failing is paused until the cause is gone.
  *
  * A wake with nothing new makes no model call (WSA-050). What a wake took is let go only once it was dealt with: a
@@ -44,6 +47,8 @@ import type { Agents } from "./workspace-agent.ts";
  */
 
 export const WAKE = "copilot.agent.wake";
+/** The task a proposal is: it waits for its request, and runs the act once on approval. */
+export const PROPOSAL = "copilot.proposal.run";
 export const QUEUE = "copilot.agents";
 /** Events on any source within this window are taken in one wake (WSA-057). */
 export const BURST_MS = 60_000;
@@ -58,8 +63,6 @@ const EVENT_TEXT = 600;
 export const workDefaults = {
   /** Model calls a day: the requests a day Google's Gemini API gives Gemini 2.5 Flash on its free tier. */
   dailyBudget: 250,
-  /** Power Automate's approvals stop waiting after 30 days, when their flow run times out. */
-  proposalDays: 30,
   /** One look an hour within working hours. No product publishes such an interval; see DESIGN.md, Open. */
   wakeMinutes: 60,
 };
@@ -70,11 +73,6 @@ export const workSettings: ServerConfigDefinition[] = [
     key: DAILY_BUDGET_SETTING, version: 1, type: "integer", default: workDefaults.dailyBudget, minimum: 0, maximum: 100_000, scopes: ["organization", "group"], narrows: true, effect: "live",
     label: "Agent budget per day (model calls)",
     description: "How many model calls each person's agent may make in a day on its own, counted on its person's day; spent, it stops acting on its own until the next day and still answers in Copilot. 250 by default, the requests a day Google's Gemini API gives Gemini 2.5 Flash on its free tier.",
-  },
-  {
-    key: PROPOSAL_DAYS_SETTING, version: 1, type: "integer", default: workDefaults.proposalDays, minimum: 1, maximum: 365, scopes: ["organization"], narrows: true, effect: "live",
-    label: "Agent proposals wait for (days)",
-    description: "How long a proposal of an agent waits for its person before it lapses. 30 days by default, as Power Automate's approvals stop waiting when their flow run times out.",
   },
   {
     key: WAKE_MINUTES_SETTING, version: 1, type: "integer", default: workDefaults.wakeMinutes, minimum: 5, maximum: 1440, scopes: ["organization"], effect: "live",
@@ -122,7 +120,9 @@ export interface BackgroundRuns {
 
 export interface WorkOptions {
   repository: CopilotRepository;
-  registry: Pick<CapabilityRegistry, "check" | "execute" | "definitions" | "agentDecision">;
+  registry: Pick<CapabilityRegistry, "check" | "execute" | "definitions" | "agentDecision" | "ask">;
+  /** The request service (AP3): a proposal is a request to the agent's person, and what waits for one is listed by it. */
+  requests?: Pick<Requests, "list" | "cancel" | "standing">;
   models: ModelService;
   configuration: ConfigurationService;
   agents: Pick<Agents, "acting" | "prepare" | "pausedAt">;
@@ -173,19 +173,6 @@ export function concerned(event: EventEnvelope): string[] {
   }
   found.delete(event.actorid);
   return [...found];
-}
-
-/** Who a proposal reaches, as its input names them. */
-function recipients(input: Values): string[] {
-  const found: string[] = [];
-  for (const field of ["to", "cc", "bcc", "attendees", "recipients", "people", "space", "conversation", "subject"]) {
-    const value = input[field];
-    for (const each of Array.isArray(value) ? value : [value]) {
-      if (typeof each === "string" && each) found.push(each);
-      else if (each && typeof each === "object" && typeof (each as Values).id === "string") found.push((each as Values).id as string);
-    }
-  }
-  return [...new Set(found)].slice(0, 50);
 }
 
 export function createWork(options: WorkOptions) {
@@ -297,10 +284,12 @@ export function createWork(options: WorkOptions) {
   // What the agent did on its own or tried to (WSA-013, WSA-065), as this module notes it: why, by which rule, and what
   // it made. The person reads it, and undoes it, in My agents, where these notes join the audit's records (AGP-042).
   async function record(context: ExecutionContext, entry: {
-    capability: string; effect: ActivityView["effect"]; outcome: ActivityOutcome; source: WorkSource; run?: string; proposal?: string;
+    capability: string; effect: ActivityView["effect"]; outcome: ActivityOutcome; source: WorkSource; run?: string;
+    /** The request its person was asked to decide, for a proposal and the act its approval ran. */
+    confirmation?: string;
     /** The request id of the call it is about: the audit's record of that call carries the same. */
     request?: string;
-    /** The chain that call was made in, when it is neither a run's nor a proposal's: the audit names its task by it. */
+    /** The chain that call was made in, when it is not a run's: the audit names its task by it. */
     chain?: string;
     rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
   }): Promise<StoredActivity | undefined> {
@@ -317,7 +306,7 @@ export function createWork(options: WorkOptions) {
     const made = acted && { ...acted, type: acted.type === "drive.folder" ? FILE_RESOURCE : acted.type };
     const stored: StoredActivity = {
       workspace: context.workspace, person: context.actor.id, id: randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,
-      outcome: entry.outcome, source: entry.source, ...(entry.run ? { run: entry.run } : {}), ...(entry.proposal ? { proposal: entry.proposal } : {}),
+      outcome: entry.outcome, source: entry.source, ...(entry.run ? { run: entry.run } : {}), ...(entry.confirmation ? { confirmation: entry.confirmation } : {}),
       ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.reason ? { reason: clip(entry.reason, 500) } : {}),
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
@@ -331,72 +320,90 @@ export function createWork(options: WorkOptions) {
     return stored;
   }
 
-  // Proposals (WSA-012, WSA-066): what the agent may not do directly waits for its person, and lapses as the rules say.
+  /**
+   * Proposals (WSA-012, WSA-066; AP3): what the agent may not do directly is asked of its person as a request for the
+   * confirmation of that one act, bound to what its capability resolves it to do, whatever its rules would say of it
+   * otherwise; a rule that forbids it still refuses it here. A task waits for the request and runs the act once when
+   * it is approved; declined, lapsed or taken back, the task fails with that reason. The request lives as the
+   * organization's requests do (`workspace.requestLifeDays`), and its person is told of it by the request service.
+   */
   async function propose(context: ExecutionContext, proposal: {
-    capability: string; input: unknown; effect: ProposalView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title?: string;
+    capability: string; input: unknown; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title?: string;
     sources?: StoredActivity["sources"];
-  }): Promise<StoredProposal> {
+  }): Promise<{ request: string; task?: string }> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) throw new WorkspaceError("not_found", "The person has no agent.");
     const input = (proposal.input && typeof proposal.input === "object" ? proposal.input : {}) as Values;
-    const days = await numberSetting(PROPOSAL_DAYS_SETTING, context, workDefaults.proposalDays);
-    const stored: StoredProposal = {
-      workspace: context.workspace, person: context.actor.id, id: randomUUID(), agent: agent.id, state: "waiting", capability: proposal.capability, input,
-      title: proposal.title ?? firstSentence(registry.definitions().find((each) => each.id === proposal.capability)?.description ?? proposal.capability),
-      effect: proposal.effect, to: recipients(input), why: clip(proposal.why, 500), ...(proposal.rule ? { rule: proposal.rule } : {}), source: proposal.source,
-      ...(proposal.run ? { run: proposal.run } : {}), createdAt: now(), expiresAt: now() + days * DAY,
-    };
-    await repository.atomically(async (store) => {
-      await store.putProposal(stored);
-      await events?.publish(context, "copilot.proposal.created", { proposal: stored.id, agent: agent.id, capability: stored.capability, effect: stored.effect, to: stored.to }, { subject: agent.id });
-      await notifications?.notify(context, {
-        recipients: [context.actor.id], includeActor: true, app: "copilot", category: "reminder", key: `copilot.proposal:${stored.id}`, link: `/${AGENT_PAGE}`,
-        title: { id: "copilot.notify.proposal", params: { agent: agent.name, title: stored.title } },
-      });
+    const title = proposal.title ?? firstSentence(registry.definitions().find((each) => each.id === proposal.capability)?.description ?? proposal.capability);
+    const why = clip(proposal.why, 500);
+    const acting = await actingFor(context, proposal.run ? `copilot.run:${proposal.run}` : `copilot.proposal:${randomUUID()}`);
+    await options.agents.prepare(acting);
+    // A proposal is one operation, by a key of its own: the asking and the act its task makes once approved are the
+    // same call, one step in My agents, and confirmed for this proposal alone.
+    const key = `copilot.proposal:${randomUUID()}`;
+    const asked = await registry.ask(proposal.capability, input, askFirst({ ...acting, idempotencyKey: key }, why, proposal.rule, title));
+    if (!asked) throw new WorkspaceError("conflict", "Nothing asked about this act.");
+    const task = asked.state === "waiting" || asked.state === "approved" ? await tasks?.enqueue(PROPOSAL, {
+      capability: proposal.capability, input, effect: proposal.effect, why, ...(proposal.rule ? { rule: proposal.rule } : {}), source: proposal.source,
+      ...(proposal.run ? { run: proposal.run } : {}), title, request: asked.id, key,
+    }, acting, { idempotencyKey: `proposal:${asked.id}`, priority: "batch", maxAttempts: 3 }) : undefined;
+    await record(context, {
+      // The asking's request id, which the audit's records of the asking and of the task's waiting call carry too: one
+      // step in My agents.
+      capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
+      ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
     });
-    await record(context, { capability: stored.capability, effect: stored.effect, outcome: "proposed", source: stored.source, proposal: stored.id, ...(stored.run ? { run: stored.run } : {}), ...(stored.rule ? { rule: stored.rule } : {}), reason: stored.why, title: stored.title, ...(proposal.sources ? { sources: proposal.sources } : {}) });
-    return stored;
+    return { request: asked.id, ...(task ? { task: task.id } : {}) };
   }
 
-  async function answer(context: ExecutionContext, proposal: StoredProposal, state: Exclude<ProposalState, "waiting">, change: Partial<StoredProposal> = {}, from: ProposalState = "waiting") {
-    const next: StoredProposal = { ...proposal, ...change, state, answeredAt: now() };
-    const kept = await repository.atomically(async (store) => {
-      if (!await store.putProposal(next, from)) return false;
-      await events?.publish(context, "copilot.proposal.answered", { proposal: next.id, agent: next.agent, state, ...(next.answeredBy ? { by: next.answeredBy } : {}) }, { subject: next.agent });
-      return true;
-    });
-    if (!kept) throw new WorkspaceError("conflict", "The proposal was answered meanwhile. Read it again.");
-    return next;
-  }
-
-  /** Lapses what waited past its time, and one whose time has passed (an event that started), for its person. */
-  async function lapseExpired(context: ExecutionContext) {
-    for (const proposal of await repository.proposals(context.workspace, context.actor.id, { state: "waiting", limit: 200 })) {
-      const reason = stale(proposal);
-      if (reason) await answer(context, proposal, "lapsed", { reason }).catch(() => undefined);
+  /**
+   * A proposal's task: the act its person was asked about, made once its request is approved, as their agent and
+   * checked again against the agent's rules and the person's access as they are now. Until then the pipeline refuses
+   * it with the waiting request and the queue keeps the task waiting; a request that ended otherwise fails it.
+   */
+  async function runProposal(input: unknown, run: TaskRun) {
+    const given = input as { capability: string; input: Values; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title: string; request: string; key?: string };
+    // A request decided before the task first ran is its answer: declined, lapsed or taken back, nothing is done.
+    const standing = await options.requests?.standing(given.request);
+    if (standing && standing.state !== "waiting" && standing.state !== "approved") {
+      throw new WorkspaceError("forbidden", standing.message ?? `Request ${given.request} was ${standing.state}.`, { retryable: false, detail: { resolution: "approve_yourself" } });
     }
-  }
-  function stale(proposal: StoredProposal): string | undefined {
-    if (proposal.expiresAt <= now()) return "Nobody answered it in the time the rules give.";
-    // A proposal about a time that has passed is no longer true (WSA-012): the meeting has started.
-    const time = proposal.input.time as Values | undefined;
-    const start = typeof proposal.input.start === "string" ? proposal.input.start : typeof time?.start === "string" ? time.start : undefined;
-    if (start && /Z$/.test(start) && Date.parse(start) <= now()) return "What it was about has already started.";
-    return undefined;
+    // As the run's call was made, on the agents' way in.
+    const acting: ExecutionContext = { ...run.context, channel: "mcp" };
+    await options.agents.prepare(acting);
+    let output: unknown;
+    try {
+      output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title));
+    } catch (error) {
+      const waits = isWorkspaceError(error) && (error.toBody().detail as { request?: { state?: string } } | undefined)?.request?.state === "waiting";
+      if (!waits) {
+        await record(run.context, { capability: given.capability, effect: given.effect, outcome: "failed", source: given.source, confirmation: given.request, chain: acting.correlationId, request: acting.requestId, ...(given.run ? { run: given.run } : {}), title: given.title, reason: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
+      }
+      throw error;
+    }
+    await record(run.context, { capability: given.capability, effect: given.effect, outcome: "done", source: given.source, confirmation: given.request, chain: acting.correlationId, request: acting.requestId, ...(given.run ? { run: given.run } : {}), input: given.input, output, title: given.title });
+    return output ?? null;
   }
 
-  /** The context the agent acts in for its person, outside a run: an accepted proposal. */
+  /** The requests of the person's agent that wait for them: its proposals, and what its runs ask. */
+  async function waitingFor(context: ExecutionContext, agent: string, limit = 200) {
+    if (!options.requests) return [];
+    const person: ExecutionContext = { ...context, actor: { id: context.actor.id, name: context.actor.name, kind: "person" } };
+    return (await options.requests.list(person, { role: "decider", limit })).filter((request) => request.app?.client === agentClient(agent));
+  }
+
+  /** The context the agent acts in for its person, outside a run: a proposal and what its approval runs, its work on its own (AGP-073). */
   async function actingFor(context: ExecutionContext, correlation: string): Promise<ExecutionContext> {
     const agent = await options.agents.acting(context);
     return {
-      workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: { ...context.actor, agent }, scopes: context.scopes, channel: "mcp",
+      workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: { ...context.actor, agent: { ...agent, onItsOwn: true } }, scopes: context.scopes, channel: "mcp",
       requestId: randomUUID(), correlationId: correlation, causationId: context.requestId,
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(context.localization ? { localization: context.localization } : {}),
     };
   }
-  /** Only a person answers for their agent: the agent never accepts its own proposal. */
+  /** Only a person asks their agent to look, or takes it on again: the agent never does it for them. */
   function personOnly(context: ExecutionContext) {
-    if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only the agent's person answers its proposals; the agent never does it for them.");
+    if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only the agent's person does this; the agent never does it for them.");
   }
 
   // Planning the next wake: spread over the interval by the agent's own offset (WSA-057), inside working hours.
@@ -477,7 +484,6 @@ export function createWork(options: WorkOptions) {
       await plan(context, now(), true).catch(() => undefined);
       return { skipped: "Outside its person's working hours." };
     }
-    await lapseExpired(context);
     await changeWork(workspace, person, (current) => ({ ...current, lastWake: now() }), zoneOf(context));
     trouble.delete(keyOf(workspace, person));
     let calls = 0;
@@ -608,7 +614,7 @@ export function createWork(options: WorkOptions) {
       ...(work.stoppedAt !== undefined ? { stoppedAt: work.stoppedAt } : {}),
       budget: { day, used: work.day === day ? work.calls : 0, limit: await numberSetting(DAILY_BUDGET_SETTING, context, workDefaults.dailyBudget) },
       hours: { timeZone: hours.timeZone, workingDays: hours.workingDays, hours: hours.hours, source: hours.source, working },
-      waiting: (await repository.proposals(context.workspace, context.actor.id, { state: "waiting", limit: 200 })).filter((proposal) => !stale(proposal)).length,
+      waiting: (await waitingFor(context, agent.id).catch(() => [])).length,
       failures: (await repository.failures(context.workspace, context.actor.id)).map((entry) => view(entry) as FailureView),
       outputs: outputs.map((entry) => view(entry) as ActivityView),
     };
@@ -625,6 +631,8 @@ export function createWork(options: WorkOptions) {
     plan,
     record,
     propose,
+    /** The requests the person's agent asked of them that wait for their decision. */
+    asked: (context: ExecutionContext, agent: string) => waitingFor(context, agent),
     /** Why the person's agent does nothing on its own now, or nothing: for what flows ask of it (WA4). */
     async idle(context: ExecutionContext) { return idleBecause(context, await workOf(context.workspace, context.actor.id, zoneOf(context))); },
 
@@ -634,6 +642,7 @@ export function createWork(options: WorkOptions) {
       // Batch work: conversations never wait behind it (WSA-055). One organization takes at most two at once.
       tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
+      tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       events?.subscribe({
         name: "copilot.agent-wakes", types: ["*"],
         wants: (event) => concerned(event).length > 0,
@@ -740,67 +749,15 @@ export function createWork(options: WorkOptions) {
       return background || startedAt <= work.stoppedAt ? "Its person stopped the agent: it makes no more calls." : undefined;
     },
 
-    async proposals(context: ExecutionContext, filter: { state?: ProposalState; limit?: number }) {
-      if (context.actor.agent) throw new WorkspaceError("forbidden", "An agent does not read its own proposals; its person does.");
-      await lapseExpired(context);
-      return (await repository.proposals(context.workspace, context.actor.id, { ...(filter.state ? { state: filter.state } : {}), limit: filter.limit ?? 50 })).map((entry) => view(entry) as ProposalView);
-    },
-
     /**
-     * Its person accepts a proposal, as it was or changed (WSA-012). The act is decided again now, as a call of their
-     * agent: the agent's rules (a rule now forbidding it refuses it) and the person's access through the pipeline; the
-     * question the rules asked first is the one the person answered. Accepting is the person's act, audited as theirs.
+     * What a person's agent asked of them is taken back: they left the organization or were suspended (WAT-09). The
+     * tasks that waited for it fail with that reason.
      */
-    async accept(context: ExecutionContext, id: string, input?: Values) {
-      personOnly(context);
-      const proposal = await repository.proposal(context.workspace, id);
-      if (!proposal || proposal.person !== context.actor.id) throw new WorkspaceError("not_found", "There is no such proposal of your agent's.");
-      if (proposal.state !== "waiting") throw new WorkspaceError("conflict", `The proposal was ${proposal.state} already.`);
-      const lapsed = stale(proposal);
-      if (lapsed) { await answer(context, proposal, "lapsed", { reason: lapsed }); throw new WorkspaceError("conflict", `The proposal lapsed: ${lapsed}`); }
-      const acting = await actingFor(context, `copilot.proposal:${proposal.id}`);
-      const explained = await registry.agentDecision(acting, { id: proposal.capability, effect: proposal.effect });
-      if (explained.decision === "forbidden") {
-        await answer(context, proposal, "failed", { answeredBy: context.actor.id, reason: explained.because });
-        await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "refused", source: proposal.source, proposal: proposal.id, request: acting.requestId, rule: { key: explained.rule.key, level: explained.rule.level }, reason: explained.because, title: proposal.title });
-        throw new WorkspaceError("forbidden", explained.because, { detail: { resolution: "forbidden_by_policy", rule: explained.rule.key, level: explained.rule.level } });
-      }
-      const given = input ?? proposal.input;
-      if (acting.delegation) {
-        // A connected app cannot consume the proposal while the underlying act still needs the person's approval.
-        const { refusal } = await registry.check(proposal.capability, given, acting);
-        if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
-      }
-      // Taken first, so that two acceptances at once run it once.
-      const taken = await answer(context, proposal, "accepted", { answeredBy: context.actor.id, input: given });
-      await options.agents.prepare(acting);
-      let output: unknown;
-      try {
-        output = await registry.execute(proposal.capability, given, confirmedAgentCall(acting, fingerprintOf(proposal.capability, given)));
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        await answer(context, taken, "failed", { reason }, "accepted").catch(() => undefined);
-        throw error;
-      }
-      const activity = await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "done", source: proposal.source, proposal: proposal.id, request: acting.requestId, input: given, output, title: proposal.title });
-      const done: StoredProposal = { ...taken, ...(activity ? { activity: activity.id } : {}) };
-      // The activity's id is added to the accepted proposal; it stays accepted.
-      await repository.putProposal(done, "accepted");
-      return { proposal: view(done) as ProposalView, output: output ?? null };
-    },
-
-    async decline(context: ExecutionContext, id: string) {
-      personOnly(context);
-      const proposal = await repository.proposal(context.workspace, id);
-      if (!proposal || proposal.person !== context.actor.id) throw new WorkspaceError("not_found", "There is no such proposal of your agent's.");
-      if (proposal.state !== "waiting") throw new WorkspaceError("conflict", `The proposal was ${proposal.state} already.`);
-      return view(await answer(context, proposal, "declined", { answeredBy: context.actor.id })) as ProposalView;
-    },
-
-    /** Every proposal of a person lapses: they left the organization or were suspended (WAT-09). */
-    async lapseAll(workspace: string, person: string, reason: string) {
-      const context = personContext(workspace, person);
-      for (const proposal of await repository.proposals(workspace, person, { state: "waiting", limit: 1000 })) await answer(context, proposal, "lapsed", { reason }).catch(() => undefined);
+    async lapseAll(workspace: string, person: string, _reason: string) {
+      const agent = await agentOf(workspace, person);
+      if (!agent || !options.requests) return;
+      const acting: ExecutionContext = { ...personContext(workspace, person), actor: { id: person, name: person, kind: "person", agent: { id: agent.id, name: agent.name } } };
+      for (const request of await options.requests.list(acting, { states: ["waiting"], limit: 200 })) await options.requests.cancel(acting, request.id).catch(() => undefined);
     },
 
     /**

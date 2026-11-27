@@ -35,6 +35,7 @@
     "./chat-platform/testing": "./src/testing/chat-platform.ts",
     "./outside-transport": "./src/outside-transport.ts",
     "./chat-platforms": "./src/chat-platforms.ts",
+    "./kept-connections": "./src/kept-connections.ts",
     "./config": "./src/config.ts",
     "./config/brand": "./src/config/brand.ts",
     "./config/loader": "./src/config/loader.ts",

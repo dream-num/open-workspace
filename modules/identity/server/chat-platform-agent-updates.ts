@@ -140,7 +140,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
         if (progress.kept !== undefined) return;
         // Where the platform does not prove who spoke, an answer that used the person's data, or may have, goes to them
         // alone; only an answer from the prompt alone (an empty `read`) is posted as it is (section 11 item 28).
-        if (connector.speakerSigned === false && updateFromAgent.read?.length !== 0) {
+        if (connector.speakerSigned !== true && updateFromAgent.read?.length !== 0) {
           return update([{ state: "private" }, { privately: updateFromAgent.answer }], undefined, undefined, updateFromAgent.answer);
         }
         return update([{ state: "done" }, { answer: updateFromAgent.answer }], "completed");
@@ -173,7 +173,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
       // A stop is a cancellation the run reports, as the queue's own cancellation is.
       refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own",
         // A platform that does not prove the speaker with the message: every change waits for the person's own yes.
-        ...(connector.speakerSigned === false ? { confirmChanges: true as const } : {}) }, ownContext(context), inOrder,
+        ...(connector.speakerSigned !== true ? { confirmChanges: true as const } : {}) }, ownContext(context), inOrder,
         stop ? AbortSignal.abort(new Error("cancelled")) : signal) : { reason: noModel };
     } catch {
       signal.throwIfAborted();

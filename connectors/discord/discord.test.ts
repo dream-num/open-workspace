@@ -28,6 +28,8 @@ chatPlatformContract("Discord", () => {
     old: { delivery: sealed({ id: "1400000000000000001" }, signedAt), signedAt },
     identity: { response: { status: 200, body: JSON.stringify({ id: botUserId, username: "workspace", bot: true }) }, botUserId },
     privateRecipient: request => JSON.parse(request.body).recipient_id,
+    // Create DM answers the conversation with the person, where the message waiting in `pending` is sent.
+    created: { status: 200, body: JSON.stringify({ id: dmChannelId, type: 1 }) },
     success: { response: { status: 200, body: JSON.stringify({ id: "1400000000000000010", channel_id: channelId, content: "Answer" }) }, message: "1400000000000000010" },
     refusal: { status: 403, body: JSON.stringify({ message: "Missing Access", code: 50001 }) },
     renderedLinks: shownLinks,

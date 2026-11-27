@@ -6,6 +6,7 @@ export default {
   "identity.platformSchedule.stillPresent": "This report lists files still here that were added or changed during the week.",
   "identity.platformSchedule.refused": "The reporting account does not have access to the weekly report.",
   "identity.platformLink.invitation": "Link your chat account to Open Workspace to use mentions. Open this address to review and confirm the link: {url}",
+  "identity.platformLink.privateRefused": "The bot could not write to you privately to link your account. Add the bot's app for yourself, then mention it again.",
   "identity.platformAgent.queued": "Your Workspace Agent is queued.",
   "identity.platformAgent.running": "Your Workspace Agent is working.",
   "identity.platformAgent.waiting": "Your Workspace Agent is waiting for your input in Open Workspace. {url}",
@@ -14,4 +15,6 @@ export default {
   "identity.platformAgent.cancelled": "Your Workspace Agent task was cancelled.",
   "identity.platformAgent.replyEnded": "Your permission for this reply ended. Mention the bot again to give permission for a new task.",
   "identity.platformAgent.no_model": "Your Workspace Agent is unavailable.",
+  "identity.platformAgent.private": "Your Workspace Agent answered privately.",
+  "identity.platformAgent.privateAnswer": "{answer}\n\nOnly you see this answer. To post it to the conversation, open {url}",
 };

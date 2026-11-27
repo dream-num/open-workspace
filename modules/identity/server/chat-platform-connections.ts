@@ -7,7 +7,7 @@ import type { KeptConnections, KeptConnectionSource, KeptConnectionStatus, OpenO
 import { readCredentials, sendable, sendingMark } from "./chat-platform-credentials.ts";
 import type { ChatPlatformServices } from "./chat-platform-installations.ts";
 import type { SendPrivate } from "./chat-platform-links.ts";
-import type { chatPlatformReceiver } from "./chat-platform-receiver.ts";
+import { sendReceiptPrivately, type chatPlatformReceiver } from "./chat-platform-receiver.ts";
 import { knownInstallation, type ChatPlatformRepository, type StoredConnection, type StoredInstallation } from "./chat-platform-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
 
@@ -149,7 +149,7 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
           // from the last delivery taken.
           if (receipt.status !== 200 && receipt.status !== 404) throw new Error(`The receiver answered ${receipt.status}.`);
           if (receipt.privateRequest && receipt.row) {
-            try { await sendPrivate(receipt.row, receipt.privateRequest); }
+            try { await sendReceiptPrivately(sendPrivate, receipt); }
             catch (error) {
               // The receipt is committed; a fresh mention can request another address.
               options.log?.(`A private message for the ${row.platform} installation ${row.id} could not be sent: ${error instanceof Error ? error.message : String(error)}`);

@@ -30,7 +30,7 @@ export function servePlatformTaskFixture({ app, allow }: ServerContext, records:
       await records.add({ id, kind: platformAgentRunTask, queue: "capabilities", priority: "interactive", workspace: as.workspace,
         actor: as.actor, scopes: as.scopes, requestId: as.requestId, correlationId: as.requestId, createdAt: at, state: "waiting",
         attempts: 1, maxAttempts: 1, runAfter: Date.UTC(9999, 0, 1), cancelRequested: false,
-        input: { installationId, deliveryId }, checkpoint: { browserFixture: true, question, ask } });
+        input: { installationId, deliveryId }, checkpoint: { browserFixture: true, question, ask, input: { to: "finance@example.com" } } });
       return { id };
     });
   });

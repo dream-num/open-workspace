@@ -465,6 +465,89 @@ test("an administrator's agent is offered the runbooks for administration and re
   runs.close();
 });
 
+test("a mention whose speaker the platform does not prove asks before each change and each read that leaves, and nothing else (section 11 items 27, 28)", async () => {
+  const entry = (id: string, effect: "none" | "write", openWorld = false) => ({
+    id, module: id.split(".")[0], channels: ["mcp"], availability: { state: "ready" }, effect, kind: effect === "none" ? "query" : "command", openWorld, description: id + ".", input: { type: "object" },
+  }) as Partial<CatalogEntry>;
+  // A capability that reaches an outside service even to read, as a connection's operations do (X8).
+  const read = entry("drive.file.list", "none"), outside = entry("fixture.outside.lookup", "none", true);
+  const write = entry("drive.file.share", "write"), forbidden = entry("drive.file.forbidden", "write");
+  const given: Record<string, Record<string, unknown>> = { [read.id!]: { folder: "f" }, [outside.id!]: { operation: "lookup" }, [write.id!]: { id: "f1", email: "chen@example.com" }, [forbidden.id!]: {} };
+  const config = memoryConfig();
+  const configuration = createConfiguration({ definitions: policySettings, repository: config, secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  async function run(mention: Parameters<ReturnType<typeof createRuns>["start"]>[2]) {
+    const asked: { capability: string; input: unknown }[] = [];
+    const made: string[] = [];
+    const answers: Record<string, string> = {};
+    const waiting = new Map<string, "waiting" | "approved" | "declined">();
+    const repository = memoryCopilot();
+    const runs = createRuns({
+      repository, contexts, profiles, settings, agents: createAgents({ repository, configuration, policy: createPolicy(configuration, () => "none") }),
+      taskModel: async () => ({ state: "ready" }),
+      registry: {
+        // Her own rules allow all of these but the one a rule forbids.
+        agentDecision: async (_context: ExecutionContext, { id }: { id: string }) => id === forbidden.id
+          ? { decision: "forbidden", rule: { key: "test", level: "organization" }, because: "A rule forbids it." }
+          : { decision: "allowed", rule: { key: "test", level: "default" }, because: "" },
+        catalog: async () => [read, outside, write, forbidden] as CatalogEntry[], register() {}, definitions: () => [],
+        // As the pipeline does: a call its module asks first about (askFirst) is refused with a waiting request until
+        // it is approved, unless a rule forbids it; then it runs once.
+        async execute(id: string, input: { id?: string }, context: ExecutionContext) {
+          if (id === mentionTaskCapabilities.get) return { id: input.id, author: "ada", state: "running" };
+          if (id === forbidden.id) throw new WorkspaceError("forbidden", "A rule forbids it.");
+          const forced = Object.getOwnPropertySymbols(context).some((symbol) => symbol.description === "asked first by its module");
+          const key = `request-${id}`;
+          if (forced && waiting.get(key) !== "approved") {
+            waiting.set(key, "waiting");
+            throw new WorkspaceError("forbidden", "It waits.", { detail: { resolution: "approve_yourself", request: { id: key, state: "waiting", link: `/#/requests/${key}` } } });
+          }
+          made.push(id);
+          return { ok: true };
+        },
+      } as unknown as CapabilityRegistry,
+      requests: {
+        async standing(id: string) { return { state: waiting.get(id) ?? "approved" }; },
+        async decide(_context: ExecutionContext, id: string, decision: "approve" | "decline") { waiting.set(id, decision === "approve" ? "approved" : "declined"); },
+        async cancel() {},
+      } as never,
+      provider: {
+        ...scripted(async () => ({ answer: "", state: "done" })),
+        start(_task, tools, hooks) {
+          const done = (async () => {
+            for (const tool of tools) {
+              const call = `call-${tool.capability}`;
+              const before = await hooks.before({ id: call, tool, input: given[tool.capability] });
+              answers[tool.capability] = before.allow ? (await tool.execute(call, given[tool.capability], new AbortController().signal)).text : `refused: ${before.allow === false ? before.reason : ""}`;
+            }
+            return { answer: "Done.", state: "done" as const };
+          })();
+          return { done, steer() {}, abort() {} };
+        },
+      },
+    });
+    const started = await runs.start({ prompt: "Share the plan" }, ada, mention);
+    for await (const event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) {
+      if (event.type !== "ask") continue;
+      asked.push({ capability: event.ask.capability, input: event.ask.input });
+      await runs.answer(started.id, event.ask.id, true, ada);
+    }
+    runs.close();
+    return { asked, made, answers };
+  }
+  const confirming = await run({ task: "t-unsigned", prompt: "Share the plan", tools: "own", confirmChanges: true });
+  // A read inside the workspace is not asked; a read that leaves it and a change are, with what they would be done with.
+  // Offered in the run's own order, Drive's first: compared by name.
+  const byName = <T extends { capability: string }>(list: T[]) => list.toSorted((left, right) => left.capability.localeCompare(right.capability));
+  assert.deepEqual(byName(confirming.asked), byName([{ capability: outside.id!, input: { operation: "lookup" } }, { capability: write.id!, input: { id: "f1", email: "chen@example.com" } }]));
+  assert.deepEqual(confirming.made.toSorted(), [read.id, outside.id, write.id].toSorted());
+  // A rule that forbids still forbids: it is not turned into a question.
+  assert.match(confirming.answers[forbidden.id!], /A rule forbids it/);
+  // The same person's own run without the flag, from a platform that signs who spoke, asks nothing her rules allow.
+  const signed = await run({ task: "t-signed", prompt: "Share the plan", tools: "own" });
+  assert.deepEqual(signed.asked, []);
+  assert.deepEqual(signed.made.toSorted(), [read.id, outside.id, write.id].toSorted());
+});
+
 test("only a run its person started there and then is their conversation, where an administrator's agent may administer (section 13.1)", () => {
   const signedIn: ExecutionContext = { workspace: "default", role: "admin", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "r1" };
   assert.equal(talksWithItsPerson(signedIn), true, "the page, over HTTP");

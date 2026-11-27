@@ -14,14 +14,18 @@ export type AgentRunRequest = {
 } & (
   /** A connector mention limits outside tools to the named operations on that connector. */
   | { connector: string; operations: readonly string[]; tools?: never }
-  /** A mention of the workspace bot in an outside chat uses the person's own agent tools under that person's rules. */
-  | { tools: "own"; connector?: never; operations?: never }
+  /** A mention of the workspace bot in an outside chat uses the person's own agent tools under that person's rules.
+   * `confirmChanges` where the platform's statement of who spoke does not cover the message: every call that writes,
+   * sends or deletes then waits for its person's own yes, whatever their rules allow (requirements-agent-permissions
+   * 13.1, the owner on 2026-11-28). A rule that forbids still forbids. */
+  | { tools: "own"; connector?: never; operations?: never; confirmChanges?: true }
 );
 
 export type AgentRunUpdate =
   | { state: Exclude<ChatTaskState, "waiting_for_input" | "completed" | "failed"> }
-  /** `ask` names a pending approval of a write, which only `answer` settles. Without it the question is shown and nothing more. */
-  | { state: "waiting_for_input"; question: string; ask?: string }
+  /** `ask` names a pending approval of a write, which only `answer` settles. Without it the question is shown and nothing more.
+   * `input` is what the asked call would be made with, shown to the person beside the question and to nobody else. */
+  | { state: "waiting_for_input"; question: string; ask?: string; input?: unknown }
   /** Complete sources beyond the prompt. Omit when unknown. An empty list means the prompt alone. */
   | { state: "completed"; answer: string; read?: readonly ResourceRef[] }
   | { state: "failed"; reason: string };

@@ -12,6 +12,8 @@ function Task({ id }: { id: string }) {
   // The approval answered here: the task shows its question until the run, woken, goes on.
   const [answered, setAnswered] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // The kept answer was posted from here: the page says so until the task ends.
+  const [posted, setPosted] = useState(false);
   const [error, setError] = useState<string>();
   const ended = task?.state === "done" || task?.state === "failed" || task?.state === "cancelled";
   // The page decides an approval once; a question without one is only shown.
@@ -38,16 +40,18 @@ function Task({ id }: { id: string }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [id, busy, ended]);
 
-  async function act(action: "allow" | "decline" | "cancel") {
+  async function act(action: "allow" | "decline" | "cancel" | "post") {
     if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
       const ask = task?.ask;
-      const next = await callCapability<PlatformTaskView>(action === "cancel" ? ops.cancel.id : ops.answer.id,
-        action === "cancel" ? { id } : { id, ask, allow: action === "allow" });
+      const next = action === "post" ? await callCapability<PlatformTaskView>(ops.post.id, { id })
+        : await callCapability<PlatformTaskView>(action === "cancel" ? ops.cancel.id : ops.answer.id,
+          action === "cancel" ? { id } : { id, ask, allow: action === "allow" });
       setTask(next);
-      if (action !== "cancel") setAnswered(ask);
+      if (action === "post") setPosted(true);
+      else if (action !== "cancel") setAnswered(ask);
     } catch (cause) {
       if (cause instanceof CapabilityRefusal && cause.code === "not_found") { setTask(undefined); setError("missing"); }
       else setError(cause instanceof CapabilityRefusal && cause.code === "not_configured" ? "answerUnavailable"
@@ -64,9 +68,15 @@ function Task({ id }: { id: string }) {
     </div>
     <div className="sign-in-ways">
       {task ? <><p role="status">{t(asking || task.state !== "waiting_for_input" || !task.ask ? `identity.platformTask.${task.state}` : "identity.platformTask.answered")}</p>
-        {task.state === "waiting_for_input" && task.question && <div className="consent-notice"><p><UserText>{task.question}</UserText></p></div>}
+        {task.state === "waiting_for_input" && task.question && <div className="consent-notice"><p><UserText>{task.question}</UserText></p>
+          {task.input && <><h2>{t("identity.platformTask.input")}</h2><pre className="platform-task-input" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{task.input}</UserText></pre></>}</div>}
+        {task.answer !== undefined && <section aria-label={t("identity.platformTask.answer")}><h2>{t("identity.platformTask.answer")}</h2>
+          <p><UserText>{task.answer}</UserText></p>
+          {task.post && !posted && <p role="note">{t("identity.platformTask.private")}</p>}
+          {posted && !ended && <p role="status">{t("identity.platformTask.posted")}</p>}</section>}
         {!ended && <div className="consent-actions">
           <button type="button" className="secondary" disabled={busy || task.state === "cancelling"} onClick={() => void act("cancel")}>{t("identity.platformTask.cancel")}</button>
+          {task.post && !posted && <button type="button" className="primary" disabled={busy} onClick={() => void act("post")}>{t("identity.platformTask.post")}</button>}
           {asking && <>
             <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.platformTask.decline")}</button>
             <button type="button" className="primary" disabled={busy} onClick={() => void act("allow")}>{t("identity.platformTask.allow")}</button>

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { routes } from "@open-workspace/core/api";
-import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSpeaker } from "@open-workspace/core/chat-platform";
+import type { ChatPlatformConnector, PlatformMention, PlatformRequest, PlatformSent, PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import { platformLinkCapabilities as ops, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -16,7 +16,8 @@ import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
 export type PrivateRequest = Extract<PlatformRequest, { kind: "request" }>;
-export type SendPrivate = (installation: StoredInstallation, request: PrivateRequest, requestId?: string) => Promise<void>;
+/** Sends at once, outside the queue, and answers what the platform said. */
+export type SendPrivate = (installation: StoredInstallation, request: PrivateRequest, requestId?: string) => Promise<PlatformSent | void>;
 export const CHAT_PRIVATE_SEND = token<SendPrivate>("identity.chat-private-send", "send a private chat request for an installation");
 
 export const linkDigest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -29,7 +30,8 @@ export async function privateLinkRequest(store: ChatPlatformRepository, grants: 
   const language = await localization?.defaultLanguage(organization);
   const catalog = language?.value === "zh-CN" ? chinese : english;
   const text = catalog["identity.platformLink.invitation"].replace("{url}", url.href);
-  const request = connector.private({ conversation: mention.conversation, thread: mention.thread }, mention.speaker, text);
+  const target = { conversation: mention.conversation, thread: mention.thread };
+  const request = connector.private(target, mention.speaker, text);
   if (request.kind === "unsupported") return;
   const minutes = await settings?.value<number>(platformLinkLifetime.key, { organization }) ?? platformLinkLifetime.default;
   const hash = linkDigest(secret);
@@ -37,7 +39,8 @@ export async function privateLinkRequest(store: ChatPlatformRepository, grants: 
     throw new Error("The chat link address could not be issued.");
   }
   await grants.bindAddress(hash, installation.id);
-  return request;
+  // Where the platform will not let the bot write to the person alone, the thread is told what to do: no link in it.
+  return { request, notice: connector.answer({ ...target, text: catalog["identity.platformLink.privateRefused"] }) };
 }
 
 export function linkCapabilities(chat: ChatPlatformServices): Capability[] {

@@ -189,15 +189,16 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         const chat = { repository, platforms, secrets, events, apps, configuration: services.find(CONFIGURATION), identity: signIn.identity,
           accounts: services.get(ACCOUNTS_REPOSITORY), grants: services.find(PLATFORM_GRANT_REPOSITORY), now: time ? () => Date.parse(time.now()) : Date.now };
         const sender = chatPlatformSender(chat, transport, tasks, audit);
-        const sendPrivate: SendPrivate = async (row, request, requestId = randomUUID()) => {
-          await sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
-        };
+        const sendPrivate: SendPrivate = (row, request, requestId = randomUUID()) =>
+          sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
-        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION));
+        // Platforms that sign with keys they publish, or do not sign the speaker, are asked outside the transaction.
+        const reach = { transport, member: sender.member };
+        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), reach);
         // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).
         const keeper = services.find(KEPT_CONNECTIONS);
         const kept = keeper && keptChatConnections(chat, { keeper, sender, sendPrivate, holder: keeper.holder, socket: services.find(OUTSIDE_SOCKET) ?? openPublicSocket,
-          receive: chatPlatformReceiver(chat, context.config.url, chat.configuration, services.find(LOCALIZATION)), log: message => context.app.log.warn(message) });
+          receive: chatPlatformReceiver(chat, context.config.url, chat.configuration, services.find(LOCALIZATION), reach), log: message => context.app.log.warn(message) });
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender, kept }, context.config), ...linkCapabilities(chat)];

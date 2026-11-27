@@ -24,6 +24,9 @@ export function discordConnector(botUserId?: string): ChatPlatformConnector {
     credentials: discordCredentials,
     sendsWith: ["botToken"],
     installationFrom: "applicationId",
+    // Who spoke arrives over the Gateway connection the workspace opened with the bot token, not at an address anyone
+    // may post to, so the statement comes with the message.
+    speakerSigned: true,
     // "Authorization: Bot TOKEN": Bearer is for OAuth2 tokens.
     authorizationScheme: "Bot",
     verify: verifyDiscord,

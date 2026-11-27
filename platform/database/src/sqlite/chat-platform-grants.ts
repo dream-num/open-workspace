@@ -14,6 +14,8 @@ export function sqlitePlatformGrants(database: SqliteDatabase): PlatformGrantRep
   const bindDelivery = database.prepare(sql.bindDelivery);
   const deliveryItem = database.prepare(sql.deliveryItem);
   const claimLapseNotice = database.prepare(sql.claimLapseNotice);
+  const choosePost = database.prepare(sql.choosePost);
+  const postChosen = database.prepare(sql.postChosen);
   const store = repositoryOf<PlatformGrantStore>(database, {
     bindAddress: (hash, id) => void bindAddress.run(id, hash),
     addressInstallation: (org, hash) => (addressInstallation.get(org, hash) as { installation_id: string | null } | undefined)?.installation_id ?? undefined,
@@ -29,6 +31,8 @@ export function sqlitePlatformGrants(database: SqliteDatabase): PlatformGrantRep
       return row && { ...itemOf(row), receiptTask: row.use_task ?? undefined };
     },
     claimLapseNotice: (id, delivery) => claimLapseNotice.run(id, delivery).changes === 1,
+    choosePost: (id, delivery, at) => choosePost.run(at, id, delivery).changes === 1,
+    postChosen: (id, delivery) => ((postChosen.get(id, delivery) as { post_chosen_at: number | null } | undefined)?.post_chosen_at ?? null) !== null,
   }, { joins: true });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

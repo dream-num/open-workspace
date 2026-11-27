@@ -11,6 +11,11 @@ export interface PlatformGrantRepository {
   bindDelivery(installation: string, delivery: string, item: string): Promise<void>;
   deliveryItem(installation: string, delivery: string): Promise<(GrantItem & { receiptTask?: string }) | undefined>;
   claimLapseNotice(installation: string, delivery: string): Promise<boolean>;
+  /** The person's choice to post the answer their agent kept for them alone (section 11 item 28): kept once, at its
+   * time. Answers whether this call made it. */
+  choosePost(installation: string, delivery: string, at: number): Promise<boolean>;
+  /** Whether the person chose to post the kept answer of this delivery. */
+  postChosen(installation: string, delivery: string): Promise<boolean>;
   withTransactionReads<T>(read: () => Promise<T>): Promise<T>;
 }
 export const PLATFORM_GRANT_REPOSITORY = token<PlatformGrantRepository>("identity.platform-grants-repository", "bindings between chat installations, speakers, deliveries and grants");

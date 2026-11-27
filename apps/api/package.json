@@ -15,6 +15,7 @@
     "@open-workspace/connector-nextcloud": "workspace:*",
     "@open-workspace/connector-slack": "workspace:*",
     "@open-workspace/connector-storage": "workspace:*",
+    "@open-workspace/connector-teams": "workspace:*",
     "@open-workspace/contacts-server": "workspace:*",
     "@open-workspace/copilot-server": "workspace:*",
     "@open-workspace/core": "workspace:*",

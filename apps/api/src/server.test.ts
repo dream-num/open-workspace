@@ -9,6 +9,7 @@ import { readConfig } from "@open-workspace/server-core/config";
 import { ModuleError } from "@open-workspace/server-core/host";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { localAgents } from "@open-workspace/identity-server";
 import { compose, installed } from "./server.ts";
 import { suiteDirectories } from "./testing.ts";
 
@@ -115,11 +116,14 @@ test("the host starts without Office and Drive, and offers what it has (AT-25)",
       // The cluster is the host's too (N2): its machines and join tokens, for the deployment's administrators.
       ...["cluster.get", "cluster.token.create", "cluster.token.list", "cluster.token.revoke", "cluster.node.remove", "cluster.enable"].map((id) => `workspace.${id} ready`),
       // The skills agents read, and the rest of an answer MCP cut, are the host's too (X7).
-      "workspace.skills.list ready", "workspace.skills.get ready", "workspace.result.continue ready"]);
+      "workspace.skills.list ready", "workspace.skills.get ready", "workspace.result.continue ready",
+      // Without accounts, the one person still reads and undoes what their agents did in My agents (AP4, AGP-040).
+      ...["agent.list", "agent.pause", "agent.resume", "activity.list", "activity.undo", "serviceaccount.activity.list"].map((id) => `identity.${id} ready`)]);
   const modules = await call("POST", "/workspace-api/capabilities/workspace.module.list", {});
   assert.deepEqual(modules.body.map((module: { id: string; state: string }) => `${module.id} ${module.state}`),
-    // In the order the server has them: the built ones this deployment left out, and the planned ones.
-    shipped.map(({ manifest }) => `${manifest.id} ${planned.includes(manifest.id) ? "planned" : "not_loaded"}`));
+    // In the order the server has them: the built ones this deployment left out, and the planned ones; then My agents
+    // for the one person, which a workspace without accounts loads in identity's place.
+    [...shipped.map(({ manifest }) => `${manifest.id} ${planned.includes(manifest.id) ? "planned" : "not_loaded"}`), "identity running"]);
   // What a module would have offered is not there at all.
   assert.equal((await call("POST", "/workspace-api/capabilities/drive.file.list", {})).status, 404);
   assert.equal((await call("GET", "/workspace-api/files")).status, 404);
@@ -250,7 +254,7 @@ test("whatever runs the server asks whether it lives and is ready, without signi
 });
 
 test("the module list says which events each module declares", async (context) => {
-  const listed = shipped.map(({ manifest }) => ({ id: manifest.id, events: (manifest.events ?? []).map((event) => event.type) }));
+  const listed = [...shipped, localAgents].map(({ manifest }) => ({ id: manifest.id, events: (manifest.events ?? []).map((event) => event.type) }));
   const server = await compose(settings({ WORKSPACE_MODULES: "none" }));
   context.after(() => server.close());
   const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; events: string[] }[];

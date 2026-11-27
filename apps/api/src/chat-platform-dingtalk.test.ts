@@ -163,6 +163,15 @@ for (const engine of engines) {
     assert.equal((await saved("msgoutside"))?.outcome, "outside_installation");
     // The first post DingTalk signed for this robot shows the administrator that the address works.
     assert.equal(typeof (await listed()).verifiedAt, "number");
+    // It also pinned the robot's organization, which the signature does not cover: a post that names another is
+    // refused, whoever it names as the speaker, and nothing is kept.
+    assert.equal((await ws.database.chatPlatforms.installation("default", id))?.tenant, corp);
+    const elsewhere = { chatbotCorpId: "dinganothercorp", senderCorpId: "dinganothercorp" };
+    assert.equal((await post(signed(message({ ...elsewhere, msgId: "msganothercorp" }), at()))).status, 403);
+    assert.equal((await post(signed(message({ ...elsewhere, msgId: "msganotherdirect", conversationType: "1", isInAtList: undefined }), at()))).status, 403);
+    assert.equal(await saved("msganothercorp"), undefined);
+    assert.equal(await saved("msganotherdirect"), undefined);
+    assert.equal((await ws.database.chatPlatforms.installation("default", id))?.tenant, corp);
     assert.equal(ws.requests.length, 0);
 
     // A speaker who has not linked their account is told alone how to, and nothing is handed over (AGP-060).

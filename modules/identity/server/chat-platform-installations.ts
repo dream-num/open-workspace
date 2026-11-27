@@ -143,6 +143,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
           // Another app is another destination: its first verified request is still to come.
           row.installation = named;
           row.verifiedAt = undefined;
+          row.tenant = undefined;
         }
         row.botUserId = revoked || retry ? undefined : botUserId ?? row.botUserId;
         for (const [id, value] of Object.entries(entered)) {

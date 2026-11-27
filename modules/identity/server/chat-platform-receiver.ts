@@ -59,6 +59,13 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
           if (row.state === "pending") return { status: 200 };
           return { status: deliveryId ? 404 : 400 };
         }
+        // Where a delivery names the platform's organization outside what its signature covers (DingTalk's robot's), the
+        // first one a verified delivery names is kept with the installation, and a delivery that names another is refused.
+        const tenant = event.kind === "challenge" ? undefined : connector.tenant?.(delivery);
+        if (tenant !== undefined && row.tenant !== undefined && tenant !== row.tenant) return { status: 403 };
+        const pinned = tenant !== undefined && row.tenant === undefined;
+        if (pinned) row.tenant = tenant;
+        if (pinned && row.verifiedAt !== undefined) await store.update(row);
         if (row.verifiedAt === undefined) {
           row.verifiedAt = row.updatedAt = at;
           await store.update(row);

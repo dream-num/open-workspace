@@ -42,4 +42,4 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - Verify the exact incoming body before reading an event or answering a challenge.
 - A mention must identify a speaker on the installing team and come from a channel outside Slack Connect. Ignored deliveries carry fixed codes for logs and counters.
 - A Slack team and user id select a link made at workspace sign-in. A Slack profile or role grants no access.
-- The signing secret is an input to verification alone. The caller adds the bot credential when it sends.
+- The connector declares two credentials, `signingSecret` and `botToken`, both secret. The signing secret is an input to verification alone. The bot token is what requests are sent with, and the caller adds it when it sends.

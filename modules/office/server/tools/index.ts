@@ -93,6 +93,7 @@ export const office: ServerModule = {
     const engine = services.find(WORKTREE_ENGINE);
     const reviews = store && documentReviews({
       repository: store, documents, collaboration: main, engine, offered, holds: reviewHolds(store, services.find(TASKS)), events, audit: services.find(AUDIT_LOG),
+      unattributed: config.auth === "local",
     });
     const collaboration = main && reviews ? reviews.routed(main) : main;
     const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });

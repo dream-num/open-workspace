@@ -433,7 +433,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
   }
 
   return {
-    collaboration, allowed, exportSource: presentationExportSource(service, materializer),
+    collaboration, allowed, dataOf, exportSource: presentationExportSource(service, materializer),
     async close() {
       clearInterval(sweep);
       for (const [unitID, { timer, by }] of waiting) {

@@ -1,0 +1,159 @@
+import { randomUUID } from "node:crypto";
+import { parseChangesetToProtocol } from "@univerjs-pro/collaboration";
+import { CollabError, type CustomData, type UnitLoadDataWithBlocks } from "@univerjs-pro/collaboration-service";
+import type { IUniverCollabWorktreeService, WorktreeData } from "@univerjs-pro/collaboration-worktree-service";
+import type { ISheetBlock, UniverType } from "@univerjs/protocol";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { agentCall } from "@open-workspace/server-core/agents";
+import type { Caller, Documents } from "@open-workspace/server-core/documents";
+import type { Collaboration } from "../collaboration.ts";
+import type { WorktreeEngine, WorktreeUnit } from "./engine.ts";
+import type { ReviewRepository } from "./records.ts";
+import { authorOf } from "./service.ts";
+
+/*
+ * The worktrees on the Univer SDK's Worktree service (`@univerjs-pro/collaboration-worktree-service`): a draft of a
+ * document per `(worktreeID, unitID)`, edited apart from the main document on the main service's own transformation,
+ * and merged into it through the main service's middleware, so the merger's access is asked there again.
+ *
+ * Two ways lead to the service. The workspace's own, through this adapter, has asked the rules already
+ * (review/service.ts) and says so with `trusted`. The SDK's Worktree endpoint, which the editors reach to work in a
+ * worktree, is asked here: reading needs read access to the worktree's document, writing a draft needs edit access,
+ * an agent writes only the worktree it is the author of, and nobody makes, submits, reopens, merges or discards one
+ * there, since those are the workspace's capabilities, which keep the record of who did what.
+ */
+
+interface Options {
+  worktrees: IUniverCollabWorktreeService;
+  main: Collaboration;
+  /** A unit's loaded data as the content its editor saves (collaboration.ts). */
+  dataOf(type: UniverType, loaded: UnitLoadDataWithBlocks): Promise<unknown>;
+}
+
+const refusal = (error: CollabError) => error.code === "PERMISSION_DENIED" ? new WorkspaceError("forbidden", error.message)
+  : new WorkspaceError("conflict", `The worktree could not be changed: ${error.message}`);
+/** Runs a call of the service and says what it refused in the workspace's own codes. */
+async function asked<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); } catch (error) {
+    if (error instanceof CollabError) throw refusal(error);
+    // The service's own errors name a state it is not in: a worktree that is not a draft, is merged already, is gone.
+    if (error instanceof Error && typeof (error as { code?: unknown }).code === "string" && String((error as { code?: unknown }).code).startsWith("WORKTREE_")) {
+      throw new WorkspaceError("conflict", error.message);
+    }
+    throw error;
+  }
+}
+
+export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngine {
+  const context = (caller: Caller) => ({ userID: caller.user, customData: { trusted: true, context: caller.context } satisfies CustomData });
+  const unitIn = (worktree: WorktreeData, at: WorktreeUnit) => {
+    const unit = worktree.units.find((entry) => entry.unitID === at.unit);
+    if (!unit) throw new WorkspaceError("not_found", "The worktree does not hold this document.");
+    return unit;
+  };
+
+  return {
+    async create(caller, at) {
+      // The main document's unit must exist before a worktree can branch from it.
+      const { revision } = await main.open(caller, at.unit);
+      const { worktree } = await asked(() => worktrees.createWorktree({ worktreeID: at.worktree, units: [at.unit] }, context(caller)));
+      const unit = unitIn(worktree, at);
+      return { baseRevision: unit.baselineTrunkRevision ?? revision, revision: unit.draftHeadRevision };
+    },
+
+    async read(caller, at) {
+      const { type } = await main.open(caller, at.unit);
+      const loaded = await asked(() => worktrees.getUnitLoadData({ worktreeID: at.worktree, unitID: at.unit, type, revision: 0 }, context(caller)));
+      // A sheet's cells are kept in blocks beside the snapshot, which names them.
+      const sheetBlocks: ISheetBlock[] = [];
+      for (const { blocks } of Object.values(loaded.snapshot.workbook?.blockMeta ?? {})) {
+        for (const blockID of blocks) {
+          const { block } = await asked(() => worktrees.getSheetBlock({ worktreeID: at.worktree, unitID: at.unit, type, blockID }, context(caller)));
+          if (block) sheetBlocks.push(block);
+        }
+      }
+      return { snapshot: await dataOf(type, { ...loaded, sheetBlocks }), revision: loaded.targetRevision };
+    },
+
+    async submit(caller, at, mutations, baseRevision, change) {
+      if (!mutations.length) return baseRevision;
+      const { type } = await main.open(caller, at.unit);
+      // The SDK treats (unitID, sid, reqId) as one submission, so a task's retried step is written once.
+      const stable = change && "submissionId" in change ? change.submissionId : change && "operationId" in change ? change.operationId : undefined;
+      const memberID = `program:${stable ?? randomUUID()}`;
+      const changeset = parseChangesetToProtocol({
+        unitID: at.unit, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID, sid: memberID, reqId: 1, mutations,
+      });
+      const result = await asked(() => worktrees.submitChangeset({ worktreeID: at.worktree, changeset }, { ...context(caller), memberID }));
+      if (result.status === "rejected" || result.status === "retry") throw refusal(result.error);
+      return result.changeset.revision;
+    },
+
+    async ready(caller, worktree) { await asked(() => worktrees.markReady({ worktreeID: worktree }, context(caller))); },
+    async reopen(caller, worktree) { await asked(() => worktrees.reopenWorktree({ worktreeID: worktree }, context(caller))); },
+    async discard(caller, worktree) { await asked(() => worktrees.discardWorktree({ worktreeID: worktree }, context(caller))); },
+
+    async evaluate(caller, at) {
+      const evaluation = await asked(() => worktrees.evaluateWorktreeUnitMerge({ worktreeID: at.worktree, unitID: at.unit }, context(caller)));
+      switch (evaluation.status) {
+        case "not-behind": return { status: "fits", behind: false };
+        case "preview": return { status: "fits", behind: true };
+        case "conflict": return { status: "conflict", message: evaluation.error.message };
+        case "already-merged": return { status: "merged" };
+        default: return { status: "conflict", message: "This document is not one the worktree can merge." };
+      }
+    },
+
+    async merge(caller, at) {
+      // Asked first, so that changes that no longer fit are refused while the worktree can still be given back.
+      const evaluation = await asked(() => worktrees.evaluateWorktreeUnitMerge({ worktreeID: at.worktree, unitID: at.unit }, context(caller)));
+      if (evaluation.status === "conflict") return { status: "conflict", message: evaluation.error.message };
+      // The merge's write to the main document passes the main service's middleware with the merger's context.
+      const { worktree } = await asked(() => worktrees.mergeWorktree({ worktreeID: at.worktree }, { ...context(caller), memberID: `program:merge-${at.worktree}` }));
+      const result = unitIn(worktree, at).mergeResult;
+      if (result?.status === "merged") return { status: "merged", revision: result.trunkRevision };
+      if (result?.status === "unchanged") return { status: "unchanged" };
+      if (result?.status === "conflict" || result?.status === "failed") {
+        if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);
+        return { status: "conflict", message: result.error.message };
+      }
+      return { status: "conflict", message: `The worktree is ${worktree.status} and did not merge.` };
+    },
+  };
+}
+
+/** The checks of the Worktree service for whoever reaches it without the workspace's word: the SDK's endpoint. */
+export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { repository, documents }: { repository: Pick<ReviewRepository, "worktree"> | undefined; documents: Documents | undefined }) {
+  const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
+  type Asked = { customData: CustomData; request: { worktreeID: string } };
+  /** The worktree's record and the caller, when the caller may do `action` to its document. */
+  async function allowed(ctx: Asked, action: "read" | "edit", message: string) {
+    const context = ctx.customData.context as ExecutionContext | undefined;
+    const kept = context && await repository?.worktree(context.workspace, ctx.request.worktreeID);
+    if (!context || !kept || !documents || !await documents.allowed({ workspace: context.workspace, user: context.actor.id, context }, kept.file, action)) throw denied(message);
+    return { context, kept };
+  }
+  const reading = async (ctx: Asked, next: () => Promise<void>) => {
+    if (!ctx.customData.trusted) await allowed(ctx, "read", "You do not have access to this worktree's document.");
+    await next();
+  };
+  worktrees.use("readWorktreeData", reading);
+  worktrees.use("readUnitData", reading);
+  worktrees.use("submitChangeset", async (ctx, next) => {
+    if (!ctx.customData.trusted) {
+      const { context, kept } = await allowed(ctx, "edit", "You can view this worktree but not change it.");
+      if (ctx.request.changeset.unitID !== kept.file) throw denied("That document is not in this worktree.");
+      // People with edit access join an agent's worktree; an agent writes only its own (AGP-051).
+      if (agentCall(context) && kept.author !== authorOf(context)) throw denied("An agent writes only the worktree it is the author of.");
+    }
+    await next();
+  });
+  const workspaceOnly = async (ctx: { customData: CustomData }, next: () => Promise<void>) => {
+    if (!ctx.customData.trusted) throw denied("A worktree is made, submitted, reviewed, merged and discarded through the workspace's capabilities, such as office.worktree.submit and office.worktree.merge.");
+    await next();
+  };
+  for (const action of ["createWorktree", "addWorktreeUnit", "createWorktreeUnit", "setWorktreeUnitRemoved", "markWorktreeReady", "reopenWorktree", "discardWorktree", "mergeWorktree"] as const) {
+    worktrees.use(action, workspaceOnly);
+  }
+}

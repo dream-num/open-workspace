@@ -54,6 +54,7 @@ const settingSchema = {
     version: { type: "number", description: "0 until someone changes the setting." },
     updatedAt: { type: "number" }, updatedBy: { type: "string" },
     canChange: { type: "boolean", description: "Whether the caller may change it: the owner, or whoever manages the document in a shared drive. Never an agent." },
+    unattributed: { type: "boolean", description: "True in a deployment without accounts: a program at MCP or the command line is then the one local person, and its changes are not held." },
     limit: {
       type: "object", required: ["code", "reason"], description: "Present when the setting cannot be turned on here.",
       properties: { code: { type: "string", enum: Object.keys(reviewLimits) }, reason: { type: "string" } },
@@ -126,8 +127,23 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
       input: one, output: worktreeSchema,
     }, (input, context) => of(input, reviews.read(context, input.worktree)), offeredTo),
 
+    defined<{ id: string }>({
+      ...command, id: ids.open, idempotent: true, acts: [{ act: "write_worktree", resource: "drive.file", target: "id" }],
+      description: "Answers your worktree of a document whose agent changes need review, making it from the main document when you have none being written. The document tools do this by themselves at your first change; an agent that edits through a collaboration session calls it first and then opens the worktree's own routes, /universer-api/worktrees/<worktree id>, where its changes are taken. Refused for a caller whose changes go to the main document.",
+      input: { type: "object", required: ["id"], properties: { id: fileId } }, output: worktreeSchema,
+    }, ({ id }, context) => reviews.open(context, id), working),
+
     defined<{ id: string; worktree: string }>({
-      ...command, id: ids.submit, idempotent: false, acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+      ...query, id: ids.preview, acts: [{ act: "read", resource: "drive.file", target: "id" }],
+      description: "Says what merging a submitted worktree would come to now, without merging it: fits, with `behind` true when the main document changed since the worktree was made and its changes would be transformed over those; conflict, with the reason, when they no longer fit; or merged. Answers the main document's revision too, to give to office.worktree.merge as expectedRevision.",
+      input: one, output: { type: "object", required: ["id", "file", "status", "revision"], properties: {
+        id: { type: "string" }, file: { type: "string" }, status: { type: "string", enum: ["fits", "conflict", "merged"] },
+        behind: { type: "boolean" }, message: { type: "string" }, revision: { type: "number" },
+      } },
+    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.preview(context, input.worktree); }, working),
+
+    defined<{ id: string; worktree: string }>({
+      ...command, id: ids.submit, idempotent: false, acts: [{ act: "write_worktree", resource: "drive.file", target: "id" }],
       description: "Submits a worktree for review: it takes no more changes until a reviewer asks for some. Whoever wrote it submits it, an agent included, or a person who may edit the document. Submitting merges nothing: only a person merges.",
       input: one, output: worktreeSchema,
     }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.submit(context, input.worktree); }, working),
@@ -152,7 +168,7 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
     }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.merge(context, { id: input.worktree, expectedRevision: input.expectedRevision }); }, working),
 
     defined<{ id: string; worktree: string }>({
-      ...command, id: ids.discard, idempotent: false, effect: "destructive", acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+      ...command, id: ids.discard, idempotent: false, effect: "destructive", acts: [{ act: "write_worktree", resource: "drive.file", target: "id" }],
       description: "Discards a worktree that is being written or was submitted: nothing of it reaches the main document, and it cannot be brought back. Whoever wrote it may, or a person who may merge it.",
       input: one, output: worktreeSchema,
     }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.discard(context, input.worktree); }, working),

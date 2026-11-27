@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import type { DocumentReviewSetting, DocumentReviewUpdate, DocumentWorktree, ReviewLimit, WorktreeParty } from "@open-workspace/core/office-review";
+import type { DocumentReviewSetting, DocumentReviewUpdate, DocumentWorktree, ReviewLimit, WorktreeParty, WorktreePreview } from "@open-workspace/core/office-review";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { DocumentReview } from "@open-workspace/server-core/document-review";
@@ -48,6 +48,8 @@ export interface ReviewOptions {
   /** Whether the organization offers worktrees (AGP-050, control 1). */
   offered(workspace: string): Promise<boolean>;
   holds: DocumentReview["holds"];
+  /** Whether the deployment has no accounts, so that a program is the one local person and cannot be told apart. */
+  unattributed?: boolean;
   events?: Events;
   audit?: AuditRepository;
   now?: () => number;
@@ -113,6 +115,7 @@ export function documentReviews(options: ReviewOptions) {
       id: file.id, kind: file.kind, enabled: kept?.enabled ?? false, reviewers: kept?.reviewers ?? [], version: kept?.version ?? 0,
       ...(kept ? { updatedAt: kept.updatedAt, updatedBy: kept.updatedBy } : {}),
       canChange: await manages(context, file.id),
+      ...(options.unattributed ? { unattributed: true as const } : {}),
       ...(limit ? { limit: { code: limit, reason: reviewLimits[limit] } } : {}),
     };
   }
@@ -146,6 +149,22 @@ export function documentReviews(options: ReviewOptions) {
   async function moved(next: WorktreeRecord, from: WorktreeRecord["state"][]) {
     if (!await repository.moveWorktree(next, from)) throw new WorkspaceError("conflict", "The worktree changed meanwhile. Read it again.");
     return next;
+  }
+
+  /** Makes the caller's worktree of a document from the main document as it is now, and records who began it. */
+  async function begun(context: ExecutionContext, file: WorkspaceFile) {
+    const caller = callerOf(context);
+    const at = { worktree: randomUUID(), unit: file.id };
+    const created = await needEngine().create(caller, at);
+    const made: WorktreeRecord = {
+      workspace: caller.workspace, id: at.worktree, file: file.id, state: "written", author: authorOf(context), scope: scopeOf(context),
+      ...(context.delegation?.task ?? context.taskId ? { task: context.delegation?.task ?? context.taskId } : {}),
+      baseRevision: created.baseRevision, written: { by: partyOf(context), at: now() }, updatedAt: now(),
+    };
+    await repository.addWorktree(made);
+    await record(context, reviewEvents.created, file.id, made.id);
+    await tell(context, reviewEvents.created, made, { kind: file.kind });
+    return { made, created };
   }
 
   /**
@@ -183,17 +202,8 @@ export function documentReviews(options: ReviewOptions) {
           if (from !== undefined && from !== open.id) throw again();
           return drafts.submit(caller, { worktree: open.id, unit: id }, mutations, baseRevision, change);
         }
-        const file = await fileOf(context, id);
-        const at = { worktree: randomUUID(), unit: id };
-        const created = await drafts.create(caller, at);
-        const made: WorktreeRecord = {
-          workspace: caller.workspace, id: at.worktree, file: id, state: "written", author: authorOf(context), scope: scopeOf(context),
-          ...(context.delegation?.task ?? context.taskId ? { task: context.delegation?.task ?? context.taskId } : {}),
-          baseRevision: created.baseRevision, written: { by: partyOf(context), at: now() }, updatedAt: now(),
-        };
-        await repository.addWorktree(made);
-        await record(context, reviewEvents.created, id, made.id);
-        await tell(context, reviewEvents.created, made, { kind: file.kind });
+        const { made, created } = await begun(context, await fileOf(context, id));
+        const at = { worktree: made.id, unit: id };
         // The change was made on the revision the call read. A main document that moved since is another content.
         if (created.baseRevision !== baseRevision) throw again();
         return drafts.submit(caller, at, mutations, created.revision, change);
@@ -243,6 +253,32 @@ export function documentReviews(options: ReviewOptions) {
     async read(context: ExecutionContext, id: string): Promise<DocumentWorktree> {
       const kept = await found(context, id);
       return view(context, kept, await repository.review(context.workspace, kept.file));
+    },
+
+    /**
+     * The caller's worktree of a document, made when it has none: for an agent that works in the document through a
+     * collaboration session instead of the tools, which needs the worktree's id to open it (AGP-053).
+     */
+    async open(context: ExecutionContext, id: string): Promise<DocumentWorktree> {
+      const file = await fileOf(context, id);
+      if (!await holds(context, file.id)) throw new WorkspaceError("invalid_input", "Your changes to this document go to the main document: it keeps no worktree for you.");
+      if (!await documents.allowed(callerOf(context), file.id, "edit")) throw new WorkspaceError("forbidden", "Writing a worktree of this document requires edit access to it.", { detail: { resolution: "ask_resource_owner" } });
+      const open = await repository.openWorktree(context.workspace, file.id, authorOf(context), scopeOf(context)) ?? (await begun(context, file)).made;
+      return view(context, open, await repository.review(context.workspace, file.id));
+    },
+
+    /** What merging a submitted worktree would come to now, without merging it: for whoever may read the document. */
+    async preview(context: ExecutionContext, id: string): Promise<WorktreePreview> {
+      const kept = await found(context, id);
+      const caller = callerOf(context);
+      const { revision } = await collaboration?.open(caller, kept.file) ?? { revision: kept.baseRevision };
+      if (kept.state === "merged") return { id: kept.id, file: kept.file, status: "merged", revision };
+      if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is evaluated, since its changes are frozen then.`);
+      const evaluation = await needEngine().evaluate(caller, { worktree: kept.id, unit: kept.file });
+      return {
+        id: kept.id, file: kept.file, status: evaluation.status, revision,
+        ...(evaluation.status === "fits" ? { behind: evaluation.behind } : {}), ...(evaluation.status === "conflict" ? { message: evaluation.message } : {}),
+      };
     },
 
     /** Asks for review. Its author does, an agent included, or a person who may edit the document. */

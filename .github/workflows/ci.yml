@@ -150,8 +150,8 @@ jobs:
           POSTGRES_USER: workspace
           POSTGRES_PASSWORD: workspace
           POSTGRES_DB: workspace
-          # win-univer has room for the disposable cluster in memory. Other runners use the image's data volume.
-          PGDATA: ${{ runner.name == 'win-univer' && '/run/unit-postgres/data' || '/var/lib/postgresql/data' }}
+          # Both WSL runners have room for the disposable cluster in memory.
+          PGDATA: ${{ (runner.name == 'win-univer' || runner.name == 'win1') && '/run/unit-postgres/data' || '/var/lib/postgresql/data' }}
         ports:
           - 5432:5432
         options: >-

@@ -137,6 +137,10 @@ export interface ChatPlatformConnector {
    * scheme (DingTalk's `x-acs-dingtalk-access-token`). Absent, the caller sends `Authorization: Bearer`. A request the
    * connector builds names neither header. */
   readonly bearerHeader?: string;
+  /** The one origin every request the connector builds goes to, scheme, host and port as a URL's `origin` gives them
+   * (`https://slack.com`). The caller refuses a request to any other, queued or not, before it adds a credential, so
+   * that what was queued cannot carry the bearer elsewhere. Absent, the caller checks no origin. */
+  readonly origin?: string;
   /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
    * Credentials that lack what the check needs verify nothing. */
   verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;

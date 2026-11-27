@@ -303,18 +303,20 @@ scenario("separate grants can repeat their own writes while a one-time subscript
   assert.ok(typeof subscription.secret === "string" && subscription.secret.length > 20);
   const again = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
   assert.equal(again.structuredContent.code, "conflict");
-  // Each confirmed creation ran under its confirmation's own key, and neither receipt keeps the one-time secret.
+  // Each confirmed creation ran under its confirmation's own key, and the keyed one keeps a receipt under the caller's
+  // key "notify" too, so that its repeat is answered from it rather than asked about again (issue 483). None of the
+  // three keeps the one-time secret: each is completed with nothing, and the repeat above is a conflict, not the secret.
   const sql = "SELECT output FROM idempotency_keys WHERE capability = 'workspace.subscription.create'";
   if (variables.WORKSPACE_DATABASE === "postgres") {
     const { Client } = await import("pg");
     const client = new Client({ connectionString: variables.WORKSPACE_DATABASE_URL });
     await client.connect();
-    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null", "null"]); }
+    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null", "null", "null"]); }
     finally { await client.end(); }
   } else {
     const { default: Database } = await import("libsql");
     const db = new Database(join(variables.WORKSPACE_DATA, "workspace.sqlite"), { readonly: true });
-    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null", "null"]); }
+    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null", "null", "null"]); }
     finally { db.close(); }
   }
   const bob = await person("bob", "member");

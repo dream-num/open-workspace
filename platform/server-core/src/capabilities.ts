@@ -15,7 +15,7 @@ import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
 import { recordedFirst, Unrecorded, withAuditNotes, type AuditRecord, type AuditRepository } from "./audit.ts";
 import { actedResource, reversibleAct } from "./undo.ts";
-import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
+import { fingerprintOf, type IdempotencyEntry, type IdempotencyRepository } from "./idempotency.ts";
 import type { RequestRecord } from "./requests/repository.ts";
 import { digestOfConfirmed, refusalWith, type Requests } from "./requests/service.ts";
 import type { ConfirmedAct } from "@open-workspace/core/request";
@@ -711,12 +711,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const requests = options.requests;
       // The caller's key already answered a confirmed act with another input: that is a conflict, as for any key,
       // not a new act to ask about (issue 483).
+      // The same key and input after the act ran is answered what it answered, without asking about it again.
       if (callerKey && options.idempotency && definition.kind === "command" && capability.retainResult !== false && !context.preview) {
         const at = now();
         const there = await options.idempotency.claim({ workspace: context.workspace, actor: context.actor.id, key: receiptKeyOf(context, callerKey), capability: id, fingerprint: fingerprintOf(id, given), createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
         if (!there) await options.idempotency.release(context.workspace, context.actor.id, receiptKeyOf(context, callerKey));
-        else if (there.capability !== id || there.fingerprint !== fingerprintOf(id, given)) {
-          throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+        else {
+          const answered = await keptAnswer(there, id, given, capability, context);
+          return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, answered };
         }
       }
       // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
@@ -750,12 +752,26 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey };
+    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, answered: undefined as { value: unknown } | undefined };
+  }
+
+  /**
+   * What a key already answered, for the same key with the same input (issue 483): its kept result, read as the caller
+   * may read it. Another input under the key is a conflict; one still running, or one whose result was not kept, too.
+   */
+  async function keptAnswer(kept: IdempotencyEntry, id: string, given: unknown, capability: Capability, context: ExecutionContext): Promise<{ value: unknown }> {
+    if (kept.capability !== id || kept.fingerprint !== fingerprintOf(id, given)) throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+    if (kept.state === "pending") throw new WorkspaceError("conflict", "A call with that idempotency key is still running. Ask again when it has ended.");
+    if (!kept.output) throw new WorkspaceError("conflict", "This operation completed. Read the resource to see its result.", { detail: { completed: true, retained: false }, retryable: false });
+    const { value } = kept.output as { value: unknown };
+    await capability.authorizeResult?.(given as Record<string, unknown>, context, value);
+    return { value };
   }
 
   async function run(id: string, input: unknown, caller: ExecutionContext, recording: Recording, signal?: AbortSignal): Promise<unknown> {
     const { operation } = recording;
     const admission = await admitted(id, input, caller, recording);
+    if (admission.answered) return admission.answered.value;
     const { entry, capability, definition, given, callback, grantCheck, selected, confirmation, askAgain } = admission;
     // A capability may add identifiers to its own record: what it made, whom it reached (`noteAudit`).
     const context = withAuditNotes(admission.context, operation);
@@ -809,8 +825,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (!kept && callerReceipt) {
         const mine = await keyed.claim({ workspace: context.workspace, actor: context.actor.id, key: callerReceipt, capability: id, fingerprint, createdAt: at, expiresAt: at + IDEMPOTENCY_TTL });
         if (mine) {
+          // The caller's key answered while this was asked about: that answer, not a second act (issue 483).
           await keyed.release(context.workspace, context.actor.id, receiptKey);
-          throw new WorkspaceError("conflict", "That idempotency key was used for another call. Use a new key for a new call.", { hint: "Retry the original input with this key. Use a new idempotency key for a different call.", retryable: false });
+          return (await keptAnswer(mine, id, given, capability, context)).value;
         }
       }
       if (kept && !resumed) {

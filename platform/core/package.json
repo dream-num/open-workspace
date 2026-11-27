@@ -57,6 +57,7 @@
     "./task": "./src/task.ts",
     "./office-jobs": "./src/office-jobs.ts",
     "./office-locale": "./src/office-locale.ts",
+    "./office-review": "./src/office-review.ts",
     "./ontology": "./src/ontology.ts",
     "./translation": "./src/translation.ts",
     "./team-drives": "./src/team-drives.ts",

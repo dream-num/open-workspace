@@ -100,6 +100,13 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
 - [x] List each platform's declared credentials on its card, with whether each is a secret, and name platforms and a platform's installation id by messages.
 
+## BR4 Microsoft Teams through the same installation
+
+- [x] Read the keys a platform publishes for what it signs (`signingKeys`) through the guarded transport outside any transaction, keep them for the platform for the time the connector names, read them again sooner only when a delivery does not verify with keys older than five minutes, and answer 503 while there are none. `server/chat-platform-keys.test.ts`.
+- [x] Name the bot from a credential where the platform has no lookup (`bot`): the credentials are still exchanged once when they are entered, so a refused secret turns the installation off as it does elsewhere, and a hand-entered bot id is refused.
+- [x] Hand the installation's id to the connector's manifest, for a platform whose app configuration names it. The [Teams API test](../../apps/api/src/chat-platform-teams.test.ts) covers the three on both databases, and Slack's and Feishu's tests run unchanged.
+- [x] Name Teams and its three credentials on the Admin page in English and Chinese.
+
 ## AP8.3 Chat platform setup (AGP-091)
 
 - [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.

@@ -17,6 +17,7 @@
     "./requests/testing": "./src/requests/testing.ts",
     "./agent-runs": "./src/agent-runs.ts",
     "./skills": "./src/skills.ts",
+    "./server-skills": "./src/server-skills.ts",
     "./audit": "./src/audit.ts",
     "./undo": "./src/undo.ts",
     "./agent-feed": "./src/agent-feed.ts",

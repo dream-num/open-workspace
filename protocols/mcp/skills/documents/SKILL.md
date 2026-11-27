@@ -3,6 +3,7 @@ name: documents
 description: Making documents and changing their text in Open Workspace - docs, smart docs in Markdown, and the other kinds of file the editors make. Read it before writing to a document.
 metadata:
   version: "{{version}}"
+  audience: everyone
 ---
 
 # Documents

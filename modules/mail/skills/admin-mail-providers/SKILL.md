@@ -1,0 +1,83 @@
+---
+name: admin-mail-providers
+description: Setting up people's mail for an organization - its own Stalwart mail server (the local test or a connected instance, mailboxes for people, shared mailboxes), and the mailboxes people connect at Gmail, Microsoft 365 or by IMAP, with the organization's own applications there and the region each provider keeps mail in. For an administrator's agent; read it before changing a mail.* setting.
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+
+# People's mail
+
+Open Workspace {{version}}. Use this when an administrator wants Web Mail to work: on the organization's own mail server, a Stalwart instance only the workspace's server reaches, or on the mailboxes people already have at Gmail, Microsoft 365 or an IMAP server, or both. Mail stays where it is: the workspace keeps no copy. The mail the workspace sends itself (invitations, notices) is the skill `admin-workspace-mail`.
+
+## Rules
+
+1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.
+2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes.
+3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
+4. **Read, then change.** Read the state first, and change a setting from the version it was read at: `capability:admin.setting.list` with scope `organization` answers each setting's value in effect, where it comes from and its version (a secret only as set or not), and `capability:admin.setting.change` takes the key, the value and that `expectedVersion`. A setting of the deployment alone is not changed there: it is a `WORKSPACE_` variable of the server, set on its machine and read at the next start.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+
+## Check first
+
+- `capability:mail.status.get` says whether Mail works for the organization: whether the deployment offers self-hosted mail, the mode (`off`, the local test, a connected instance), whether the instance answers now, and what to do when it does not.
+- `capability:mail.admin.overview.get` is the administrators' view, as Admin › Apps › Mail shows it: the mode, the instance's address (never its credentials), its domains, how many accounts it holds, and the command that sets the local test up.
+- `capability:admin.setting.list` with scope `organization` shows the `mail.` settings and, for each secret, only whether it is set.
+- Where a residency policy limits where mail is kept, read `capability:region.assignment.get` first: a provider whose region is not declared is then refused to people (see Regions below).
+
+## Steps
+
+### The organization's own Stalwart
+
+1. `setting:mail.selfHosted` is the deployment's: off, the deployment offers no self-hosted mail, and only its administrator turns it on (`WORKSPACE_MAIL_SELF_HOSTED`).
+2. Choose the mode, `setting:mail.stalwart.mode`:
+   - `test`: mail on the workspace's own machine for the demonstration domain `openworkspace.test`, with the mailboxes Alice and Bob, reaching nothing on the internet. The administrator of the server runs `open-workspace add mail --test` in a terminal on that machine and starts the workspace again; `capability:mail.admin.overview.get` answers the exact command.
+   - `connected`: an instance the organization already runs. Set `setting:mail.stalwart.url` (HTTPS, since the connection carries the administrator's credentials) and `setting:mail.stalwart.user` (`admin` unless changed). The administrator's password is `setting:mail.stalwart.secret`: they type it into Admin › Apps › Mail › Settings, field **Mail server administrator's secret**. Go on when the setting is reported as set.
+3. Test it: `capability:mail.admin.connection.test` signs in and reads the domains; in test mode it also sends from Alice to Bob, waits for the message, and checks that mail to other domains is refused. Each check answers how it went.
+4. Give people mailboxes the server holds: `capability:mail.admin.binding.set` with the person's id (from `capability:organization.member.list`), the address and `bound` true. They then open it in Web Mail as their own.
+5. Shared mailboxes such as `support@`: `capability:mail.shared.create` with an address in one of the server's domains, then `capability:mail.shared.member.set` for each member with `read`, `sendAs` and `manage`, each apart. `capability:mail.shared.list` reads them back.
+
+### Mailboxes people connect themselves
+
+1. `setting:mail.connect.providers` lists where people may connect: `gmail`, `microsoft`, `imap`. Take out what the organization does not want.
+2. **Gmail**: `setting:mail.google.clientId`, and the client secret, which the administrator types into Admin › Apps › Mail › Settings, field **Google application's client secret**.
+3. **Microsoft 365**: `setting:mail.microsoft.clientId`, `setting:mail.microsoft.tenant` (the tenant's id or domain; `organizations` takes any work account), and the secret in the field **Microsoft application's client secret**. Shared mailboxes people may look for are named in `setting:mail.microsoft.sharedMailboxes`, since Microsoft Graph lists none.
+4. **IMAP and SMTP**: `setting:mail.imap.servers` names the hosts allowed, such as `imap.example.com` or `*.example.com`; none by default, and a server not listed is refused. People then connect with a password made for applications, which they type into Mail themselves, never to you. Where the servers sign in by OAuth instead: `setting:mail.imap.oauth.authorizeEndpoint`, `setting:mail.imap.oauth.tokenEndpoint`, `setting:mail.imap.oauth.clientId`, `setting:mail.imap.oauth.scope`, and the secret in the field **IMAP servers' OAuth client secret**.
+5. **Delegated Gmail mailboxes**, only if wanted: the Google service account's JSON key is `setting:mail.google.serviceAccount`, typed by the administrator into the field **Google service account's key, for delegated mailboxes**.
+6. People connect their own mailbox in Mail (`capability:mail.account.connect` answers the address they open in their browser). You never connect a mailbox for someone else.
+
+### Regions
+
+Where the organization's residency policy limits where mail is kept, declare where each provider keeps it, by a region's id as `capability:region.region.list` names it: `setting:mail.google.region`, `setting:mail.microsoft.region`, `setting:mail.imap.region`. Left empty, a region is not declared, and such a policy does not let people connect mailboxes there. Declare only what the provider's own console says; do not guess a region.
+
+## Outside the workspace
+
+- **Stalwart, connected.** In the instance's own administration: an administrator account for the workspace, whose name goes into `setting:mail.stalwart.user` and whose password the administrator types into Admin. The workspace reaches each person's mailbox with Stalwart's master login as that administrator, so nobody signs in to Stalwart through the workspace. The instance must be reachable from the workspace's server over HTTPS and hold the organization's mail domains.
+- **Google.** In the Google Cloud console, for a project of the organization's Google Workspace: an OAuth client of the type web application, of an internal application (so that Gmail's restricted scope needs no review), with the redirect URI that Admin › Apps › Mail shows under **Redirect URI to register at Google and Microsoft**. The client id is not a secret and may be given here; the client secret goes into Admin only. For delegated mailboxes: a service account given domain-wide delegation for the scope `https://www.googleapis.com/auth/gmail.modify` in the Google Admin console › Security › API controls.
+- **Microsoft.** In Microsoft Entra, an app registration with the same redirect URI and the delegated permissions `Mail.ReadWrite`, `Mail.Send`, `Mail.ReadWrite.Shared`, `Mail.Send.Shared` and `User.Read`, consented for the organization. The application (client) id may be given here; a client secret is made under Certificates & secrets and goes into Admin only.
+- **IMAP by OAuth.** At the servers' authorization server, an application with the same redirect URI.
+
+## Verify
+
+- `capability:mail.status.get` and `capability:mail.admin.overview.get`: the mode chosen, the instance answering, its domains.
+- `capability:mail.admin.connection.test`: every check passed.
+- For connected providers there is no test an administrator's agent can run for others: a person connects a mailbox and `capability:mail.account.list` shows theirs as working. Say that this was not verified until someone did.
+- Sent mail on the organization's server: `capability:mail.admin.delivery.search` finds sends by sender, recipient, time or Message-ID with each recipient's delivery. The search itself is audited; records are kept `setting:mail.delivery.retentionDays` days.
+
+## When it fails
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| Admin says the deployment does not offer self-hosted mail | `setting:mail.selfHosted` is off for the deployment: its administrator's to change |
+| The instance is "Not answering", or the session check fails | The address is wrong or unreachable from the server, or the administrator's name or secret is: the administrator sets them again in Admin › Apps › Mail › Settings |
+| "Not completely set" | The mode is `connected` and the address, administrator or secret is missing |
+| `capability:mail.account.connect` is refused for people | The organization does not allow the provider (`setting:mail.connect.providers`), has not set its application, or a residency policy refuses a provider without a declared region |
+| The provider refuses the sign-in with a redirect mismatch | The redirect URI registered there is not exactly the one Admin shows |
+| An IMAP server is refused with `forbidden` | Its host is not in `setting:mail.imap.servers` |
+| A delegated Gmail mailbox answers `not_configured` | No service account key is set |
+
+## Undo
+
+- `setting:mail.stalwart.mode` to `off` disconnects the instance; its mail stays on it.
+- Take a provider out of `setting:mail.connect.providers`: nobody connects there any more. Mailboxes already connected are ended per person with `capability:mail.admin.account.end`, which forgets their sealed credentials; their mail stays at its provider. Ask first.
+- `capability:mail.admin.binding.set` with `bound` false takes a mailbox away from a person. `capability:mail.shared.remove` removes a shared mailbox from the workspace: its members lose it at once, and its mail stays on the mail server for its administrators. Ask first.

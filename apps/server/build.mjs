@@ -1,4 +1,5 @@
 import { builtinModules } from "node:module";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,7 +98,13 @@ try {
     }
     bundledDependencies.push(name);
   }
-  for (const asset of ["protocols/mcp/skills", "modules/automation/server/schema"]) {
+  // The skills the server gives agents (X9) are kept beside each part's code: a package's own folder, or its module's
+  // for a module's server side. Every one is copied, as the server reads them from where its code is.
+  const skills = new Set();
+  for (const dir of workspacePackages(root)) {
+    for (const folder of [join(dir, "skills"), join(dirname(dir), "skills")]) if (existsSync(join(root, folder))) skills.add(unix(folder));
+  }
+  for (const asset of [...skills, "modules/automation/server/schema"]) {
     await cp(join(root, asset), join(temp, "runtime", asset), { recursive: true });
   }
   await writeFile(join(temp, "runtime/package.json"), JSON.stringify({ type: "module", version: main.version }) + "\n");

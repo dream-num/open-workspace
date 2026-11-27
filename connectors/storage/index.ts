@@ -23,3 +23,6 @@ export function openBlobStores(storage: StorageSettings, data: string): OpenedSt
 
 export { localBlobStores } from "./local.ts";
 export { PART, s3BlobStores, s3Client, type S3Location } from "./s3.ts";
+
+/** The connector's skills for the server's registry (server-core/server-skills.ts): where bytes are kept and how to move them. */
+export const storageSkills = new URL("./skills/", import.meta.url);

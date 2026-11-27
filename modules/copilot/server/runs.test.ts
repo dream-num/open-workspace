@@ -10,6 +10,7 @@ import type { Contexts } from "./context.ts";
 import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
+import { serverSkills } from "@open-workspace/server-core/server-skills";
 import { createTimeService, fixedClock } from "@open-workspace/intl/time";
 
 /*
@@ -309,5 +310,36 @@ test("a run reads its prompt's times in a frame fixed at its start; an ambiguous
   assert.deepEqual([named.time?.frame.timeZone, named.time?.frame.sources, named.time?.mentions[0].value],
     ["Asia/Tokyo", { timeZone: "task", week: "settings", language: "task" }, { kind: "date", date: "2026-12-02" }]);
   assert.match(systems.at(-1)!, /Answer in the language de-DE: this task asked for it\./);
+  runs.close();
+});
+
+test("an administrator's agent is offered the runbooks for administration and reads one that fits; a member's is never told of them (X9)", async () => {
+  // The server's registry with the skills its parts add, as the server makes it.
+  const skills = serverSkills("1.0.0");
+  skills.add("mcp", new URL("../../../protocols/mcp/skills/", import.meta.url));
+  skills.add("slack", new URL("../../../connectors/slack/skills/", import.meta.url));
+  skills.add("models", new URL("../../models/skills/", import.meta.url));
+  const systems: string[] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(), contexts, profiles, settings, serverSkills: skills,
+    provider: { ...scripted(async () => ({ answer: "Done.", state: "done" })), start(task, tools, hooks) { systems.push(task.system); return scripted(async () => ({ answer: "Done.", state: "done" })).start(task, tools, hooks); } },
+  });
+  const finish = async (run: { id: string }, as: ExecutionContext) => { for await (const _event of runs.follow(run.id, 0, as, new AbortController().signal)) { /* until it ends */ } };
+  const owner: ExecutionContext = { ...grace, role: "owner" };
+
+  await finish(await runs.start({ prompt: "Help me set up Slack for the company" }, owner), owner);
+  const administering = systems.pop()!;
+  assert.match(administering, /<server-skills>\n- admin-models: [^\n]+\n- admin-slack: Setting up Slack[^\n]+\n- core: [\s\S]*<\/server-skills>/);
+  // Its line fits what was asked, so it is given in full, with the capabilities named as the run's tools.
+  assert.match(administering, /<server-skill name="admin-slack">[\s\S]*Never ask for a secret[\s\S]*`identity_platform_installation_create`[\s\S]*<\/server-skill>/);
+  assert.doesNotMatch(administering, /<server-skill name="admin-models">/);
+  // Named with @, a runbook is read in full though no word of it was asked.
+  await finish(await runs.start({ prompt: "Follow @admin-models please" }, owner), owner);
+  assert.match(systems.pop()!, /<server-skill name="admin-models">/);
+
+  await finish(await runs.start({ prompt: "Help me set up Slack for the company, @admin-slack" }, ada), ada);
+  const member = systems.pop()!;
+  assert.match(member, /- core: /);
+  assert.doesNotMatch(member, /admin-slack|admin-models|identity_platform_installation/);
   runs.close();
 });

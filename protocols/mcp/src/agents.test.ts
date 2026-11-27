@@ -4,7 +4,8 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
 import { createResultStore, resultCapabilities, RESULT_LIMIT } from "./results.ts";
-import { frontmatterOf, loadSkills, skillCapabilities, skillEntry } from "./skills.ts";
+import { frontmatterOf, serverSkills } from "@open-workspace/server-core/server-skills";
+import { loadInstructions, mcpSkills, skillCapabilities, skillEntry } from "./skills.ts";
 import { chosenToolsets, listedIn, toolsetsOf, UnknownToolset } from "./toolsets.ts";
 import { inputSchemaOf, refusalOf } from "./tools.ts";
 
@@ -34,12 +35,21 @@ test("a tool is in its module's toolset, admin when it administers, core when pe
   assert.equal(listedIn(definition("automation.flow.create"), "all"), true);
 });
 
+/** The registry as the server makes it, with this adapter's skills added as every part adds its own. */
+function registryOf(version: string) {
+  const skills = serverSkills(version);
+  skills.add("mcp", mcpSkills);
+  return skills;
+}
+const member = { role: "member" as const, scopes: ["read" as const] };
+
 test("the skills are read with the server's version in place, and served with the digest of the bytes MCP reads (AGF-018)", () => {
-  const { instructions, skills } = loadSkills("7.8.9");
+  const instructions = loadInstructions("7.8.9");
+  const skills = registryOf("7.8.9").for(member);
   assert.match(instructions, /^Open Workspace 7\.8\.9:/);
   assert.deepEqual(skills.map((skill) => skill.name), ["core", "documents", "sheets"]);
   const core = skills.find((skill) => skill.name === "core")!;
-  assert.deepEqual(core.frontmatter.metadata, { version: "7.8.9" });
+  assert.deepEqual(core.frontmatter.metadata, { version: "7.8.9", audience: "everyone" });
   assert.match(core.text, /This is Open Workspace 7\.8\.9\./);
   assert.ok(!/\{\{version\}\}/.test(core.text));
   const entry = skillEntry(core);
@@ -49,9 +59,8 @@ test("the skills are read with the server's version in place, and served with th
 });
 
 test("a skill names tools over MCP and capabilities over HTTP, from the one file", async () => {
-  const { skills } = loadSkills("1.0.0");
   const registry = createRegistry();
-  registry.register(skillCapabilities(skills, "1.0.0"));
+  registry.register(skillCapabilities(registryOf("1.0.0"), "1.0.0"));
   const as = (channel: "mcp" | "http") => ({ workspace: "w", actor: { id: "u", name: "Ada", kind: "person" as const }, scopes: ["read" as const], channel, requestId: "r" });
   const overMcp = await registry.execute("workspace.skills.get", { name: "core" }, as("mcp")) as { text: string; version: string };
   const overHttp = await registry.execute("workspace.skills.get", { name: "core" }, as("http")) as { text: string };

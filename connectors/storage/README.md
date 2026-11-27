@@ -10,8 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | DRV-03, DRV-09, NAS-01 |
 | Read first | [Architecture, sections 9 and 14](../../docs/architecture.md#14-providers-and-connectors) |
 | Depends on | `platform/core`, `platform/server-core` |
-| Today | Drive streams bytes through the selected directory or S3 store. The API passes the S3 connection to the Univer Server SDK. |
-
+| Today | Drive streams bytes through the selected directory or S3 store. The API passes the S3 connection to the Univer Server SDK. Its runbook, `skills/admin-storage` (where bytes are kept, `storage:move`, `db:move`), is added to the server's skills by the server entry (X9). |
 ## Owns
 
 - `BlobStorage` implementations: local and S3

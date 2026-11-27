@@ -3,6 +3,7 @@ name: sheets
 description: Reading and changing spreadsheets in Open Workspace - cells, ranges, sheet names, formulas, inserting rows and columns. Read it before writing to a sheet.
 metadata:
   version: "{{version}}"
+  audience: everyone
 ---
 
 # Spreadsheets

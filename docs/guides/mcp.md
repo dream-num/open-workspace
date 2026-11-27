@@ -298,7 +298,32 @@ Follow a request with `workspace.request.get`. One nobody decides within its lif
 
 Open **Account → Connect an AI assistant**. Copy the MCP address, VS Code configuration, or Claude Code command. Sign in to the workspace when the client requests authorization. The default address lists the core tools. Select every tool on the page, append `?toolsets=drive,office`, or use a single path such as `/workspace-api/mcp/flows` for a different list. A toolset changes discovery. The workspace checks scopes, policy and resource access on each call.
 
-The server includes instructions and versioned Markdown skills. Read `workspace_skills_get` with `{"name":"core"}`, or run `pnpm cli skills get core` from the repository after signing in. The same skill is available through MCP resources and its skills extension. For an offline installation from a checked-out workspace with its dependencies already installed, run `npm install --offline --no-audit --no-fund --prefix <local-directory> ./apps/cli` at the repository root. Run `<local-directory>/node_modules/.bin/open-workspace login --server <workspace-url>` and then `open-workspace skills get core` using that installed command.
+The server includes instructions and versioned Markdown skills. Read `workspace_skills_get` with `{"name":"core"}`, or run `pnpm cli skills get core` from the repository after signing in. The same skill is available through MCP resources and its skills extension.
+
+### The server's skills
+
+Each part writes the skills for what it owns beside its code and adds them as it starts ([extending.md](extending.md#skills-for-agents)); nothing lists them in one place. `workspace_skills_list` (`open-workspace skills list`) names those the caller is told of, each with its `audience`: `everyone`, or `administrators`. A skill for administrators is listed and read, over HTTP, MCP's skills extension and resources, and the command line, only by a caller who may administer: an owner or admin of the organization, the deployment's administrators, an app whose grant says `administer`, a service account given administration. For anyone else it does not exist: `skills/list` and `resources/list` leave it out, and reading it answers as a name nobody has. An administrator's Copilot is offered them the same way (modules/copilot).
+
+| Skill | Part | Audience | For |
+| --- | --- | --- | --- |
+| `core`, `documents`, `sheets` | `protocols/mcp` | everyone | Working in the workspace, with documents and with sheets |
+| `admin-slack` | `connectors/slack` | administrators | Slack: the app from the manifest, its signing secret and bot token, linking accounts |
+| `admin-workspace-mail` | `modules/notifications` (outbound) | administrators | The workspace's own mail: SMTP relay or Stalwart, the sender, SPF, DKIM and DMARC, the test message |
+| `admin-mail-providers` | `modules/mail` | administrators | People's mail: Stalwart, Gmail, Microsoft 365, IMAP, their applications and regions |
+| `admin-models` | `modules/models` | administrators | Connections, models, defaults, AI features, policy, budgets and usage |
+| `admin-sign-in` | `modules/identity` | administrators | The company's directory by OpenID Connect, own accounts, domains, who joins, sessions |
+| `admin-apps` | `modules/identity` | administrators | Admitting apps, grants and their durations, service accounts, administration over MCP, sign-in apps |
+| `admin-protected-files` | `modules/authorization` | administrators | Protected places, approved browsers, the sharing floors, why someone can or cannot |
+| `admin-agent-rules` | `modules/copilot` | administrators | The agent's rules by level (decision 0042), locks, budgets, stopping agents |
+| `admin-calls` | `modules/rtc` | administrators | The media service, TURN, the recorder, transcripts, the deployment's check |
+| `admin-regions` | `modules/region` | administrators | Regions, the residency policy, declaring providers' regions, moving an organization |
+| `admin-storage` | `connectors/storage` | administrators | The data directory or an S3-compatible store, `storage:move`, `db:move` |
+| `admin-backup-restore` | `platform/server-core` | administrators | The journal, backup sets, restoring, the hold and its release, the drill |
+| `admin-cluster` | `platform/server-core` | administrators | Enabling a cluster, join tokens, draining and removing machines, upgrading |
+
+Feishu and Lark get their runbook from their own connector, in its `skills` folder, the way Slack's comes from `connectors/slack`; it is not written yet.
+
+A runbook opens nothing and holds no credential. Each one says what it sets up, what to read first, the steps by capability and setting, what is done outside the workspace and exactly what to copy from where, how to verify, what each failure means, and how to undo; and each states three rules: never ask for a secret in the conversation (the administrator types it into the Admin field the skill names), ask before anything that changes how people sign in or deletes, restores or moves data, and say what could not be verified. The administrative capabilities a runbook names are served over MCP only where the organization opened administration to programs (`workspace.mcpAdministration`); the runbook says so and leads the administrator through Admin otherwise. For an offline installation from a checked-out workspace with its dependencies already installed, run `npm install --offline --no-audit --no-fund --prefix <local-directory> ./apps/cli` at the repository root. Run `<local-directory>/node_modules/.bin/open-workspace login --server <workspace-url>` and then `open-workspace skills get core` using that installed command.
 
 Send an `idempotencyKey` with a change you may retry. After an ambiguous timeout, send exactly the same change with that key. The CLI uses `--key`. Refusals carry a code, message, retry advice and any detail and next step the producer supplies. An expired MCP login gives HTTP 401 and a challenge. The CLI exits with code 3 when it needs you to log in again.
 

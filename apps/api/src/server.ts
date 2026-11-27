@@ -16,9 +16,10 @@ import swagger from "@fastify/swagger";
 import fastify, { type FastifyBaseLogger } from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
-import { openBlobStores, s3BlobStores, s3Client } from "@open-workspace/connector-storage";
+import { openBlobStores, s3BlobStores, s3Client, storageSkills } from "@open-workspace/connector-storage";
 import { operationsEvents } from "@open-workspace/core/operations";
 import { ACCESS_REASONS, accessReasons } from "@open-workspace/server-core/access-reasons";
+import { SERVER_SKILLS, platformSkills, serverSkills } from "@open-workspace/server-core/server-skills";
 import { createJournal, journalKey, journalTarget, type Journal } from "@open-workspace/server-core/operations/journal";
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
@@ -51,7 +52,7 @@ import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
-import { createResultStore, loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
+import { createResultStore, loadInstructions, mcpSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -409,6 +410,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
       registry.execute(input.capability, input.input, { ...context, channel: input.channel }, signal),
   });
   const platforms = chatPlatforms();
+  // The skills agents are given (AGF-018, X9): each module and connector adds its own as it starts; added here are
+  // those of what is not a module, the MCP adapter's, the platform's and the storage connector's.
+  const skills = serverSkills(version);
+  skills.add("mcp", mcpSkills);
+  skills.add("workspace", platformSkills);
+  skills.add("storage", storageSkills);
   let outside = machine.outsideTransport ?? sendPublic;
   if (config.testing) {
     const { browserChatPlatform, chatFixtureTransport } = await import("./chat-platform-fixture.ts");
@@ -455,7 +462,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration)
-    .bind(ACCESS_REASONS, accessReasons());
+    .bind(ACCESS_REASONS, accessReasons())
+    .bind(SERVER_SKILLS, skills);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) {
@@ -580,7 +588,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
 
   // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
-  const guidance = loadSkills(version);
+  const guidance = { instructions: loadInstructions(version), skills };
   const results = createResultStore(database.work.idempotency);
 
   // The host's own capabilities: what the server can do, and which modules it has.
@@ -677,7 +685,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {

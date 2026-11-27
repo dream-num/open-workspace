@@ -251,11 +251,18 @@ pnpm cli files download <id> --to ./report.csv
 pnpm cli call drive.folder.create '{"name":"Plans"}'                # the same, by id with JSON
 pnpm cli capabilities                                               # what may be called here, and whether it can run
 pnpm cli task <id> --wait
+pnpm cli request wait <id>                                          # wait until a request is decided
 pnpm cli events tail                                                # the organization's events as they happen (administrators)
 pnpm cli logout                                                     # takes the access back on the server
 ```
 
 `login --scope "read write administer"` asks for administration as well, which only an administrator can grant. The tokens are kept in `$XDG_CONFIG_HOME/open-workspace/cli.json` (`~/.config` without it), readable by its owner alone; an access token that ran out is renewed with the refresh token. A workspace of one's own has no accounts and needs no login: without one, the commands call its HTTP API as the local person. Output is JSON unless `--table` is given, and the exit code says the kind of refusal (`pnpm cli help` lists them), so a script can tell "not allowed" from "not found".
+
+The command line is an app acting for its person, so an act a rule asks first about, by default one that cannot be undone or leaves the workspace, is refused with `approve_yourself` until the person approves it on the page (see [below](#when-a-call-is-asked-about-first)). Every change goes with an idempotency key, the command's own unless `--key` names one. The command prints that the person must approve, the page that decides it and the request's id:
+
+- At a terminal it waits for the decision, at most `--wait <seconds>` when given, and once approved sends the same call under the same key: it runs once. Ctrl-C stops waiting.
+- In a script, with `--json` or with `--no-wait` it ends at once with exit code 16 and names the key; `--json` gives the refusal with `detail.request` (its absolute `link`) and `detail.idempotencyKey`. Once the person approved, run the same command again with `--key <key>`; `request wait <id>` waits for the decision first. `--wait` makes a script wait too.
+- Declined or taken back exits 17, lapsed 18; a wait that ran out exits 16. The same command under another key asks again.
 
 ## How documents are changed
 

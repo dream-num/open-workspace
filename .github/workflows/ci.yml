@@ -181,9 +181,12 @@ jobs:
           for attempt in $(seq 1 30); do docker exec "$POSTGRES" pg_isready -U workspace && break; sleep 1; done
           docker exec "$POSTGRES" psql -U workspace -d workspace -tAc "SHOW max_connections"
       - name: The machine the tests share
-        run: echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; node runs $(node -p 'require("os").availableParallelism() - 1') test files at once"
+        run: |
+          echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) files at once"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        run: node --experimental-strip-types --test --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+        # At most 12 files at once: more, on a machine with many processors, starves the tests that measure time and load.
+        run: >-
+          node --experimental-strip-types --test --test-concurrency=$(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333

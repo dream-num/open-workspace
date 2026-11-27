@@ -15,7 +15,9 @@ import {
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { Requests } from "@open-workspace/server-core/requests";
+import type { RequestRef, RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -51,6 +53,12 @@ import type { Agents } from "./workspace-agent.ts";
  * calls pass the same gate, read again at each call; what the rules ask first becomes a proposal to its person instead
  * of a question, since nobody is there to answer, and the run goes on with what it may do; every act and refusal goes
  * into the activity list. A stop of the agent refuses every call of its own work at once, in any process.
+ *
+ * What the rules ask first is asked by the pipeline itself, as for any agent or app (AP3): the call is refused with a
+ * request for the confirmation of that act, bound to what its capability resolves it to do (#480). A run with its
+ * person there waits for the decision, made on the request's page or by `workspace.request.decide` in whichever
+ * process, and makes the same call again once it is approved, which runs it once; a declined or lapsed one is the
+ * step's reason. A background run hands the act to a proposal (work.ts), a task that waits for the same request.
  */
 
 /** The use of a model a conversation asks for (the manifest declares it). */
@@ -103,10 +111,8 @@ interface Live {
   agent?: AgentRun;
   asks: Map<string, { ask: RunAsk; settle: (allow: boolean) => void }>;
   gates: Map<string, GateAnswer>;
-  approvals: Map<string, string>;
   texts: Map<string, string>;
   stopping: boolean;
-  approvalFailure?: string;
   ended: boolean;
   removed?: boolean;
   /** The person's agent, named on the actor of every call the run makes. */
@@ -121,8 +127,11 @@ interface Live {
 
 export interface RunsOptions {
   repository: CopilotRepository;
-  /** A worker without an API cannot receive the person's approval for a live run. */
-  approvalsInProcess?: boolean;
+  /**
+   * The request service (AP3): where a call the rules ask first about waits for its person's decision. Without it
+   * such a call is refused, as the pipeline refuses it.
+   */
+  requests?: Pick<Requests, "standing"> & { decide(context: ExecutionContext, id: string, decision: "approve" | "decline"): Promise<unknown>; cancel(context: ExecutionContext, id: string): Promise<unknown> };
   taskModel?(context: ExecutionContext): Promise<Availability>;
   registry: CapabilityRegistry;
   provider: AgentProvider;
@@ -171,6 +180,19 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
     ? { workspace, type: FILE_RESOURCE, id: entry.id } : undefined;
 }
 
+/** What of a tool a call that waits for its person needs: what it calls and how it is named to them. */
+type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string };
+/** A call that ended as its person's decision left it, or as a proposal: its text is what the model is told. */
+class Proposed extends Error {}
+/** How often a run that waits for a decision looks again, should the event that tells it be missed. */
+const DECISION_POLL_MS = 2_000;
+/** The waiting request a refusal carries (AGP-034), when it carries one. */
+function waitingRequest(error: unknown): RequestRef | undefined {
+  if (!isWorkspaceError(error) || error.code !== "forbidden") return undefined;
+  const request = (error.toBody().detail as { request?: Partial<RequestRef> } | undefined)?.request;
+  return request && typeof request.id === "string" && request.state === "waiting" && typeof request.link === "string" ? request as RequestRef : undefined;
+}
+
 /** Once an input cannot be identified, a partial source list can never make the answer shareable. */
 function forgetTaskReads(record: StoredRun) {
   if (record.context && "mentionRead" in record.context) delete record.context;
@@ -203,6 +225,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (options.isOn && !await options.isOn(workspace)) throw new WorkspaceError("not_enabled", "Copilot is turned off in this organization.");
   }
   const lives = new Map<string, Live>();
+  /** Who waits here for each request's decision, told by its event as soon as it is committed, here or elsewhere. */
+  const waiters = new Map<string, Set<() => void>>();
+  const unlisten = typeof events?.listen !== "function" ? undefined : events.listen((event) => {
+    if (!event.type.startsWith("workspace.request.") || !event.subject) return;
+    for (const look of waiters.get(event.subject) ?? []) look();
+  });
   const runKey = (workspace: string, id: string) => JSON.stringify([workspace, id]);
   const purged = new Map<string, number>();
 
@@ -285,19 +313,28 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
         let request: string | undefined;
         try {
-          const approved = live.approvals.get(call);
-          live.approvals.delete(call);
-          const context = approved ? confirmedAgentCall(acting(live), approved) : acting(live);
+          const context = acting(live);
           request = context.requestId;
-          // What the agent may do during this call is read before it, outside any module's transaction (WA1).
-          if (live.self) await options.agents?.prepare(context);
-          if (live.mention?.connector !== undefined) await requireMentionAccess(live.record.id, live.base, true);
-          signal.throwIfAborted();
-          if (live.mention?.connector !== undefined && as && !live.mention.operations.includes(as.operation)) {
-            throw new WorkspaceError("forbidden", "This operation is no longer allowed for the task.");
-          }
+          // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
+          // same holds again after its person approved it, for what may have changed while they decided.
+          const ready = async () => {
+            if (live.self) await options.agents?.prepare(context);
+            if (live.mention?.connector !== undefined) await requireMentionAccess(live.record.id, live.base, true);
+            signal.throwIfAborted();
+            if (live.mention?.connector !== undefined && as && !live.mention.operations.includes(as.operation)) {
+              throw new WorkspaceError("forbidden", "This operation is no longer allowed for the task.");
+            }
+          };
+          await ready();
           const started = now();
-          const output = await registry.execute(entry.id, input, context, signal);
+          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: as?.description ?? entry.description, ...(as?.title ? { title: as.title } : {}) }, input, context, signal, async () => {
+            await ready();
+            const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
+            if (refusal && !refusal.allow) {
+              live.gates.set(call, refusal);
+              throw new Proposed(refusal.reason);
+            }
+          });
           if (connector && as && live.record.context && "mentionRead" in live.record.context) {
             const ref = await outsideSource(connector, as, output, context, options.audit, started).catch(() => undefined);
             if (!ref) forgetTaskReads(live.record);
@@ -316,6 +353,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);
+          if (error instanceof Proposed) return { text: error.message, isError: true };
           const text = isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error);
           if (live.background && entry.effect !== "none") {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "failed", source: live.background.source, run: live.record.id, ...(request ? { request } : {}), reason: text }).catch(() => undefined);
@@ -340,34 +378,97 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     };
   }
 
-  function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal, because?: string): Promise<boolean> {
-    if (live.stopping || signal?.aborted) return Promise.resolve(false);
-    const why = because ?? (tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace.");
+  /**
+   * Waits for a request the run's call was refused with (AP3): the step and the run wait, the person is shown the
+   * question with the request's link, and the decision is heard from the request service, in whichever process it was
+   * made. Answers how the request ended, or `undefined` once the run stopped; a run that stops takes the request back.
+   */
+  function waitFor(live: Live, call: string, tool: Called, ref: RequestRef, signal?: AbortSignal): Promise<RequestState | undefined> {
+    const requests = options.requests;
+    if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
     const question: RunAsk = {
-      id: randomUUID(), call, capability: tool.capability, effect: tool.effect,
-      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${why} ${firstSentence(tool.description)}`,
+      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link,
+      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
       let settled = false;
-      const settle = (allow: boolean) => {
+      let timer: NodeJS.Timeout | undefined;
+      const settle = (state: RequestState | undefined) => {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
+        waiters.get(ref.id)?.delete(look);
+        if (!waiters.get(ref.id)?.size) waiters.delete(ref.id);
         live.asks.delete(question.id);
         const step = live.record.steps.find((entry) => entry.call === call);
         if (step) step.outcome = "running";
-        emit(live, { type: "answered", ask: question.id, allowed: allow });
+        emit(live, { type: "answered", ask: question.id, allowed: state === "approved" });
         if (!live.asks.size && !live.stopping) setState(live, "running");
         void save(live);
-        resolve(allow);
+        // A run that stops no longer waits: what it asked is taken back, so that nobody approves what nothing runs.
+        if (state === undefined) void requests.cancel(acting(live), ref.id).catch(() => undefined);
+        resolve(state);
       };
-      live.asks.set(question.id, { ask: question, settle });
+      const look = () => {
+        if (settled) return;
+        void requests.standing(ref.id).then((standing) => {
+          if (!standing) settle("cancelled");
+          else if (standing.state !== "waiting") settle(standing.state);
+        }, () => undefined);
+      };
+      const poll = () => {
+        if (settled) return;
+        look();
+        timer = setTimeout(poll, DECISION_POLL_MS);
+        timer.unref?.();
+      };
+      live.asks.set(question.id, { ask: question, settle: (allow: boolean) => settle(allow ? "approved" : undefined) });
+      if (!waiters.has(ref.id)) waiters.set(ref.id, new Set());
+      waiters.get(ref.id)!.add(look);
       const step = live.record.steps.find((entry) => entry.call === call);
       if (step) step.outcome = "waiting";
       setState(live, "waiting");
       emit(live, { type: "ask", ask: question });
       void save(live);
-      signal?.addEventListener("abort", () => settle(false), { once: true });
+      signal?.addEventListener("abort", () => settle(undefined), { once: true });
+      timer = setTimeout(poll, DECISION_POLL_MS);
+      timer.unref?.();
     });
+  }
+
+  /**
+   * Makes a run's call. Where the rules ask first, the pipeline refuses it with a request: a run with its person
+   * there waits for the decision and, approved, makes the same call again, which runs once; a background run hands it
+   * to a proposal. A request that ended otherwise is the step's reason. What was confirmed and would now do otherwise
+   * is asked about anew, a few times at most.
+   */
+  async function confirmed(live: Live, call: string, tool: Called, input: unknown, context: ExecutionContext, signal: AbortSignal, again: () => Promise<void>): Promise<unknown> {
+    for (let asked = 0; ; asked++) {
+      try {
+        // The same call made again once approved is the same call: its record names the same request id.
+        if (asked) await again();
+        return await registry.execute(tool.capability, input, context, signal);
+      } catch (error) {
+        const ref = waitingRequest(error);
+        if (!ref || asked >= 3) throw error;
+        if (live.background) {
+          if (!options.work) throw error;
+          const proposal = await options.work.propose(live.base, {
+            capability: tool.capability, input, effect: tool.effect, why: isWorkspaceError(error) ? error.message : "The agent's rules ask its person first.",
+            source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
+          });
+          const reason = `This waits for ${live.base.actor.name}'s yes as request ${proposal.request}. Go on with what you may do, and do not try it again.`;
+          live.gates.set(call, { allow: false, outcome: "proposed", reason });
+          throw new Proposed(reason);
+        }
+        const state = await waitFor(live, call, tool, ref, signal);
+        if (state === "approved") continue;
+        const reason = state === undefined ? "The run was stopped." : state === "declined" ? "The person declined this step. Do not try it again."
+          : state === "lapsed" ? "Nobody decided this step within its life. Do not try it again." : "The request for this step was taken back. Do not try it again.";
+        live.gates.set(call, { allow: false, outcome: "declined", reason });
+        throw new Proposed(reason);
+      }
+    }
   }
 
   async function checkAction(live: Live, tool: AgentTool, input: unknown): Promise<GateAnswer | undefined> {
@@ -437,30 +538,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const ruled = await registry.agentDecision(deciding, capability);
         if (ruled.decision === "forbidden") return forbidden(ruled);
         if (ruled.decision === "ask" && live.background && options.work) {
-          // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).
+          // Nobody is there to answer: what the rules ask first is proposed to the person, a request with the agent's
+          // reasons that a task waits for (WSA-066, AP3), and the run goes on without it.
           const proposal = await options.work.propose(live.base, {
             capability: tool.capability, input: tool.request ? tool.request(input) : input, effect: tool.effect, why: ruled.because || "The agent's rules ask its person first.", ...(ruled.rule ? { rule: ruled.rule } : {}),
             source: live.background.source, run: live.record.id, ...(tool.title ? { title: tool.title } : {}),
           });
-          return decide(id, { allow: false, outcome: "proposed", reason: `This waits for ${live.base.actor.name}'s yes as proposal ${proposal.id}. Go on with what you may do, and do not try it again.` });
+          return decide(id, { allow: false, outcome: "proposed", reason: `This waits for ${live.base.actor.name}'s yes as request ${proposal.request}. Go on with what you may do, and do not try it again.` });
         }
-        if (ruled.decision === "ask") {
-          if (live.mention && options.approvalsInProcess === false) {
-            live.approvalFailure = "This task needs your approval, but the API and the worker run in separate processes.";
-            stop(live);
-            return decide(id, { allow: false, outcome: "refused", reason: live.approvalFailure });
-          }
-          if (live.base.delegation) return forbidden(ruled);
-          const fingerprint = fingerprintOf(tool.capability, tool.request ? tool.request(input) : input);
-          const allowed = await ask(live, id, tool, signal, ruled.because);
-          if (!allowed) return decide(id, { allow: false, outcome: "declined", reason: live.stopping ? "The run was stopped." : "The person declined this step. Do not try it again." });
-          const current = await checkAction(live, tool, input);
-          if (current) return decide(id, current);
-          // A rule may have changed while the person thought about it: the call is decided again as it is now.
-          const again = await registry.agentDecision(acting(live), capability);
-          if (again.decision === "forbidden") return forbidden(again);
-          live.approvals.set(id, fingerprint);
-        }
+        // With its person there, what the rules ask first is asked by the pipeline when the call is made: the call
+        // waits for its request there (`confirmed`), bound to what it would really do.
         return decide(id, { allow: true });
       },
       async after({ id, tool, input }, result) {
@@ -524,7 +611,6 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   async function finish(live: Live, result: { answer: string; state: "done" | "failed" | "cancelled"; error?: string }) {
     const { record } = live;
-    if (live.approvalFailure) result = { state: "failed", answer: "", error: live.approvalFailure };
     record.state = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
     record.answer = result.answer || answerOf(live);
     record.endedAt = now();
@@ -663,7 +749,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         return { ...view(kept.record, kept.live), resumeAfter: kept.live?.events.length ?? 0 };
       }
       const live: Live = {
-        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), approvals: new Map(), texts: new Map(), stopping: false, ended: false,
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
         ...(mention ? { mention } : {}), ...(timing.calendar ? { calendar: timing.calendar } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
@@ -733,12 +819,16 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
     },
 
+    /**
+     * Decides the request a run waits for, as its person signed in (AGP-033, AGP-035): the request service refuses an
+     * app or an agent. The run hears the decision as it would from the request's page.
+     */
     async answer(run: string, askId: string, allow: boolean, context: ExecutionContext) {
       const { record, live } = await own(run, context, true);
-      if (live?.mention && agentCall(context)) throw new WorkspaceError("forbidden", "Only the author may answer the question about this tool.");
       const waiting = live?.asks.get(askId);
-      if (!live || !waiting) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
-      waiting.settle(allow);
+      if (!live || !waiting || !options.requests) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
+      await options.requests.decide(context, askId, allow ? "approve" : "decline");
+      for (const look of waiters.get(askId) ?? []) look();
       return view(record, live);
     },
 
@@ -888,7 +978,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await events?.publish(context, "copilot.run.started", { run: record.id, session: sessionId }, { subject: sessionId });
       });
       const live: Live = {
-        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), approvals: new Map(), texts: new Map(),
+        record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(),
         stopping: false, ended: false, background: { source: input.source }, ...(input.answer ? { answer: { given: false } } : {}),
       };
       if (self) live.self = self;
@@ -966,6 +1056,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     },
 
     close() {
+      unlisten?.();
       for (const live of lives.values()) stop(live);
     },
   };

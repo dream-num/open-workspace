@@ -33,8 +33,8 @@ const script = (responses: object[]) =>
 const completions = async () => ((await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as { path: string }[]).filter((request) => request.path === "/v1/chat/completions").length;
 
 const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,todos,models,modelsfixture,copilot";
-interface Proposal { id: string; state: string; capability: string; input: Record<string, unknown>; to: string[]; rule?: { key: string; level: string }; answeredBy?: string; activity?: string }
-interface Activity { id: string; capability: string; outcome: string; resource?: { type: string; id: string }; proposal?: string }
+interface Asked { id: string; kind: string; state: string; capability?: string; input?: Record<string, unknown>; rule?: { key: string; level: string }; app?: { client: string } }
+interface Activity { id: string; capability: string; outcome: string; resource?: { type: string; id: string }; confirmation?: string }
 interface Status { state: string; reason: string; proactive: { on: boolean }; current: { run: string }[]; budget: { used: number; limit: number }; waiting: number; outputs: Activity[]; failures: object[]; stoppedAt?: number }
 
 async function workspace(context: TestContext, db: Record<string, string>) {
@@ -94,7 +94,7 @@ copilotScenario("wakes with nothing new make no model call; the Agent page reads
   assert.equal((await server.capability("copilot.agent.wake", { task: "Anything." }, ada)).status, 409, "an agent with proactive mode off is not woken");
 });
 
-copilotScenario("an outside program lists and accepts Ada's proposals over MCP with her token: the same list, and the acceptance is recorded as Ada's (WAT-12, WSA-012, WSA-040)", async (context, db) => {
+copilotScenario("Ada's agent's proposal is a request only she decides, over HTTP; an outside program of hers sees none of it over MCP and cannot decide it; approved, the act runs once as her agent's (WAT-12, WSA-012, WSA-040, AP3)", async (context, db) => {
   const server = await workspace(context, db);
   const { ok, tool, ada, app } = server;
   const agent = await ok<{ id: string; label: string }>("copilot.agent.get", {}, ada);
@@ -105,35 +105,38 @@ copilotScenario("an outside program lists and accepts Ada's proposals over MCP w
     { text: "I proposed the review to Ada." },
   ]);
   await ok("copilot.agent.wake", { task: "Set up the Acme review with Bob." }, ada);
-  const listed = await server.until(() => ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada), (found) => found.length === 1, "a proposal");
-  assert.deepEqual([listed[0].capability, listed[0].to, listed[0].rule?.key], ["calendar.event.create", ["bob"], "copilot.agentAutonomy"]);
+  const listed = await server.until(() => ok<Asked[]>("workspace.request.list", { role: "decider" }, ada), (found) => found.length === 1, "a proposal");
+  assert.deepEqual([listed[0].kind, listed[0].capability, listed[0].rule?.key, listed[0].app?.client], ["confirmation", "calendar.event.create", "copilot.agentAutonomy", `agent:${agent.id}`]);
   await server.idle(ada);
+  assert.equal((await ok<Status>("copilot.agent.status", {}, ada)).waiting, 1);
   assert.equal((await ok<{ occurrences: object[] }>("calendar.event.list", { from: "2027-06-01T00:00:00Z", to: "2027-06-02T00:00:00Z" }, ada)).occurrences.length, 0, "nothing was done before Ada's yes");
 
-  const assistant = await app("Ada's assistant", ada, { items: [kindGrant("copilot.proposal", "read", "approve"),
+  const assistant = await app("Ada's assistant", ada, { items: [kindGrant("workspace.request", "read", "approve"),
     { ...kindGrant("calendar.event", "create", "change_guests"), audience: ["bob"] },
     { ...kindGrant("calendar.invitation", "send_invitation"), audience: ["bob"] }] });
-  const overMcp = await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers);
-  assert.deepEqual(overMcp.value, listed, "the same list over MCP");
-  const refused = await tool<{ code: string; detail: { resolution: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
-  assert.deepEqual([refused.isError, refused.value.code, refused.value.detail.resolution], [true, "forbidden", "approve_yourself"]);
-  assert.deepEqual(await ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada), listed);
-  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
+  // An app sees and follows only what it asked itself, and never decides (AGP-033, AGP-035).
+  assert.deepEqual((await tool<Asked[]>("workspace_request_list", { role: "decider" }, assistant.headers)).value, []);
+  assert.equal((await tool("workspace_request_decide", { id: listed[0].id, decision: "approve" }, assistant.headers)).isError, true);
+  assert.equal((await ok<Asked>("workspace.request.get", { id: listed[0].id }, ada)).state, "waiting");
   for (const attendees of [["ada"], []]) {
     const denied = await server.capability("calendar.event.create", { ...listed[0].input, attendees }, assistant.headers);
     assert.deepEqual([denied.status, denied.body.detail?.resolution], [403, "approve_yourself"]);
   }
-  const accepted = await tool<{ proposal: Proposal; output: { id: string } }>("copilot_proposal_accept", { id: listed[0].id }, assistant.headers);
-  assert.equal(accepted.isError, undefined, JSON.stringify(accepted.value));
-  assert.deepEqual([accepted.value.proposal.state, accepted.value.proposal.answeredBy], ["accepted", "ada"]);
-  assert.equal((await tool("copilot_proposal_accept", { id: listed[0].id }, assistant.headers)).isError, true, "accepted once");
-  // The acceptance is Ada's in the audit; the act is her agent's, tied to the proposal.
-  const acceptance = await ok<{ actor: { id: string; agent?: object }; outcome: string; delegation?: object }[]>("admin.audit.list", { capability: "copilot.proposal.accept" }, ada);
-  assert.deepEqual(acceptance.map((record) => [record.actor.id, record.actor.agent, record.outcome]).reverse(), [["ada", undefined, "forbidden"], ["ada", undefined, "done"], ["ada", undefined, "conflict"]]);
-  const act = await ok<{ actor: { id: string; agent?: { id: string } }; correlationId?: string }[]>("admin.audit.list", { capability: "calendar.event.create" }, ada);
-  assert.deepEqual([act[0].actor.id, act[0].actor.agent?.id, act[0].correlationId], ["ada", agent.id, `copilot.proposal:${listed[0].id}`]);
-  const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("copilot.proposal."));
-  assert.deepEqual(events.map((event) => [event.type, event.data.state ?? null, event.data.by ?? null]).reverse(), [["copilot.proposal.created", null, null], ["copilot.proposal.answered", "accepted", "ada"]]);
+  // Bob sees nothing of Ada's requests and cannot decide them.
+  await ok("copilot.agent.get", {}, bob);
+  assert.deepEqual(await ok<Asked[]>("workspace.request.list", { role: "decider" }, bob), []);
+  assert.equal((await server.capability("workspace.request.decide", { id: listed[0].id, decision: "decline" }, bob)).status, 404);
+
+  // Ada approves, twice: its task makes the event once, as her agent, and its record names the request.
+  await ok("workspace.request.decide", { id: listed[0].id, decision: "approve" }, ada);
+  await ok("workspace.request.decide", { id: listed[0].id, decision: "approve" }, ada);
+  await server.until(() => ok<{ occurrences: object[] }>("calendar.event.list", { from: "2027-06-01T00:00:00Z", to: "2027-06-02T00:00:00Z" }, ada), (found) => found.occurrences.length === 1, "the approved event is made");
+  const act = await ok<{ actor: { id: string; agent?: { id: string } }; outcome: string; operation?: { confirmedBy?: string } }[]>("admin.audit.list", { capability: "calendar.event.create" }, ada);
+  const done = act.filter((record) => record.outcome === "done");
+  assert.deepEqual(done.map((record) => [record.actor.id, record.actor.agent?.id, record.operation?.confirmedBy]), [["ada", agent.id, listed[0].id]]);
+  const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("workspace.request.") && event.data.id === listed[0].id);
+  assert.deepEqual(events.map((event) => event.type).reverse(), ["workspace.request.created", "workspace.request.approved"]);
+  assert.equal((await ok<Status>("copilot.agent.status", {}, ada)).waiting, 0);
 
   await server.person("guest", "guest");
   const internal = await app("Team scheduler", ada, { items: [
@@ -144,11 +147,6 @@ copilotScenario("an outside program lists and accepts Ada's proposals over MCP w
   const mixed = await invited(["bob", "guest"]);
   assert.deepEqual([mixed.status, mixed.body.detail?.resolution], [403, "approve_yourself"]);
   assert.equal((await invited(["bob"])).status, 200);
-
-  // Bob sees nothing of Ada's proposals, and declining is Ada's too.
-  await ok("copilot.agent.get", {}, bob);
-  assert.deepEqual(await ok<Proposal[]>("copilot.proposal.list", {}, bob), []);
-  assert.equal((await server.capability("copilot.proposal.decline", { id: listed[0].id }, bob)).status, 404);
 });
 
 copilotScenario("Ada undoes the calendar event, folder, document and to-do her agent created (WAT-13, WSA-013)", async (context, db) => {

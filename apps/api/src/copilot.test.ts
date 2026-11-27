@@ -133,7 +133,7 @@ copilotScenario("an app without a context provider still gets the general Copilo
   // The same conversation over MCP: an outside assistant follows the run as the person would.
   await script([{ text: "Still here." }]);
   const tools = await server.tools();
-  for (const name of ["copilot_context_resolve", "copilot_run_start", "copilot_run_read", "copilot_run_cancel", "copilot_run_answer", "copilot_session_list", "copilot_profile_read"]) assert.ok(tools.includes(name), name);
+  for (const name of ["copilot_context_resolve", "copilot_run_start", "copilot_run_read", "copilot_run_cancel", "copilot_session_list", "copilot_profile_read"]) assert.ok(tools.includes(name), name);
   assert.ok(!tools.includes("copilot_profile_update"), "an outside assistant does not change a person's profile");
   const again = await server.mcp("tools/call", { name: "copilot_run_start", arguments: { prompt: "And now?", session: run.session } });
   const second = (again.result!.structuredContent ?? JSON.parse(again.result!.content![0].text)) as { id: string; session: string };
@@ -213,10 +213,10 @@ copilotScenario("a call that leaves the workspace waits for the person: declined
   const declined = await server.capability("copilot.run.start", { prompt: "Summarize: the team ships on Friday." });
   const waiting = await until(server, declined.body.id, (view) => view.state === "waiting") as unknown as { ask: { id: string; capability: string; effect: string }; steps: { outcome: string }[] };
   assert.deepEqual([waiting.ask.capability, waiting.ask.effect, waiting.steps[0].outcome], ["modelsfixture.text.summarize", "external", "waiting"]);
-  assert.equal((await server.capability("copilot.run.answer", { id: declined.body.id, ask: waiting.ask.id, allow: false })).status, 200);
+  assert.equal((await server.capability("workspace.request.decide", { id: waiting.ask.id, decision: "decline" })).status, 200);
   const done = await until(server, declined.body.id, ended) as unknown as { steps: { outcome: string; reason: string }[]; answer: string };
   assert.deepEqual([done.steps[0].outcome, done.answer], ["declined", "I did not summarize it."]);
-  assert.equal((await server.capability("copilot.run.answer", { id: declined.body.id, ask: waiting.ask.id, allow: true })).status, 409);
+  assert.equal((await server.capability("workspace.request.decide", { id: waiting.ask.id, decision: "approve" })).status, 409);
 
   await script([
     { toolCalls: [{ name: "modelsfixture_text_summarize", arguments: { text: "The team ships on Friday." } }] },
@@ -225,7 +225,7 @@ copilotScenario("a call that leaves the workspace waits for the person: declined
   ]);
   const allowed = await server.capability("copilot.run.start", { prompt: "Summarize it after all.", session: declined.body.session });
   const asking = await until(server, allowed.body.id, (view) => view.state === "waiting") as unknown as { ask: { id: string } };
-  await server.capability("copilot.run.answer", { id: allowed.body.id, ask: asking.ask.id, allow: true });
+  await server.capability("workspace.request.decide", { id: asking.ask.id, decision: "approve" });
   const ran = await until(server, allowed.body.id, ended) as unknown as { steps: { outcome: string }[]; answer: string };
   assert.deepEqual([ran.steps[0].outcome, ran.answer], ["done", "Summary: shipping on Friday."]);
 
@@ -296,7 +296,7 @@ copilotScenario("a spoken prompt runs with the open file's context as a typed on
   const waiting = await until(server, spoken.id, (view) => view.state === "waiting") as unknown as { ask: { id: string } };
   const steered = await call("copilot_run_steer", { id: spoken.id, text: "Use bullet points.", input: "voice" });
   assert.deepEqual([steered.id, steered.state], [spoken.id, "waiting"]);
-  await call("copilot_run_answer", { id: spoken.id, ask: waiting.ask.id, allow: true });
+  await server.capability("workspace.request.decide", { id: waiting.ask.id, decision: "approve" });
   assert.equal((await until(server, spoken.id, ended) as unknown as { state: string }).state, "done");
   assert.deepEqual((await asked()).at(-1)!.messages.at(-1), { role: "user", content: "Use bullet points." });
   const read = await call("copilot_run_read", { id: spoken.id, after: 0 });
@@ -317,13 +317,13 @@ copilotScenario("the external-action ceiling is rechecked when a pending tool is
   assert.equal((await server.capability("admin.setting.change", {
     key: "copilot.agentExternalActions", value: "forbidden", expectedVersion: 0,
   })).status, 200);
-  assert.equal((await server.capability("copilot.run.answer", { id: started.body.id, ask: waiting.ask.id, allow: true })).status, 200);
+  assert.equal((await server.capability("workspace.request.decide", { id: waiting.ask.id, decision: "approve" })).status, 200);
   const finished = await until(server, started.body.id, ended);
   assert.equal(finished.steps[0].outcome, "refused");
   assert.equal((await asked()).length, 2);
 });
 
-copilotScenario("an outside assistant answers a run's question, speaks up while it works, stops it and deletes the conversation over MCP", async (context, db) => {
+copilotScenario("an outside assistant follows a run's question, whose request its person decides, speaks up while it works, stops it and deletes the conversation over MCP", async (context, db) => {
   const server = await localServer(context, db);
   await connect(server);
   const call = async (name: string, args: object) => {
@@ -339,7 +339,7 @@ copilotScenario("an outside assistant answers a run's question, speaks up while 
   const run = await call("copilot_run_start", { prompt: "Summarize: ship on Friday." });
   const waiting = await until(server, run.id, (view) => view.state === "waiting") as unknown as { ask: { id: string } };
   assert.equal((await call("copilot_run_steer", { id: run.id, text: "Use bullet points." })).state, "waiting");
-  await call("copilot_run_answer", { id: run.id, ask: waiting.ask.id, allow: true });
+  await server.capability("workspace.request.decide", { id: waiting.ask.id, decision: "approve" });
   assert.equal((await until(server, run.id, ended) as unknown as { state: string }).state, "done");
   // What the person said while the run waited reached the model at its next call.
   const last = (await asked()).at(-1)!;
@@ -378,7 +378,7 @@ copilotScenario("switching from Sheets to Sites gives Copilot the new context, a
 
   // Someone changes the sheet after Copilot read it.
   assert.equal((await server.capability("office.sheet.write", { id, cell: "A5", rows: [["Travel"]] })).status, 200);
-  await server.capability("copilot.run.answer", { id: started.body.id, ask: paused.ask.id, allow: true });
+  await server.capability("workspace.request.decide", { id: paused.ask.id, decision: "approve" });
   const run = await until(server, started.body.id, ended) as unknown as { steps: { capability: string; outcome: string; reason?: string }[]; answer: string };
   assert.deepEqual(run.steps.map((step) => [step.capability, step.outcome]), [["office.sheet.read", "done"], ["modelsfixture.text.summarize", "done"], ["office.sheet.write", "conflict"], ["office.sheet.read", "failed"], ["office.sheet.write", "conflict"]]);
   assert.match(run.steps[2].reason ?? "", /changed after Copilot read it/);
@@ -600,10 +600,10 @@ copilotScenario("a named conversation has one owner and active turn in each orga
   assert.equal((await capability("copilot.run.read", { id: first }, who)).status, 404);
   assert.equal((await call("GET", `/workspace-api/copilot/runs/${first}/events`, undefined, who)).status, 404);
   assert.equal((await readOther()).body.run.state, "waiting");
-  assert.equal((await capability("copilot.run.answer", { id: other.body.id, ask: reading.body.run.ask.id, allow: false }, lin)).status, 200);
+  assert.equal((await capability("workspace.request.decide", { id: reading.body.run.ask.id, decision: "decline" }, lin)).status, 200);
 });
 
-copilotScenario("a delegated run refuses actions that need an answer and stops using a revoked grant", async (context, db) => {
+copilotScenario("a delegated run waits for its person's decision on what its rules ask first, which the app cannot give, and stops using a revoked grant", async (context, db) => {
   const { capability, person, app, database } = await accountsServer(context, {
     ...db, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed", WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
   });
@@ -627,9 +627,13 @@ copilotScenario("a delegated run refuses actions that need an answer and stops u
   };
   const server = { capability: (id: string, input: object = {}) => capability(id, input, ada) };
   await script([tool, { text: "Stopped." }]);
-  const refused = await until(server, await start(), ended);
-  assert.equal(refused.steps[0].outcome, "refused");
-  assert.match(refused.steps[0].reason, /asks first/i);
+  const first = await start();
+  const waiting = await until(server, first, (view) => view.state === "waiting") as unknown as { ask: { id: string } };
+  // The question is a request for Ada (AP3): the app that started the run cannot decide it; she declines it.
+  assert.equal((await capability("workspace.request.decide", { id: waiting.ask.id, decision: "approve" }, browser.headers)).status, 403);
+  assert.equal((await capability("workspace.request.decide", { id: waiting.ask.id, decision: "decline" }, ada)).status, 200);
+  const declined = await until(server, first, ended);
+  assert.equal(declined.steps[0].outcome, "declined");
 
   assert.equal((await capability("copilot.policy.update", { key: "copilot.agentWriteActions", value: "allowed", expectedVersion: 1 }, ada)).status, 200);
   const apps = (await capability("identity.app.list", {}, ada)).body as { grant: string; name: string }[];
@@ -675,6 +679,6 @@ copilotScenario("a worker-only process leaves an API's waiting conversation acti
       assert.equal((await store.copilot.run("default", start.body.id))?.state, "waiting");
     } finally { await store.close(); }
   } finally { await worker.close(); }
-  assert.equal((await api.capability("copilot.run.answer", { id: start.body.id, ask: waiting.ask!.id, allow: false })).status, 200);
+  assert.equal((await api.capability("workspace.request.decide", { id: waiting.ask!.id, decision: "decline" })).status, 200);
   assert.equal((await until(api, start.body.id, ended)).state, "done");
 });

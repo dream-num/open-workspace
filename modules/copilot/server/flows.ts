@@ -136,7 +136,7 @@ export interface FlowAgentsOptions {
   configuration: ConfigurationService;
   policy: Pick<Policy, "explain">;
   agents: Pick<Agents, "acting" | "prepare" | "ensure">;
-  work: Pick<Work, "propose" | "record" | "idle" | "proposals">;
+  work: Pick<Work, "propose" | "record" | "idle" | "asked">;
   runs: Pick<Runs, "background">;
   events?: Events;
   now?: () => number;
@@ -178,8 +178,8 @@ export function createFlowAgents(options: FlowAgentsOptions) {
     const first = request.changes[0];
     const source: WorkSource = { kind: "event", ...(first ? { name: first.type, id: first.id } : {}), ...(first?.resource ? { resource: first.resource } : {}) };
     const flowRef: ResourceRef = { workspace: context.workspace, type: FLOW_RESOURCE, id: request.flow.id };
-    // A proposal to run it that still waits is the answer: its person has it in front of them already.
-    const waiting = (await work.proposals(context, { state: "waiting", limit: 200 })).find((entry) => entry.capability === RUN_FLOW && entry.input.id === request.flow.id);
+    // A request to run it that still waits is the answer: its person has it in front of them already.
+    const waiting = (await work.asked(context, agent.id)).find((entry) => entry.capability === RUN_FLOW && entry.resource?.id === request.flow.id);
     if (waiting) return { decision: "proposed", proposal: waiting.id, reasons: `A proposal to run ${request.flow.name} waits for ${context.actor.name} already.`, sources: [], agent: named };
 
     // Rules first: a step the agent's rules forbid keeps the flow from running, with no model asked.
@@ -227,7 +227,7 @@ export function createFlowAgents(options: FlowAgentsOptions) {
         capability: RUN_FLOW, input: { id: request.flow.id, mode: "live", input: request.input }, effect: "write", title, source, run: ended.id, sources,
         why: `${reasons} Running it asks ${context.actor.name} first: ${asking.because}`, rule: { key: asking.rule.key, level: asking.rule.level },
       });
-      return { decision: "proposed", proposal: proposal.id, reasons, sources, agent: named };
+      return { decision: "proposed", proposal: proposal.request, reasons, sources, agent: named };
     }
     const asked = answer.start ? Date.parse(answer.start) : Number.NaN;
     const at = Number.isFinite(asked) && asked > now() + 60_000 ? Math.min(asked, request.until ?? asked) : undefined;

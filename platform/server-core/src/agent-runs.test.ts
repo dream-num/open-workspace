@@ -38,7 +38,16 @@ test("a report made before the provider's first await still comes back inside th
   assert.equal(reported, app);
 });
 
-test("a delegated context does not start a person's own run", async () => {
+test("a person's own run starts only from their app's task, as them", async () => {
   const runs: AgentRuns = { start: () => assert.fail("started") };
-  await assert.rejects(startOwnRun(runs, { task: "t1", prompt: "Hello", tools: "own" }, app, async () => {}), { code: "forbidden" });
+  const start = (context: ExecutionContext) => startOwnRun(runs, { task: "t1", prompt: "Hello", tools: "own" }, context, async () => {});
+  await taskPrincipal.run(app, async () => {
+    await assert.rejects(start(app), { code: "forbidden" });
+    await assert.rejects(start({ ...person, actor: { ...person.actor, id: "grace" } }), { code: "forbidden" });
+    await assert.rejects(start({ ...person, workspace: "other" }), { code: "forbidden" });
+    await assert.rejects(start({ ...person, actor: { ...person.actor, agent: { id: "agent-1", name: "Mochi" } } }), { code: "forbidden" });
+  });
+  // Outside any task, and inside a task of the person's own with no app.
+  await assert.rejects(start(person), { code: "forbidden" });
+  await taskPrincipal.run(person, () => assert.rejects(start(person), { code: "forbidden" }));
 });

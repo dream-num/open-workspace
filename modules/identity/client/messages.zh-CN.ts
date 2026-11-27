@@ -130,7 +130,6 @@ export default {
   "identity.platformName.feishu": "飞书",
   "identity.platformName.lark": "Lark",
   "identity.platformInstallation.slack": "Slack 工作区 ID（团队 ID）",
-  "identity.platformSetup.setUpNamed": "设置{platform}",
   "identity.platformSetup.credentialsOf": "{platform}签发的凭据",
   "identity.platformSetup.secret": "保密，之后不再显示",
   "identity.platformSetup.notSecret": "输入后显示",

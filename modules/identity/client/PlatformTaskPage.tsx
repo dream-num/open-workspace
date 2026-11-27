@@ -50,7 +50,8 @@ function Task({ id }: { id: string }) {
       if (action !== "cancel") setAnswered(ask);
     } catch (cause) {
       if (cause instanceof CapabilityRefusal && cause.code === "not_found") { setTask(undefined); setError("missing"); }
-      else setError(cause instanceof CapabilityRefusal && cause.code === "not_configured" ? "answerUnavailable" : "actionFailed");
+      else setError(cause instanceof CapabilityRefusal && cause.code === "not_configured" ? "answerUnavailable"
+        : cause instanceof CapabilityRefusal && cause.code === "conflict" && action !== "cancel" ? "answerChanged" : "actionFailed");
     } finally { setBusy(false); }
   }
 

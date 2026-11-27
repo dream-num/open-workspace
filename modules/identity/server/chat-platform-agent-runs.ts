@@ -18,6 +18,7 @@ import { holdsReply, platformRunId, replyDestination } from "./chat-platform-del
 import { PLATFORM_GRANT_REPOSITORY } from "./chat-platform-grants-repository.ts";
 import { CHAT_PRIVATE_SEND } from "./chat-platform-links.ts";
 import { CHAT_PLATFORM_REPOSITORY, platformTaskInputHours } from "./chat-platform-repository.ts";
+import { stopWaitingRun } from "./chat-platform-task-page.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
@@ -77,6 +78,21 @@ export function registerPlatformAgentRuns(server: ServerContext, services: Servi
         || outside.workspace !== mention.speaker.workspace || outside.user !== mention.speaker.user) return;
       // The mention is the speaker's own asking, signed by their platform: they are not asked back whether to run it.
       await registry.execute(platformAgentRunTask, input, askedInPerson(as, fingerprintOf(platformAgentRunTask, input)));
+    },
+  });
+
+  // A task that ended while it had given its worker back, cancelled from the task list, refused when it was woken or
+  // out of attempts, leaves the run it followed waiting on its question: it is stopped here, as its person.
+  events.subscribe({
+    name: "identity.platform.agentEnd", types: ["workspace.task.failed", "workspace.task.cancelled"],
+    wants: event => (event.data as { kind?: string }).kind === platformAgentRunTask,
+    async handle(event) {
+      const { id } = event.data as { id: string };
+      const ended = await tasks.get(id);
+      if (!ended || ended.kind !== platformAgentRunTask || ended.workspace !== event.workspace || ended.actor.kind !== "person") return;
+      const person: ExecutionContext = { workspace: ended.workspace, actor: { id: ended.actor.id, name: ended.actor.name, kind: "person" },
+        scopes: ["read", "write"], channel: "automation", requestId: event.id, taskId: id };
+      await stopWaitingRun(runs, id, person);
     },
   });
 

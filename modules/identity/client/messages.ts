@@ -129,7 +129,6 @@ export default {
   "identity.platformName.feishu": "Feishu",
   "identity.platformName.lark": "Lark",
   "identity.platformInstallation.slack": "Slack workspace ID (team ID)",
-  "identity.platformSetup.setUpNamed": "Set up {platform}",
   "identity.platformSetup.credentialsOf": "Credentials {platform} issues",
   "identity.platformSetup.secret": "Secret, never shown again",
   "identity.platformSetup.notSecret": "Shown once entered",

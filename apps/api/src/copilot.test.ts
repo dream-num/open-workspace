@@ -666,6 +666,36 @@ copilotScenario("a delegated run waits for its person's decision on what its rul
   assert.equal((await asked()).length, before + 1, "the run made no further model call");
 });
 
+copilotScenario("an administrator's own agent asks once for a whole plan of administration acts, which runs as a whole once approved (section 13.1)", async (context, db) => {
+  const server = await localServer(context, db);
+  await connect(server);
+  const wake = { key: "copilot.agentWakeMinutes", value: 120, expectedVersion: 0 };
+  const budgeted = { key: "copilot.agentDailyBudget", value: 100, expectedVersion: 0 };
+  await script([
+    { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Slow the agents down", runbook: "admin-agent-rules", acts: [
+      { tool: "admin_setting_change", input: wake, why: "Fewer wakes." }, { tool: "admin.setting.change", input: budgeted, why: "A smaller budget." },
+    ] } }] },
+    { text: "Done." },
+  ]);
+  const started = await server.capability("copilot.run.start", { prompt: "Slow the agents down." });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  // The administrator reviews the set on the request's page, each act with its input and why; nothing ran yet.
+  const asking = await until(server, started.body.id, (view) => view.state === "waiting" || ended(view)) as unknown as { state: string; ask?: { id: string; capability: string } };
+  assert.deepEqual([asking.state, asking.ask?.capability], ["waiting", "ask_for_plan"], JSON.stringify(asking));
+  const plan = (await server.capability("workspace.request.get", { id: asking.ask!.id })).body as { kind: string; mayDecide: boolean; plan: { title: string; runbook?: string; acts: { capability: string; input: object; why?: string }[] } };
+  assert.deepEqual([plan.kind, plan.mayDecide, plan.plan.title, plan.plan.runbook], ["plan", true, "Slow the agents down", "admin-agent-rules"]);
+  assert.deepEqual(plan.plan.acts.map((act) => [act.capability, act.input, act.why]), [["admin.setting.change", wake, "Fewer wakes."], ["admin.setting.change", budgeted, "A smaller budget."]]);
+  const changes = async () => ((await server.capability("admin.audit.list", { capability: "admin.setting.change" })).body as { outcome: string; operation?: { confirmedBy?: string } }[]).filter((record) => record.outcome === "done");
+  assert.equal((await changes()).length, 0, "nothing ran before the plan was approved");
+  // Approved once, the set runs, each act once and recorded with the plan, and nothing more is asked.
+  assert.equal((await server.capability("workspace.request.decide", { id: asking.ask!.id, decision: "approve" })).status, 200);
+  const finished = await until(server, started.body.id, ended) as unknown as { state: string; steps: { capability: string; outcome: string }[] };
+  assert.deepEqual([finished.state, finished.steps.map((step) => [step.capability, step.outcome])], ["done", [["ask_for_plan", "done"]]]);
+  assert.deepEqual((await changes()).map((record) => record.operation?.confirmedBy), [asking.ask!.id, asking.ask!.id]);
+  assert.deepEqual((await server.capability("workspace.request.list", { role: "decider" })).body, []);
+  assert.match(JSON.stringify((await asked()).at(-1)!.messages.at(-1)), /approved/, "the agent is told what each act answered");
+});
+
 copilotScenario("a worker-only process leaves an API's waiting conversation active", async (context, db) => {
   const api = await localServer(context, db);
   await connect(api);

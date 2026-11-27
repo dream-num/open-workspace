@@ -15,9 +15,9 @@ import {
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { administratorsOwnAgent, fingerprintOf, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Requests } from "@open-workspace/server-core/requests";
-import type { RequestRef, RequestState } from "@open-workspace/core/request";
+import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -89,6 +89,8 @@ export interface BackgroundTask {
 }
 /** The tool a background run gives its answer with, when it is asked for one of a shape. */
 export const ANSWER_TOOL = "give_answer";
+/** The tool an administrator's own agent asks them for a whole plan of administration acts with (section 13.1). */
+export const PLAN_TOOL = "ask_for_plan";
 
 /** The conversation that holds a person's agent's own work: one per person, kept out of their list of conversations. */
 export const workSession = (person: string) => `agent-work:${person}`;
@@ -131,7 +133,7 @@ export interface RunsOptions {
    * The request service (AP3): where a call the rules ask first about waits for its person's decision. Without it
    * such a call is refused, as the pipeline refuses it.
    */
-  requests?: Pick<Requests, "standing"> & {
+  requests?: Pick<Requests, "standing"> & Partial<Pick<Requests, "plan">> & {
     decide(context: ExecutionContext, id: string, decision: "approve" | "decline"): Promise<unknown>;
     cancel(context: ExecutionContext, id: string): Promise<unknown>;
   };
@@ -184,7 +186,7 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
 }
 
 /** What of a tool a call that waits for its person needs: what it calls and how it is named to them. */
-type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string };
+type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string };
 /** A call that ended as its person's decision left it, or as a proposal: its text is what the model is told. */
 class Proposed extends Error {}
 /** How often a run that waits for a decision looks again, should the event that tells it be missed. */
@@ -399,6 +401,83 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /**
+   * The tool an administrator's own agent asks for a whole plan with (section 13.1 of the agent permissions): each act
+   * is taken through the pipeline as it would run now, without asking, and bound by its fingerprint; the administrator
+   * reviews the set on the request's page and approves or declines it once; the run waits for that. Approved, the set
+   * runs, in order, each act once within the plan, under the administrator's access and the levels' rules, and each is
+   * recorded; the first that fails stops the rest. What the agent does outside the set is asked about on its own.
+   */
+  function planTool(live: Live): AgentTool {
+    return {
+      name: PLAN_TOOL, capability: PLAN_TOOL, effect: "none", title: "Ask for a plan",
+      description: "Asks your person, an administrator, once for a whole plan of administration acts you mean to make, as the steps of a runbook: each act by its capability or tool name with its input and why. They review the set and approve or decline it as a whole; you wait for the answer. Approved, the acts are made in order, each once, and you are told what each answered; the first that fails stops the rest. Anything you do outside the plan is asked about on its own.",
+      input: {
+        type: "object", required: ["title", "acts"], additionalProperties: false,
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 300, description: "What the plan does, in a line." },
+          runbook: { type: "string", maxLength: 200, description: "The server skill whose steps it follows, by its name, if it follows one." },
+          acts: {
+            type: "array", minItems: 1, maxItems: PLAN_ACTS_MAX,
+            items: {
+              type: "object", required: ["tool", "input"], additionalProperties: false,
+              properties: { tool: { type: "string", description: "The capability's id, or its name as a tool." }, input: { type: "object" }, why: { type: "string", maxLength: 500 } },
+            },
+          },
+        },
+      },
+      async execute(call, given, signal) {
+        const requests = options.requests;
+        if (!requests?.plan) return { text: "not_configured: Plans cannot be asked for here.", isError: true };
+        const asked = given as { title: string; runbook?: string; acts: { tool: string; input: Record<string, unknown>; why?: string }[] };
+        const context = acting(live);
+        try {
+          const definitions = registry.definitions();
+          const acts = [];
+          for (const act of asked.acts) {
+            const definition = definitions.find((entry) => entry.id === act.tool || toolName(entry.id) === act.tool);
+            if (!definition) return { text: `not_found: There is no tool ${act.tool}.`, isError: true };
+            // As it would run now, with what it resolves to do: a refusal for any other reason than asking is said.
+            const planned = await registry.planned(definition.id, act.input, context);
+            const target = planned.act.targets[0];
+            acts.push({
+              capability: definition.id, description: firstSentence(definition.description), effect: definition.effect, input: act.input, fingerprint: planned.fingerprint,
+              ...(target ? { target: { type: target.type, id: target.id } } : {}), ...(planned.act.resolved?.shown ? { shown: planned.act.resolved.shown } : {}),
+              ...(act.why?.trim() ? { why: act.why.trim().slice(0, 500) } : {}),
+            });
+          }
+          const request = await requests.plan(context, { title: asked.title.trim(), ...(asked.runbook ? { runbook: asked.runbook } : {}), acts });
+          const ref: RequestRef = { id: request.id, state: request.state, link: requestPage(request.id), ...(request.state === "waiting" ? { expiresAt: request.expiresAt } : {}) };
+          const state = request.state === "waiting"
+            ? await waitFor(live, call, { capability: PLAN_TOOL, effect: "none", description: asked.title, question: `May ${live.self?.name ?? "Copilot"} make this plan of ${acts.length} administration ${acts.length === 1 ? "act" : "acts"}? ${asked.title}` }, ref, "", signal)
+            : request.state;
+          if (state === "approved") {
+            // The approved set runs, in order, each act once under the plan's key for its place.
+            const done: { capability: string; output?: unknown; error?: string }[] = [];
+            for (const act of acts) {
+              if (live.stopping || signal?.aborted) break;
+              try {
+                if (live.self) await options.agents?.prepare(context);
+                const output = await registry.execute(act.capability, act.input, withinPlan(acting(live), request.id), signal);
+                done.push({ capability: act.capability, output: output ?? null });
+              } catch (error) {
+                done.push({ capability: act.capability, error: isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
+                break;
+              }
+            }
+            const failed = done.some((each) => each.error !== undefined) || done.length < acts.length;
+            return { text: clip(JSON.stringify({ plan: request.id, approved: true, acts: done }), TOOL_TEXT), isError: failed };
+          }
+          const reason = state === undefined ? "The run was stopped." : state === "declined" ? "The administrator declined the plan. Do not make its calls." : `The plan was ${state}. Do not make its calls.`;
+          live.gates.set(call, { allow: false, outcome: "declined", reason });
+          return { text: reason, isError: true };
+        } catch (error) {
+          return { text: isWorkspaceError(error) ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error), isError: true };
+        }
+      },
+    };
+  }
+
+  /**
    * Waits for a request the run's call was refused with (AP3): the step and the run wait, the person is shown the
    * question with the request's link, and the decision is heard from the request service, in whichever process it was
    * made. Answers how the request ended, or `undefined` once the run stopped; a run that stops takes the request back.
@@ -408,7 +487,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
     const question: RunAsk = {
       id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link,
-      question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
+      question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
       let settled = false;
@@ -542,6 +621,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       async before({ id, tool, input }, signal) {
         // The answer a run gives of the shape it was asked for is no capability: it reaches nothing (WA4).
         if (tool.capability === ANSWER_TOOL && live.answer) return decide(id, { allow: true });
+        // Asking for a plan does nothing but ask; each act of it is checked when it is made.
+        if (tool.capability === PLAN_TOOL) return decide(id, await checkAction(live, tool, input) ?? { allow: true });
         const refusal = await checkAction(live, tool, input);
         if (refusal) return decide(id, refusal);
         // A time the person has not settled is never settled by a call: nothing that changes anything with a day or a
@@ -781,6 +862,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       try {
         const { maxTurns } = await options.settings(context);
         const tools = await toolsFor(live, resolved?.moduleId);
+        // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
+        if (!mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: connectorMention ? [] : await options.agents.remembered(context) } : undefined;
         const system = [

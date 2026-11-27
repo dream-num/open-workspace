@@ -15,8 +15,8 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
-import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
-import { confirmedActOf, contextFor, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
+import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
+import { ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -42,7 +42,7 @@ import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
 import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
-import { FILES_REPOSITORY, type OwnedFile, type StoredContent } from "./repository.ts";
+import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
@@ -213,7 +213,7 @@ export const files: ServerModule = {
      * Changes one entry by the catalog's rules and stores the outcome, after asking what each field needs: a star
      * and an opening are the caller's own marks, a name is editing, a new folder is moving there, Trash is trashing.
      */
-    async function change(caller: Caller, id: string, patch: FilePatch) {
+    async function change(caller: Caller, id: string, patch: FilePatch, hold?: Parameters<typeof prepareMove>[5]) {
       const { workspace, user } = caller;
       const { starred, openedAt, ...fields } = patch;
       const marking = "starred" in patch || "openedAt" in patch;
@@ -221,7 +221,7 @@ export const files: ServerModule = {
       if ("trashedAt" in fields) required.push(fields.trashedAt ? "trash" : "restore");
       for (const action of required) await access.check(caller, id, action);
       const move = "parentId" in fields || ("trashedAt" in fields && !fields.trashedAt)
-        ? await prepareMove(repository, access, caller, id, fields) : undefined;
+        ? await prepareMove(repository, access, caller, id, fields, hold) : undefined;
       if (["name", "watermark", "kind", "importName"].some((field) => field in fields)) {
         await access.check(caller, id, "edit");
         required.push("edit");
@@ -609,57 +609,82 @@ export const files: ServerModule = {
     /** A capability with what its act will do resolved for a confirmation (AGP-031). */
     const confirmed = (made: Capability, confirmation: NonNullable<Capability["confirmation"]>): Capability => ({ ...made, confirmation });
     /**
-     * Who could see a file once moved into a folder and cannot now (issue #481): whoever the folder and the folders above
-     * it are shared with, its owner, and the members of a shared drive it is in, less those the file is shared with
-     * already. A move that adds anyone shares the file with them, as `drive.access.grant` would. Where the caller may not
-     * see who has access, nobody can say the folder adds no one, so it counts as adding people.
+     * Whom a move gives the file to, or a higher role on it (issue #481), as the authorization service counts them
+     * (`access.gains`): "unlisted" where the caller may not list who has access, since then nobody can say it gives no
+     * one anything. Kept for a second for the call it was asked for, since the pipeline asks it for the acts and for the
+     * confirmation of one call; the confirmed move holds it again inside its transaction, where it is what happens.
      */
-    const widened = async (context: ExecutionContext, id: string, folder: string): Promise<string[]> => {
-      if (!authorization) return [];
-      const caller = callerOf(context);
-      const [file, into] = [await allowed(caller, id, "read"), await allowed(caller, folder, "read")];
-      const key = (subject: { kind: string; id?: string }) => subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`;
-      const named = (subject: { kind: string; id?: string }) => subject.kind === "members" ? "everyone in the organization" : `${subject.kind} ${subject.id}`;
-      const listed = (id: string) => authorization.access(context, fileRef(context.workspace, id)).catch((error: unknown) => {
-        if (error instanceof WorkspaceError && error.code === "forbidden") return undefined;
+    type Gained = AudienceGain[] | "unlisted";
+    const remembered = new Map<string, { at: number; gained: Promise<Gained> }>();
+    const gainedOf = (caller: Caller, id: string, folder: string | null, store?: FilesRepository): Promise<Gained> =>
+      access.gains(caller, id, folder, store).catch((error: unknown) => {
+        if (isWorkspaceError(error) && error.code === "forbidden") return "unlisted" as const;
         throw error;
       });
-      const [own, there] = [await listed(file.id), await listed(into.id)];
-      if (!there || !own) return [`whoever ${into.name} is shared with, whom you cannot see`];
-      const has = new Set([`user:${own.owner}`, ...own.grants.map((grant) => key(grant.subject))]);
-      const added = new Map<string, string>();
-      // A shared drive's own members are not grants on its folders: they come with the drive.
-      if (into.driveId && into.driveId !== file.driveId) added.set(`drive:${into.driveId}`, `the members of the shared drive ${into.driveId}`);
-      else if (!into.driveId && !has.has(`user:${there.owner}`)) added.set(`user:${there.owner}`, `user ${there.owner}`);
-      for (const { subject } of there.grants) if (!has.has(key(subject))) added.set(key(subject), named(subject));
-      return [...added.values()];
+    const callKey = (context: ExecutionContext, id: string, folder: string | null) => `${context.workspace}\n${context.requestId}\n${context.actor.id}\n${id}\n${folder}`;
+    const gained = (context: ExecutionContext, id: string, folder: string | null): Promise<Gained> => {
+      const key = callKey(context, id, folder);
+      const now = Date.now();
+      for (const [entry, { at }] of remembered) if (at < now - 1000) remembered.delete(entry);
+      const known = context.requestId ? remembered.get(key) : undefined;
+      if (known) return known.gained;
+      const fresh = gainedOf(callerOf(context), id, folder);
+      if (context.requestId) remembered.set(key, { at: now, gained: fresh });
+      fresh.catch(() => remembered.delete(key));
+      return fresh;
+    };
+    /** What is bound of whom a move gives the file to: subjects and roles, in the service's order, never names. */
+    const boundGains = (gains: Gained) => gains === "unlisted" ? "unlisted"
+      : gains.map(({ subject, role }) => `${subject.kind === "members" ? "members" : `${subject.kind}:${subject.id}`}=${role}`);
+    /** Whom a move gives the file to, as the person is shown it: by name where the caller sees people's names. */
+    const shownGains = async (workspace: string, gains: Gained) => {
+      if (gains === "unlisted") return "people who have access there, whom you may not see";
+      const users = gains.flatMap(({ subject }) => subject.kind === "user" ? [subject.id] : []);
+      const people = new Map((users.length ? await memberships?.people(workspace, users).catch(() => []) ?? [] : []).map((entry) => [entry.id, entry.name]));
+      return gains.map(({ subject, role, had }) => {
+        const who = subject.kind === "members" ? "everyone in the organization" : subject.kind === "user" ? people.get(subject.id) ?? subject.id : `${subject.kind} ${subject.id}`;
+        return `${who} as ${role}${had ? ` (now ${had})` : ""}`;
+      }).join(", ");
     };
     /**
      * What a change to a file is made to, for its confirmation (AGP-031): the file at its revision now, and where a move
-     * takes it, whose audience it then has, with whom that adds. A save through the content route names a digest of the
-     * snapshot it writes.
+     * takes it, with whom that gives it to. A save through the content route names a digest of the snapshot it writes.
      */
+    const updateAct = async (input: Record<string, unknown>, workspace: string, file: OwnedFile, folder: OwnedFile | null | undefined, gains: Gained): Promise<ConfirmedAct> => {
+      const giving = gains === "unlisted" || gains.length > 0;
+      const where = folder === undefined ? undefined : folder ? folder.name : "My files";
+      const audience = where === undefined ? undefined : giving ? `${where}, which gives the file to ${await shownGains(workspace, gains)}` : where;
+      return {
+        shown: { targetVersion: `${contentRevision(file)}`, ...(audience !== undefined ? { audience } : {}) },
+        bound: {
+          file: file.id, name: file.name, parent: file.parentId ?? null, ...(folder !== undefined ? { gains: boundGains(gains) } : {}),
+          change: { name: input.name ?? null, folder: input.folder === undefined ? "unchanged" : input.folder, starred: input.starred ?? null, content: input.content ?? null },
+        },
+      };
+    };
     const resolvedUpdate = async (input: Record<string, unknown>, context: ExecutionContext): Promise<ConfirmedAct> => {
       const caller = callerOf(context);
       const file = await allowed(caller, String(input.id), "read");
       const folder = input.folder === undefined ? undefined : input.folder === null ? null : await allowed(caller, String(input.folder), "read");
-      const adding = folder ? await widened(context, file.id, folder.id) : [];
-      const where = folder === undefined ? undefined : folder ? `${folder.name} (${folder.id})` : "My files";
-      return {
-        shown: { targetVersion: `${contentRevision(file)}`, ...(where !== undefined ? { audience: adding.length ? `${where}, which adds ${adding.join(", ")}` : where } : {}) },
-        bound: { file: file.id, name: file.name, parent: file.parentId ?? null, adding, change: { name: input.name ?? null, folder: input.folder === undefined ? "unchanged" : input.folder, starred: input.starred ?? null, content: input.content ?? null } },
-      };
+      const gains = folder === undefined ? [] : await gained(context, file.id, folder?.id ?? null);
+      return updateAct(input, context.workspace, file, folder, gains);
     };
-    /** A move that adds people asks for `share` besides `move`; one that adds nobody does not (AGP-024, issue #481). */
+    /** A move that gives anyone the file or more of it asks for `share` besides `move`; one that gives nobody does not (AGP-024, issue #481). */
     const sharingMove = (made: Capability): Capability => ({
       ...made,
       async acts(input, context) {
         // The pipeline keeps of these the acts the input selects; a person's own call names its acts for nobody.
         const declared = made.definition.acts ?? [];
-        const sharing = agentCall(context) && typeof input.folder === "string" && (await widened(context, String(input.id), input.folder)).length > 0;
+        const gains = agentCall(context) && input.folder !== undefined ? await gained(context, String(input.id), input.folder === null ? null : String(input.folder)) : [];
+        const sharing = gains === "unlisted" || gains.length > 0;
         return declared.filter((act) => act.act !== "share" || sharing);
       },
     });
+    /** What a confirmed move throws from inside its transaction when it would give the file to others than approved. */
+    class MoveGivesOtherwise extends Error {
+      readonly gains: Gained;
+      constructor(gains: Gained) { super("The move gives the file to others than were confirmed."); this.gains = gains; }
+    }
     const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
       definition, run,
       // Each command below returns one file entry, including creates and copies whose input has no result id.
@@ -778,14 +803,28 @@ export const files: ServerModule = {
         output: fileEntrySchema,
       }, async (input, context) => {
         const { id, name, folder, starred } = input;
-        // Confirmed for a move that adds these people, it adds them or does nothing (AGP-031, issue #479). Who is added
-        // to the destination's audience afterwards is shared with by whoever adds them, not by this move.
-        if (confirmedActOf(context)) holdToConfirmed(context, await resolvedUpdate(input, context));
         const patch: FilePatch = {};
         if (name !== undefined) patch.name = named(name);
         if (folder !== undefined) patch.parentId = folder;
         if (starred !== undefined) patch.starred = starred || undefined;
-        return described(await change(callerOf(context), id, patch));
+        const caller = callerOf(context);
+        if (folder !== undefined) remembered.delete(callKey(context, id, folder));
+        // Confirmed for a move that gives the file to these people, it gives it to them or does nothing (AGP-031,
+        // issue #479): held inside the file transaction, where it is what the move does. Whoever is given the folder
+        // afterwards is shared with by whoever gives it, not by this move.
+        const confirmed = confirmedActOf(context);
+        const hold = confirmed && folder !== undefined ? async (store: FilesRepository, parentId: string | null) => {
+          const now = await gainedOf(caller, id, parentId, store);
+          if (JSON.stringify(boundGains(now)) !== JSON.stringify(confirmed.bound?.gains)) throw new MoveGivesOtherwise(now);
+        } : undefined;
+        try {
+          return described(await change(caller, id, patch, hold));
+        } catch (error) {
+          if (!(error instanceof MoveGivesOtherwise)) throw error;
+          const file = await allowed(caller, id, "read");
+          const into = folder ? await allowed(caller, folder, "read") : null;
+          throw new ConfirmedActChanged(await updateAct(input, context.workspace, file, into, error.gains));
+        }
       }), resolvedUpdate)),
       capability<{ id: string }>({
         ...command, id: "drive.file.trash", idempotent: true,

@@ -86,7 +86,6 @@ const REMOTE_PICTURES = 50;
 const REMOTE_TOTAL = 20 * 1024 * 1024;
 /** How many sends of an Admin search ask the mail server again for deliveries still under way. */
 const REFRESHED = 20;
-/** A file name for a message: its subject without what file systems refuse, and .eml. */
 /**
  * What a send sends, as its confirmation shows and binds it (AGP-031): every recipient, the files with a version each,
  * and, bound without being shown, the sender, the headers each recipient is in, the subject and a digest of the text.
@@ -104,6 +103,7 @@ export function confirmedSend(from: string, message: Omit<OutgoingMessage, "send
   };
 }
 
+/** A file name for a message: its subject without what file systems refuse, and .eml. */
 export const emlName = (subject: string) => `${subject.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").trim().slice(0, 100) || "message"}.eml`;
 /** Whether a file is a whole message the workspace reads: an .eml, by its type or its name (MAIL-040). */
 const isEml = (file: MailAttachment) => file.type.toLowerCase() === "message/rfc822" || /\.eml$/i.test(file.name);

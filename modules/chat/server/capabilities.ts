@@ -119,7 +119,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const posting = (made: Capability<Input>): Capability<Input> => ({
     ...made,
     async confirmation(input, context) {
-      const members = ((await chat.members(context, String(input.conversation))) as { id: string }[]).map((member) => member.id).sort();
+      const members = await chat.audience(context, String(input.conversation));
       const files = Array.isArray(input.files) ? (input.files as string[]) : [];
       return {
         shown: { audience: members.join(", "), ...(files.length ? { attachments: files.map((id) => ({ id })) } : {}) },

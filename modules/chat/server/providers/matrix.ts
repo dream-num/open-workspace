@@ -84,6 +84,15 @@ function pickProof(key: string, workspace: string, room: string, sender: string,
   return createHmac("sha256", key).update(JSON.stringify(data, ordered)).digest("base64url");
 }
 
+/**
+ * Binds a confirmed message's audience to the workspace's key, the room, the Matrix user who sent it and the message, as
+ * `pickProof` binds a pick: any client of the room can write a record, and an audience it made up would keep later
+ * members from the message and what follows it (AGP-031, issue #479).
+ */
+function audienceProof(key: string, workspace: string, room: string, sender: string, id: string, audience: string[]) {
+  return createHmac("sha256", key).update(JSON.stringify(["chat.message.audience.v1", workspace, room, sender, id, [...audience].sort()])).digest("base64url");
+}
+
 interface Session { userId: string; url: string; accessToken: string; http: { authedRequest<T>(method: string, path: string, query?: Record<string, string>, body?: unknown, options?: { prefix?: string; abortSignal?: AbortSignal }): Promise<T> } }
 interface MatrixEventJson { event_id: string; type: string; sender: string; room_id?: string; origin_server_ts: number; content: Record<string, unknown>; redacts?: string; state_key?: string }
 
@@ -201,11 +210,11 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
   const levelOf = (role: ProviderMember["role"]) => role === "manager" ? 50 : 0;
   const room = (id: string) => `/rooms/${encodeURIComponent(id)}`;
 
-  function contentOf(message: ProviderMessage, mentionIds: string[], proof?: string) {
+  function contentOf(message: ProviderMessage, mentionIds: string[], proof?: string, audience?: string) {
     const record = {
       id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files,
       ...(proof ? { pickProof: proof } : {}), ...(message.app ? { app: message.app } : {}), ...(message.meeting ? { meeting: message.meeting } : {}),
-      ...(message.audience ? { audience: message.audience } : {}),
+      ...(message.audience && audience ? { audience: message.audience, audienceProof: audience } : {}),
     };
     const thread = message.root ? { "m.relates_to": { rel_type: "m.thread", event_id: message.root, is_falling_back: true, "m.in_reply_to": { event_id: message.root } } } : {};
     const mentions = { "m.mentions": { user_ids: mentionIds, ...(message.everyone ? { room: true } : {}) } };
@@ -249,8 +258,6 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions.filter((mention) => isMentionRef(mention?.ref)) : [],
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
       ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
-      // An audience only narrows who is given the message, so a written one is read as it is.
-      ...(Array.isArray(record.audience) ? { audience: record.audience.filter((user): user is string => typeof user === "string") } : {}),
     };
   }
 
@@ -280,7 +287,13 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     const content = target ? (event.content["m.new_content"] ?? {}) as Record<string, unknown> : event.content;
     const message = messageOf(target ?? event.event_id, content, relates?.rel_type === "m.thread" ? relates.event_id : undefined);
     if (!message) return undefined;
-    const record = content[RECORD] as { app?: ProviderMessage["app"]; pickProof?: unknown } | undefined;
+    const record = content[RECORD] as { app?: ProviderMessage["app"]; pickProof?: unknown; audience?: unknown; audienceProof?: unknown } | undefined;
+    // An audience narrows who is given the message from then on, so it is taken only as the workspace signed it.
+    if (!target && Array.isArray(record?.audience) && typeof record.audienceProof === "string" && record.audience.every((user) => typeof user === "string")) {
+      const expected = audienceProof((await settings(workspace)).jwtKey, workspace, roomId, event.sender, message.id, record.audience as string[]);
+      const supplied = Buffer.from(record.audienceProof);
+      if (supplied.length === expected.length && timingSafeEqual(supplied, Buffer.from(expected))) message.audience = record.audience as string[];
+    }
     const app = record?.app;
     if (app && await isService(workspace, event.sender) && typeof app.connector === "string" && typeof app.requester === "string"
         && typeof app.name === "string" && (app.task === undefined || typeof app.task === "string")
@@ -367,8 +380,10 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       const subject = message.app ? service(workspace) : person(workspace, sender);
       const proof = message.picked && !message.app
         ? pickProof((await settings(workspace)).jwtKey, workspace, roomId, await matrixId(workspace, subject), message) : undefined;
+      const audience = message.audience
+        ? audienceProof((await settings(workspace)).jwtKey, workspace, roomId, await matrixId(workspace, subject), message.id, message.audience) : undefined;
       const answer = await call<{ event_id: string }>(workspace, subject, "PUT",
-        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, contentOf(message, mentionIds, proof));
+        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, contentOf(message, mentionIds, proof, audience));
       // A concurrent retry can get the first writer's event id even when it sent different content.
       const written = (await provider.read(workspace, roomId, [answer.event_id])).get(answer.event_id);
       if (written?.type !== "message" || written.room !== roomId) throw new WorkspaceError("conflict", "The sent message is no longer available.");

@@ -28,6 +28,19 @@ export interface AccessBoundary {
   permitsGrant?(subject: Subject): Promise<boolean>;
   /** What the container says when it refuses an action itself, where "restricted by its project" would mislead. */
   refusal?(): WorkspaceError;
+  /**
+   * Whom the container gives a role by membership rather than by grants, as a shared drive gives its members. Asked
+   * only to say who would gain by a move (`Authorization.gains`), never to decide a check.
+   */
+  members?(): Promise<{ subject: Subject; role: Role }[]>;
+}
+
+/** Someone who would hold a role on a resource, or a higher one than now, once it is placed elsewhere. */
+export interface AudienceGain {
+  subject: Subject;
+  role: Role;
+  /** The role they hold now, when they hold one. */
+  had?: Role;
 }
 
 /** Where a resource sits: who owns it and the folders above it, nearest first. */
@@ -91,6 +104,15 @@ export interface Authorization {
   explain(context: ExecutionContext, resource: ResourceRef): Promise<AccessExplanation>;
   /** Who has access and the settings in effect. Needs `list_access`; the caller's own part is in `explain`. */
   access(context: ExecutionContext, resource: ResourceRef): Promise<AccessList>;
+  /**
+   * Who would gain a role on a resource, or a higher one, were it placed at `after` instead of at `before`, where it is:
+   * moving a file into a folder shared with others is sharing it (AGP-024, issue #481). Counted by subject, from the
+   * owner, the container's members and the grants on the resource and the folders above it, sorted, with the caller's
+   * own person left out. Refuses as `access` does unless the caller may list who has access at both places, so that it
+   * tells nobody what they could not list. Joins a transaction under `withTransactionReads` like any check. Optional,
+   * for implementations made before it.
+   */
+  gains?(context: ExecutionContext, resource: ResourceRef, before: Placement, after: Placement): Promise<AudienceGain[]>;
   /** Checks that a source may be exported and shared with the audiences of these resources, without changing any grants. */
   checkPublication?(context: ExecutionContext, source: ResourceRef, audiences: ResourceRef[]): Promise<void>;
   /** Gives a subject a role: `share`, and no higher than the giver's own. A subject that has a role there already gets this one. */

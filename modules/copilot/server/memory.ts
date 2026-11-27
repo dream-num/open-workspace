@@ -1,11 +1,11 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
+import type { CopilotRepository, StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "./repository.ts";
 
 /* Conversations and runs in memory: the repository's second implementation, for tests. */
 export function memoryCopilot(): CopilotRepository {
   let state = {
     sessions: new Map<string, StoredSession>(), runs: new Map<string, StoredRun>(), agents: new Map<string, StoredAgent>(), notes: new Map<string, StoredNote>(),
-    work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(), proposals: new Map<string, StoredProposal>(),
+    work: new Map<string, StoredWork>(), inbox: new Map<string, StoredInboxItem>(),
     activity: new Map<string, StoredActivity>(), failures: new Map<string, StoredFailure>(),
     skills: new Map<string, StoredSkill>(), skillStates: new Map<string, StoredSkillState>(),
   };
@@ -97,17 +97,6 @@ export function memoryCopilot(): CopilotRepository {
       let taken = 0;
       for (const id of ids) if (state.inbox.delete(`${key(workspace, person)}\n${id}`)) taken++;
       return taken;
-    },
-    async putProposal(proposal, expectedState) {
-      const previous = state.proposals.get(key(proposal.workspace, proposal.id));
-      if (expectedState === undefined ? previous !== undefined : previous?.state !== expectedState || previous.person !== proposal.person) return false;
-      state.proposals.set(key(proposal.workspace, proposal.id), copy(proposal));
-      return true;
-    },
-    async proposal(workspace, id) { const found = state.proposals.get(key(workspace, id)); return found && copy(found); },
-    async proposals(workspace, person, { state: wanted, limit }) {
-      return [...state.proposals.values()].filter((entry) => mine(entry, workspace, person) && (!wanted || entry.state === wanted))
-        .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
     async addActivity(entry) { state.activity.set(key(entry.workspace, entry.id), copy(entry)); },
     async activity(workspace, id) { const found = state.activity.get(key(workspace, id)); return found && copy(found); },

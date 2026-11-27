@@ -42,8 +42,9 @@ const promptInput: JsonSchema = {
   description: "How the person gave it: text when typed, the default, or voice when it was said and a speech engine wrote it down. A spoken one is treated exactly as a typed one; the conversation only marks it as spoken.",
 };
 const ask: JsonSchema = {
-  type: "object", required: ["id", "call", "capability", "effect", "question"], description: "A call the run waits to be allowed: answer it with copilot.run.answer.",
-  properties: { id: { type: "string" }, call: { type: "string" }, capability: { type: "string" }, effect: { type: "string" }, question: { type: "string" } },
+  type: "object", required: ["id", "call", "capability", "effect", "question"],
+  description: "A call the run waits to be allowed: a request for the confirmation of that act, by its id, which its person decides on the request's page (link) or with workspace.request.decide; workspace.request.get says where it stands.",
+  properties: { id: { type: "string", description: "The request's id." }, call: { type: "string" }, capability: { type: "string" }, effect: { type: "string" }, question: { type: "string" }, link: { type: "string", description: "The page that decides it, after the origin." } },
 };
 /* What a task reads time in and what it found (G8). */
 const plainDate: JsonSchema = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "A calendar date, such as 2026-11-30." };
@@ -211,7 +212,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
     define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope; skills?: string[]; timeZone?: string; firstDayOfWeek?: WeekDay; businessCalendar?: { id: string; version?: number }; language?: string }>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,
       acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls that leave the workspace or cannot be undone wait for copilot.run.answer. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. The times the prompt names are worked out when the run starts, in the caller's time zone, week rule and a business calendar unless the task names its own (timeZone, firstDayOfWeek, businessCalendar), and kept with the run as time; while one of them is ambiguous, Copilot asks, and calls that change something with a date or a time in them are refused until the person says which, by copilot.run.steer or in the next turn. Answers at once with the run; follow it with copilot.run.read.",
+      description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls the agent's rules ask first about wait for a request its person decides on the request's page or with workspace.request.decide, and then run once. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. The times the prompt names are worked out when the run starts, in the caller's time zone, week rule and a business calendar unless the task names its own (timeZone, firstDayOfWeek, businessCalendar), and kept with the run as time; while one of them is ambiguous, Copilot asks, and calls that change something with a date or a time in them are refused until the person says which, by copilot.run.steer or in the next turn. Answers at once with the run; follow it with copilot.run.read.",
       input: {
         type: "object", required: ["prompt"], additionalProperties: false,
         properties: {
@@ -238,14 +239,6 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       return { run: view, ...said };
     }),
 
-    define<{ id: string; ask: string; allow: boolean }>({
-      ...command, id: "copilot.run.answer", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: whileRunning },
-      acts: [{ act: "respond", resource: "copilot.run" }],
-      description: "Answers the question a run of the caller's waits on: whether Copilot may make the call it asked about, one that leaves the workspace or cannot be undone. Declined, the call is not made and Copilot is told not to try it again. Answers with the run.",
-      input: { type: "object", required: ["id", "ask", "allow"], additionalProperties: false, properties: { id, ask: { type: "string", description: "The question's id, from the run's ask." }, allow: { type: "boolean" } } },
-      output: run,
-    }, ({ id: runId, ask: question, allow }, call) => runs.answer(runId, question, allow, call), { authorizeResult: authorizeRunResult }),
-
     define<{ id: string; text: string; input?: PromptInput }>({
       ...command, id: "copilot.run.steer", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: whileRunning },
       acts: [{ act: "edit", resource: "copilot.run" }],
@@ -256,7 +249,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
 
     define<{ id: string }>({
       ...command, id: "copilot.run.cancel", acts: [{ act: "cancel", resource: "copilot.run" }], idempotent: true,
-      description: "Stops a run of the caller's: the model call and the tool call it is in are let go, a question it waits on is declined, and what it already did stays done. Answers with the run once it has stopped; a run that has ended is answered as it is.",
+      description: "Stops a run of the caller's: the model call and the tool call it is in are let go, a request it waits on is taken back, and what it already did stays done. Answers with the run once it has stopped; a run that has ended is answered as it is.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id } },
       output: run,
     }, ({ id: runId }, call) => runs.cancel(runId, call), { authorizeResult: authorizeRunResult }),

@@ -20,6 +20,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
 import { createTimeService } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
@@ -114,7 +115,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -167,10 +168,12 @@ export const copilot: ServerModule = {
     const events = services.find(EVENTS);
     const authorization = services.find(AUTHORIZATION);
     const notifications = services.find(NOTIFICATIONS);
+    // What a person's agent asks of them is a request (AP3): its runs wait for one, its proposals are one.
+    const requests = services.find(REQUESTS);
     notifications?.catalog("copilot", notificationTexts);
 
     // A conversation is its person's alone: the live channel and subscriptions hear of it only for them.
-    // An agent's work, its proposals and its activity are its person's alone, as its events are (WA2).
+    // An agent's work and its activity are its person's alone, as its events are (WA2).
     authorization?.register({
       type: AGENT_RESOURCE,
       async resolve(workspace, ids) {
@@ -222,15 +225,15 @@ export const copilot: ServerModule = {
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
-    const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships });
+    const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships, ...(requests ? { requests } : {}) });
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
-    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration }));
+    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
-      tasks, audit: services.find(AUDIT_LOG), approvalsInProcess: config.roles.includes("api"), taskModel: (context) => models.available(CHAT_USE, context),
+      tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time: services.find(TIME) ?? createTimeService(),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {

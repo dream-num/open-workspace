@@ -33,6 +33,9 @@ for (const viewport of chatViewports) {
       for (const text of ["Prepare the monthly summary.", "test-chat", "Monthly reports", "fixture-room"]) await expect(card).toContainText(text);
       const question = "May the agent send the monthly summary to the finance team?";
       await expect(card.getByText(question, { exact: true })).toBeVisible();
+      // What the call would be made with is shown beside the question (requirements-agent-permissions, section 11 item 28).
+      await expect(card.getByRole("heading", { name: "What it would be done with" })).toBeVisible();
+      await expect(card.getByText(/finance@example\.com/)).toBeVisible();
       const allow = button(owner, "Allow"), decline = button(owner, "Decline"), cancel = button(owner, "Cancel task");
       await expect(allow).toBeEnabled();
       await expect(decline).toBeEnabled();

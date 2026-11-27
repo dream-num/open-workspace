@@ -15,6 +15,29 @@ export interface InstallationCredential extends PlatformCredentialField {
   value?: string;
 }
 
+/**
+ * A connection the workspace keeps open to receive from a platform that delivers only that way (BRG-061; Discord's
+ * Gateway): `connected` since when; `reconnecting` with the reason it is not, and since when; `off` while the
+ * installation is not active. The reasons: `starting` (a worker opens it), `unheld` (no worker holds it: none runs, or
+ * the one that held it stopped and another takes it once its lease lapses), `dropped` (it closed and is opened again),
+ * `unreachable` (the platform could not be reached), `intents` (the platform refused what the connection asks to
+ * receive: the app's settings on the platform allow it), `rate_limited` and `session_limit` (the platform asked to
+ * wait), `another_application` (the credentials are another app's than the installation's), `rejected` (the platform
+ * refused the connection for another reason).
+ */
+export const keptConnectionStates = ["connected", "reconnecting", "off"] as const;
+export const keptConnectionReasons = ["starting", "unheld", "dropped", "unreachable", "intents", "rate_limited", "session_limit", "another_application", "rejected"] as const;
+export type KeptConnectionReason = (typeof keptConnectionReasons)[number];
+/** What the platform says of the app that an administrator should know: `public_bot`, anyone with the bot's address
+ * may add it to a server of theirs. */
+export const keptConnectionNotes = ["public_bot"] as const;
+export interface InstallationConnection {
+  state: (typeof keptConnectionStates)[number];
+  reason?: KeptConnectionReason;
+  since?: number;
+  notes?: (typeof keptConnectionNotes)[number][];
+}
+
 export const installationStates = ["pending", "active", "off"] as const;
 export type InstallationState = (typeof installationStates)[number];
 export interface ChatInstallation {
@@ -34,6 +57,8 @@ export interface ChatInstallation {
   revokedAt?: number;
   /** One entry for each credential the platform declares, in its order. */
   credentials: InstallationCredential[];
+  /** On a platform that delivers over a connection the workspace keeps (`keptConnection`), where that connection stands. */
+  connection?: InstallationConnection;
   createdAt: number;
   updatedAt: number;
   createdBy: string;
@@ -49,10 +74,13 @@ const state = { type: "string", enum: installationStates };
 const time = { type: "integer" };
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)) =>
   ({ type: "object" as const, additionalProperties: false, properties, required });
+export const installationConnectionSchema = object({ state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons }, since: time,
+  notes: { type: "array", items: { enum: keptConnectionNotes } } }, ["state"]);
 export const chatInstallationSchema = object({
   id, platform: id, installation: id, botUserId: id, state, appName: id, manifest: platformManifestSchema, requestUrl: id,
   verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time,
-  credentials: { type: "array", items: object({ id, secret: flag, set: flag, value: id }, ["id", "secret", "set"]) }, createdAt: time, updatedAt: time, createdBy: id,
+  credentials: { type: "array", items: object({ id, secret: flag, set: flag, value: id }, ["id", "secret", "set"]) },
+  connection: installationConnectionSchema, createdAt: time, updatedAt: time, createdBy: id,
 }, ["id", "platform", "state", "appName", "manifest", "credentials", "createdAt", "updatedAt", "createdBy"]);
 
 const prefix = "identity.platform";
@@ -67,14 +95,14 @@ export const chatPlatformCapabilities = {
   platforms: {
     ...query, id: `${prefix}.list`,
     acts: [{ act: "read", resource: "workspace.catalog" }],
-    description: "Lists the chat platforms registered on this server, the operations each supports and the credentials an installation of each needs, by id and whether it is a secret.",
-    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id },
+    description: "Lists the chat platforms registered on this server, the operations each supports and the credentials an installation of each needs, by id and whether it is a secret. keptConnection is true for a platform that delivers over a connection the workspace's workers keep open, which needs no public address.",
+    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id, keptConnection: flag },
       ["platform", "supports", "credentials"]) },
   },
   create: {
     ...command, id: `${prefix}.installation.create`,
     acts: [{ act: "create", resource: "identity.app", undo: "identity.platform.installation.remove" }],
-    description: "Creates a pending installation and returns the manifest and, once the installation id is known, the public events URL. The installation id is given here, except on a platform whose list entry names installationFrom: there it is the value of that credential, entered with update, and is refused here. A manual bot user id is accepted only on platforms without token-based identification.",
+    description: "Creates a pending installation and returns the manifest and, once the installation id is known, the public events URL, which a platform with a kept connection has none of. The installation id is given here, except on a platform whose list entry names installationFrom: there it is the value of that credential, entered with update, and is refused here. A manual bot user id is accepted only on platforms without token-based identification.",
     input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform"]),
     output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }, ["installation", "manifest"]),
   },
@@ -87,7 +115,7 @@ export const chatPlatformCapabilities = {
   list: {
     ...query, id: `${prefix}.installation.list`,
     acts: [{ act: "read", resource: "identity.app" }],
-    description: "Lists the organization's chat installations with their manifest, events URL, which credentials are set, first verified request time and any revocation.",
+    description: "Lists the organization's chat installations with their manifest, events URL, which credentials are set, first verified request time and any revocation. On a platform with a kept connection, connection says whether it is connected, or why it is reconnecting, and since when.",
     output: { type: "array", items: chatInstallationSchema },
   },
   remove: {
@@ -102,6 +130,11 @@ export const chatPlatformEvents = {
   changed: {
     type: `${prefix}.installation.changed`, version: 1, description: "A chat installation was created, updated or removed, including automatic activation, first verified contact and token revocation.",
     data: object({ id, platform: id, installation: id, change: { enum: ["created", "updated", "removed"] } }, ["id", "platform", "change"]),
+  },
+  connection: {
+    type: `${prefix}.connection.changed`, version: 1,
+    description: "A connection the workers keep for an installation was connected, or is reconnecting with its reason. Every change of its state, not each message it carries.",
+    data: object({ id, platform: id, installation: id, state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons } }, ["id", "platform", "installation", "state"]),
   },
   mention: {
     type: `${prefix}.mention.received`, version: 1, description: "A signed platform mention was stored for hand-over. Its text stays in the delivery store.",

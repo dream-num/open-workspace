@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
-import { attachChatScreen, chatViewports } from "./support/chat-platforms";
+import { attachChatScreen, chatViewports, openChatPlatforms } from "./support/chat-platforms";
 
 /*
  * BAT-04 on the page (BRG-001, BRG-003, BRG-004): an administrator adds a webhook in Admin › Connections › Chat
@@ -33,11 +33,7 @@ for (const viewport of chatViewports) {
 
       await visit(page, "#/admin");
       // Chat platforms is in the console's Connections section, not Apps (the owner, 2026-11-28).
-      const home = page.getByRole("main").locator(".ad-card").filter({ has: page.getByRole("heading", { name: "Connections", exact: true }) });
-      await expect(home.getByRole("link", { name: "Chat platforms" })).toBeVisible();
-      await expect(page.getByRole("main").locator(".ad-card").filter({ has: page.getByRole("heading", { name: "Apps", exact: true }) })
-        .getByRole("link", { name: "Chat platforms" })).toHaveCount(0);
-      await home.getByRole("link", { name: "Chat platforms" }).click();
+      await openChatPlatforms(page);
       const main = page.getByRole("main");
       await expect(main.getByRole("heading", { name: "Targets" })).toBeVisible();
       await expect(main.getByText("Your organization has no chat targets.")).toBeVisible();

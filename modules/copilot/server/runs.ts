@@ -15,7 +15,7 @@ import {
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
 import type { AgentRunRequest, AgentRunUpdate } from "@open-workspace/server-core/agent-runs";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { administratorsOwnAgent, fingerprintOf, inOwnConversation, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { administratorsOwnAgent, askFirst, fingerprintOf, inOwnConversation, withinPlan, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Requests } from "@open-workspace/server-core/requests";
 import { PLAN_ACTS_MAX, requestPage, type RequestRef, type RequestState } from "@open-workspace/core/request";
 import type { Identity } from "@open-workspace/server-core/identity";
@@ -200,7 +200,20 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
 }
 
 /** What of a tool a call that waits for its person needs: what it calls and how it is named to them. */
-type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string };
+/** `shown` is what the call would be made with, shown to its person beside the question. */
+type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string; shown?: unknown };
+/** Why a mention whose speaker the platform does not prove waits for its person, as the request tells them. */
+const UNSIGNED_SPEAKER = "This was asked in a chat whose platform does not prove who wrote the message, so it waits for your yes in Open Workspace.";
+/**
+ * A mention through a chat platform whose statement of who spoke does not cover the message (Teams) may read and
+ * answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a captured
+ * token can carry another body naming them (requirements-agent-permissions 13.1, section 11 items 27 and 28). A read
+ * that sends to an outside service (open world) waits too, since it takes the person's data out of the workspace. The
+ * pipeline asks it as a request (`askFirst`); a rule that forbids still forbids.
+ */
+function confirmsChanges(live: { mention?: AgentRunRequest }, entry: Pick<CatalogEntry, "effect" | "openWorld">): boolean {
+  return live.mention?.tools === "own" && live.mention.confirmChanges === true && (entry.effect !== "none" || entry.openWorld === true);
+}
 /** A call that ended as its person's decision left it, or as a proposal: its text is what the model is told. */
 class Proposed extends Error {}
 /** How often a run that waits for a decision looks again, should the event that tells it be missed. */
@@ -328,7 +341,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Offered to agents, and over the channel the run calls by: a run a flow's step started is offered what flows are.
     const channel = acting(live).channel as Channel;
     // The calls through connections are offered one operation at a time, never as the bare capability (X8).
-    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && keep(entry));
+    // Administration is offered only in a conversation with its person there and then, never in a mention's task or
+    // a flow's step, whatever the organization allows over MCP (section 13.1 of the agent permissions).
+    return live.mention?.connector !== undefined ? [] : catalog.filter((entry) => entry.channels.includes("mcp") && entry.channels.includes(channel) && entry.availability.state === "ready" && entry.module !== "copilot" && !CALLS.has(entry.id) && entry.id !== OPERATIONS && (live.conversation === true || entry.administrative !== true) && keep(entry));
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
@@ -359,7 +374,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         try {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
-          const context: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
+          const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
+          const context = confirmsChanges(live, entry) ? askFirst(called, UNSIGNED_SPEAKER) : called;
           request = context.requestId;
           // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
           // same holds again after its person approved it, for what may have changed while they decided.
@@ -373,7 +389,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           };
           await ready();
           const started = now();
-          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: as?.description ?? entry.description, ...(as?.title ? { title: as.title } : {}) }, input, context, signal, async () => {
+          const output = await confirmed(live, call, { capability: entry.id, effect: entry.effect, description: as?.description ?? entry.description, ...(as?.title ? { title: as.title } : {}), shown: input }, input, context, signal, async () => {
             await ready();
             const refusal = await checkAction(live, { capability: entry.id, effect: entry.effect } as AgentTool, given);
             if (refusal && !refusal.allow) {
@@ -530,7 +546,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const requests = options.requests;
     if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
     const question: RunAsk = {
-      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link,
+      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined ? {} : { input: tool.shown }),
       question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {

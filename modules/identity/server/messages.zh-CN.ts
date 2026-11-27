@@ -6,6 +6,8 @@ export default {
   "identity.platformSchedule.stillPresent": "本报告仅列出该周新增或修改且仍在此处的文件。",
   "identity.platformSchedule.refused": "此服务账号没有读取每周报告的权限。",
   "identity.platformLink.invitation": "将聊天账号关联到 Open Workspace 后即可使用提及功能。请打开此链接查看并确认关联：{url}",
+  "identity.platformLink.privateRefused": "机器人无法私下给你发送关联账号的消息。请先允许该机器人给你发私信（在 Teams 中需为自己添加它的应用），然后再次提及它。",
+  "identity.platformLink.privateRefused.googlechat": "应用无法私下给你发送关联账号的消息。请在与该应用的私信中给它发消息，然后再次提及它。",
   "identity.platformAgent.queued": "你的工作区智能助理正在排队。",
   "identity.platformAgent.running": "你的工作区智能助理正在处理。",
   "identity.platformAgent.waiting": "你的工作区智能助理正在等待你在 Open Workspace 中回复。 {url}",
@@ -14,5 +16,7 @@ export default {
   "identity.platformAgent.cancelled": "你的工作区智能助理任务已取消。",
   "identity.platformAgent.replyEnded": "这次回复的授权已结束。请再次提及机器人，为新任务授权。",
   "identity.platformAgent.no_model": "你的工作区智能助理暂时不可用。",
+  "identity.platformAgent.private": "你的 Workspace Agent 已私下回答。",
+  "identity.platformAgent.privateAnswer": "{answer}\n\n只有你能看到这个回答。要把它发布到对话中，请打开 {url}",
   "identity.platformTarget.test": "这是来自 Open Workspace 的测试消息。从工作区发送到 {target} 的消息会出现在这里。",
 };

@@ -1,4 +1,4 @@
-import type { RunView } from "@open-workspace/copilot-contracts";
+import type { RunAsk, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentRuns } from "@open-workspace/server-core/agent-runs";
 import { NoTaskModel, type Runs } from "./runs.ts";
 
@@ -6,6 +6,9 @@ import { NoTaskModel, type Runs } from "./runs.ts";
 function cancelled(signal?: AbortSignal) {
   return signal?.aborted && (signal.reason?.message === "cancelled" || signal.reason?.name === "AbortError");
 }
+
+/** What the asked call would be made with, for its person's page. */
+const inputOf = (ask: RunAsk) => ask.input === undefined ? {} : { input: ask.input };
 
 /** A waiting report releases the attempt. Its next delivery follows the same run from its current question or answer. */
 export function createMentionRuns(runs: Runs): AgentRuns & Required<Pick<AgentRuns, "answer">> {
@@ -35,14 +38,14 @@ export function createMentionRuns(runs: Runs): AgentRuns & Required<Pick<AgentRu
         if (run.resumeAfter !== undefined) {
           const ended = await runs.taskOutcome(request, context);
           if (ended) return await report(ended);
-          if (run.ask) return await report({ state: "waiting_for_input", question: run.ask.question, ask: run.ask.id });
+          if (run.ask) return await report({ state: "waiting_for_input", question: run.ask.question, ask: run.ask.id, ...inputOf(run.ask) });
         }
         await report({ state: "running" });
         for await (const event of runs.follow(request.task, run.resumeAfter ?? 0, context, signal ?? stop.signal)) {
           if (signal?.aborted) break;
           if (event.type === "ask" || event.type === "answered") {
             const current = (await runs.read(request.task, context)).ask;
-            if (current) return await report({ state: "waiting_for_input", question: current.question, ask: current.id });
+            if (current) return await report({ state: "waiting_for_input", question: current.question, ask: current.id, ...inputOf(current) });
           }
           if (event.type === "run.finished") break;
         }

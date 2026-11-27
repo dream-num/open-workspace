@@ -39,9 +39,9 @@ export const targetFailureReasons: Readonly<Record<TargetFailure, string>> = {
 /** What a send answers: sent, or why not. */
 export type TargetSent = { sent: true } | { sent: false; why: TargetFailure; reason: string };
 
-/** The failure a connector's request names, in the words of a target. */
+/** The failure a connector's request names, in the words of a target: a platform that cannot answer now is unreachable. */
 export function targetFailureOf(failure: PlatformFailure["failed"]): TargetFailure {
-  return failure === "revoked" ? "credentials_refused" : failure;
+  return failure === "revoked" ? "credentials_refused" : failure === "unavailable" ? "unreachable" : failure;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -61,7 +61,7 @@ export interface WebhookPost { url: string; headers: Record<string, string>; bod
  * It builds no request for any address but the platform's own (`check`).
  */
 export interface ChatWebhook {
-  /** The platform's id, as targets name it: `slack`, `teams`, `google-chat`, `discord`, `feishu`, `lark`. */
+  /** The platform's id, as targets name it: `slack`, `teams`, `googlechat`, `discord`, `feishu`, `lark`. */
   readonly platform: string;
   /** The platform's name, as people know it. */
   readonly name: string;

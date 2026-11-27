@@ -38,6 +38,27 @@ export interface StoredChatDelivery {
   state: "handed" | "ignored";
 }
 
+/**
+ * Where an installation's kept connection stands (BRG-061), written by the worker process that holds it. Every write
+ * after the first names that holder, so that one which was cut off and replaced cannot overwrite its successor.
+ */
+export interface StoredConnection {
+  installationId: string;
+  /** The process that holds it, as its lease names it. */
+  holder: string;
+  /** The fence of that process's lease: when it took it, in the database's time. A later holder's is greater. */
+  fence: number;
+  state: "connected" | "reconnecting";
+  reason?: string;
+  /** When the state began. */
+  since: number;
+  /** What the connection left to resume from, the connector's own: never shown, never answered. */
+  resume?: string;
+  /** What the platform said of the app that an administrator should know (`keptConnectionNotes`). */
+  notes?: string[];
+  updatedAt: number;
+}
+
 export interface PlatformLinkAddress {
   organization: string;
   speaker: PlatformSpeaker;
@@ -62,6 +83,16 @@ export interface ChatPlatformRepository {
   /** Also changes the platform's id of the installation, which the caller has checked no other installation has. */
   update(row: StoredInstallation): Promise<void>;
   remove(workspace: string, id: string): Promise<void>;
+  /** The active installations whose platform's id is known, on these platforms, in every organization. */
+  activeOn(platforms: readonly string[]): Promise<StoredInstallation[]>;
+  connection(installationId: string): Promise<StoredConnection | undefined>;
+  /**
+   * Makes `holder` the holder of an installation's connection under `fence`, starting, and keeps what is left to
+   * resume from; answers nothing, and changes nothing, where a holder with a later fence has it.
+   */
+  holdConnection(installationId: string, holder: string, fence: number, at: number): Promise<StoredConnection | undefined>;
+  /** Writes the row while its holder still holds the connection under the same fence; answers whether it did. */
+  setConnection(row: StoredConnection): Promise<boolean>;
   claim(row: StoredChatDelivery): Promise<boolean>;
   delivery(installationId: string, deliveryId: string): Promise<StoredChatDelivery | undefined>;
   workspacesWithDeliveries(): Promise<string[]>;

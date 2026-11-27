@@ -28,6 +28,7 @@
 .id-abilities dt { font-size: 14px; }
 .id-abilities dd { margin: 4px 0 0; font-size: 12px; color: #444746; }
 .id-test-result { min-height: 20px; font-size: 14px; }
+.id-platform-detail p.id-connection { margin-top: 8px; }
 @media (max-width: 720px) {
   .ad-body:has(.id-platforms) > .ad-nav { display: none; }
   .ad-main:has(.id-platforms) { padding: 16px; }

@@ -15,6 +15,8 @@ export function slackConnector(botUserId?: string): ChatPlatformConnector {
     supports: slackSupport,
     credentials: slackCredentials,
     sendsWith: ["botToken"],
+    // Slack signs the request body with the signing secret, so its statement of who spoke comes with the message.
+    speakerSigned: true,
     verify: validSlackSignature,
     deliveryId: slackDeliveryId,
     read: delivery => readSlack(delivery, botUserId),

@@ -44,7 +44,8 @@ const promptInput: JsonSchema = {
 const ask: JsonSchema = {
   type: "object", required: ["id", "call", "capability", "effect", "question"],
   description: "A call the run waits to be allowed: a request for the confirmation of that act, by its id, which its person decides on the request's page (link) or with workspace.request.decide; workspace.request.get says where it stands.",
-  properties: { id: { type: "string", description: "The request's id." }, call: { type: "string" }, capability: { type: "string" }, effect: { type: "string" }, question: { type: "string" }, link: { type: "string", description: "The page that decides it, after the origin." } },
+  properties: { id: { type: "string", description: "The request's id." }, call: { type: "string" }, capability: { type: "string" }, effect: { type: "string" }, question: { type: "string" }, link: { type: "string", description: "The page that decides it, after the origin." },
+    input: { description: "What the call would be made with, as the capability takes it." } },
 };
 /* What a task reads time in and what it found (G8). */
 const plainDate: JsonSchema = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "A calendar date, such as 2026-11-30." };

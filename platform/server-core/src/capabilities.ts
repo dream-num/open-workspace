@@ -534,7 +534,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (!carried && !excepted) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: "forbidden_by_policy", rule: ruling.rule.key, level: ruling.rule.level } });
         if (!carried) asks = ruling;
       }
-      if (ruling.decision === "ask" && !confirmedInput) {
+      // A terminal its person trusts (a device sign-in, requirements-agent-permissions.md section 11, item 23): until
+      // then "ask first" is the person's own asking for the calls through that grant, and the record says it ran so.
+      // A rule that forbids still forbids, above; nothing else is skipped.
+      const trustedUntil = context.delegation?.trustedUntil;
+      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && trustedUntil !== undefined && trustedUntil > now()) {
+        operation.trusted = { rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil };
+      } else if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
         if (own || !options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
         asks = ruling;

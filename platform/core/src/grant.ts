@@ -156,7 +156,6 @@ const resourceKindFlags = {
   "copilot.memory": true, // A memory saved by or for a person's assistant.
   "copilot.session": true, // A Copilot conversation and its saved history.
   "copilot.run": true, // A single Copilot run with its input, output and control messages.
-  "copilot.proposal": true, // A proposed action awaiting a person's decision in Copilot.
   "copilot.activity": true, // A recorded act in an agent's activity history.
   "copilot.skill": true, // An assistant skill, its template and its publication state.
   "admin.setting": true, // A named deployment, organization or group setting and its history.

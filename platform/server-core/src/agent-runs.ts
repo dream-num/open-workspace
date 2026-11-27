@@ -47,12 +47,18 @@ export const AGENT_RUNS = token<AgentRuns>("workspace.agent-runs", "run a person
  * and its calls are then the person's, checked as any of theirs are, and not steps of the app's task, which would be
  * held to the items the person gave the app. `report` still runs in the caller's task, so what the app sends for the
  * run stays within that task and its receipt. The context names the person alone: a delegation is refused, and the
- * task's admitted reach, kept under symbols, is not passed on.
+ * task's admitted reach, kept under symbols, is not passed on. It is refused outside an app's delegated task, and for
+ * anyone but that task's person in its organization.
  */
 export function startOwnRun(runs: AgentRuns, request: AgentRunRequest & { tools: "own" }, context: ExecutionContext,
   report: (update: AgentRunUpdate) => Promise<void>, signal?: AbortSignal): Promise<void | { reason: AgentRunStartReason }> {
   if (context.actor.kind !== "person" || agentCall(context)) {
     return Promise.reject(new WorkspaceError("forbidden", "Only a person's own context starts their own agent."));
+  }
+  // Only from inside the app's task that carried this person's asking, and for that person alone.
+  const task = taskPrincipal.getStore();
+  if (!task?.delegation || task.workspace !== context.workspace || task.actor.id !== context.actor.id || task.actor.kind !== context.actor.kind) {
+    return Promise.reject(new WorkspaceError("forbidden", "A person's own run starts only from the app's task that carried their asking."));
   }
   const inTask = AsyncResource.bind(report);
   // The named fields alone: what a queue admitted the app's task with is kept under symbols, and stays with that task.

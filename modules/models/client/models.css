@@ -18,6 +18,10 @@
 .md-sub { display: block; margin-top: 2px; color: #5f6368; font-size: 12px; line-height: 16px; word-break: break-word; }
 .md-warn { color: #b06000; }
 .md-off td { color: #5f6368; }
+/* The month's cost by line, under the budget: a narrow two-column table, the line's name as its row header. */
+.md-meters { max-width: 480px; margin: 0 0 16px; }
+.md-meters th { width: 70%; text-align: left; font-weight: 400; color: #1f1f1f; }
+.md-meters td { text-align: right; font-variant-numeric: tabular-nums; }
 .md-problem { display: flex; flex-direction: column; gap: 4px; max-width: 280px; color: #444746; font-size: 12px; line-height: 16px; }
 .md-problem .ad-status { align-self: flex-start; }
 .md-chips { display: flex; flex-wrap: wrap; gap: 4px; }

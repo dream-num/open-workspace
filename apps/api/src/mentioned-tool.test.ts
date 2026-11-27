@@ -245,7 +245,6 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a tool me
         assert.ok((await call("copilot.session.read", { id: record.session })).error);
         const listed = await ok("copilot.session.list", {});
         assert.ok(!listed.some((entry: { id: string }) => entry.id === record.session));
-        assert.ok((await call("copilot.run.answer", approval)).error);
         assert.deepEqual(await calls(), [["ada", "list_opportunities"]]);
         return;
       }

@@ -37,8 +37,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # action-setup replaces its installation directory on each job. Keep the store outside it and the checkout.
-      - run: pnpm install --frozen-lockfile --prefer-offline --store-dir "$RUNNER_TOOL_CACHE/open-workspace-pnpm-store"
+      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
+      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
+      # known where a job's environment is declared, so the step sets it.
+      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm build
       - run: pnpm build:render
       - name: Browser tests

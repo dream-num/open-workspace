@@ -7,7 +7,7 @@ import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
-import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
+import { ADMINISTRATION_RULE, askedInPerson, askFirst, contextFor, createRegistry, withinPlan, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
@@ -599,20 +599,107 @@ test("a rule that forbids and may be excepted asks the administrator it names, a
   assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_admin", "waiting"]);
   const id = first.detail.request!.id;
   assert.equal((await refused(requests.decide(signedIn(), id, "approve"))).code, "not_found");
-  // The person's own agent cannot be excepted by its person's answer.
+  // The person's own agent cannot be excepted by its person's answer, nor by its module asking first.
   const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
-  assert.deepEqual((await refused(registry.execute("notes.note.send", quote, confirmedAgentCall(own, fingerprintOf("notes.note.send", quote))))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
+  assert.deepEqual((await refused(registry.execute("notes.note.send", quote, askFirst(own, "Mochi proposes it.")))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
   assert.equal((await requests.decide(signedIn("root", "admin"), id, "approve")).kind, "exception");
   assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
   assert.equal(sent.length, 1);
 });
 
+test("a person's own agent is asked by a request like an app, decided by its person alone, and runs once (AP3, #480)", async () => {
+  const { registry, requests, sent, signedIn, refused } = confirming();
+  const own = (): ExecutionContext => ({ ...person(), actor: { ...person().actor, agent: { id: "agent-1", name: "Mochi" } } });
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, own()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  const id = first.detail.request!.id;
+  const shown = await requests.get(signedIn(), id);
+  assert.deepEqual([shown.kind, shown.app, shown.mayDecide, shown.deciders], ["confirmation", { client: "agent:agent-1", name: "Mochi" }, true, [{ kind: "person", id: "u1" }]]);
+  // The agent follows what it asked and never answers it.
+  assert.deepEqual((await requests.list(own(), {})).map((request) => request.id), [id]);
+  assert.equal((await refused(requests.decide(own(), id, "approve"))).code, "forbidden");
+  await requests.decide(signedIn(), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, own()), { id: "sent-1" });
+  assert.equal((await refused(registry.execute("notes.note.send", { to: ["li@example.com"] }, own()))).detail.request?.state, "waiting", "another act is asked about");
+  assert.equal(sent.length, 1);
+});
+
+test("a module asks its person first whatever the rules say, with why, and the act runs once approved", async () => {
+  const allows: AgentPolicy = { async decide(_context, { effect }) { return { decision: "allowed", rule: { key: effect, level: "default" }, because: "" }; } };
+  const { registry, requests, sent, signedIn, refused } = confirming(allows);
+  const own = (): ExecutionContext => ({ ...person(), actor: { ...person().actor, agent: { id: "agent-1", name: "Mochi" } } });
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, askFirst(own(), "Mochi noticed you send this every Monday.", { key: "copilot.proposal", level: "person" })));
+  const id = first.detail.request!.id;
+  const shown = await requests.get(signedIn(), id);
+  assert.deepEqual([shown.message, shown.rule], ["Mochi noticed you send this every Monday.", { key: "copilot.proposal", level: "person" }]);
+  assert.equal(sent.length, 0);
+  await requests.decide(signedIn(), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, askFirst(own(), "Mochi noticed you send this every Monday.")), { id: "sent-1" });
+  // Without being asked first the rules allow it at once, as before.
+  assert.deepEqual(await registry.execute("notes.note.send", { to: ["li@example.com"] }, own()), { id: "sent-2" });
+});
+
 test("an app cannot show its person's answer itself: only a task carries an approved request's", async () => {
   const { registry, sent, app, refused } = confirming();
   const quote = { to: ["chen@example.com"] };
-  const forged = confirmedAgentCall(app(), fingerprintOf("notes.note.send", quote));
-  assert.equal((await refused(registry.execute("notes.note.send", quote, forged))).detail.request?.state, "waiting");
+  assert.equal((await refused(registry.execute("notes.note.send", quote, app()))).detail.request?.state, "waiting");
   assert.equal(sent.length, 0);
+});
+
+test("an administrator's own agent administers whatever administration over MCP says, asked once for a whole plan (section 13.1)", async () => {
+  const requests = createRequests({ repository: memoryRequests() });
+  const changed: unknown[] = [];
+  const audit = memoryAudit();
+  const registry = createRegistry({ requests, audit, idempotency: memoryIdempotency(), administrationOverMcp: async () => false });
+  const settingInput = { type: "object" as const, required: ["key"], properties: { key: { type: "string" }, value: {} } };
+  registry.register([
+    note({ definition: definition({ id: "notes.setting.change", effect: "write", administrative: true, channels: ["http", "cli"], leftOut: { mcp: "Administration.", automation: "Administration." }, input: settingInput }), run: (given) => { changed.push(given); return { changed: changed.length }; } }),
+    note({ definition: definition({ id: "notes.setting.list", kind: "query", effect: "none", administrative: true, input: { type: "object", properties: {} }, channels: ["http", "cli"], leftOut: { mcp: "Administration.", automation: "Administration." } }), run: () => ({ settings: [] }) }),
+  ]);
+  const admin = contextFor({ user: { id: "root", name: "Root" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "mcp");
+  const agentOf = (context: ExecutionContext): ExecutionContext => ({ ...context, actor: { ...context.actor, agent: { id: "agent-root", name: "Mochi" } } });
+  const member = { ...person(), actor: { ...person().actor, agent: { id: "agent-u1", name: "Pip" } } };
+  const signedIn = () => contextFor({ user: { id: "root", name: "Root" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "http");
+  const refused = async (work: Promise<unknown>) => {
+    try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as unknown as { code: string; detail: { resolution: string; request?: { id: string; state: string } } }; throw error; }
+    return assert.fail("it was not refused");
+  };
+  // An outside app and a member's agent are not offered administration while it is closed to programs.
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, admin))).code, "unsupported");
+  assert.equal((await refused(registry.execute("notes.setting.list", {}, member))).code, "unsupported");
+  // The administrator's own agent reads at once, and a change outside a plan is asked about on its own.
+  assert.deepEqual(await registry.execute("notes.setting.list", {}, agentOf(admin)), { settings: [] });
+  const alone = await refused(registry.execute("notes.setting.change", { key: "a", value: 1 }, agentOf(admin)));
+  assert.equal(alone.detail.request?.state, "waiting");
+  assert.equal((await requests.get(signedIn(), alone.detail.request!.id)).rule?.key, ADMINISTRATION_RULE.key);
+
+  // A plan of two acts, each bound as it would run.
+  const acts = [{ key: "b", value: 2 }, { key: "c", value: 3 }];
+  const bound = await Promise.all(acts.map((input) => registry.planned("notes.setting.change", input, agentOf(admin))));
+  assert.deepEqual(bound.map((each) => each.act.capability), ["notes.setting.change", "notes.setting.change"]);
+  const plan = await requests.plan(agentOf(admin), {
+    title: "Turn b and c on", runbook: "admin-notes",
+    acts: bound.map((each, index) => ({ capability: each.definition.id, description: each.definition.description, effect: each.definition.effect, input: acts[index], fingerprint: each.fingerprint })),
+  });
+  assert.equal((await requests.plan(agentOf(admin), { title: "Again", acts: bound.map((each, index) => ({ capability: each.definition.id, description: "", effect: "write", input: acts[index], fingerprint: each.fingerprint })) })).id, plan.id, "the same set asked again is the same plan");
+  await assert.rejects(requests.plan(admin, { title: "x", acts: [] }), /own Workspace Agent/);
+  const view = await requests.get(signedIn(), plan.id);
+  assert.deepEqual([view.kind, view.plan?.acts.map((act) => act.input), view.plan?.runbook, view.mayDecide], ["plan", acts, "admin-notes", true]);
+  // Before it is approved, an act of it is asked about as any.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(agentOf(admin), plan.id)))).detail.request?.state, "waiting");
+  await requests.decide(signedIn(), plan.id, "approve");
+  assert.deepEqual(await registry.execute("notes.setting.change", acts[0], withinPlan(agentOf(admin), plan.id)), { changed: 1 });
+  assert.deepEqual(await registry.execute("notes.setting.change", acts[1], withinPlan(agentOf(admin), plan.id)), { changed: 2 });
+  // Each act runs once, and one outside the set is asked about again.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(agentOf(admin), plan.id)))).code, "conflict");
+  assert.equal((await refused(registry.execute("notes.setting.change", { key: "d", value: 4 }, withinPlan(agentOf(admin), plan.id)))).detail.request?.state, "waiting");
+  assert.equal(changed.length, 2);
+  // A member's agent cannot borrow the plan.
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(member, plan.id)))).code, "unsupported");
+  const records = await audit.list({ workspace: "default", limit: 50 });
+  assert.equal(records.filter((record) => record.outcome === "done" && record.capability === "notes.setting.change" && record.operation?.confirmedBy === plan.id).length, 2);
 });
 
 test("what its person asked for themselves, verified, is not asked back; a rule that forbids still forbids", async () => {

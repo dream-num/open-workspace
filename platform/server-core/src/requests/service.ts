@@ -4,8 +4,8 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError, type Resolution } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  actCanonical, confirmedCanonical, DAY_MS, deciderKey, deciderOf, REQUEST_LIFE_DAYS, requestPage, shownOf, type ConfirmedAct,
-  type Act, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
+  actCanonical, confirmedCanonical, DAY_MS, deciderKey, deciderOf, PLAN_ACTS_MAX, REQUEST_INPUT_MAX, REQUEST_LIFE_DAYS, requestPage, shownOf, type ConfirmedAct,
+  type Act, type PlannedAct, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
 } from "@open-workspace/core/request";
 import type { ResourceUse } from "@open-workspace/core/resource";
 import type { AgentDecision } from "../agents.ts";
@@ -66,6 +66,8 @@ export interface RequestDraft {
   action?: string;
   resource?: RequestRecord["resource"];
   shown?: RequestRecord["shown"];
+  input?: RequestRecord["input"];
+  plan?: RequestRecord["plan"];
   rule?: RequestRecord["rule"];
   message?: string;
   fingerprint?: string;
@@ -101,7 +103,18 @@ export interface Requests {
    * would happen is not answered. `unresolved` says the capability could not resolve it now, as for a draft sent and
    * gone: only a confirmation whose act ran already is answered then, for the pipeline to answer from what it left.
    */
-  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean }): Promise<RequestRecord | undefined>;
+  confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean; unresolved?: boolean; message?: string; title?: string }): Promise<RequestRecord | undefined>;
+  /**
+   * An administrator's own Workspace Agent asks them once for a whole set of administration acts (section 13.1 of the
+   * agent permissions): each act as the pipeline resolved it, bound by its fingerprint. Asking the same set again while
+   * it waits answers the waiting plan. Refused for anyone but a person's own agent acting for them.
+   */
+  plan(context: ExecutionContext, draft: { title: string; runbook?: string; acts: (PlannedAct & { fingerprint: string })[] }): Promise<RequestRecord>;
+  /**
+   * For the pipeline: where an act stands in an approved plan of the caller's, by its fingerprint: the plan and the
+   * act's place in it. `undefined` when no approved plan of theirs by that id holds the act: it is asked about again.
+   */
+  planStep(context: ExecutionContext, id: string, fingerprint: string): Promise<{ request: RequestRecord; index: number } | undefined>;
   /** Marks an approved confirmation's act as run. Answers whether this call marked it. */
   used(id: string): Promise<boolean>;
   /** Where a request stands, for the task that waits for it: its state, until when it waits, and how it ended in words. */
@@ -162,6 +175,9 @@ export function refusalWith(request: RequestRecord, resolution: Resolution, beca
   return new WorkspaceError("forbidden", `Request ${request.id} ${how}`, { detail, retryable: false });
 }
 
+/** How a person's own Workspace Agent is named as the way a request came: like an app, by a client id of its own. */
+export const agentClient = (agent: string) => `agent:${agent}`;
+
 /** The most requests one list reads from the store while it looks for the caller's own. */
 const MOST_READ = 10_000;
 
@@ -218,11 +234,19 @@ export function createRequests(options: RequestsOptions): Requests {
    * task's credential did only through that same app. Another app of the same person asked nothing of it.
    */
   const askedBy = (request: RequestRecord, context: ExecutionContext) => request.asker.id === context.actor.id
-    && (!context.delegation || request.app?.client === context.delegation.client);
+    && (!context.delegation || request.app?.client === context.delegation.client)
+    && (!context.actor.agent || request.app?.client === agentClient(context.actor.agent.id));
   const sees = (request: RequestRecord, keys: string[], context: ExecutionContext) => request.workspace === context.workspace
     && (askedBy(request, context) || (!context.delegation && request.decidedBy?.id === context.actor.id)
       || (request.state === "waiting" && decidersNow(request).some((key) => keys.includes(key))));
   const unknown = () => new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
+  /**
+   * The agent or app an asking came through: the app a person connected, or the person's own Workspace Agent, which
+   * is named as `agent:<id>` so that it, like an app, sees and follows only what it asked itself.
+   */
+  const throughOf = (context: ExecutionContext): RequestRecord["app"] => context.delegation
+    ? { client: context.delegation.client, name: context.delegation.name, grant: context.delegation.grant }
+    : context.actor.agent ? { client: agentClient(context.actor.agent.id), name: context.actor.agent.name, grant: "" } : undefined;
   async function visible(context: ExecutionContext, id: string) {
     const request = await repository.get(id);
     const keys = await keysOf(context);
@@ -320,7 +344,7 @@ export function createRequests(options: RequestsOptions): Requests {
       const record: RequestRecord = {
         id: randomUUID(), workspace: context.workspace, state: "waiting", ...rest,
         asker: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind },
-        ...(context.delegation ? { app: { client: context.delegation.client, name: context.delegation.name, grant: context.delegation.grant } } : {}),
+        ...(throughOf(context) ? { app: throughOf(context)! } : {}),
         route: await settled(context.workspace, route, administratorsLast(draft.kind, context.actor)), stage: 0, lifeMs, createdAt: at, expiresAt: at + lifeMs,
         ...(context.taskId ? { task: context.taskId } : {}),
       };
@@ -359,7 +383,7 @@ export function createRequests(options: RequestsOptions): Requests {
       return undefined;
     },
 
-    async confirmation(context, definition, act, ruling, { make, renew, unresolved }) {
+    async confirmation(context, definition, act, ruling, { make, renew, unresolved, message, title }) {
       const kind: RequestKind = ruling.decision === "forbidden" ? "exception" : "confirmation";
       const fingerprint = fingerprintOfAct(act);
       // A caller's idempotency key names one operation: the same act under another key is another operation, asked
@@ -400,10 +424,39 @@ export function createRequests(options: RequestsOptions): Requests {
           : [[{ kind: "person", id: context.actor.id }]];
       const first = act.targets[0];
       const shown = act.resolved?.shown ?? shownOf(act.input);
+      const readable = kind === "confirmation" && JSON.stringify(act.input).length <= REQUEST_INPUT_MAX;
       return service.ask(context, {
-        kind, key, route, fingerprint, capability: definition.id, description: definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        kind, key, route, fingerprint, capability: definition.id, description: title?.trim() ? title.trim().slice(0, 300) : definition.description, rule: { ...ruling.rule }, ...(latest ? { after: latest.createdAt } : {}),
+        ...(message?.trim() ? { message: message.trim().slice(0, 1000) } : {}), ...(readable ? { input: act.input } : {}),
         ...(first ? { resource: { type: first.type, id: first.id } } : {}), ...(Object.keys(shown).length ? { shown } : {}),
       });
+    },
+
+    async plan(context, draft) {
+      if (context.actor.kind !== "person" || !context.actor.agent || context.delegation) {
+        throw new WorkspaceError("forbidden", "Only a person's own Workspace Agent asks them for a plan.", { detail: { resolution: "approve_yourself" } });
+      }
+      if (!draft.acts.length) throw new WorkspaceError("invalid_input", "A plan holds at least one act.");
+      if (draft.acts.length > PLAN_ACTS_MAX) throw new WorkspaceError("invalid_input", `A plan holds at most ${PLAN_ACTS_MAX} acts.`);
+      const fingerprints = draft.acts.map((act) => act.fingerprint);
+      // The same set asked again while it waits is the same plan; another set, or the same in another order, is another.
+      const key = `plan:${context.actor.id}:${agentClient(context.actor.agent.id)}:${contentDigest(fingerprints)}`;
+      const latest = await repository.latest(context.workspace, key);
+      if (latest?.state === "waiting") return latest;
+      const acts = draft.acts.map(({ fingerprint: _fingerprint, ...act }) => act);
+      return service.ask(context, {
+        kind: "plan", key, route: [[{ kind: "person", id: context.actor.id }]], description: draft.title,
+        plan: { title: draft.title, ...(draft.runbook ? { runbook: draft.runbook } : {}), acts }, payload: { fingerprints },
+        ...(latest ? { after: latest.createdAt } : {}),
+      });
+    },
+    async planStep(context, id, fingerprint) {
+      const request = await repository.get(id);
+      if (!request || request.kind !== "plan" || request.state !== "approved" || request.workspace !== context.workspace || !askedBy(request, context)
+        || !context.actor.agent || request.app?.client !== agentClient(context.actor.agent.id)) return undefined;
+      const fingerprints = (request.payload as { fingerprints?: unknown } | undefined)?.fingerprints;
+      const index = Array.isArray(fingerprints) ? fingerprints.indexOf(fingerprint) : -1;
+      return index < 0 ? undefined : { request, index };
     },
 
     used: async (id) => repository.use(id, now()),

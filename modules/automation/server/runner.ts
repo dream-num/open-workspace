@@ -10,7 +10,7 @@ import { createTimeService, instant, type ITimeService } from "@open-workspace/i
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
@@ -615,8 +615,9 @@ export function startRunner(options: RunnerOptions) {
           const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
           const step: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
           // A run a person's own agent started was decided when it started, by the agent's rule on running the flow
-          // (WSA-011); its steps are the flow's, as in a run the person started, and are not asked about one by one.
-          const asked = acting.actor.agent && !acting.delegation ? confirmedAgentCall(step, fingerprintOf(parsed.id, input)) : step;
+          // (WSA-011, section 13 of the agent permissions, item 3); its steps are the flow's, as in a run the person
+          // started, and are not asked about one by one. The run keeps who started it.
+          const asked: ExecutionContext = acting.actor.agent && !acting.delegation ? { ...step, actor: { id: step.actor.id, name: step.actor.name, kind: step.actor.kind } } : step;
           const engine = options.steps?.[parsed.id];
           let output: unknown;
           if (engine) {

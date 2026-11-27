@@ -75,6 +75,8 @@ export interface AuditRecord {
     recipients?: string[];
     /** For a call refused: the way out the refusal named (AGP-034), and the request that now waits to be decided, if one was made. */
     refusal?: { resolution?: string; request?: string };
+    /** For an act that ran once a request let it: the confirmation, or the plan of an administrator's own agent, that approved it. */
+    confirmedBy?: string;
     /** For a call answered with a task to follow: that task. */
     queued?: string;
     /** For an undo: the operation it undid. */

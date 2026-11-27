@@ -9,7 +9,7 @@ import { administers } from "@open-workspace/core/organization";
 import { CatalogError } from "@open-workspace/core/files";
 import type { ResourceRef, ResourceUse } from "@open-workspace/core/resource";
 import { callbackSchema } from "@open-workspace/core/subscription";
-import { admittedReach, approval, boundTargets, inPerson, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
+import { admittedReach, approval, boundTargets, forcedAsk, inPerson, planOf, checkItems, checkServiceTaskTargets, currentItems, itemCeiling, missingGrant, receiptRoot, sameResource, taskPrincipal, withinTask, type AgentResources, type GrantContext, type GrantStore, type TaskReach } from "./agent-grants.ts";
 import { agentCall, defaultAgentPolicy, type AgentDecision, type AgentPolicy } from "./agents.ts";
 import type { ResolvedResources } from "./agent-grants.ts";
 import type { ReadMentionTask } from "./task-credentials.ts";
@@ -17,8 +17,8 @@ import { recordedFirst, Unrecorded, withAuditNotes, type AuditRecord, type Audit
 import { actedResource, reversibleAct } from "./undo.ts";
 import { fingerprintOf, type IdempotencyRepository } from "./idempotency.ts";
 import type { RequestRecord } from "./requests/repository.ts";
-import { digestOfConfirmed, refusalWith, type Requests } from "./requests/service.ts";
-import type { ConfirmedAct } from "@open-workspace/core/request";
+import { digestOfConfirmed, fingerprintOfAct, refOf, refusalWith, type Requests } from "./requests/service.ts";
+import type { Act, ConfirmedAct, RequestRef } from "@open-workspace/core/request";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
@@ -146,6 +146,18 @@ export interface CapabilityRegistry {
    * `check`. What verifying a flow asks of each of its steps (FLW-020).
    */
   check(id: string, input: unknown, context: ExecutionContext): Promise<CheckResult>;
+  /**
+   * For a plan of an administrator's own agent (section 13.1): takes one of its acts through the pipeline as `check`
+   * does, without asking anyone, and answers the act as it would run, with what its capability resolved it to do and
+   * the fingerprint a plan binds it by. A refusal other than being asked first is thrown.
+   */
+  planned(id: string, input: unknown, context: ExecutionContext): Promise<{ definition: CapabilityDefinition; act: Act; fingerprint: string }>;
+  /**
+   * Asks for the confirmation of one act without making it (AP3), as a call that asks first would, and records the
+   * asking: the request that waits for it now, or the one already approved and not yet used. `undefined` when nothing
+   * asks first about it. A refusal for any other reason is thrown, as the call would be refused.
+   */
+  ask(id: string, input: unknown, context: ExecutionContext): Promise<RequestRef | undefined>;
   authorizeResult(id: string, input: unknown, context: ExecutionContext, output: unknown): Promise<void>;
   /**
    * For a route that stands for a capability (`ProgramRoute` in module.ts): takes the call a program's request
@@ -183,7 +195,7 @@ export interface RegistryOptions {
    * confirmation and runs once that is approved (AGP-031), and an act the caller's own access falls short of is
    * refused with a request to whoever may grant it (AGP-033). Without it such an act is refused, and nobody is asked.
    */
-  requests?: Pick<Requests, "confirmation" | "access" | "used">;
+  requests?: Pick<Requests, "confirmation" | "access" | "used" | "planStep">;
   /**
    * The modules the organization turned off (EXT-11). A module that is off has its capabilities in the catalog as
    * `not_enabled`, out of MCP's list, and refused. Asked once per catalog and once per call.
@@ -276,10 +288,31 @@ function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
   return { ...definition, input: { ...definition.input, properties: { ...properties, callback: callbackSchema } } };
 }
 
-/** Server-only proof of the exact tool input the inside agent showed its person. */
-export function confirmedAgentCall(context: ExecutionContext, fingerprint: string): ExecutionContext {
-  return Object.assign({ ...context }, { [approval]: fingerprint });
+/**
+ * A call its module asks its person about whatever the rules say, as a proposal of a person's own agent is (AP3): it
+ * is confirmed by a request like an act a rule asks first about, and runs once that is approved. A rule that forbids
+ * still forbids. `because` is what the person is told of why it is asked.
+ */
+export function askFirst(context: ExecutionContext, because: string, rule?: { key: string; level: string }, title?: string): ExecutionContext {
+  return Object.assign({ ...context }, { [forcedAsk]: { because, ...(rule ? { rule } : {}), ...(title ? { title } : {}) } });
 }
+/**
+ * A call of an administrator's own agent made under the plan `request` (section 13.1): an act the approved plan holds
+ * runs without being asked again, under its own idempotency key; any other is asked about on its own.
+ */
+export function withinPlan(context: ExecutionContext, request: string): ExecutionContext {
+  return Object.assign({ ...context }, { [planOf]: request });
+}
+/**
+ * Whether the context is an administrator's own Workspace Agent acting for them, in person and through no app: it may
+ * call administration capabilities whether or not the organization opened administration to programs, and asks its
+ * administrator first, for a whole plan or act by act (section 13.1). `workspace.mcpAdministration` governs apps.
+ */
+export function administratorsOwnAgent(context: ExecutionContext): boolean {
+  return context.actor.kind === "person" && Boolean(context.actor.agent) && !context.delegation && (administers(context.role) || context.scopes.includes("admin"));
+}
+/** The rule an administrator's own agent's administration act is asked by, outside an approved plan. */
+export const ADMINISTRATION_RULE = { key: "workspace.administrationByAgent", level: "default" } as const;
 /**
  * Server-only proof that the context's person asked for exactly this call themselves, a moment ago and verified, as by
  * a mention their chat platform signed (AGP-060). A rule that says "ask first" has its answer in the asking, so the
@@ -341,7 +374,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     if (!definition.administrative || definition.channels.includes("mcp")) return definition.channels;
     return administrationOpened ? [...definition.channels, "mcp"] : definition.channels;
   }
-  const opened = async (context: ExecutionContext) => await options.administrationOverMcp?.(context.workspace) ?? false;
+  const opened = async (context: ExecutionContext) => administratorsOwnAgent(context) || (await options.administrationOverMcp?.(context.workspace) ?? false);
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
 
   return {
@@ -429,6 +462,27 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (error instanceof WorkspaceError) return { refusal: error.toBody(), findings: [] };
         throw error;
       }
+    },
+
+    async ask(id, input, context) {
+      const recording: Recording = { operation: {}, operationId: operationIdOf(context) };
+      try {
+        const { confirmation, askAgain } = await admitted(id, input, context, recording);
+        // One whose act ran already holds for that act alone: the same act asked about again is a new request.
+        if (confirmation?.usedAt !== undefined) throw await askAgain!();
+        return confirmation ? refOf(confirmation) : undefined;
+      } catch (error) {
+        noteRefusal(error, context, recording);
+        await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", recording);
+        const asked = error instanceof WorkspaceError ? (error.toBody().detail as { request?: RequestRef } | undefined)?.request : undefined;
+        if (asked?.state === "waiting") return asked;
+        throw error;
+      }
+    },
+
+    async planned(id, input, context) {
+      const { definition, planned } = await admitted(id, input, context, undefined, true, false, true);
+      return { definition, act: planned!, fingerprint: fingerprintOfAct(planned!) };
     },
 
     async admitRoute(id, input, context) {
@@ -520,9 +574,16 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const decided = await policy.decide(context, definition);
       // A service account has no person who could be asked: a rule nobody set does not ask it, and what it may do
       // was given to it on each resource. A rule that a level did set asks those who answer for it.
-      const ruling: AgentDecision = decided.decision === "ask" && decided.rule.level === "default" && context.actor.kind === "service" ? { ...decided, decision: "allowed" } : decided;
-      // A person's own agent asks through Copilot, which shows its proposals. An outside app's act, and a service
-      // account's, is asked about by a request: it is made once the act is known, after every other check.
+      let ruling: AgentDecision = decided.decision === "ask" && decided.rule.level === "default" && context.actor.kind === "service" ? { ...decided, decision: "allowed" } : decided;
+      // What its module asks its person about whatever the rules say, and an administrator's own agent's
+      // administration act, are asked first unless a rule forbids them (section 13.1).
+      const forced = (context as GrantContext)[forcedAsk];
+      if (ruling.decision !== "forbidden" && forced) ruling = { decision: "ask", rule: forced.rule ?? ruling.rule, because: forced.because };
+      else if (ruling.decision === "allowed" && definition.administrative && definition.effect !== "none" && administratorsOwnAgent(context)) {
+        ruling = { decision: "ask", rule: { ...ADMINISTRATION_RULE }, because: "Your agent asks you before each administration act, or once for a whole plan of them." };
+      }
+      // Every agent's act, a person's own agent's too, is asked about by a request: it is made once the act is known,
+      // after every other check, and decided by the person on the request's page.
       const own = !context.delegation && context.actor.kind !== "service";
       if (ruling.decision === "forbidden") {
         operation.rule = auditedRule(ruling);
@@ -536,7 +597,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
       if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
-        if (own || !options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
+        if (!options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
         asks = ruling;
       }
     }
@@ -567,7 +628,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   /** Steps 2 to 6 of the pipeline: what a call must pass before its implementation may run, or be checked. */
-  async function admitted(id: string, input: unknown, caller: ExecutionContext, recording: Recording = { operation: {}, operationId: "" }, checking = false, fromRoute = false) {
+  async function admitted(id: string, input: unknown, caller: ExecutionContext, recording: Recording = { operation: {}, operationId: "" }, checking = false, fromRoute = false, planning = false) {
     const { operation } = recording;
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
@@ -594,12 +655,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       throw new WorkspaceError("unsupported", `${id} is not offered over ${context.channel}.`);
     }
     const shown = context[approval] && context[approval] === fingerprintOf(id, input) ? context[approval] : undefined;
-    // A person's own agent shows its person's answer itself (Copilot's proposals). For an app and a service account
-    // only a task carries one: that of the request approved before the task was made, kept in its admitted reach.
-    const answered = (!context.delegation && context.actor.kind !== "service") || context[inPerson] === true
-      || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
+    // Only a task carries an answer: that of the request approved before the task was made, kept in its admitted
+    // reach. A person's own agent has no other proof than an app has (#480), save their asking in person.
+    const answered = context[inPerson] === true || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
     let confirmedInput = shown && answered ? shown : undefined;
-    const asks = await checkCaller(capability, definition, context, operation, confirmedInput);
+    let asks = await checkCaller(capability, definition, context, operation, confirmedInput);
     let given = input ?? {};
     // A route checks its own request; of the capability's input it gives what names the resources.
     if (!fromRoute && !validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
@@ -698,25 +758,53 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     let confirmation: RequestRecord | undefined;
     let askAgain: ((resolved?: ConfirmedAct) => Promise<WorkspaceError>) | undefined;
     let foreseen: ConfirmedAct | undefined;
-    if (asks && options.requests) {
-      const requests = options.requests;
-      // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
-      let unresolved: unknown;
+    let unresolved: unknown;
+    let resolvedOnce = false;
+    // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
+    const foresee = async () => {
+      if (resolvedOnce) return;
+      resolvedOnce = true;
       if (capability.confirmation) {
         try { foreseen = await capability.confirmation(values, context); } catch (error) { unresolved = error ?? new Error("unresolved"); }
       }
-      // The address told when a task ends receives its outcome: it is part of what is confirmed.
-      const called = { capability: id, input: callback ? { ...values, callback } : values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
+    };
+    // The address told when a task ends receives its outcome: it is part of what is confirmed.
+    const called = { capability: id, input: callback ? { ...values, callback } : values, targets: targets.map(({ type, id: target }) => ({ type, id: target })) };
+    if (planning) {
+      // A plan binds each act as it would run now: what was resolved and its fingerprint (section 13.1).
+      await foresee();
+      if (unresolved !== undefined) throw unresolved;
+      const act: Act = foreseen ? { ...called, resolved: foreseen } : called;
+      return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, planned: act };
+    }
+    // An act the approved plan of an administrator's own agent holds is what its administrator approved: it runs
+    // without being asked again, once, under the plan's key for its place. Any other act is asked about on its own.
+    const plan = (context as GrantContext)[planOf];
+    if (plan && asks?.decision === "ask" && options.requests && agentCall(context)) {
+      await foresee();
+      const step = unresolved === undefined ? await options.requests.planStep(context, plan, fingerprintOfAct(foreseen ? { ...called, resolved: foreseen } : called)) : undefined;
+      if (step) {
+        asks = undefined;
+        delete operation.rule;
+        operation.confirmedBy = step.request.id;
+        context = { ...context, idempotencyKey: `plan:${step.request.id}:${step.index}` };
+      }
+    }
+    if (asks && options.requests) {
+      const requests = options.requests;
+      await foresee();
       const act = foreseen ? { ...called, resolved: foreseen } : called;
       const resolution = asks.decision === "forbidden" || context.actor.kind === "service" ? "ask_admin" : "approve_yourself";
       const caller = context;
       const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)
         : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
-      const found = await requests.confirmation(caller, definition, act, asks, { make: !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}) });
+      const forced = (caller as GrantContext)[forcedAsk];
+      const found = await requests.confirmation(caller, definition, act, asks, { make: !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}), ...(forced ? { message: forced.because, ...(forced.title ? { title: forced.title } : {}) } : {}) });
       // What cannot be resolved now, a draft gone, is refused for its reason, unless its act ran already.
       if (found?.state !== "approved" && unresolved !== undefined) throw unresolved;
       if (found?.state !== "approved") throw refused(found);
       confirmation = found;
+      operation.confirmedBy = found.id;
       confirmedInput = fingerprintOf(id, given);
       askAgain = async (again?: ConfirmedAct) => {
         if (!again && unresolved !== undefined) return unresolved instanceof WorkspaceError ? unresolved : new WorkspaceError("conflict", "What this act would do can no longer be told, so it is not done again.");
@@ -731,7 +819,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain };
+    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, planned: undefined as Act | undefined };
   }
 
   async function run(id: string, input: unknown, caller: ExecutionContext, recording: Recording, signal?: AbortSignal): Promise<unknown> {

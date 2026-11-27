@@ -17,10 +17,13 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
   const manager = member.role === "manager";
   const space = conversation.kind === "space";
   const direct = conversation.kind === "direct";
+  // A person's conversation with themselves is theirs alone: nobody is added, removed, mentioned or called there (BRG-012).
+  const own = conversation.kind === "self";
   const onlyManagers = (why: string, reason: string) => manager ? allowed : refused(why, reason);
   return {
     post: allowed,
-    addMembers: direct ? refused("direct", "People can't be added to a direct message. Start a group conversation instead.")
+    addMembers: own ? refused("self", "Nobody else can be added to your conversation with yourself.")
+      : direct ? refused("direct", "People can't be added to a direct message. Start a group conversation instead.")
       : guest ? refused("guest", "Guests can't add people.")
       : space && !manager && !conversation.settings.membersMayAdd ? refused("managers", "Only the space's managers add people.") : allowed,
     addGuests: !space ? refused("noGuests", "Only a space that allows guests can have guests.")
@@ -29,7 +32,8 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : guest ? refused("guest", "Guests can't add people.")
       : guests.whoMayAdd === "none" ? refused("guestsNobody", "Your organization doesn't let anyone add guests.")
       : guests.whoMayAdd === "managers" ? onlyManagers("guestsManagers", "Only the space's managers add guests.") : allowed,
-    removeMembers: direct ? refused("direct", "Nobody can be removed from a direct message.")
+    removeMembers: own ? refused("self", "Your conversation with yourself has only you.")
+      : direct ? refused("direct", "Nobody can be removed from a direct message.")
       : guest ? refused("guest", "Guests can't remove people.")
       : space ? onlyManagers("managers", "Only the space's managers remove people.") : allowed,
     rename: !space ? refused("notSpace", "Only a space has a name. Make the conversation a space to name it.")
@@ -37,6 +41,7 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
     changeSettings: !space ? refused("notSpace", "Only a space has settings.")
       : guest ? refused("guest", "Guests can't change a space's settings.") : onlyManagers("managers", "Only the space's managers change its settings."),
     mentionEveryone: guest ? refused("guest", "Guests can't mention everyone.")
+      : own ? refused("self", "Your conversation with yourself has only you.")
       : direct ? refused("direct", "A direct message has only the two of you.")
       : space && conversation.settings.everyone === "managers" && !manager ? refused("managers", "Only the space's managers mention everyone here.") : allowed,
     enableApps: guest ? refused("guest", "Guests can't add apps.")
@@ -47,16 +52,18 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : guest ? refused("guest", "Guests can't delete a space.") : onlyManagers("managers", "Only the space's managers delete it."),
     manageRoles: !space ? refused("notSpace", "Only a space has managers.")
       : guest ? refused("guest", "Guests can't change who manages a space.") : onlyManagers("managers", "Only the space's managers change roles."),
-    leave: direct ? refused("direct", "A direct message can't be left.") : allowed,
+    leave: own ? refused("self", "Your conversation with yourself can't be left.")
+      : direct ? refused("direct", "A direct message can't be left.") : allowed,
     // Not installed, calls are not offered at all; turned off by the organization, they are offered and refused with the reason (R8).
     call: !calls ? refused("noCalls", "Calls are not installed here.")
+      : own ? refused("self", "There is nobody else to call in your conversation with yourself.")
       : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
     voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
   };
 }
 
-/** Whether a guest may be in this conversation at all (CHAT-062). */
-export const admitsGuests = (conversation: StoredConversation) => conversation.kind === "direct" || (conversation.kind === "space" && conversation.allowsGuests);
+/** Whether a guest may be in this conversation at all (CHAT-062): a guest's conversation with themselves is theirs as anyone's is. */
+export const admitsGuests = (conversation: StoredConversation) => conversation.kind === "direct" || conversation.kind === "self" || (conversation.kind === "space" && conversation.allowsGuests);
 
 /**
  * Why a new message notifies a member, or nothing (CHAT-032): direct and group messages, mentions, and replies in
@@ -79,3 +86,5 @@ export const policyFor = (history: { member: HistoryPolicy; guest: HistoryPolicy
 
 /** The key of a direct message: its two people in order. */
 export const directKey = (left: string, right: string) => [left, right].sort().join("|");
+/** The key of a person's conversation with themselves, so that they have one: their id twice, which no direct message has. */
+export const selfKey = (user: string) => directKey(user, user);

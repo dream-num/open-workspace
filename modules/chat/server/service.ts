@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
   type AnswerKept, type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
@@ -22,7 +22,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
-import { admitsGuests, directKey, permissionsOf, policyFor, type GuestRules } from "./rules.ts";
+import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
 import { readRecording, recordingName, type Recording, type RecordingInput } from "./voice.ts";
 
@@ -553,9 +553,11 @@ export function createChat(deps: ChatDeps) {
         if (filter.starred && !member.starred) continue;
         rows.push({ conversation, member });
       }
-      const views = await conversationViews(context, rows);
+      // The conversation with oneself is listed once it holds anything, and first (BRG-012).
+      const views = await conversationViews(context, rows.filter(({ conversation }) => conversation.kind !== "self" || conversation.lastPosition > 0));
+      const own = (view: ConversationView) => view.kind === "self" ? 0 : 1;
       return views.filter((view) => !filter.unread || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0)
-        .sort((left, right) => right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
+        .sort((left, right) => own(left) - own(right) || right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
     },
 
     async conversation(context: ExecutionContext, id: string) {
@@ -569,6 +571,7 @@ export function createChat(deps: ChatDeps) {
       const { workspace } = context;
       const role = await callerRole(context);
       if (!conversationKinds.includes(input.kind)) throw new WorkspaceError("invalid_input", "A conversation is direct, group or space.");
+      if (input.kind === "self") throw new WorkspaceError("invalid_input", "Your conversation with yourself is opened with chat.conversation.self, not made.");
       const others = [...new Set(input.people.filter((user) => user !== context.actor.id))];
       const roles = await rolesOf(workspace, others);
       const missing = others.filter((user) => !roles.has(user));
@@ -619,6 +622,44 @@ export function createChat(deps: ChatDeps) {
           await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
         }
         if (input.kind !== "direct") await notice(store, context, conversation, { kind: "created", by: context.actor.id });
+      });
+      return service.conversation(context, id);
+    },
+
+    /**
+     * The caller's conversation with themselves (BRG-012), made the first time it is used. Its id is derived from the
+     * organization and the person, so that two first uses at once make one; nobody else is ever a member of it.
+     */
+    async self(context: ExecutionContext) {
+      const { workspace } = context;
+      await callerRole(context);
+      const user = context.actor.id;
+      const existing = await repository.direct(workspace, selfKey(user));
+      if (existing && !existing.deletedAt) {
+        const member = await repository.member(workspace, existing.id, user);
+        if (member?.state === "active") return service.conversation(context, existing.id);
+      }
+      const id = existing?.id ?? `self-${createHash("sha256").update(`${workspace}\u0000${user}`).digest("hex").slice(0, 40)}`;
+      const at = now();
+      const conversation: StoredConversation = {
+        workspace, id, kind: "self", name: "", allowsGuests: false, discoverable: false, settings: defaultSpaceSettings, directKey: selfKey(user),
+        createdBy: user, createdAt: existing?.createdAt ?? at, changedAt: at, lastPosition: existing?.lastPosition ?? 0, lastActivityAt: existing?.lastActivityAt ?? at, version: (existing?.version ?? 0) + 1,
+      };
+      const member: StoredMember = {
+        workspace, conversation: id, user, role: "member", state: "active", firstPosition: 0, history: { mode: "all" }, addedBy: user, addedAt: at,
+        notify: "default", muted: false, starred: false, changedAt: at,
+      };
+      const room = existing?.room ?? await provider.createRoom(workspace, { id, kind: "self", name: "" }, await providerMembers(workspace, [member]));
+      if (existing?.room) await provider.setMembers(workspace, room, await providerMembers(workspace, [member]));
+      await repository.atomically(workspace, async (store) => {
+        // Made meanwhile by another first use: that one stands, and the room made here is left unused.
+        const made = await store.conversation(workspace, id);
+        if (made && !made.deletedAt && !existing) return;
+        await store.putConversation({ ...conversation, room });
+        await store.putMember(member);
+        await publish(context, "chat.conversation.created", { conversation: id, kind: "self" }, id);
+        await publish(context, "chat.member.added", { conversation: id, user, role: "member", history: "all", count: null }, id);
+        await publish(context, "chat.membership.changed", { conversation: id, member: true }, user);
       });
       return service.conversation(context, id);
     },
@@ -777,6 +818,8 @@ export function createChat(deps: ChatDeps) {
         if (input.user === context.actor.id) return service.leave(context, input.conversation);
         must((await permissions(context, conversation, found.member)).removeMembers);
       }
+      // A person's conversation with themselves stays theirs, whoever asks (BRG-012).
+      if (conversation.kind === "self") throw new WorkspaceError("forbidden", "Nobody is removed from a person's conversation with themselves.");
       const target = await repository.member(context.workspace, conversation.id, input.user);
       if (!target || target.state !== "active") throw new WorkspaceError("not_found", "That person is not in this conversation.");
       await removePerson(context, conversation, input.user, "removed");
@@ -1244,9 +1287,9 @@ export function createChat(deps: ChatDeps) {
         }
       };
       const top = await ensure("", "Chat", null);
-      const people = conversation.kind === "space" ? new Map() : await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))
+      const people = conversation.kind === "space" || conversation.kind === "self" ? new Map() : await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))
         .filter((member) => member.state === "active" && member.user !== context.actor.id).map((member) => member.user));
-      const name = conversation.kind === "space" ? conversation.name : [...people.values()].map((person: ChatPerson) => person.name).join(", ") || "Conversation";
+      const name = conversation.kind === "space" ? conversation.name : conversation.kind === "self" ? context.actor.name : [...people.values()].map((person: ChatPerson) => person.name).join(", ") || "Conversation";
       return { conversation: conversation.id, folder: await ensure(conversation.id, name.slice(0, 200), top) };
     },
 
@@ -1254,7 +1297,7 @@ export function createChat(deps: ChatDeps) {
     async retain(workspace: string) {
       const { directDays, spaceDays } = await settings.retention(workspace);
       let removed = 0;
-      for (const [kinds, days] of [[["direct", "group"], directDays], [["space"], spaceDays]] as const) {
+      for (const [kinds, days] of [[["direct", "group", "self"], directDays], [["space"], spaceDays]] as const) {
         // A sweep already started must finish even if the administrator subsequently extends the retention period.
         const before = days ? now() - days * 24 * 60 * 60 * 1000 : 0;
         for (;;) {
@@ -1302,7 +1345,7 @@ export function createChat(deps: ChatDeps) {
       const context = systemContext(workspace);
       for (const member of (await repository.memberships(workspace, user)).filter((entry) => entry.state === "active")) {
         const conversation = await repository.conversation(workspace, member.conversation);
-        if (conversation && !conversation.deletedAt && conversation.kind !== "direct") await removePerson(context, conversation, user, reason);
+        if (conversation && !conversation.deletedAt && conversation.kind !== "direct" && conversation.kind !== "self") await removePerson(context, conversation, user, reason);
       }
       await provider.revoke(workspace, user);
     },

@@ -3,11 +3,8 @@ import { api, call, closeAccounts, prepareAccounts, remove, visit } from "./supp
 
 /*
  * "Agent changes need review" (AP5; AGP-050 to AGP-053), on the server with accounts, as a document's owner sees it
- * in File › Agent changes. What programs see is tested with the server (apps/api/src/agent-review.test.ts).
- *
- * The Univer SDK's Worktree packages are not installed, so the first test is what the product shows today: the
- * switch off, disabled, with the reason. The second is AGP-AT-04 as a person sees it, written for the server that has
- * the Worktree service and marked `fixme` until then: on this server the switch cannot be turned on.
+ * in File › Agent changes. What programs see, every kind of document included, is tested with the server
+ * (apps/api/src/agent-review.test.ts).
  */
 
 const OFFERED = "features.worktree.enabled";
@@ -31,7 +28,7 @@ async function offering(hedy: Page, work: () => Promise<void>) {
   try { await work(); } finally { await call(hedy, "admin.setting.change", { key: OFFERED, expectedVersion: version + 1 }); }
 }
 
-test("File › Agent changes shows the setting off with the reason (AGP-050)", async () => {
+test("File › Agent changes is off with the reason until the organization offers worktrees (AGP-050)", async () => {
   test.setTimeout(120_000);
   const [hedy] = accounts;
   const quote = (await call<{ id: string }>(hedy, "office.document.create", { kind: "sheet", name: `Quote ${Date.now()}`, rows: [["Item", "Price"], ["Desk", 100]] })).id;
@@ -48,26 +45,28 @@ test("File › Agent changes shows the setting off with the reason (AGP-050)", a
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
 
     await offering(hedy, async () => {
-      // Offered, the server still has nowhere to keep a branch: disabled with that reason, never on in name only.
+      // Offered, the owner may turn it on; a PDF says why it cannot have it.
       dialog = await openReview(hedy);
       const offered = dialog.getByLabel("Agent changes need review", { exact: true });
       await expect(offered).not.toBeChecked();
-      await expect(offered).toBeDisabled();
-      await expect(offered).toHaveAccessibleDescription(/this server has no Worktree service/);
+      await expect(offered).toBeEnabled();
       await expect(dialog.getByRole("heading", { name: "Worktrees of this document" })).toBeVisible();
       await expect(dialog.getByText("No agent has written a worktree for this document yet.", { exact: true })).toBeVisible();
       await test.info().attach("agent-review", { contentType: "image/png", body: await dialog.screenshot() });
-      const refused = await hedy.request.post(api("capabilities/office.review.update"), { data: { id: quote, expectedVersion: 0, enabled: true } });
-      expect((await refused.json()).code).toBe("unsupported");
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      const pdf = await hedy.request.post(api("files"), { data: { kind: "pdf", name: `Scan ${Date.now()}`, parentId: null } });
+      const pdfId = (await pdf.json() as { id: string }).id;
+      try {
+        const setting = await call<{ limit?: { code: string } }>(hedy, "office.review.get", { id: pdfId });
+        expect(setting.limit?.code).toBe("kind");
+      } finally { await remove(hedy, pdfId); }
     });
   } finally {
     await remove(hedy, quote);
   }
 });
 
-// Needs the Univer SDK's Worktree service on the server (modules/office/DESIGN.md, "Agent changes need review").
-test.fixme("the owner turns the setting on, an agent's change is not in the document until a reviewer merges it (AGP-AT-04)", async () => {
+test("the owner turns the setting on, an agent's change is not in the document until a reviewer merges it (AGP-AT-04)", async () => {
   test.setTimeout(180_000);
   const [hedy] = accounts;
   const stamp = Date.now();
@@ -98,7 +97,10 @@ test.fixme("the owner turns the setting on, an agent's change is not in the docu
       expect((await asAgent("office.worktree.submit", { id: quote, worktree: worktree.id })).ok()).toBe(true);
       expect((await asAgent("office.worktree.merge", { id: quote, worktree: worktree.id })).status()).toBe(403);
 
-      // Hedy sees who wrote it and merges; now the document shows it.
+      // Hedy opens the agent's worktree in the editor beside it, then sees who wrote it and merges; now the document shows it.
+      dialog = await openReview(hedy);
+      await expect(dialog.getByRole("row", { name: /Submitted for review/ })).toBeVisible();
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
       dialog = await openReview(hedy);
       const row = dialog.getByRole("row", { name: /Submitted for review/ });
       await expect(row).toContainText(`Pricing ${stamp}`);

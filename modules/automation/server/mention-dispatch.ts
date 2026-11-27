@@ -8,7 +8,7 @@ import type { GrantItem } from "@open-workspace/core/grant";
 import type { MentionTask } from "@open-workspace/core/mention-task";
 import type { TaskReach } from "@open-workspace/core/task";
 import type { Authorization } from "@open-workspace/server-core/authorization";
-import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { itemCovers, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Identity } from "@open-workspace/server-core/identity";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { mentionGrantDetails, type TaskBinding, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
@@ -88,12 +88,11 @@ export function startMentionDispatch(options: Options) {
       for (const act of detail.actions) {
         let covering: GrantItem | undefined;
         for (const item of active) {
-          if (!item.acts.includes(act) || item.resource.kind !== resource.type) continue;
-          if (item.audience !== undefined && !isDeepStrictEqual(item.audience, detail.audience)) continue;
-          const match = options.authorization?.grantCovers
-            ? await options.authorization.grantCovers(author, item, task.workspace, act, resource)
-            : item.resource.id === resource.id;
-          if (match) { covering = item; break; }
+          // The pipeline's own test of an item; one limited to an audience covers an ask for the same audience.
+          const grantCovers = options.authorization?.grantCovers;
+          if (await itemCovers(item, act, resource.type, resource, { now: options.now(), workspace: task.workspace,
+            audience: limit => isDeepStrictEqual(limit, detail.audience),
+            covers: grantCovers && ((each, act, target) => grantCovers(author, each, task.workspace, act, target)) })) { covering = item; break; }
         }
         if (!covering) return;
         items.add(covering.id);

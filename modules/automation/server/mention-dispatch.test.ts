@@ -279,3 +279,15 @@ test("an agent cannot substitute its own context for the unique context sent wit
   await assert.rejects(api.rpc({ ...task, remoteContext: task.id }, context, threadItem.grant,
     { method: "send", messageId: task.id, text: "Help", contextId: task.id }), { code: "invalid_input", message: "The agent answered for a different context." });
 });
+
+test("an item covers a mention's dispatch as it covers the pipeline's check, an item on a whole kind included", async () => {
+  const { api, items } = await fixture();
+  // The author granted reading and replying in every thread: the pipeline takes it, and so must the dispatch.
+  items.splice(0, items.length, { ...threadItem, id: "every-thread", resource: { kind: "chat.thread" } });
+  assert.deepEqual(await api.grant({ ...task, reach: { ...task.reach, items: [] } }, context), { id: threadItem.grant, items: ["every-thread"] });
+  // To be confirmed, or limited to other people than the reply asks for, it covers nothing.
+  items[0] = { ...items[0], confirm: true };
+  assert.equal(await api.grant({ ...task, reach: { ...task.reach, items: [] } }, context), undefined);
+  items[0] = { ...items[0], confirm: false, audience: ["grace"] };
+  assert.equal(await api.grant({ ...task, reach: { ...task.reach, items: [] } }, context), undefined);
+});

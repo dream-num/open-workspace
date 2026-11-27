@@ -4,6 +4,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AuthorizationDetail } from "@open-workspace/core/grant";
 import type { MentionTask } from "@open-workspace/core/mention-task";
 import { mentionGrantDetails, type TaskBinding, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
+import { itemCovers } from "@open-workspace/server-core/capabilities";
 import type { AppsOptions } from "./apps.ts";
 
 /** Bind the compact consent continuation to exactly the details the task requested. */
@@ -45,18 +46,18 @@ export function taskConsent(options: AppsOptions, admitted: (workspace: string, 
         role: member.role, scopes: grant.scopes.filter(scope => scope === "read" || scope === "write"), channel: "automation", requestId: randomUUID() };
       const details = mentionGrantDetails(task);
       const found = [];
+      const covers = authorization.grantCovers;
       for (const item of await repository.grantItems(grant.id)) {
-        if (item.confirm || item.revokedAt !== undefined || (item.expiresAt !== undefined && item.expiresAt <= Date.now())) continue;
+        let covering = false;
         for (const detail of details) {
-          // An item limited to an audience covers only an ask for the same audience; an unlimited one covers either.
-          if (item.audience !== undefined && !isDeepStrictEqual(item.audience, detail.audience)) continue;
           const target = { workspace: binding.workspace, type: detail.resource.kind, id: detail.resource.id! };
-          let covers = false;
           for (const act of detail.actions) {
-            if (await authorization.grantCovers(context, item, binding.workspace, act, target)) { covers = true; break; }
+            // The pipeline's own test of an item; one limited to an audience covers an ask for the same audience.
+            covering ||= await itemCovers(item, act, target.type, target, { now: Date.now(), workspace: binding.workspace,
+              audience: limit => isDeepStrictEqual(limit, detail.audience), covers: (each, act, target) => covers(context, each, binding.workspace, act, target) });
           }
-          if (covers) { found.push(item); break; }
         }
+        if (covering) found.push(item);
       }
       return found;
     },

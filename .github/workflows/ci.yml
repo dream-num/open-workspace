@@ -170,6 +170,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
+      # Each test file has its own servers, and a machine with many processors runs as many files at once: the
+      # database is given room for all their connections, which its default of 100 is not.
+      - name: PostgreSQL takes as many connections as the files run at once need
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" psql -U workspace -d workspace -c "ALTER SYSTEM SET max_connections = 1000" -c "ALTER SYSTEM SET shared_buffers = '512MB'"
+          docker restart "$POSTGRES"
+          for attempt in $(seq 1 30); do docker exec "$POSTGRES" pg_isready -U workspace && break; sleep 1; done
+          docker exec "$POSTGRES" psql -U workspace -d workspace -tAc "SHOW max_connections"
       - name: The machine the tests share
         run: echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; node runs $(node -p 'require("os").availableParallelism() - 1') test files at once"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}

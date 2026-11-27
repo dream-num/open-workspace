@@ -1,6 +1,6 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
+import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
   type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -55,9 +55,9 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
       const row = (await on.query<ConnectionRow>("SELECT * FROM chat_platform_connections WHERE installation_id = $1", [id])).rows[0];
       return row && connectionRow(row);
     },
-    async holdConnection(on, id, holder, at) {
-      await on.query(holdConnectionStatement(index => "$" + index), [id, holder, at, at]);
-      return connectionRow((await on.query<ConnectionRow>("SELECT * FROM chat_platform_connections WHERE installation_id = $1", [id])).rows[0]);
+    async holdConnection(on, id, holder, fence, at) {
+      const took = (await on.query(holdConnectionStatement(index => "$" + index), holdConnectionValues(id, holder, fence, at))).rowCount === 1;
+      return took ? connectionRow((await on.query<ConnectionRow>("SELECT * FROM chat_platform_connections WHERE installation_id = $1", [id])).rows[0]) : undefined;
     },
     async setConnection(on, row) {
       return (await on.query(setConnectionStatement(index => "$" + index), setConnectionValues(row))).rowCount === 1;

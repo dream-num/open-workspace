@@ -46,12 +46,16 @@ export interface StoredConnection {
   installationId: string;
   /** The process that holds it, as its lease names it. */
   holder: string;
+  /** The fence of that process's lease: when it took it, in the database's time. A later holder's is greater. */
+  fence: number;
   state: "connected" | "reconnecting";
   reason?: string;
   /** When the state began. */
   since: number;
   /** What the connection left to resume from, the connector's own: never shown, never answered. */
   resume?: string;
+  /** What the platform said of the app that an administrator should know (`keptConnectionNotes`). */
+  notes?: string[];
   updatedAt: number;
 }
 
@@ -82,9 +86,12 @@ export interface ChatPlatformRepository {
   /** The active installations whose platform's id is known, on these platforms, in every organization. */
   activeOn(platforms: readonly string[]): Promise<StoredInstallation[]>;
   connection(installationId: string): Promise<StoredConnection | undefined>;
-  /** Makes `holder` the holder of an installation's connection, starting, and keeps what is left to resume from. */
-  holdConnection(installationId: string, holder: string, at: number): Promise<StoredConnection>;
-  /** Writes the row while its holder still holds the connection; answers whether it did. */
+  /**
+   * Makes `holder` the holder of an installation's connection under `fence`, starting, and keeps what is left to
+   * resume from; answers nothing, and changes nothing, where a holder with a later fence has it.
+   */
+  holdConnection(installationId: string, holder: string, fence: number, at: number): Promise<StoredConnection | undefined>;
+  /** Writes the row while its holder still holds the connection under the same fence; answers whether it did. */
   setConnection(row: StoredConnection): Promise<boolean>;
   claim(row: StoredChatDelivery): Promise<boolean>;
   delivery(installationId: string, deliveryId: string): Promise<StoredChatDelivery | undefined>;

@@ -1,6 +1,6 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
+import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
   type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -66,9 +66,9 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
       const row = connection.get(id) as ConnectionRow | undefined;
       return row && connectionRow(row);
     },
-    holdConnection(id, holder, at) {
-      holdConnection.run(id, holder, at, at);
-      return connectionRow(connection.get(id) as ConnectionRow);
+    holdConnection(id, holder, fence, at) {
+      const took = holdConnection.run(...holdConnectionValues(id, holder, fence, at)).changes === 1;
+      return took ? connectionRow(connection.get(id) as ConnectionRow) : undefined;
     },
     setConnection: row => setConnection.run(...setConnectionValues(row)).changes === 1,
     claim: row => claim.run(...deliveryValues(row)).changes === 1,

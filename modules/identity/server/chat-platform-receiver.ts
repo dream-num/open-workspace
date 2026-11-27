@@ -75,14 +75,16 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
     }
     const { mention } = event;
     const link = await resolvePlatformMentionLink(chat, store, row, mention, at);
+    // A speaker the platform could not place inside the installation is heard only once linked, and never invited.
+    const outcome = link ? "mention" : mention.outside ? "outside_installation" : "not_linked";
     const claimed = await store.claim({ installationId: row.id, deliveryId, receivedAt: at,
-      ...(link ? { outcome: "mention", state: "handed", mention } : { outcome: "not_linked", state: "ignored" }) });
+      ...(link ? { outcome: "mention", state: "handed", mention } : { outcome, state: "ignored" }) });
     await alongside?.(store);
     if (claimed && link) {
       await chat.grants!.bindDelivery(row.id, deliveryId, link.item);
       await events.publish(context, chatPlatformEvents.mention.type,
         { installation, speaker: mention.speaker, conversation: mention.conversation, deliveryId, account: link.account, delegation: link.delegation }, { subject: row.id });
-    } else if (claimed && chat.grants && url && connector.supports.privateReplies) {
+    } else if (claimed && !mention.outside && chat.grants && url && connector.supports.privateReplies) {
       const privateRequest = await privateLinkRequest(store, chat.grants, connector, row, mention, url, at, settings, localization);
       if (privateRequest) return { status: 200, row, privateRequest };
     }

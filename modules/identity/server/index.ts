@@ -197,7 +197,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).
         const keeper = services.find(KEPT_CONNECTIONS);
         const kept = keeper && keptChatConnections(chat, { keeper, sender, sendPrivate, holder: keeper.holder, socket: services.find(OUTSIDE_SOCKET) ?? openPublicSocket,
-          receive: chatPlatformReceiver(chat, context.config.url, chat.configuration, services.find(LOCALIZATION)) });
+          receive: chatPlatformReceiver(chat, context.config.url, chat.configuration, services.find(LOCALIZATION)), log: message => context.app.log.warn(message) });
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender, kept }, context.config), ...linkCapabilities(chat)];

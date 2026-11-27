@@ -28,20 +28,22 @@ export const updateValues = (r: StoredInstallation) => [r.installation, r.botUse
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.workspace, r.id];
 export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state];
 interface ConnectionRow {
-  installation_id: string; holder: string; state: StoredConnection["state"]; reason: string | null; since: number | string;
-  resume: string | null; updated_at: number | string;
+  installation_id: string; holder: string; fence: number | string; state: StoredConnection["state"]; reason: string | null; since: number | string;
+  resume: string | null; notes: string | null; updated_at: number | string;
 }
 export const connectionRow = (r: ConnectionRow): StoredConnection => ({
-  installationId: r.installation_id, holder: r.holder, state: r.state, ...(r.reason === null ? {} : { reason: r.reason }), since: Number(r.since),
-  ...(r.resume === null ? {} : { resume: r.resume }), updatedAt: Number(r.updated_at),
+  installationId: r.installation_id, holder: r.holder, fence: Number(r.fence), state: r.state, ...(r.reason === null ? {} : { reason: r.reason }), since: Number(r.since),
+  ...(r.resume === null ? {} : { resume: r.resume }), ...(r.notes === null ? {} : { notes: JSON.parse(r.notes) as string[] }), updatedAt: Number(r.updated_at),
 });
-/** The holder becomes `holder`, starting; what the last one left to resume from stays. */
+/** The holder becomes `holder` under `fence`, starting, unless a later fence holds it; what the last one left to resume from stays. */
 export const holdConnectionStatement = (mark: (index: number) => string) => `
-  INSERT INTO chat_platform_connections (installation_id, holder, state, reason, since, resume, updated_at)
-  VALUES (${mark(1)}, ${mark(2)}, 'reconnecting', 'starting', ${mark(3)}, NULL, ${mark(4)})
-  ON CONFLICT (installation_id) DO UPDATE SET holder = excluded.holder, state = excluded.state, reason = excluded.reason,
-    since = excluded.since, updated_at = excluded.updated_at`;
+  INSERT INTO chat_platform_connections (installation_id, holder, fence, state, reason, since, resume, notes, updated_at)
+  VALUES (${mark(1)}, ${mark(2)}, ${mark(3)}, 'reconnecting', 'starting', ${mark(4)}, NULL, NULL, ${mark(5)})
+  ON CONFLICT (installation_id) DO UPDATE SET holder = excluded.holder, fence = excluded.fence, state = excluded.state, reason = excluded.reason,
+    since = excluded.since, updated_at = excluded.updated_at
+  WHERE chat_platform_connections.fence <= excluded.fence`;
+export const holdConnectionValues = (id: string, holder: string, fence: number, at: number) => [id, holder, fence, at, at];
 export const setConnectionStatement = (mark: (index: number) => string) =>
-  `UPDATE chat_platform_connections SET state = ${mark(1)}, reason = ${mark(2)}, since = ${mark(3)}, resume = ${mark(4)}, updated_at = ${mark(5)} WHERE installation_id = ${mark(6)} AND holder = ${mark(7)}`;
-export const setConnectionValues = (r: StoredConnection) => [r.state, r.reason ?? null, r.since, r.resume ?? null, r.updatedAt, r.installationId, r.holder];
+  `UPDATE chat_platform_connections SET state = ${mark(1)}, reason = ${mark(2)}, since = ${mark(3)}, resume = ${mark(4)}, notes = ${mark(5)}, updated_at = ${mark(6)} WHERE installation_id = ${mark(7)} AND holder = ${mark(8)} AND fence = ${mark(9)}`;
+export const setConnectionValues = (r: StoredConnection) => [r.state, r.reason ?? null, r.since, r.resume ?? null, r.notes?.length ? JSON.stringify(r.notes) : null, r.updatedAt, r.installationId, r.holder, r.fence];
 export type { ConnectionRow, DeliveryRow, InstallationRow };

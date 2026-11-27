@@ -86,16 +86,19 @@ export const chatPlatformCredentialsMigration: Migration = {
   removes: { since: "0.1.0" },
 };
 
-// Where each installation's kept connection stands (BR6, BRG-061): the worker process that holds it, connected or
-// reconnecting with its reason and since when, and what it left to resume from. Written by its holder alone.
+// Where each installation's kept connection stands (BR6, BRG-061): the worker process that holds it and the fence of
+// its lease, connected or reconnecting with its reason and since when, what it left to resume from, and what the
+// platform said of the app that an administrator should know. Written by its holder alone, under that fence.
 const connections = (time: string) => `
   CREATE TABLE chat_platform_connections (
     installation_id TEXT PRIMARY KEY REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
     holder TEXT NOT NULL,
+    fence ${time} NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('connected','reconnecting')),
     reason TEXT,
     since ${time} NOT NULL,
     resume TEXT,
+    notes TEXT,
     updated_at ${time} NOT NULL
   );
 `;

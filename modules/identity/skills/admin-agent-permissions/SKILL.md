@@ -64,6 +64,13 @@ When the administrator asks you to help with their requests: list them with `rol
 
 With it on, every change an agent, an app or a service account makes to the document's content goes into its own worktree; people keep editing the main document and may join a worktree. The agent submits (`capability:office.worktree.submit`); a person who manages the document or is one of its reviewers reviews (`capability:office.worktree.review`) and merges (`capability:office.worktree.merge`, after `capability:office.worktree.preview`); an agent never reviews or merges, its own worktree included. Every kind of document branches but PDF.
 
+**A trusted terminal.** A person who signs a program in on a device (the command line) may trust that terminal for a while; while it holds, what asks first does not ask for the calls made from that sign-in, and what is forbidden stays forbidden. Two settings:
+
+1. `setting:identity.terminalTrustMaximum` (P7D unless changed): the longest a person may trust a terminal for, PT1H, PT8H, P1D or P7D, or `off` to offer none. Shortened, it shortens every trust that stands from its next call; `off` trusts no terminal while it is set. Ask first before lengthening it: a longer trust means fewer confirmations.
+2. `setting:identity.terminalTrustDefault` (PT8H unless changed): the duration first offered, never longer than the maximum.
+
+A person ends their own terminal's trust in My agents ("Stop trusting"); a new sign-in of the same program ends the trust that stood.
+
 ## Outside the workspace
 
 Nothing. Which apps to trust, how long grants may last and which documents need review are the organization's decisions; where a works council or a policy has a say, the administrator asks them, not you.

@@ -71,7 +71,7 @@ export function feishuRequests(platform: FeishuPlatform) {
 }
 
 // Feishu answers a refusal with a number in the body, often under HTTP 400. Its words stay here.
-const sendRefusals: Record<number, Reason> = {
+export const sendRefusals: Record<number, Reason> = {
   99991400: "rate_limited", 230020: "rate_limited", 1000004: "rate_limited", 1000005: "rate_limited",
   230002: "not_in_conversation", 232009: "not_in_conversation",
   // The app was disabled or removed from the tenant. A bearer that merely ran out is `unknown`: the next one is asked for.
@@ -82,7 +82,7 @@ const credentialRefusals: Record<number, Reason> = {
   10014: "revoked", 10015: "revoked", 20002: "revoked", 99991543: "revoked",
 };
 
-function answered({ status, body }: PlatformResponse, refusals: Record<number, Reason>): { data: Record<string, unknown> } | PlatformFailure {
+export function answered({ status, body }: PlatformResponse, refusals: Record<number, Reason>): { data: Record<string, unknown> } | PlatformFailure {
   if (status === 429) return { failed: "rate_limited" };
   const result = typeof body === "string" ? parsed(body) : undefined;
   if (!result || typeof result.code !== "number") return { failed: "unknown" };

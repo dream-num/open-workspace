@@ -221,7 +221,7 @@ export const copilot: ServerModule = {
     services.provide(SKILLS, skills.port);
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
-      work, backgroundProvider: piProvider(work.budgeted), skills, time: services.find(TIME) ?? createTimeService(),
+      work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time: services.find(TIME) ?? createTimeService(),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {
         const found = await registry.execute("calendar.businesscalendar.get", { id, ...(version !== undefined ? { version } : {}) }, context).catch(() => undefined) as

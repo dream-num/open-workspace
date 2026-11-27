@@ -17,9 +17,10 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import type { Profiles } from "./profile.ts";
-import { instructions, situation, skillsBlock } from "./prompt.ts";
+import { instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
-import type { Skills } from "./skills.ts";
+import { serverSkillsForRun, type Skills } from "./skills.ts";
+import type { ServerSkills } from "@open-workspace/server-core/server-skills";
 import type { Work } from "./work.ts";
 import { carriesTime, clarify, frameOf, readTimes, waitingFor } from "./time.ts";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
@@ -125,6 +126,8 @@ export interface RunsOptions {
   backgroundProvider?: AgentProvider;
   /** The person's skills, chosen for each run of a conversation (WA6). */
   skills?: Pick<Skills, "forRun">;
+  /** The server's skills (X9), offered by what the caller may do: the runbooks for administrators to those who administer. */
+  serverSkills?: Pick<ServerSkills, "for">;
   /** The clock and the time zones a run reads its prompt's times by (G8). */
   time?: ITimeService;
   /** A business calendar the task names, as the caller may read it (G8): the calendar module's, through the catalog. */
@@ -233,7 +236,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const stems = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((word) => word.slice(0, 5)));
     const asked = stems(live.record.prompt);
     const named = (entry: CatalogEntry) => [...stems(entry.id.replaceAll(".", " "))].some((stem) => asked.has(stem));
-    const first = (entry: CatalogEntry) => entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
+    // The tool that reads the server's skills comes first: a run is told to read one before it follows it (X9).
+    const first = (entry: CatalogEntry) => entry.id === "workspace.skills.get" || entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
     const outside = await outsideTools(registry, catalog, acting(live), keep);
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
@@ -548,6 +552,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined),
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           skillsBlock(chosen?.applied ?? [], context.actor.name),
+          serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
         ].filter(Boolean).join("\n\n");
         if (live.stopping || !(await repository.run(record.workspace, record.id))) {
           await finish(live, { answer: "", state: "cancelled" });

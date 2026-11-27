@@ -72,6 +72,8 @@ async function measure(page: Page, name: string) {
     };
   });
   await test.info().attach(`${name}.json`, { contentType: "application/json", body: JSON.stringify(measured, null, 2) });
+  // Also in the run's log, where the measures are read when the report cannot be fetched.
+  console.log(`MEASURED ${name} ${JSON.stringify(measured)}`);
   await test.info().attach(`${name}.png`, { contentType: "image/png", body: await page.screenshot() });
   return measured;
 }
@@ -147,7 +149,8 @@ for (const [form, size] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
         // what merging changes beside it, with nothing changed yet.
         const review = hedy.getByRole("dialog", { name: "Review agent changes" });
         await expect(review.getByText(/changes are applied over what people wrote meanwhile/)).toBeVisible({ timeout: 30_000 });
-        await expect(review.locator(".office-merge-editor canvas").first()).toBeVisible();
+        // The canvas that draws the sheet: an editor also holds hidden ones, such as its cell editor's.
+        await expect(review.locator(".office-merge-editor canvas:visible").first()).toBeVisible();
         const changes = review.getByRole("table", { name: "What merging changes" });
         await expect(changes.getByRole("row", { name: /A3/ })).toContainText("Lamp");
         await expect(changes.getByRole("row", { name: /B3/ })).toContainText("40");

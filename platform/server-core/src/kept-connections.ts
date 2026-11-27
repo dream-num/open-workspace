@@ -23,6 +23,11 @@ export type KeptConnectionStatus = { state: "connected" } | { state: "reconnecti
 export interface KeptConnectionEnd {
   reason: string;
   afterMs?: number;
+  /**
+   * The source found a later holder's fence where it writes: this holding is over. The keeper closes it and gives its
+   * lease back, so that the next process to take it, this one included, does so under a fresh fence.
+   */
+  stale?: boolean;
 }
 
 /** Why a held connection was aborted, as its signal's `reason`: no longer wanted, the process stopping, or its lease lost. */
@@ -176,7 +181,9 @@ export function keptConnections(options: {
   const clock = options.clock ?? (() => performance.now());
   const sources = new Map<string, KeptConnectionSource>();
   const held = new Map<string, Held>();
-  const closing = new Set<Promise<void>>();
+  // Each lease name's holding that is closing: none is opened again under that name until it has closed, so that one
+  // process never holds a connection twice, and a closing holding's last words cannot follow the next one's first.
+  const closing = new Map<string, Promise<void>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let running: Promise<void> = Promise.resolve();
   let stopped = false;
@@ -201,6 +208,10 @@ export function keptConnections(options: {
         end = { reason: "unreachable" };
       }
       if (!alive(entry)) return;
+      if (end.stale) {
+        void close(leaseName(source.name, key), true, "lost");
+        return;
+      }
       // A connection that was open starts its backoff over: the platform dropped it, it did not refuse it.
       attempt = connected ? 1 : attempt + 1;
       try { await source.report?.(key, { state: "reconnecting", reason: end.reason }, fence); } catch (error) { fail(error); }
@@ -227,15 +238,15 @@ export function keptConnections(options: {
   /** Closes a connection without holding up the round; `release` gives its lease back once it said where it stands. */
   function close(name: string, release: boolean, why: keyof typeof keptConnectionAborts = release ? "stopping" : "lost"): Promise<void> {
     const entry = held.get(name);
-    if (!entry) return Promise.resolve();
+    if (!entry) return closing.get(name) ?? Promise.resolve();
     held.delete(name);
     clearTimeout(entry.timer);
     entry.controller.abort(keptConnectionAborts[why]);
     const closed = entry.done.then(async () => {
       if (release) await leases.releaseLease(name, holder).catch(fail);
     });
-    closing.add(closed);
-    void closed.finally(() => closing.delete(closed));
+    closing.set(name, closed);
+    void closed.finally(() => { if (closing.get(name) === closed) closing.delete(name); });
     return closed;
   }
 
@@ -275,7 +286,8 @@ export function keptConnections(options: {
       others = new Set((await leases.leases(connectionPrefix)).filter((lease) => lease.holder !== holder && lease.expiresAt > at).map((lease) => lease.name));
     } catch (error) { fail(error); }
     let room = share - wanted.filter((item) => held.has(item.name)).length;
-    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && room-- > 0));
+    // A name whose last holding is still closing is not taken again before it has closed.
+    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && !closing.has(item.name) && room-- > 0));
     await Promise.all(asked.map(async ({ source, key, name }) => {
       try {
         const lease = await leases.takeLease(name, holder, at, at + leaseMs);
@@ -287,8 +299,10 @@ export function keptConnections(options: {
         } else if (mine && mine.fence === lease.takenAt) {
           until(name, mine, deadline);
         } else {
-          // Taken anew, or taken back after it lapsed: a new holding, with a new fence.
+          // Taken anew, or taken back after it lapsed: a new holding, with a new fence, once any before it has closed.
           if (mine) await close(name, false);
+          await closing.get(name);
+          if (stopped || held.has(name)) return;
           open(source, key, lease.takenAt, deadline);
         }
       } catch (error) {
@@ -319,11 +333,11 @@ export function keptConnections(options: {
     },
     round: () => (running = running.then(round)),
     async stop() {
-      if (stopped) { await Promise.all(closing); return; }
+      if (stopped) { await Promise.all(closing.values()); return; }
       stopped = true;
       clearInterval(timer);
       await running.catch(() => undefined);
-      await Promise.all([...[...held.keys()].map((name) => close(name, true)), ...closing]);
+      await Promise.all([...[...held.keys()].map((name) => close(name, true)), ...closing.values()]);
       await leases.releaseLease(processPrefix + holder, holder).catch(fail);
     },
   };

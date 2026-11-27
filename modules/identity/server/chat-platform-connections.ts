@@ -128,8 +128,9 @@ export function keptChatConnections(chat: ChatPlatformServices, options: {
       const connector = entry.connect(row.botUserId);
       if (keptKey(row, connector) !== key) return { reason: "starting", afterMs: 60_000 };
       const stored = await repository.atomically(store => store.holdConnection(row.id, holder, fence, now()));
-      // A holder with a later fence has the connection: this process's lease was taken over.
-      if (!stored) return { reason: "starting" };
+      // A holder with a later fence wrote the connection: this holding is stale. Its lease is given back, so that the
+      // next take, by this process or another, has a later fence.
+      if (!stored) return { reason: "starting", stale: true };
       const credentials = await readCredentials(secrets, connector, row);
       const end: KeptChatEnd = await entry.keep.hold({
         installation, credentials, resume: keptResume(stored, key), signal, socket, now,

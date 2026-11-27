@@ -178,4 +178,97 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     await one.stop();
     assert.equal(only.open.size, 0);
   });
+
+  test(`${name}: a later holder's fence is later, though the process that takes it read the time before the other let go`, async () => {
+    const { leases } = await store();
+    let stale: number | undefined;
+    // The first process reads the database's time once and keeps it: as a round that read it before another process
+    // took the lease, held it and gave it back.
+    const late: ClusterRepository = { ...leases, now: async () => stale ??= await leases.now() };
+    await late.now();
+    await wait(5);
+    const second = source(["a"]), first = source(["a"]);
+    const two = keeper(leases, "two"), one = keeper(late, "one");
+    two.add(second.entry);
+    one.add(first.entry);
+    await two.round();
+    await until(() => second.open.has("a"), "the second holds it");
+    await two.stop();
+    await wait(2);
+    await one.round();
+    await until(() => first.open.has("a"), "the first takes it");
+    assert.ok(first.open.get("a")! > second.fences.get("a")![0], "its fence is later than the one before");
+    await one.stop();
+  });
+
+  test(`${name}: a holding that finds a later fence gives its lease back, and the next take has a fresh one`, async () => {
+    const { leases } = await store();
+    // What the source writes about the connection carries the latest fence it saw; one written ahead of now makes the
+    // first holding stale.
+    let written = (await leases.now()) + 40;
+    const fences: number[] = [];
+    let open = 0;
+    const entry: KeptConnectionSource = {
+      name: "test", wanted: async () => ["a"],
+      async hold(_key, { signal, fence }) {
+        fences.push(fence);
+        if (fence < written) return { reason: "starting", stale: true };
+        written = fence;
+        open++;
+        await new Promise<void>((resolve) => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
+        open--;
+        return { reason: "stopped" };
+      },
+    };
+    const one = keeper(leases, "one");
+    one.add(entry);
+    await one.round();
+    await until(() => fences.length === 1, "held once, stale");
+    await until(() => one.held("test").length === 0, "let go");
+    await wait(5);
+    assert.equal(await one.leaseOf("test", "a"), undefined, "its lease given back");
+    await wait(50);
+    await one.round();
+    await until(() => open === 1, "held again");
+    assert.ok(fences[1] > fences[0] && fences[1] >= written);
+    await one.stop();
+  });
+
+  test(`${name}: a connection still closing is not opened again until it has closed`, async () => {
+    const { leases, break: breakStore } = await store();
+    const events: string[] = [];
+    let open = 0, most = 0;
+    const entry: KeptConnectionSource = {
+      name: "test", wanted: async () => ["a"],
+      async hold(_key, { signal }) {
+        open++;
+        most = Math.max(most, open);
+        events.push("open");
+        await new Promise<void>((resolve) => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
+        // Closing takes a while: it says where it stands last.
+        await wait(400);
+        events.push("closed");
+        open--;
+        return { reason: "stopped" };
+      },
+    };
+    const one = keeper(leases, "one");
+    one.add(entry);
+    await one.round();
+    await until(() => open === 1, "open");
+    breakStore();
+    await one.round();
+    // The deadline passes: the holding is aborted and closing. The lease lapses meanwhile, unclaimed.
+    await until(() => one.held("test").length === 0, "aborted at its deadline");
+    await wait(100);
+    breakStore(false);
+    await one.round();
+    assert.equal(one.held("test").length, 0, "not taken again while the last holding closes");
+    await until(() => events.includes("closed"), "closed");
+    await one.round();
+    await until(() => open === 1, "open again");
+    assert.equal(most, 1, "never two holdings at once");
+    assert.deepEqual(events, ["open", "closed", "open"]);
+    await one.stop();
+  });
 }

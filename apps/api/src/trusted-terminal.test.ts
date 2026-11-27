@@ -150,7 +150,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a termina
       const back = await api.app(`Terminal ${channel}`, ada, "read write", undefined, terminal.client, { trust: "PT1H" });
       assert.ok((await call("identity.connection.get", {}, back.headers)).value.trustedUntil <= Date.now() + 3_600_000);
       await ok("identity.app.revoke", { grant: shown.grant }, ada);
-      assert.equal((await api.database.apps.grant(shown.grant))?.trustedUntil, undefined);
+      assert.equal((await api.database.apps.grant(shown.grant!))?.trustedUntil, undefined);
     });
   } finally {
     if (postgres) t.after(() => postgres.stop());

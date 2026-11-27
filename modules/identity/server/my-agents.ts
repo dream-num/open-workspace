@@ -164,7 +164,8 @@ export function myAgents(options: MyAgentsOptions) {
       const organizationName = workspaceName ?? organizations.find((entry) => entry.id === grant.workspace)?.name;
       found.push({
         kind: "app", id: client.id, name: client.name, workspace: grant.workspace, ...(organizationName ? { workspaceName: organizationName } : {}), ...(client.uri ? { uri: client.uri } : {}),
-        grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}), state: "active",
+        grant: grant.id, scopes: grant.scopes, ...(signIn ? { signIn } : {}), grantedAt: grant.createdAt, ...(grant.usedAt ? { usedAt: grant.usedAt } : {}),
+        ...(grant.trustedUntil !== undefined && grant.trustedUntil > now() ? { trustedUntil: grant.trustedUntil } : {}), state: "active",
         items: await Promise.all(items.get(grant.id)!.map(async (item) => {
           const name = (grant.workspace === context.workspace && item.resource.id ? names.get(item.resource.id) : undefined)
             ?? await ownName(person, organizations, grant.workspace, item.resource.kind, item.resource.id);
@@ -259,6 +260,7 @@ export function myAgents(options: MyAgentsOptions) {
         id: latest.id, operation, at: latest.at, capability: latest.capability, title: note?.title ?? firstSentence(definition?.description ?? latest.capability), acts,
         ...(detail.reaches?.length ? { reaches: detail.reaches } : {}), outcome, ...(code ? { code } : {}), ...(resolution ? { resolution } : {}),
         ...(note?.reason ? { reason: note.reason } : {}), ...(detail.rule ?? note?.rule ? { rule: { key: (detail.rule ?? note!.rule!).key, level: (detail.rule ?? note!.rule!).level } } : {}),
+        ...(detail.trusted ? { trusted: true } : {}),
         ...(request ? { request } : {}), ...(detail.resource ?? note?.resource ? { resource: detail.resource ?? note!.resource! } : {}),
         ...(detail.resourceRevision !== undefined ? { revision: detail.resourceRevision } : {}), ...(note?.sources?.length ? { sources: note.sources } : {}), ...(detail.recipients?.length ? { recipients: detail.recipients } : {}),
         ...(detail.connection ? { outside: detail.connection } : {}),
@@ -403,7 +405,7 @@ export function myAgents(options: MyAgentsOptions) {
     define<Record<string, never>>({
       ...base, id: "identity.agent.list", kind: "query", effect: "none", idempotent: true, channels: everywhere, requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: AGENT_RESOURCE }],
-      description: "Lists the caller's agents (My agents): their own Workspace Agent in each organization they belong to, with whether it is active, paused or suspended, and every outside agent or app they connected, one entry for each organization its grant is for. Each app has its grant, its scopes, when it was granted and last used, and its items: the acts allowed, on which resource and toward whom, who granted each, when it ends, when it was last used and whether it was taken back. `rules` are the rules in effect for the caller's agents in the active organization, each with the level that set it and whether a level above locked it. Narrow or take back an item with identity.app.grant.narrow and identity.app.grant.revoke, disconnect an app with identity.app.revoke, pause the Workspace Agent with identity.agent.pause.",
+      description: "Lists the caller's agents (My agents): their own Workspace Agent in each organization they belong to, with whether it is active, paused or suspended, and every outside agent or app they connected, one entry for each organization its grant is for. Each app has its grant, its scopes, when it was granted and last used, and its items: the acts allowed, on which resource and toward whom, who granted each, when it ends, when it was last used and whether it was taken back. `rules` are the rules in effect for the caller's agents in the active organization, each with the level that set it and whether a level above locked it. Narrow or take back an item with identity.app.grant.narrow and identity.app.grant.revoke, disconnect an app with identity.app.revoke, pause the Workspace Agent with identity.agent.pause. An app signed in from a terminal its person trusts has `trustedUntil`: until then a rule that says ask first does not ask for its calls; stop trusting it with identity.app.trust.end.",
       input: { type: "object", additionalProperties: false, properties: {} }, output: agentListSchema,
     }, (_input, context) => list(context)),
     define<Record<string, never>>({

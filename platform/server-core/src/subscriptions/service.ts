@@ -5,12 +5,14 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
   SUBSCRIPTION_RESOURCE, subscriptionEvents, TASK_RESOURCE, taskEnded, takesType, TEST_EVENT,
   type DeliveryView, type EventPage, type PauseReason, type SubscriptionView, type SubscriptionWithSecret,
 } from "@open-workspace/core/subscription";
 import type { TaskView } from "@open-workspace/core/task";
 import type { Authorization } from "../authorization.ts";
+import { holdToConfirmed } from "../capabilities.ts";
 import type { Sealer } from "../config/secrets.ts";
 import type { Events } from "../events/bus.ts";
 import type { OutboxRepository } from "../events/repository.ts";
@@ -143,6 +145,16 @@ export function takes(narrowing: { types: string[]; resource?: { type: string; i
 }
 
 const aboutOf = (event: EventEnvelope) => event.subject && event.resourcetype ? { type: event.resourcetype, id: event.subject } : undefined;
+
+
+/**
+ * Where a subscription's deliveries go, as a confirmation shows and binds it (AGP-031): the address they are posted to,
+ * the one an update names or the one it keeps, and, bound, the subscription and the address it has now. The input names
+ * only the subscription, so an approval bound to the input alone would follow an address changed after it.
+ */
+export function subscriptionReach(found: { id: string; address: string }, address?: string): ConfirmedAct {
+  return { shown: { recipients: [address ?? found.address] }, bound: { subscription: found.id, address: found.address } };
+}
 
 export function createSubscriptions(options: SubscriptionOptions): Subscriptions {
   const { repository, outbox, events, tasks, sealer } = options;
@@ -373,6 +385,8 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
 
     async update(context, input) {
       const found = await visible(context, input.id);
+      // Confirmed for where its deliveries go, it changes that subscription as it was then, or nothing (issue #479).
+      holdToConfirmed(context, subscriptionReach(found, input.address));
       if (found.kind === "callback") throw new WorkspaceError("conflict", "A callback is not changed: it ends with its one delivery. Delete it, or rotate its secret.");
       const at = now();
       const patch: SubscriptionPatch = { updatedAt: at };
@@ -424,6 +438,8 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
 
     async test(context, id) {
       const found = await visible(context, id);
+      // Confirmed for its address, the test goes there or nowhere: an address changed since asks again (issue #479).
+      holdToConfirmed(context, subscriptionReach(found));
       const at = now();
       const event: EventEnvelope = {
         specversion: "1.0", id: randomUUID(), source: `/workspaces/${found.workspace}/modules/workspace`, type: TEST_EVENT, subject: found.id,

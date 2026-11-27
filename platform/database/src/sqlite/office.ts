@@ -1,5 +1,8 @@
 import type { DocumentLocaleRecord, OfficeRepository } from "@open-workspace/office-server/repository";
-import { exportRow, exportValues, localeRow, localeValues, type ExportRow, type LocaleRow } from "../schema/office.ts";
+import {
+  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, worktreeChange, worktreeRow, worktreeValues,
+  type ExportRow, type LocaleRow, type ReviewRow, type WorktreeRow,
+} from "../schema/office.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
@@ -13,6 +16,16 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
   const exportOf = sql("SELECT * FROM office_exports WHERE workspace_id = ? AND file_id = ?");
   const fixExport = sql("INSERT INTO office_exports (workspace_id, id, source_id, file_id, record, asked_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, id) DO NOTHING");
   const setFile = sql("UPDATE office_exports SET file_id = ? WHERE workspace_id = ? AND id = ?");
+  const review = sql("SELECT * FROM office_document_reviews WHERE workspace_id = ? AND file_id = ?");
+  const addReview = sql(`INSERT INTO office_document_reviews (workspace_id, file_id, enabled, reviewers, version, disabled_at, updated_at, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, file_id) DO NOTHING`);
+  const updateReview = sql(`UPDATE office_document_reviews SET enabled = ?, reviewers = ?, version = ?, disabled_at = ?, updated_at = ?, updated_by = ?
+    WHERE workspace_id = ? AND file_id = ? AND version = ?`);
+  const worktree = sql("SELECT * FROM office_worktrees WHERE workspace_id = ? AND id = ?");
+  const worktrees = sql("SELECT * FROM office_worktrees WHERE workspace_id = ? AND file_id = ? ORDER BY created_at DESC, id DESC");
+  const openWorktree = sql("SELECT * FROM office_worktrees WHERE workspace_id = ? AND file_id = ? AND author = ? AND scope = ? AND state = 'written' ORDER BY created_at DESC LIMIT 1");
+  const addWorktree = sql(`INSERT INTO office_worktrees (workspace_id, id, file_id, state, author, scope, base_revision, record, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const read = (workspace: string, file: string) => { const row = locale.get(workspace, file) as LocaleRow | undefined; return row && localeRow(row); };
   const readExport = (workspace: string, id: string) => { const row = exported.get(workspace, id) as ExportRow | undefined; return row && exportRow(row); };
   return repositoryOf<OfficeRepository>(database, {
@@ -24,5 +37,17 @@ export function sqliteOffice(database: SqliteDatabase): OfficeRepository {
     exportOf: (workspace, file) => { const row = exportOf.get(workspace, file) as ExportRow | undefined; return row && exportRow(row); },
     fixExport: (record) => { fixExport.run(...exportValues(record)); return readExport(record.workspace, record.id)!; },
     exported: (workspace, id, file) => void setFile.run(file, workspace, id),
+    review: (workspace, file) => { const row = review.get(workspace, file) as ReviewRow | undefined; return row && reviewRow(row); },
+    saveReview: (record, expected) => {
+      const [workspace, file, ...change] = reviewValues(record);
+      return (expected === 0 ? addReview.run(workspace, file, ...change) : updateReview.run(...change, workspace, file, expected)).changes > 0;
+    },
+    worktree: (workspace, id) => { const row = worktree.get(workspace, id) as WorktreeRow | undefined; return row && worktreeRow(row); },
+    worktrees: (workspace, file) => (worktrees.all(workspace, file) as WorktreeRow[]).map(worktreeRow),
+    openWorktree: (workspace, file, author, scope) => { const row = openWorktree.get(workspace, file, author, scope) as WorktreeRow | undefined; return row && worktreeRow(row); },
+    addWorktree: (record) => void addWorktree.run(...worktreeValues(record)),
+    // The states come from the caller's own list, never from a request.
+    moveWorktree: (record, from) => sql(`UPDATE office_worktrees SET state = ?, record = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND state IN (${from.map(() => "?").join(", ")})`)
+      .run(...worktreeChange(record), record.workspace, record.id, ...from).changes > 0,
   });
 }

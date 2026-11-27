@@ -1,9 +1,13 @@
 import type { CsvImportRecord, ExportContext, SettingsOrigin } from "@open-workspace/core/office-locale";
 import { token } from "@open-workspace/server-core/module";
+import type { ReviewRepository } from "../review/records.ts";
+
+export type { DocumentReviewRecord, ReviewRepository, WorktreeRecord } from "../review/records.ts";
 
 /*
  * What the Office module keeps beside the documents, in the workspace database (G6): a document's own locale and
- * the context each export was made with. The documents themselves are the collaboration service's and Drive's.
+ * the context each export was made with, and its "Agent changes need review" setting with the record of its worktrees
+ * (AP5, review/records.ts). The documents themselves are the collaboration service's and Drive's.
  * The SQL is in platform/database/src/{sqlite,postgres}/office.ts.
  */
 
@@ -28,7 +32,7 @@ export interface ExportRecord extends ExportContext {
   id: string;
 }
 
-export interface OfficeRepository {
+export interface OfficeRepository extends ReviewRepository {
   locale(workspace: string, file: string): Promise<DocumentLocaleRecord | undefined>;
   /** Keeps `record` when the document has no settings yet. Answers the settings that are kept, the first ones to arrive. */
   fixLocale(record: DocumentLocaleRecord): Promise<DocumentLocaleRecord>;

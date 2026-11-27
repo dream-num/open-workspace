@@ -22,6 +22,8 @@ export interface StoredTarget {
   name: string;
   /** For a webhook: its address and its platform's secrets, each a reference into the secret store. */
   secrets: Record<string, { ref: string }>;
+  /** For a webhook: a hash of its platform and address, so that one address is one target of the organization. */
+  addressKey?: string;
   audience: TargetAudience;
   tested?: TargetTest;
   createdBy: string;
@@ -32,9 +34,9 @@ export interface StoredTarget {
 export interface ChatTargetRepository {
   list(workspace: string): Promise<StoredTarget[]>;
   get(workspace: string, id: string): Promise<StoredTarget | undefined>;
-  /** False when another target of the organization is shown by the same name, or the app's conversation is a target already. */
+  /** False when another target of the organization is shown by the same name or has the same address, or the app's conversation is a target already. */
   create(row: StoredTarget, shown: string): Promise<boolean>;
-  /** False when another target of the organization is shown by the same name. */
+  /** False when another target of the organization is shown by the same name or has the same address. */
   update(row: StoredTarget, shown: string): Promise<boolean>;
   remove(workspace: string, id: string): Promise<boolean>;
   atomically<T>(change: (store: ChatTargetRepository) => Promise<T>): Promise<T>;

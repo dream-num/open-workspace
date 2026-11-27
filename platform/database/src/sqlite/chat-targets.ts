@@ -1,5 +1,5 @@
 import type { ChatTargetRepository } from "@open-workspace/identity-server/chat-targets-repository";
-import { createParameters, targetOf, targetStatements, updateParameters, type TargetRow } from "../chat-targets.ts";
+import { createParameters, takenParameters, targetOf, targetStatements, updateParameters, type TargetRow } from "../chat-targets.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteChatTargets(database: SqliteDatabase): ChatTargetRepository {
@@ -14,7 +14,7 @@ export function sqliteChatTargets(database: SqliteDatabase): ChatTargetRepositor
     },
     create: (row, shown) => create.run(...createParameters(row, shown)).changes === 1,
     update(row, shown) {
-      if (taken.get(row.workspace, shown, row.id)) return false;
+      if (taken.get(...takenParameters(row, shown))) return false;
       return update.run(...updateParameters(row, shown)).changes === 1;
     },
     remove: (org, id) => remove.run(org, id).changes === 1,

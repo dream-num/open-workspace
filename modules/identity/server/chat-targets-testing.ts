@@ -4,14 +4,20 @@ import type { ChatTargetRepository, StoredTarget } from "./chat-targets-reposito
 
 /** What both databases must do alike with chat targets (BR2). `bot` is an installation of `default`, `other-bot` one of `other`. */
 export function chatTargetRepositoryContract(engine: string, open: (t: TestContext) => Promise<{ store: ChatTargetRepository; removeInstallation(): Promise<void> }>) {
-  test(`${engine}: chat targets keep one name per organization and go with their installation`, async t => {
+  test(`${engine}: chat targets keep one name and one address per organization and go with their installation`, async t => {
     const { store, removeInstallation } = await open(t);
     const webhook: StoredTarget = { id: "hook", workspace: "default", platform: "feishu", connection: "webhook", kind: "conversation", name: "Sales",
-      secrets: { address: { ref: "secret:hook" } }, audience: { who: "everyone" }, createdBy: "owner", createdAt: 1, updatedAt: 1 };
+      secrets: { address: { ref: "secret:hook" } }, addressKey: "key-of-the-address", audience: { who: "everyone" }, createdBy: "owner", createdAt: 1, updatedAt: 1 };
     const app: StoredTarget = { id: "channel", workspace: "default", platform: "test-chat", connection: "app", kind: "conversation", installation: "bot",
       conversation: "C0001", workspaceName: "Univer", name: "#sales", secrets: {}, audience: { who: "groups", groups: ["sales"] }, createdBy: "owner", createdAt: 2, updatedAt: 2 };
     assert.equal(await store.create(webhook, "feishu · sales"), true);
     assert.equal(await store.create({ ...webhook, id: "again" }, "feishu · sales"), false);
+    // One address is one target of an organization, whatever it is called; another organization may have it too.
+    assert.equal(await store.create({ ...webhook, id: "same-address" }, "feishu · sales twice"), false);
+    const second = { ...webhook, id: "second", addressKey: "key-of-another-address", name: "Support" };
+    assert.equal(await store.create(second, "feishu · support"), true);
+    assert.equal(await store.update({ ...second, addressKey: webhook.addressKey }, "feishu · support"), false, "an address another target has is refused");
+    assert.equal(await store.remove("default", "second"), true);
     assert.equal(await store.create(app, "univer test-chat · #sales"), true);
     assert.equal(await store.create({ ...app, id: "same-conversation" }, "univer test-chat · #sales 2"), false);
     // An app's target belongs to its installation's organization.

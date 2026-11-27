@@ -1,5 +1,5 @@
 import type { ChatTargetRepository } from "@open-workspace/identity-server/chat-targets-repository";
-import { createParameters, targetOf, targetStatements, updateParameters, type TargetRow } from "../chat-targets.ts";
+import { createParameters, takenParameters, targetOf, targetStatements, updateParameters, type TargetRow } from "../chat-targets.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresChatTargets(database: PostgresDatabase): ChatTargetRepository {
@@ -16,7 +16,7 @@ export function postgresChatTargets(database: PostgresDatabase): ChatTargetRepos
       return (await on.query(sql.create, createParameters(row, shown))).rowCount === 1;
     },
     async update(on, row, shown) {
-      if ((await on.query(sql.taken, [row.workspace, shown, row.id])).rowCount) return false;
+      if ((await on.query(sql.taken, takenParameters(row, shown))).rowCount) return false;
       return (await on.query(sql.update, updateParameters(row, shown))).rowCount === 1;
     },
     async remove(on, org, id) {

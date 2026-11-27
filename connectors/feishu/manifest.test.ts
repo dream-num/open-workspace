@@ -14,6 +14,8 @@ test("the configuration names the address, the event, the scopes and the console
   });
   const { credentials, manifest } = feishuConnector();
   assert.deepEqual(Object.keys(manifest({ appName: "Workspace", requestUrl }).credentials as object), credentials.map(field => field.id));
+  // Before the App ID is entered the address is not known, and the rest is written without it.
+  assert.deepEqual(manifest({ appName: "Workspace" }).events, { delivery: "request_url", encrypt_key: "required", subscribe: [{ event: "im.message.receive_v1", as: "tenant" }] });
   assert.equal(feishuConnector(undefined, "lark").manifest({ appName: "Workspace", requestUrl }).console, "https://open.larksuite.com/app");
 });
 

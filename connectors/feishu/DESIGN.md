@@ -51,7 +51,7 @@ Feishu issues four values for one app. The connector [declares](index.ts) each a
 
 `sendsWith` names `appId` and `appSecret`: a change to either identifies the bot again, and when Feishu refuses the exchange it is the app secret that is forgotten. A value is taken exactly as it was entered. While one that a step needs is missing, that step verifies nothing, opens nothing or builds no exchange.
 
-The App ID is entered twice: as the installation's id, because the request address contains it, and as this credential, because the caller knows no platform's fields and hands a connector only what it declared.
+`installationFrom` names `appId`: the App ID is entered once, as this credential, and it is also the installation's id, which the request address contains and every event's header names. Until it is entered the installation has no address and its configuration is written without `request_url`.
 
 ## Receiving a delivery
 
@@ -129,7 +129,7 @@ Identity is the caller and holds every credential, by the ids declared here. Its
 
 ## Settled
 
-Two points that were open in the first step were decided on the [package's issue](https://github.com/dream-num/open-workspace/issues/469) and are built: the installation is the app, by its App ID, and the tenant stays the speaker's team; and the four values are four declared credentials, kept by id, in place of two packed secrets.
+Two points that were open in the first step were decided on the [package's issue](https://github.com/dream-num/open-workspace/issues/469) and are built: the installation is the app, by its App ID, and the tenant stays the speaker's team; the four values are four declared credentials, kept by id, in place of two packed secrets; and the App ID is entered once, as the credential the installation's id is taken from.
 
 ## Not done
 

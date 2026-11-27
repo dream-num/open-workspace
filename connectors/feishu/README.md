@@ -34,7 +34,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Setting it up
 
-An administrator creates the installation with the App ID the developer console shows, since the request address contains it and every event names it. The workspace answers with the [configuration](manifest.ts) to enter in the console: a custom app with the bot capability, the request address under Events and callbacks, an Encrypt Key (required), the event `im.message.receive_v1` subscribed as the app, three scopes, and a released version. Feishu issues four values, and the installation keeps each under its own id:
+An administrator creates the installation with an app name alone. The workspace answers with the [configuration](manifest.ts) to enter in the developer console, without the request address yet: a custom app with the bot capability, the request address under Events and callbacks, an Encrypt Key (required), the event `im.message.receive_v1` subscribed as the app, three scopes, and a released version. Feishu issues four values, and the installation keeps each under its own id:
 
 | Credential | In the console | Secret | Used for |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ An administrator creates the installation with the App ID the developer console 
 | `verificationToken` | Verification Token | yes | The check of the request address |
 | `encryptKey` | Encrypt Key | yes | The signature of an event, and opening every body |
 
-Enter the Verification Token and the Encrypt Key before saving the request address in the console: Feishu checks the address at once, and only the right key and token answer it. The installation receives once all four are there and the bot is identified.
+The App ID is entered once, as the credential `appId`: it is also the installation's id (`installationFrom`), so the request address appears as soon as it is entered, and an App ID another installation already has is refused. Enter the Verification Token and the Encrypt Key before saving that address in the console: Feishu checks the address at once, and only the right key and token answer it. The installation receives once all four are there and the bot is identified.
 
 ## Plan
 
@@ -51,7 +51,7 @@ Enter the Verification Token and the Encrypt Key before saving the request addre
 | --- | --- | --- |
 | AP9.1 | Connector, the interface's three additions, contract tests, configuration | done against signed and encrypted fixtures |
 | AP9.2 | Registration of both services, identity's use of the additions, the API test against a stand-in | done on SQLite and PostgreSQL |
-| AP9.3 | Credentials declared by the connector and kept by id, and the app as the installation | done, Slack moved with it |
+| AP9.3 | Credentials declared by the connector and kept by id, the app as the installation, its App ID entered once | done, Slack moved with it |
 | AP9.4 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
 
 ## Rules here

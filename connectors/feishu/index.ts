@@ -24,6 +24,8 @@ export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "
     credentials: feishuCredentials,
     // The tenant access token is issued for the app's id and secret.
     sendsWith: ["appId", "appSecret"],
+    // Every event names the app it was sent to, and the developer console shows the same App ID.
+    installationFrom: "appId",
     verify: validFeishuDelivery,
     open: openFeishu,
     deliveryId: feishuDeliveryId,

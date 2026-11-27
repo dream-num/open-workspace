@@ -42,6 +42,14 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 
 The [contract](src/chat-platform.ts) separates signature verification, reading a delivery and building requests for a sender (AGP-089). Mentions carry the installation for the delivery claim and the speaker's own platform team for account linking. Ignored deliveries carry fixed codes for logs and counters. The caller supplies the task state and the text to display. Each connector runs the [server-core contract tests](../server-core/src/testing/chat-platform.ts) against its own fixture. [Slack](../../connectors/slack/README.md) runs them first.
 
+## AP9 What Feishu adds to the connector interface
+
+Three additions, each optional or with a default, so a connector that needs none of them is unchanged ([AP9](https://github.com/dream-num/open-workspace/issues/469)):
+
+- [x] `open(delivery, secret)` for a platform that encrypts its deliveries. The caller verifies first, then reads the plain delivery it returns.
+- [x] `authorize(credential)` and `authorized(response)` for a platform whose stored credential is exchanged for a short-lived bearer. That one request carries the credential, so it has a type of its own, `PlatformCredentialRequest`, which the caller never queues.
+- [x] `sent(response, request?)` also receives the request it answers, for a platform whose answer to an edit names no message.
+
 ## AP8.2 Chat platform installations
 
 - [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.

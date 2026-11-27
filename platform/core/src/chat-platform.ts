@@ -93,6 +93,17 @@ export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
 export type PlatformSent = { message: string } | PlatformFailure;
 export type PlatformIdentified = { botUserId: string } | PlatformFailure;
 
+/** The one request that carries the installation's stored credential itself, where a platform issues its bearer
+ * in exchange for it. The caller sends it at once and never queues, stores or logs it. */
+export interface PlatformCredentialRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+/** The bearer for later requests and the seconds it stays valid, counted from the platform's answer. */
+export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFailure;
+
 export interface PlatformManifestOptions {
   appName: string;
   requestUrl: string;
@@ -103,18 +114,28 @@ export interface ChatPlatformConnector {
   readonly supports: Readonly<PlatformSupport>;
   /** Verify the original body with the signing secret from the caller and its clock in Unix milliseconds. */
   verify(delivery: PlatformDelivery, secret: string, now: number): boolean;
+  /** Present where a platform encrypts what it delivers. After verification it returns the delivery with its plain
+   * body, which deliveryId, read and the registry's installation then take, or nothing when the secret does not
+   * open it. A connector without it is given the delivery as it arrived. */
+  open?(delivery: PlatformDelivery, secret: string): PlatformDelivery | undefined;
   /** After verification, use this id to claim a delivery once per installation. Challenges may have no id. */
   deliveryId(delivery: PlatformDelivery): string | undefined;
   /** The caller must verify this delivery before interpreting it or answering its challenge. */
   read(delivery: PlatformDelivery): PlatformEvent;
+  /** Present where the installation's stored credential is not itself the bearer: the request that exchanges it,
+   * or a failure when the credential is not in the platform's form. Without it the credential is the bearer. */
+  authorize?(credential: string): PlatformCredentialRequest | PlatformFailure;
+  /** Reads the answer to authorize. `revoked` means the credential no longer works, not only the bearer. */
+  authorized?(response: PlatformResponse): PlatformBearer;
   identify(): PlatformRequest;
   identified(response: PlatformResponse): PlatformIdentified;
   private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
   /** Non-HTTPS links and links on a platform without link support return unsupported. */
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
   state(target: PlatformReplyTarget, shown: PlatformState, messageId?: string): PlatformRequest;
-  /** The message id can be passed to a later edit. Platform error text stays inside the connector. */
-  sent(response: PlatformResponse): PlatformSent;
+  /** The message id can be passed to a later edit. Platform error text stays inside the connector. The caller
+   * also passes the request it sent, for a platform whose answer to an edit does not repeat the message's id. */
+  sent(response: PlatformResponse, request?: Extract<PlatformRequest, { kind: "request" }>): PlatformSent;
   manifest(options: PlatformManifestOptions): Record<string, unknown>;
 }
 
@@ -158,6 +179,10 @@ export const platformRequestSchema: JsonSchema = {
   ],
 };
 export const platformResponseSchema = object({ status: { type: "integer" }, body: text });
+export const platformCredentialRequestSchema = object({ method: id, url: id, headers, body: text });
+export const platformBearerSchema: JsonSchema = {
+  oneOf: [object({ bearer: id, expiresIn: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
+};
 export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
 export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id });
 export const platformManifestSchema: JsonSchema = { type: "object" };

@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
 import { turnOnWithDefaults } from "./support/features";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SERVER } from "./support/workspace";
@@ -187,11 +187,25 @@ test("a browser agent's page asks for its session with the app's token: what it 
       const opened = await (await agent.as("office.worktree.open", { id: quote })).json() as { id: string; page: string };
       expect(opened.page).toBe(`#/file/${quote}/agent`);
       await hedy.setViewportSize(DESKTOP);
-      await visit(hedy, `${opened.page}?token=${encodeURIComponent(agent.token)}`);
-      // The token leaves the address at once.
-      await expect.poll(() => hedy.url()).not.toContain(agent.token);
+      // It moves there from a page of the workspace without loading another: the token leaves the address before the
+      // shell reads it, so neither the address, nor its history entry, nor a copied link holds it.
+      await visit(hedy, "#/files");
+      await expect(hedy.getByRole("button", { name: /^Account: Hedy Lamarr/ })).toBeVisible();
+      await hedy.evaluate((hash) => { window.location.hash = hash; }, `${opened.page}?token=${encodeURIComponent(agent.token)}`);
+      await expect.poll(() => hedy.url()).toBe(`${PAGE}/${opened.page}`);
+      expect(await hedy.evaluate(() => window.location.href)).not.toContain(agent.token);
       const canvas = hedy.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
       await expect(canvas).toBeVisible({ timeout: 30_000 });
+      // The page says whom it works as, and leaves the person's own actions to the person.
+      await expect(hedy.getByRole("status").filter({ hasText: `Working as Browser agent ${stamp}` })).toBeVisible();
+      await hedy.getByRole("menubar").getByRole("menuitem", { name: "File", exact: true }).click();
+      for (const name of ["Agent changes", "Settings"]) {
+        const entry = hedy.getByRole("menuitem", { name, exact: true });
+        await expect(entry).toBeDisabled();
+        await expect(entry).toHaveAttribute("title", /This page works for an app/);
+      }
+      await hedy.keyboard.press("Escape");
+      expect(hedy.url()).not.toContain(agent.token);
       await canvas.click({ position: A3 });
       await hedy.keyboard.type("Vase");
       await hedy.keyboard.press("Enter");

@@ -17,7 +17,8 @@ import { chatTargetSchema, targetAbilitiesSchema, type ChatTarget, type TargetAb
 // Why a send failed (BRG-004). The same reasons are given wherever a send to a target fails.
 
 export const targetFailures = [
-  "not_in_conversation", "may_not_post", "removed", "credentials_refused", "rate_limited", "connection_off", "unreachable", "unknown",
+  "not_in_conversation", "may_not_post", "removed", "credentials_refused", "missing_permission", "rate_limited", "connection_off", "unreachable",
+  "not_allowed", "unknown",
 ] as const;
 export type TargetFailure = (typeof targetFailures)[number];
 
@@ -27,9 +28,11 @@ export const targetFailureReasons: Readonly<Record<TargetFailure, string>> = {
   may_not_post: "The platform does not let it post in that conversation.",
   removed: "The webhook or the conversation was removed on the platform.",
   credentials_refused: "The platform refused the credentials.",
+  missing_permission: "The app lacks a permission. Update its scopes on the platform and reinstall it.",
   rate_limited: "The platform limited the rate. Wait a moment, then try again.",
   connection_off: "The app's installation is off or not ready.",
   unreachable: "The platform could not be reached.",
+  not_allowed: "Whoever sent it may no longer send to this target.",
   unknown: "The platform did not accept the message.",
 };
 
@@ -64,10 +67,18 @@ export interface ChatWebhook {
   readonly name: string;
   /** What is kept beside the address, in the order the form asks for it. Every one is a secret. */
   readonly secrets: readonly WebhookSecretField[];
-  /** The longest text one post carries, in characters, and the posts the platform takes per span (BRG-053). */
-  readonly limits: { text: number; windows: readonly PostWindow[] };
+  /**
+   * The longest text one post carries, in characters, and where the platform counts its message in bytes, in UTF-8
+   * bytes of the text as the post encodes it; and the posts the platform takes per span (BRG-053).
+   */
+  readonly limits: { text: number; bytes?: number; windows: readonly PostWindow[] };
   /** Undefined when the address is this platform's webhook; otherwise why not, in English, without the address. */
   check(address: string): string | undefined;
+  /**
+   * What the platform counts its rate on, for a checked address: Google Chat's space, whose webhooks share one rate.
+   * The address itself where absent. The caller keeps only a hash of it.
+   */
+  unit?(address: string): string;
   /** The post of a text to a checked address, with the secrets and the caller's clock in Unix milliseconds. */
   post(address: string, text: string, secrets: PlatformCredentials, now: number): WebhookPost;
   /** Reads the platform's answer. Its words stay inside the connector. */
@@ -77,18 +88,29 @@ export interface ChatWebhook {
 // ---------------------------------------------------------------------------------------------------------------
 // What a connector declares for targets reached through an installed app.
 
-/** What a pasted link names: the conversation, and the workspace on the platform where the link says it. */
+/**
+ * What a pasted link names: the conversation, and the workspace on the platform where the link says it. Nothing a link
+ * says is shown: the conversation is read from the platform before it becomes a target.
+ */
 export interface ConversationLink {
   /** The platform's id of the workspace, team or tenant, where the link carries it. */
   workspace?: string;
-  /** A name of that workspace the link carries, such as a Slack workspace's address name. */
-  workspaceName?: string;
   /** The platform's id of the conversation. */
   conversation: string;
 }
 
 /** A conversation as the platform names it. */
 export interface PlatformConversation { id: string; name: string }
+
+/** A conversation as the app reads it before it becomes a target. */
+export interface DescribedConversation {
+  /** Its name as people know it, such as "#sales". */
+  name: string;
+  /** The platform's id of the workspace, team or tenant it belongs to, where the platform says it. */
+  workspace?: string;
+  /** It is shared with another company (Slack Connect), which a target may not be (requirements-chat-bridges, section 7). */
+  sharedOutside?: boolean;
+}
 export type PlatformConversations = { conversations: PlatformConversation[]; next?: string };
 
 /**
@@ -103,10 +125,11 @@ export interface ChatConversations {
   readonly can: Readonly<TargetAbilities>;
   /** The conversation a pasted link names, or nothing when it is not one of this platform's conversation links. */
   link(url: string): ConversationLink | undefined;
-  /** Where the app may read a conversation: the request for its name. */
-  describe?(conversation: string): PlatformRequest;
-  /** The conversation's name as people know it, such as "#sales". */
-  described?(response: PlatformResponse): { name: string } | PlatformFailure;
+  /** Whether an id is one of a conversation the app may post to as a target, such as a Slack channel's (not a person's). */
+  accepts(conversation: string): boolean;
+  /** The request to read a conversation, which every app target is read with before it is added. */
+  describe(conversation: string): PlatformRequest;
+  described(response: PlatformResponse): DescribedConversation | PlatformFailure;
   /** Where the app may list conversations: the request for one page of them. */
   list?(cursor?: string): PlatformRequest;
   listed?(response: PlatformResponse): PlatformConversations | PlatformFailure;
@@ -115,10 +138,14 @@ export interface ChatConversations {
 // ---------------------------------------------------------------------------------------------------------------
 // Targets as administrators manage them.
 
-/** Who may send to a target (BRG-006): everyone, members of chosen groups, or nobody but a conversation's rules. A guest never. */
+/**
+ * Who may send to a target (BRG-006): everyone, members of chosen groups, or nobody but a conversation's rules. A guest
+ * never. "Rules only" is offered for no forward and no flow: a rule to it is made by someone who manages the source
+ * conversation and is in its rule audience, the groups named (every member where none is), and runs as the rule.
+ */
 export const targetAudiences = ["everyone", "groups", "rules"] as const;
 export type TargetAudienceKind = (typeof targetAudiences)[number];
-export interface TargetAudience { who: TargetAudienceKind; groups?: string[] }
+export interface TargetAudience { who: TargetAudienceKind; /** With groups: who may send; with rules: who may make a rule to it. */ groups?: string[] }
 
 /** The last "Send test message" (BRG-004). */
 export interface TargetTest { at: number; sent: boolean; why?: TargetFailure; reason?: string }
@@ -147,10 +174,10 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
 
 export const targetAudienceSchema = object({
   who: { enum: [...targetAudiences], description: "everyone in the organization but guests; members of the groups named; or nobody but a conversation's rules." },
-  groups: { type: "array", uniqueItems: true, maxItems: 50, items: id, description: "With who=groups: the groups, by id, whose members may send to it." },
+  groups: { type: "array", uniqueItems: true, maxItems: 50, items: id, description: "With who=groups: the groups, by id, whose members may send to it. With who=rules: the groups whose members may make a rule to it; every member when absent." },
 }, ["who"]);
 
-const failure = { enum: [...targetFailures], description: "Why it was not sent: not_in_conversation, may_not_post, removed, credentials_refused, rate_limited, connection_off, unreachable or unknown." };
+const failure = { enum: [...targetFailures], description: "Why it was not sent: not_in_conversation, may_not_post, removed, credentials_refused, missing_permission (the app lacks a scope: update it and reinstall), rate_limited, connection_off, unreachable, not_allowed (the sender may no longer send to it) or unknown." };
 export const targetTestSchema = object({ at: time, sent: { type: "boolean" }, why: failure, reason: { type: "string" } }, ["at", "sent"]);
 export const targetSentSchema: JsonSchema = {
   oneOf: [object({ sent: { const: true } }), object({ sent: { const: false }, why: failure, reason: { type: "string", description: "Why, in English." } })],
@@ -205,7 +232,7 @@ export const chatTargetCapabilities = {
   create: {
     ...command, id: `${prefix}.create`,
     acts: [{ act: "create", resource: "identity.app", undo: `${prefix}.remove` }],
-    description: "Adds a chat target. A webhook (connection=webhook) takes the platform, its address and the secrets its platform declares, and the conversation's name to show (\"Sales\" shows as \"Feishu · Sales\"); the address must be that platform's own HTTPS webhook address, and the target can only post. A conversation reached through an installed app (connection=app) takes the installation and either a pasted link to the conversation or its id from identity.platform.target.conversation.search; its name is read from the platform where the app may, or given. Names shown must differ within the organization. Who may send to it defaults to everyone.",
+    description: "Adds a chat target. A webhook (connection=webhook) takes the platform, its address and the secrets its platform declares, and the conversation's name to show (\"Sales\" shows as \"Feishu · Sales\"); the address must be that platform's own HTTPS webhook address, and the target can only post. A conversation reached through an installed app (connection=app) takes the installation and either a pasted link to the conversation or its id from identity.platform.target.conversation.search; the app reads the conversation first, which must be in the installation's workspace and not shared with another company (Slack Connect), and its name is the platform's unless given. One address, and one conversation, is one target. Names shown must differ within the organization. Who may send to it defaults to everyone.",
     input: object({
       platform: { ...id, description: "The platform's id, as identity.platform.target.webhook.list or identity.platform.list gives it." },
       connection: { enum: ["webhook", "app"], description: "webhook for one conversation's incoming webhook; app for a conversation an installed app reaches." },

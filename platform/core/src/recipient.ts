@@ -336,7 +336,7 @@ export const recipientCapabilities = {
       properties: {
         query: { type: "string", maxLength: 200, description: "What was typed. Empty offers Me and the caller's most recent conversations." },
         kinds: { type: "array", uniqueItems: true, items: { enum: [...recipientKinds] }, description: "What the place accepts; every kind when absent." },
-        purpose: { enum: [...recipientPurposes], description: "What the recipient is picked for: forward (the default), rule or flow. A rule, and a shared flow, are never offered Me." },
+        purpose: { enum: [...recipientPurposes], description: "What the recipient is picked for: forward (the default), rule or flow. A rule, and a shared flow, are never offered Me. A rule needs from, a conversation the caller manages; only a rule is offered the targets kept for rules." },
         shared: { type: "boolean", description: "For a flow: it is shared in the organization, so it names fixed recipients and never Me." },
         from: { type: "string", minLength: 1, description: "The conversation the message comes from, as chat.conversation.list gives it: its rules decide what may be offered." },
         message: { type: "string", minLength: 1, description: "For a forward: the message forwarded, in from. A message bridged from a platform goes outside only to that platform." },

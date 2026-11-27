@@ -88,7 +88,8 @@ export interface PlatformResponse {
   body: string;
 }
 
-export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "unknown"] as const;
+/** `missing_permission`: the app was not granted a scope or permission the request needs (Slack's missing_scope). */
+export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "missing_permission", "unknown"] as const;
 export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
 export type PlatformSent = { message: string } | PlatformFailure;
 export type PlatformIdentified = { botUserId: string } | PlatformFailure;

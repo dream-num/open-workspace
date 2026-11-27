@@ -109,7 +109,7 @@ export default {
   "models.title": "AI models",
   "models.usage.cost": "Est. cost",
   "models.usage.meter": "Whose cost",
-  "models.usage.everyMeter": "Everyone's",
+  "models.usage.everyMeter": "Every line",
   "models.usage.through": "through {app}",
   "models.usage.outside": "Outside agents bring their own models and cost the organization no model usage: only the workspace services they call are listed, under their app.",
   "models.meter.conversation": "Conversations with Workspace Agents",

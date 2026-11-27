@@ -12,6 +12,7 @@ import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { chatPlatformEvents, platformLinkEvents } from "@open-workspace/core/chat-platform-installations";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
+import { KEPT_CONNECTIONS, OUTSIDE_SOCKET, openPublicSocket } from "@open-workspace/server-core/kept-connections";
 import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { chatPlatformSender } from "./chat-platform-sender.ts";
@@ -26,7 +27,8 @@ import { platformReplyGrants } from "./chat-platform-deliveries.ts";
 import { platformGrantServices, registerPlatformGrants } from "./chat-platform-grants.ts";
 import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
 import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
-import { serveChatPlatformEvents } from "./chat-platform-receiver.ts";
+import { chatPlatformReceiver, serveChatPlatformEvents } from "./chat-platform-receiver.ts";
+import { keptChatConnections } from "./chat-platform-connections.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { routes, SIGN_IN_ERROR, type Principal, type Session, type SignInError, type User } from "@open-workspace/core/api";
@@ -125,7 +127,7 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
@@ -192,9 +194,13 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         };
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
         serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION));
+        // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).
+        const keeper = services.find(KEPT_CONNECTIONS);
+        const kept = keeper && keptChatConnections(chat, { keeper, sender, sendPrivate, holder: keeper.holder, socket: services.find(OUTSIDE_SOCKET) ?? openPublicSocket,
+          receive: chatPlatformReceiver(chat, context.config.url, chat.configuration, services.find(LOCALIZATION)), log: message => context.app.log.warn(message) });
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
-        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config), ...linkCapabilities(chat)];
+        running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender, kept }, context.config), ...linkCapabilities(chat)];
       } else {
         services.provide(CHAT_PRIVATE_SEND, async () => { throw new WorkspaceError("not_configured", "Chat platform sending is unavailable."); });
       }

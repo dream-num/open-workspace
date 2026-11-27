@@ -142,6 +142,10 @@ async function seeded() {
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
       text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
+  // A kept connection's state and where it resumes, as its holder left them (BR6).
+  const held = await platforms.holdConnection("active", "machine/process", now, now);
+  const { reason: _starting, ...starting } = held!;
+  await platforms.setConnection({ ...starting, state: "connected", since: now, resume: '{"key":"k","resume":"r"}', notes: ["public_bot"], updatedAt: now });
   const platformGrants = sqlitePlatformGrants(database);
   await apps.putClient({ id: "active", name: "Example app", redirectUris: [], createdAt: now });
   await apps.putGrant({ id: "platform-grant", workspace: "default", userId: "u-ada", clientId: "active", scopes: ["read", "write"], createdAt: now });
@@ -281,7 +285,8 @@ function expectedTables() {
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
-    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
+    { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
+    { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 },
   ];
 }
@@ -330,6 +335,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.ok(await platforms.takeLinkAddress("default", address.speaker, hash, now));
   assert.equal(await platforms.takeLinkAddress("default", address.speaker, hash, now), false);
   assert.deepEqual(await platforms.installations("default"), await sqliteChatPlatforms(source).installations("default"));
+  assert.deepEqual(await platforms.connection("active"), await sqliteChatPlatforms(source).connection("active"));
   const delivery = await sqliteChatPlatforms(source).delivery("active", "event");
   assert.ok(delivery);
   assert.deepEqual(await platforms.delivery("active", "event"), delivery);

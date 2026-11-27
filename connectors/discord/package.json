@@ -1,0 +1,19 @@
+{
+  "name": "@open-workspace/connector-discord",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Discord as a chat platform: mentions and direct messages over the Gateway the workers keep open, replies through the REST API",
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./server.ts",
+    "./testing": "./fixtures.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [{ "export": "discord", "from": "./server", "feature": "identity", "display": { "name": "Discord" }, "order": 35 }]
+  }
+}

@@ -15,7 +15,7 @@ import { platformLinkLifetime, type ChatPlatformRepository, type StoredInstallat
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 
-type PrivateRequest = Extract<PlatformRequest, { kind: "request" }>;
+export type PrivateRequest = Extract<PlatformRequest, { kind: "request" }>;
 export type SendPrivate = (installation: StoredInstallation, request: PrivateRequest, requestId?: string) => Promise<void>;
 export const CHAT_PRIVATE_SEND = token<SendPrivate>("identity.chat-private-send", "send a private chat request for an installation");
 

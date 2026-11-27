@@ -83,8 +83,10 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       return bearer;
     }
     try {
+      // A platform that does not read Authorization names the header it takes the bearer in (DingTalk).
+      const presented = platform.bearerHeader === undefined ? { authorization: `Bearer ${bearer}` } : { [platform.bearerHeader]: bearer };
       response = await transport({ method: request.method, url: request.url, body: request.body,
-        headers: { ...request.headers, authorization: `Bearer ${bearer}` }, timeoutMs: ATTEMPT_TIMEOUT });
+        headers: { ...request.headers, ...presented }, timeoutMs: ATTEMPT_TIMEOUT });
       result = interpret(response);
     } catch {
       // A transport or parser error may contain the authorization header or the platform's raw response.
@@ -169,9 +171,12 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
 
   async function identify(row: StoredInstallation, credentials: PlatformCredentials) {
     const platform = connector(row);
-    const request = platform.identify();
+    // A call may name what the administrator entered and is no secret, such as DingTalk's robot code.
+    const named = Object.fromEntries(platform.credentials.filter(field => !field.secret && credentials[field.id] !== undefined)
+      .map(field => [field.id, credentials[field.id]]));
+    const request = platform.identify(named);
     if (request.kind === "unsupported") return request;
-    return transmit(platform, request, credentials, response => platform.identified(response));
+    return transmit(platform, request, credentials, response => platform.identified(response, request));
   }
 
   function stillIdentifying(row: StoredInstallation | undefined, input: QueuedIdentification): row is StoredInstallation {

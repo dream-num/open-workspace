@@ -35,7 +35,7 @@ export interface ChatPlatformServices {
 }
 
 function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
-  if (botUserId !== undefined && connector.identify().kind !== "unsupported") {
+  if (botUserId !== undefined && connector.supports.identify) {
     throw new WorkspaceError("invalid_input", "This platform identifies the bot from its credentials.");
   }
 }

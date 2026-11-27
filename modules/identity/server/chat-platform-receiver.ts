@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -41,6 +42,13 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         const at = now();
         // An installation whose credentials were not entered yet verifies nothing.
         if (!connector.verify(received, credentials, at)) return { status: 401 };
+        // Where the signature covers its time and not the body (DingTalk), it is taken with the first delivery that
+        // carries it: a second one under it makes nothing, so headers seen elsewhere cannot carry another body.
+        if (connector.signatureId) {
+          const signature = connector.signatureId(received);
+          if (!signature) return { status: 401 };
+          if (!await store.takeSignature(row.id, createHash("sha256").update(signature, "utf8").digest("hex"), at)) return { status: 200 };
+        }
         // A platform that encrypts its deliveries is read from the plain body the same credentials open.
         const delivery = connector.open ? connector.open(received, credentials) : received;
         if (!delivery) return { status: 401 };

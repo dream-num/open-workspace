@@ -99,6 +99,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Keep an installation's credentials by the ids its connector declares: migration 257 on both databases, a map in `identity.platform.installation.update`, each declared credential's presence in a view, readiness once all are there, and only the refused sending secrets forgotten on revocation. Slack and the fixture platform moved with it.
 - [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
 
+## AP10 DingTalk through the same installation
+
+- [x] Take a signature that covers only its time with the first delivery that carries it, in the receiver's transaction, by its hash: migration 268 on both databases, purged with the deliveries.
+- [x] Present the bearer in the header a connector names, identify with the credentials that are no secret and hand `identified` the request, and refuse a manual bot id by the platform's `supports.identify`. The [DingTalk API test](../../apps/api/src/chat-platform-dingtalk.test.ts) covers them on both databases, and Slack's and Feishu's tests run unchanged.
+- [x] Name DingTalk's three credentials on the Admin page in English and Chinese.
+
 ## AP8.3 Chat platform setup (AGP-091)
 
 - [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.

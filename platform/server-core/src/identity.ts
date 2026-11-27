@@ -28,9 +28,10 @@ export interface Identity {
   session(request?: IncomingMessage): Promise<Session>;
   /**
    * Who an app's grant lets it act as now, for work it asked for that runs later (AG-04): `null` once the grant was
-   * taken back, the app blocked, or the person left. Absent where nobody signs in with apps.
+   * taken back, the app blocked, or the person left. Absent where nobody signs in with apps. `trust` is the terminal
+   * trust the work was asked for under (`Delegation.trust`): it is in the answer only while it still holds.
    */
-  delegation?(grant: string, user: User): Promise<Principal | null>;
+  delegation?(grant: string, user: User, trust?: string): Promise<Principal | null>;
 }
 
 /**

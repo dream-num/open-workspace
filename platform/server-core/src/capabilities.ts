@@ -224,6 +224,9 @@ function operationIdOf(context: ExecutionContext, admitted?: TaskReach["operatio
   return admitted?.key ?? randomUUID();
 }
 
+/** That a call ran without asking under a rule that says ask first, because its terminal is trusted, as the audit keeps it. */
+type Trusted = NonNullable<NonNullable<AuditRecord["operation"]>["trusted"]>;
+
 /** How long an idempotency key keeps its answer. */
 export const IDEMPOTENCY_TTL = 24 * 60 * 60 * 1000;
 /** Where a key's receipt is kept: the caller's kind, app, grant and key, and a task's credential its task. The separator is outside the public key alphabet. */
@@ -514,7 +517,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
 
   async function checkCaller(capability: Capability, definition: CapabilityDefinition, context: ExecutionContext,
-    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string): Promise<AgentDecision | undefined> {
+    operation: NonNullable<AuditRecord["operation"]>, confirmedInput?: string, trusting?: (trusted: Trusted) => void): Promise<AgentDecision | undefined> {
     const { id } = definition;
     /** The rule whose asking waits for the act to be known: a confirmation, or an exception to a rule that forbids. */
     let asks: AgentDecision | undefined;
@@ -537,11 +540,12 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (!carried) asks = ruling;
       }
       // A terminal its person trusts (a device sign-in, requirements-agent-permissions.md section 11, item 23): until
-      // then "ask first" is the person's own asking for the calls through that grant, and the record says it ran so.
-      // A rule that forbids still forbids, above; nothing else is skipped.
+      // then "ask first" is the person's own asking for the calls made with that sign-in's tokens. The record says it
+      // ran so once the call goes on (`trusted` in run). A rule that forbids still forbids, above; nothing else is
+      // skipped. A task's credential (a mention's) and a service account are never trusted.
       const trustedUntil = context.delegation?.trustedUntil;
-      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && trustedUntil !== undefined && trustedUntil > now()) {
-        operation.trusted = { rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil };
+      if (ruling.decision === "ask" && !confirmedInput && !own && context.actor.kind !== "service" && !context.delegation?.task && trustedUntil !== undefined && trustedUntil > now()) {
+        trusting?.({ rule: ruling.rule.key, level: ruling.rule.level, until: trustedUntil });
       } else if (ruling.decision === "ask" && !confirmedInput) {
         operation.rule = auditedRule(ruling);
         if (own || !options.requests) throw new WorkspaceError("forbidden", ruling.because, { detail: { resolution: context.actor.kind === "service" ? "ask_admin" : "approve_yourself" } });
@@ -607,7 +611,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const answered = (!context.delegation && context.actor.kind !== "service") || context[inPerson] === true
       || (context.taskId !== undefined && context[admittedReach]?.confirmedInput === shown);
     let confirmedInput = shown && answered ? shown : undefined;
-    const asks = await checkCaller(capability, definition, context, operation, confirmedInput);
+    let trusted: Trusted | undefined;
+    const asks = await checkCaller(capability, definition, context, operation, confirmedInput, (value) => { trusted = value; });
     let given = input ?? {};
     // A route checks its own request; of the capability's input it gives what names the resources.
     if (!fromRoute && !validInput(given)) throw new WorkspaceError("invalid_input", described(validInput.errors));
@@ -718,7 +723,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         if (!there) await options.idempotency.release(context.workspace, context.actor.id, receiptKeyOf(context, callerKey));
         else {
           const answered = await keptAnswer(there, id, given, capability, context);
-          return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, answered };
+          return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, answered };
         }
       }
       // What the act will really do, where its input only points at it: a draft's recipients, a conversation's members.
@@ -750,9 +755,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // What was confirmed the act would do, which it is held to when it runs, here or as a queued task's step.
       const confirmedAct = confirmation && foreseen ? digestOfConfirmed(foreseen) : confirmedInput && context.taskId ? carried?.confirmedAct : undefined;
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }), ...(confirmedAct && { confirmedAct }),
+        // Work queued by a call from a trusted terminal reads that trust again at each step, never a copy of it.
+        ...(context.delegation?.trust && { trust: context.delegation.trust }),
         ...(confirmation && asks?.decision === "forbidden" ? { exceptedRule: asks.rule.key } : context[admittedReach]?.exceptedRule && confirmedInput ? { exceptedRule: context[admittedReach].exceptedRule } : {}) } };
     }
-    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, answered: undefined as { value: unknown } | undefined };
+    return { entry, capability, definition, given, callback, context, grantCheck, selected, confirmation, askAgain, callerKey, trusted, answered: undefined as { value: unknown } | undefined };
   }
 
   /**
@@ -773,6 +780,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const admission = await admitted(id, input, caller, recording);
     if (admission.answered) return admission.answered.value;
     const { entry, capability, definition, given, callback, grantCheck, selected, confirmation, askAgain } = admission;
+    // Asking first was answered by a trusted terminal: the record says so once the call goes on, not before.
+    const goesOn = () => { if (admission.trusted) operation.trusted = admission.trusted; };
     // A capability may add identifiers to its own record: what it made, whom it reached (`noteAudit`).
     const context = withAuditNotes(admission.context, operation);
     const pointedAt = operation.resource;
@@ -791,6 +800,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // Long work answers with its task; the task's own call, which carries its id, does the work.
     if (definition.execution === "task" && !context.taskId && !context.preview && options.defer) {
       await claim();
+      goesOn();
       const handle = await options.defer(id, given, context, callback ? { callback } : {});
       const queued = handle && typeof handle === "object" ? (handle as { task?: unknown }).task : undefined;
       if (typeof queued === "string") operation.queued = queued;
@@ -840,6 +850,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       }
     }
     if (!keyed && spent) throw await askAgain!();
+    goesOn();
     let output: unknown;
     try {
       if (!resumed) await claim();

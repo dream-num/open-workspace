@@ -18,6 +18,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
 import { createTimeService } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { copilotCapabilities } from "./capabilities.ts";
@@ -108,7 +109,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS], provides: [COPILOT_RUNS, FLOW_AGENTS, SKILLS],
     configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -150,6 +151,8 @@ export const copilot: ServerModule = {
     }],
   },
   async start({ app, allow, config, isOn }, services) {
+    // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("copilot", new URL("../skills/", import.meta.url));
     const repository = services.get(COPILOT_REPOSITORY);
     const registry = services.get(CAPABILITIES);
     const models = services.get(MODELS);

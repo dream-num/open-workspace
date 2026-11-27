@@ -1,0 +1,60 @@
+import { decidersNow, type RequestRecord, type RequestRepository } from "./repository.ts";
+
+/* Requests kept in memory: the repository's second implementation, for tests and for a server without a database. */
+export function memoryRequests(): RequestRepository {
+  let requests = new Map<string, RequestRecord>();
+  const copy = (request: RequestRecord): RequestRecord => structuredClone(request);
+  const newest = (left: RequestRecord, right: RequestRecord) => right.createdAt - left.createdAt || right.id.localeCompare(left.id);
+  const store: RequestRepository = {
+    async add(request) {
+      const there = [...requests.values()].find((entry) => entry.workspace === request.workspace && entry.key === request.key && entry.state === "waiting");
+      if (there) return copy(there);
+      requests.set(request.id, copy(request));
+      return copy(request);
+    },
+    async get(id) { const found = requests.get(id); return found && copy(found); },
+    async latest(workspace, key) {
+      const found = [...requests.values()].filter((entry) => entry.workspace === workspace && entry.key === key).sort(newest)[0];
+      return found && copy(found);
+    },
+    async list({ workspace, asker, deciders, states, limit }) {
+      return [...requests.values()].filter((entry) => entry.workspace === workspace && (!asker || entry.asker.id === asker)
+        && (!deciders || (entry.state === "waiting" && decidersNow(entry).some((key) => deciders.includes(key))))
+        && (!states || states.includes(entry.state))).sort(newest).slice(0, limit).map(copy);
+    },
+    async end(id, end) {
+      const found = requests.get(id);
+      if (!found || found.state !== "waiting") return undefined;
+      Object.assign(found, { state: end.state, decidedAt: end.at, ...(end.by ? { decidedBy: { ...end.by } } : {}), ...(end.reason ? { reason: end.reason } : {}) });
+      return copy(found);
+    },
+    async advance(id, from, expiresAt) {
+      const found = requests.get(id);
+      if (!found || found.state !== "waiting" || found.stage !== from || from + 1 >= found.route.length) return false;
+      Object.assign(found, { stage: from + 1, expiresAt });
+      return true;
+    },
+    async use(id, at) {
+      const found = requests.get(id);
+      if (!found || found.state !== "approved" || found.usedAt !== undefined) return false;
+      found.usedAt = at;
+      return true;
+    },
+    async expired(now, limit) {
+      return [...requests.values()].filter((entry) => entry.state === "waiting" && entry.expiresAt <= now)
+        .sort((left, right) => left.expiresAt - right.expiresAt || left.id.localeCompare(right.id)).slice(0, limit).map(copy);
+    },
+    async decidedSince(since, limit) {
+      return [...requests.values()].filter((entry) => entry.task !== undefined && entry.decidedAt !== undefined && entry.decidedAt >= since)
+        .sort(newest).slice(0, limit).map(copy);
+    },
+    async purge(endedBefore) {
+      for (const [id, entry] of requests) if (entry.decidedAt !== undefined && entry.decidedAt < endedBefore) requests.delete(id);
+    },
+    async atomically(change) {
+      const before = structuredClone(requests);
+      try { return await change(store); } catch (error) { requests = before; throw error; }
+    },
+  };
+  return store;
+}

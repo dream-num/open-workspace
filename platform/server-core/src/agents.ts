@@ -17,6 +17,11 @@ export interface AgentDecision {
   decision: "allowed" | "ask" | "forbidden";
   rule: { key: string; level: string };
   because: string;
+  /**
+   * Set by a rule that forbids and may be excepted (AGP-011, check 1): the refusal then carries a request for an
+   * exception, which goes to the administrator the rule names, or to the organization's administrators when it names none.
+   */
+  exception?: { administrator?: string };
 }
 
 export interface AgentPolicy {

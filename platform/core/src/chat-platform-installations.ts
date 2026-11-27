@@ -28,10 +28,14 @@ export interface InstallationCredential extends PlatformCredentialField {
 export const keptConnectionStates = ["connected", "reconnecting", "off"] as const;
 export const keptConnectionReasons = ["starting", "unheld", "dropped", "unreachable", "intents", "rate_limited", "session_limit", "another_application", "rejected"] as const;
 export type KeptConnectionReason = (typeof keptConnectionReasons)[number];
+/** What the platform says of the app that an administrator should know: `public_bot`, anyone with the bot's address
+ * may add it to a server of theirs. */
+export const keptConnectionNotes = ["public_bot"] as const;
 export interface InstallationConnection {
   state: (typeof keptConnectionStates)[number];
   reason?: KeptConnectionReason;
   since?: number;
+  notes?: (typeof keptConnectionNotes)[number][];
 }
 
 export const installationStates = ["pending", "active", "off"] as const;
@@ -70,7 +74,8 @@ const state = { type: "string", enum: installationStates };
 const time = { type: "integer" };
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)) =>
   ({ type: "object" as const, additionalProperties: false, properties, required });
-export const installationConnectionSchema = object({ state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons }, since: time }, ["state"]);
+export const installationConnectionSchema = object({ state: { enum: keptConnectionStates }, reason: { enum: keptConnectionReasons }, since: time,
+  notes: { type: "array", items: { enum: keptConnectionNotes } } }, ["state"]);
 export const chatInstallationSchema = object({
   id, platform: id, installation: id, botUserId: id, state, appName: id, manifest: platformManifestSchema, requestUrl: id,
   verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time,

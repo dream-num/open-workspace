@@ -38,6 +38,9 @@ export interface PlatformMention {
   sentAt: number;
   /** Written to the bot directly, in a conversation of the speaker and the bot alone, where the platform says so. */
   directMessage?: boolean;
+  /** The platform could not place the speaker inside the installation, as a direct message from someone of none of
+   * its servers: taken from a linked speaker alone, and nobody else is invited to link. */
+  outside?: boolean;
 }
 
 /** Ignored delivery codes are for logs and counters, never shown to a person. */
@@ -188,7 +191,7 @@ export const platformLinkSchema = object({
 }, ["organization", "speaker", "account", "linkedAt"]);
 export const platformIdentifiedSchema: JsonSchema = { oneOf: [object({ botUserId: id }), object({ failed: { enum: platformSendFailures } })] };
 export const platformMentionSchema = object({
-  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" }, directMessage: flag,
+  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" }, directMessage: flag, outside: flag,
 }, ["installation", "speaker", "text", "conversation", "deliveryId", "sentAt"]);
 export const platformEventSchema: JsonSchema = {
   oneOf: [

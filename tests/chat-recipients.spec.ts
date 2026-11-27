@@ -18,8 +18,9 @@ const message = (scope: Page | Locator, text: string) => scope.getByRole("articl
 /** Opens New chat's menu, from the drawer, which a phone's width keeps closed until the main menu opens it. */
 async function newChat(page: Page) {
   const nav = chatNav(page);
-  // Chat is ready once the drawer holds its lists, drawn or not; only then does it say whether it is open.
-  await expect(nav.getByRole("heading", { name: "Direct messages" })).toBeAttached();
+  // Chat is ready once its drawer is in the page, drawn or not (a closed one is hidden, which a role query skips);
+  // only then does it say whether it is open.
+  await expect(page.locator("nav.ch-drawer")).toBeAttached();
   const button = nav.getByRole("button", { name: "New chat" });
   if (page.viewportSize()!.width < 900 && !await button.isVisible()) await page.getByRole("button", { name: "Main menu" }).click();
   await button.click();

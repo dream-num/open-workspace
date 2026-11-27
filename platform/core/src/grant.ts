@@ -5,6 +5,16 @@ export const authorizationDetailType = "open_workspace_grant";
 export const grantDurations = ["once", "P1D", "P7D", "P30D", "P90D", "until_revoked"] as const;
 export type GrantDuration = typeof grantDurations[number];
 
+/**
+ * How long a person may trust a terminal, chosen when they confirm its device sign-in (requirements-agent-permissions.md,
+ * section 11, item 23). While it is trusted, a rule that says "ask first" counts as the person's own asking for the
+ * calls through that grant; a rule that forbids still forbids. The organization sets the default and the longest.
+ */
+export const trustDurations = ["PT1H", "PT8H", "P1D", "P7D"] as const;
+export type TrustDuration = typeof trustDurations[number];
+const HOUR = 60 * 60 * 1000;
+export const trustDurationMs: Record<TrustDuration, number> = { PT1H: HOUR, PT8H: 8 * HOUR, P1D: 24 * HOUR, P7D: 7 * 24 * HOUR };
+
 // Grants pair an act with a resource kind (AGP-021, AGP-025). Reuse the same act across kinds.
 export const grantActs = [
   "reach", // Browse Drive, folder or file metadata to locate a resource.

@@ -192,6 +192,12 @@ export interface Delegation {
    * stands as an administrator, whatever its person's role.
    */
   administer?: true;
+  /**
+   * Until when the person trusts this terminal (a device sign-in, section 11, item 23 of
+   * requirements-agent-permissions.md): before then a rule that says "ask first" counts as the person's own asking for
+   * calls through this grant. Present only while it holds, read afresh at each call.
+   */
+  trustedUntil?: number;
 }
 
 /**

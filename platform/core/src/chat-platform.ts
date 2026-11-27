@@ -146,9 +146,10 @@ export interface ChatPlatformConnector {
    * token binds the bot, its time and the service address, not the body, so a captured token can carry another body
    * naming another speaker. A mention there may be read and answered, but every act of the speaker's agent that
    * writes, sends or deletes waits for the person's own confirmation in the workspace (requirements-agent-permissions
-   * 13.1, the owner on 2026-11-28). Absent means true: the statement is signed with the body (Slack, Feishu) or came
-   * over a connection the workspace opened. */
-  readonly speakerSigned?: boolean;
+   * 13.1 and section 11 items 27 and 28); an answer that used the person's data goes to them alone until they post
+   * it. True where the statement is signed with the body (Slack, Feishu) or came over a connection the workspace
+   * opened. */
+  readonly speakerSigned: boolean;
   /** Where present, the only origins a request that carries the bearer may be sent to; the caller refuses any other
    * before it adds the bearer. */
   readonly origins?: readonly string[];
@@ -190,7 +191,7 @@ export interface ChatPlatformConnector {
    * asks whether the speaker is a member of the conversation, sent with the bearer before the mention is handed
    * over, and the reading of its answer. A speaker who is not a member makes nothing. */
   membership?(mention: PlatformMention): PlatformRequest;
-  member?(response: PlatformResponse): boolean | PlatformFailure;
+  member?(response: PlatformResponse, mention: PlatformMention): boolean | PlatformFailure;
   /** Present where a request carries `followUp`: the second request, built from the first one's answer (Teams'
    * Create Conversation, then Send to Conversation to the conversation it made). Its answer is read by `sent`. */
   followUp?(response: PlatformResponse, request: Extract<PlatformRequest, { kind: "request" }>): PlatformRequest | PlatformFailure;

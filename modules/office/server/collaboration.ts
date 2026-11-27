@@ -17,6 +17,7 @@ import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { peopleOf } from "./people.ts";
@@ -102,6 +103,11 @@ export interface CollaborationOptions {
   runtime: ConstructorParameters<typeof UnitSnapshotMaterializer>[0];
   /** How long after the last change of a document its copy in Drive is written. */
   mirrorDelayMs?: number;
+  /**
+   * Whether a change of this caller to this file's content is held for review (AP5, review/holds.ts). Asked for
+   * every change to a file's main document, whichever way it came: an editor's session, a tool, a task.
+   */
+  reviewHolds?: DocumentReview["holds"];
   /** How often open sessions are checked against the workspace's answer. */
   recheckMs?: number;
   log(error: unknown): void;
@@ -147,7 +153,13 @@ export function setUpCollaboration(options: CollaborationOptions) {
     const { changeset } = ctx.request;
     // A change made only of comments needs commenting; anything else needs editing (DOC-05).
     const action = isCommentOnlyChangeset(changeset) ? "comment" : "edit";
-    await require(contextIn(ctx.customData), changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
+    const context = contextIn(ctx.customData);
+    await require(context, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
+    // "Agent changes need review" (AGP-053): an agent's change to the content never reaches the main document, by
+    // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
+    if (action === "edit" && context && options.reviewHolds && (await unitOf(changeset.unitID))?.file && await options.reviewHolds(context, changeset.unitID)) {
+      throw denied(reviewHeld().message);
+    }
     await next();
   });
   service.use("createUnit", async (ctx, next) => {

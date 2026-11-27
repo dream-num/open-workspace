@@ -9,6 +9,7 @@
     "./covers": "./covers/index.ts",
     "./exchange": "./exchange.ts",
     "./repository": "./locale/repository.ts",
+    "./review": "./review/engine.ts",
     "./testing": "./locale/testing.ts",
     "./storage": "./storage.ts",
     "./tools": "./tools/index.ts",

@@ -24,6 +24,13 @@ import { rangeTools } from "./range.tools.ts";
 import { slideTools } from "./slide.tools.ts";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { OFFICE_REPOSITORY } from "../locale/repository.ts";
+import { WORKTREES_OFFERED } from "@open-workspace/core/office-review";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
+import { WORKTREE_ENGINE } from "../review/engine.ts";
+import { reviewHolds } from "../review/holds.ts";
+import { documentReviews } from "../review/service.ts";
+import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
 import { documentLocales } from "../locale/settings.ts";
 import { localeEvents, localeTools } from "../locale/tools.ts";
 import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
@@ -70,13 +77,24 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents)] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
-    const collaboration = services.find(COLLABORATION);
+    const main = services.find(COLLABORATION);
     const license = config.browserLicense;
     const events = services.find(EVENTS);
+    // "Agent changes need review" (AP5): the setting, the worktrees, and where a held change goes. Every tool below
+    // reads and submits through `collaboration`, which is the main document for a person and, for an agent's change
+    // to a document under review, that agent's worktree.
+    const store = services.find(OFFICE_REPOSITORY);
+    const configuration = services.find(CONFIGURATION);
+    const offered = async (workspace: string) => await configuration?.value<boolean>(WORKTREES_OFFERED, placesOf(workspace)) === true;
+    const engine = services.find(WORKTREE_ENGINE);
+    const reviews = store && documentReviews({
+      repository: store, documents, collaboration: main, engine, offered, holds: reviewHolds(store, services.find(TASKS)), events, audit: services.find(AUDIT_LOG),
+    });
+    const collaboration = main && reviews ? reviews.routed(main) : main;
     const { fileOf, onUnit } = unitSessions({ documents, collaboration, license });
     // A document's own locale and the context of its exports (G6), where the database keeps them.
     const repository = services.find(OFFICE_REPOSITORY);
@@ -256,6 +274,7 @@ export const office: ServerModule = {
     // Reading and changing settings, previewing and importing CSV and reading an export's record run at once: none
     // works on an open document through the headless queue.
     const own = repository && locales ? localeTools({ documents, locales, repository, events, license, fileOf }) : [];
-    return { capabilities: [...registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools, ...own] };
+    const review = reviews ? reviewTools({ reviews, offered, engine: Boolean(engine && main) }) : [];
+    return { capabilities: [...registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools, ...own, ...review] };
   },
 };

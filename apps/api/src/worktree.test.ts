@@ -7,14 +7,14 @@ import { test, type TestContext } from "node:test";
 import type { TaskView } from "@open-workspace/core/task";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
-import { SettingError } from "@open-workspace/server-core/module";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
- * Worktree stays off (W12): the switch is off by default and cannot be turned on, by the deployment or an
- * organization; no capability, MCP tool or command finds it; the server refuses whatever asks for a branch, with the
- * reason (AT-10, WT-01, WT-02). The setting's value is traced with where it comes from and its version, and an
- * organization that turns the switch off again changes nothing else (AT-47, CFG-06).
+ * Worktrees are off until an organization offers them (W12, AP5): the switch is off by default; while it is off no
+ * tool or command finds a worktree and the server refuses whatever asks for one, with the reason (AT-10, WT-01,
+ * WT-02). The setting's value is traced with where it comes from and its version, every instance follows a change
+ * without a restart, and work queued for a capability that does not exist cannot merge anything (AT-47, CFG-06).
+ * What the switch offers once it is on is in agent-review.test.ts.
  */
 
 type Mcp = (method: string, params: object, headers: Headers) => Promise<{ body: { result: { tools: { name: string }[]; nextCursor?: string } } }>;
@@ -52,7 +52,7 @@ function scenario(kind: "sqlite" | "postgres", title: string,
 }
 
 for (const kind of ["sqlite", "postgres"] as const) {
-  scenario(kind, "AT-10: Worktree is off by default, nothing discovers it, and the server refuses it", async (context, variables) => {
+  scenario(kind, "AT-10: worktrees are off by default, nothing discovers them, and the server refuses them", async (context, variables) => {
     const { call, capability, mcp, person, app } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
     const ada = await person("ada", "admin");
     const assistant = await app("Ada's assistant", ada);
@@ -62,29 +62,33 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const worktree = settings.find((setting) => setting.key === "features.worktree.enabled")!;
     assert.deepEqual([worktree.effective.value, worktree.effective.source, worktree.variable], [false, "default", "WORKSPACE_FEATURES_WORKTREE_ENABLED"]);
 
-    // No capability, tool or command offers a branch.
-    const catalog = (await call("GET", "/workspace-api/capabilities", undefined, ada)).body as { id: string; description: string }[];
-    assert.deepEqual(catalog.filter((entry) => BRANCH.test(entry.id)), []);
+    // No capability that is ready, no tool and no route offers a branch.
+    const catalog = (await call("GET", "/workspace-api/capabilities", undefined, ada)).body as { id: string; availability: { state: string; reason?: string } }[];
+    const branches = catalog.filter((entry) => BRANCH.test(entry.id));
+    assert.deepEqual(branches.filter((entry) => entry.availability.state === "ready"), []);
+    assert.ok(branches.every((entry) => entry.availability.state === "not_enabled" && /does not offer worktrees/.test(entry.availability.reason ?? "")), JSON.stringify(branches));
     assert.deepEqual((await toolNames(mcp, assistant.headers)).filter((name) => BRANCH.test(name)), []);
-    const openapi = (await call("GET", "/workspace-api/openapi.json", undefined, ada)).body as { paths: Record<string, unknown> };
-    assert.deepEqual(Object.keys(openapi.paths).filter((path) => BRANCH.test(path)), []);
 
     // Whatever asks for one is refused, with the reason, the same over every way in.
     const file = (await call("POST", "/workspace-api/files", { kind: "doc", name: "Plan", parentId: null }, { ...ada, "content-type": "application/json" })).body as { id: string };
-    for (const [method, url] of [["POST", "/workspace-api/worktrees"], ["GET", "/workspace-api/worktrees/w1"], ["POST", `/workspace-api/files/${file.id}/worktrees`],
-      ["POST", `/workspace-api/files/${file.id}/worktrees/w1/merge`], ["DELETE", `/workspace-api/files/${file.id}/worktrees/w1`]] as const) {
-      const refused = await call(method, url, method === "GET" || method === "DELETE" ? undefined : {}, method === "GET" || method === "DELETE" ? ada : { ...ada, "content-type": "application/json" });
-      assert.equal(refused.status, 503, `${method} ${url}`);
-      assert.equal(refused.body.code, "not_enabled");
-      assert.match(refused.body.message, /Worktree is off/);
+    for (const [id, input] of [["office.worktree.list", { id: file.id }], ["office.worktree.merge", { id: file.id, worktree: "w1" }], ["office.worktree.discard", { id: file.id, worktree: "w1" }]] as const) {
+      for (const who of [ada, assistant.headers]) {
+        const refused = await capability(id, input, who);
+        assert.deepEqual([refused.status, refused.body.code], [403, "not_enabled"], id);
+        assert.match(refused.body.message, /does not offer worktrees/);
+      }
+      const tool = (await mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, assistant.headers)).body as { result?: { isError?: boolean }; error?: unknown };
+      assert.ok(tool.error || tool.result?.isError, `${id} over MCP`);
     }
-    assert.equal((await call("POST", "/workspace-api/worktrees", {}, assistant.headers)).status, 503);
-    assert.equal((await call("POST", "/workspace-api/worktrees", {})).status, 401, "and asks who is calling first");
+    assert.equal((await capability("office.worktree.list", { id: file.id }, {})).status, 401, "and asks who is calling first");
+    // The document's own setting cannot be turned on, and says the same.
+    const setting = await capability("office.review.update", { id: file.id, expectedVersion: 0, enabled: true }, ada);
+    assert.deepEqual([setting.status, setting.body.code], [403, "not_enabled"]);
     // Version history and saving do not depend on it.
     assert.equal((await capability("office.doc.write", { id: file.id, text: "Plan" }, ada)).status, 200);
   });
 
-  scenario(kind, "AT-47: instances report the live version and queued work cannot merge a branch", async (context, variables) => {
+  scenario(kind, "AT-47: instances follow the switch at its live version and queued work cannot merge a branch", async (context, variables) => {
     const { capability, database, person } = await accountsServer(context, variables);
     const ada = await person("ada", "admin");
     const peer = await accountsServer(context, variables);
@@ -104,20 +108,23 @@ for (const kind of ["sqlite", "postgres"] as const) {
       attempts: 0, maxAttempts: 1, runAfter: now, actor: { id: "ada", name: "Ada", kind: "person" },
       scopes: ["read", "write"], requestId: randomUUID(), correlationId: randomUUID(), cancelRequested: false, createdAt: now,
     });
-    // An organization keeps it off of its own, at a version anyone can trace, and cannot turn it on.
+    // An organization keeps it off of its own, at a version anyone can trace, then offers worktrees.
     const off = await capability("admin.setting.change", { key: "features.worktree.enabled", value: false, expectedVersion: 0 }, ada);
     assert.equal(off.status, 200, JSON.stringify(off.body));
     const kept = await listed();
     assert.deepEqual([kept.own?.version, kept.effective.value, kept.effective.source], [1, false, "organization"]);
+    assert.equal((await capability("office.worktree.list", { id: "any" }, ada)).body.code, "not_enabled");
     const on = await capability("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 1 }, ada);
-    assert.equal(on.status, 400, JSON.stringify(on.body));
-    assert.match(on.body.message, /Worktree is off/);
-    assert.equal((await listed()).effective.value, false);
+    assert.equal(on.status, 200, JSON.stringify(on.body));
+    assert.deepEqual([(await listed()).own?.version, (await listed()).effective.value], [2, true]);
     const history = (await capability("admin.setting.history", { key: "features.worktree.enabled" }, ada)).body as { value?: unknown; version: number; changedBy?: string }[];
-    assert.deepEqual(history.map(({ value, version, changedBy }) => ({ value, version, changedBy })), [{ value: false, version: 1, changedBy: "ada" }]);
+    assert.deepEqual(history.map(({ value, version, changedBy }) => ({ value, version, changedBy })).sort((left, right) => left.version - right.version),
+      [{ value: false, version: 1, changedBy: "ada" }, { value: true, version: 2, changedBy: "ada" }]);
 
+    // The other instance follows without a restart: it now looks for the file instead of refusing the feature.
     const observed = await listed(peer.capability);
-    assert.deepEqual([observed.own?.version, observed.effective.value, !!observed.effective.pending], [1, false, false]);
+    assert.deepEqual([observed.own?.version, observed.effective.value, !!observed.effective.pending], [2, true, false]);
+    assert.equal((await peer.capability("office.worktree.list", { id: "any" }, ada)).body.code, "not_found");
     // Starting the worker after the change ensures the previously queued task sees today's catalog.
     await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
     let task: TaskView;
@@ -131,11 +138,8 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(task.error?.code, "not_found", JSON.stringify(task));
     assert.deepEqual((await capability("drive.file.list", {}, ada)).body, []);
 
-    // A deployment that turns it on is told at start that there is nothing to turn on.
-    await assert.rejects(accountsServer(context, { ...variables, WORKSPACE_FEATURES_WORKTREE_ENABLED: "true", WORKSPACE_MODULES: "none" }), (error: unknown) => {
-      assert.ok(error instanceof SettingError);
-      assert.match(error.message, /WORKSPACE_FEATURES_WORKTREE_ENABLED/);
-      return true;
-    });
+    // Turned off again, both instances refuse at once (AT-47).
+    assert.equal((await capability("admin.setting.change", { key: "features.worktree.enabled", value: false, expectedVersion: 2 }, ada)).status, 200);
+    for (const endpoint of [capability, peer.capability]) assert.equal((await endpoint("office.worktree.list", { id: "any" }, ada)).body.code, "not_enabled");
   });
 }

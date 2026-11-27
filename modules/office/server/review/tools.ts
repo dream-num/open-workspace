@@ -1,0 +1,160 @@
+import type { Availability, CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type { EventDefinition } from "@open-workspace/core/event";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { officeReviewCapabilities as ids, worktreeStates, type DocumentReviewUpdate } from "@open-workspace/core/office-review";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { reviewLimits } from "./engine.ts";
+import { reviewEvents, type DocumentReviews } from "./service.ts";
+
+/*
+ * "Agent changes need review" for the page and for programs (AP5; AGP-050 to AGP-053): one implementation, called by
+ * the editor's dialog over HTTP as a program calls it over MCP, the command line or a flow. The setting is read and
+ * changed whether or not the organization offers worktrees, so that the page can say why it is off and an owner can
+ * always turn it off; the worktrees themselves are offered only where the organization turned them on (WT-02).
+ */
+
+const fileEvent = (type: string, description: string, properties: Record<string, unknown>): EventDefinition => ({
+  type, version: 1, description, resource: "drive.file", data: { type: "object", required: Object.keys(properties), properties },
+});
+const worktreeEvent = (type: string, description: string, more: Record<string, unknown> = {}) => fileEvent(type, description, {
+  id: { type: "string", description: "The worktree's id." }, file: { type: "string", description: "The document's id." },
+  state: { type: "string", enum: [...worktreeStates] }, ...more,
+});
+export const reviewEventDefinitions: EventDefinition[] = [
+  fileEvent(reviewEvents.changed, "Someone who manages a document changed its \"Agent changes need review\" setting or its reviewers. While `enabled` is true, every change an agent, an app or a service account makes to the document's content goes into a worktree.",
+    { id: { type: "string", description: "The document's id." }, kind: { type: "string" }, enabled: { type: "boolean" }, reviewers: { type: "array", items: { type: "string" } }, version: { type: "number" } }),
+  worktreeEvent(reviewEvents.created, "An agent, an app or a service account made its first change to a document whose agent changes need review: a worktree now holds it, apart from the main document.", { kind: { type: "string" } }),
+  worktreeEvent(reviewEvents.submitted, "A worktree was submitted for review. It takes no more changes until a reviewer asks for some."),
+  worktreeEvent(reviewEvents.reviewed, "A reviewer approved a submitted worktree or asked for changes, which gives it back to its author.", { decision: { type: "string", enum: ["approved", "changes_requested"] } }),
+  worktreeEvent(reviewEvents.merged, "A person merged a worktree into the main document. `revision` is the document's revision afterwards.", { revision: { type: "number" } }),
+  worktreeEvent(reviewEvents.discarded, "A worktree was discarded. Nothing of it reached the main document."),
+];
+
+const base = { version: 1, module: "office", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
+const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
+const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
+const fileId = { type: "string", description: "The document's id, as drive.file.list gives it." };
+const worktreeId = { type: "string", description: "The worktree's id, as office.worktree.list gives it." };
+const party = {
+  type: "object", required: ["id", "name", "kind"], description: "The acting identity, and the agent or app it came through.",
+  properties: {
+    id: { type: "string" }, name: { type: "string" }, kind: { type: "string", enum: ["person", "agent", "service", "system"] },
+    agent: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } },
+    app: { type: "object", properties: { client: { type: "string" }, name: { type: "string" } } },
+  },
+};
+const step = (more: Record<string, unknown> = {}) => ({ type: "object", required: ["by", "at"], properties: { by: party, at: { type: "number" }, ...more } });
+const settingSchema = {
+  type: "object", required: ["id", "kind", "enabled", "reviewers", "version", "canChange"],
+  properties: {
+    id: { type: "string" }, kind: { type: "string" },
+    enabled: { type: "boolean", description: "On: every agent's change to the document's content goes into a worktree." },
+    reviewers: { type: "array", items: { type: "string" }, description: "The ids of the people who may merge besides those who manage the document." },
+    version: { type: "number", description: "0 until someone changes the setting." },
+    updatedAt: { type: "number" }, updatedBy: { type: "string" },
+    canChange: { type: "boolean", description: "Whether the caller may change it: the owner, or whoever manages the document in a shared drive. Never an agent." },
+    limit: {
+      type: "object", required: ["code", "reason"], description: "Present when the setting cannot be turned on here.",
+      properties: { code: { type: "string", enum: Object.keys(reviewLimits) }, reason: { type: "string" } },
+    },
+  },
+};
+const worktreeSchema = {
+  type: "object", required: ["id", "file", "state", "baseRevision", "written", "canSubmit", "canMerge", "canDiscard"],
+  properties: {
+    id: { type: "string" }, file: { type: "string" }, state: { type: "string", enum: [...worktreeStates] },
+    task: { type: "string", description: "The task its author worked in when it was made." },
+    baseRevision: { type: "number", description: "The main document's revision it was branched from." },
+    written: step(), submitted: step(),
+    reviewed: step({ decision: { type: "string", enum: ["approved", "changes_requested"] }, note: { type: "string" } }),
+    merged: step({ revision: { type: "number" } }), discarded: step(),
+    canSubmit: { type: "boolean" }, canMerge: { type: "boolean" }, canDiscard: { type: "boolean" },
+  },
+};
+const one = { type: "object" as const, required: ["id", "worktree"], properties: { id: fileId, worktree: worktreeId } };
+
+export interface ReviewToolOptions {
+  reviews: DocumentReviews;
+  offered(workspace: string): Promise<boolean>;
+  /** Whether the Worktree service is there: without it a worktree is read and nothing else. */
+  engine: boolean;
+}
+
+export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Capability[] {
+  const offeredTo = async (context: ExecutionContext): Promise<Availability> => await offered(context.workspace) ? { state: "ready" } : { state: "not_enabled", reason: reviewLimits.not_offered };
+  const working = async (context: ExecutionContext): Promise<Availability> => {
+    const answer = await offeredTo(context);
+    return answer.state === "ready" && !engine ? { state: "unsupported", reason: reviewLimits.service } : answer;
+  };
+  const defined = <Input>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => Promise<unknown>, availability?: Capability["availability"]): Capability =>
+    ({ definition, ...(availability ? { availability } : {}), run: (input, context) => run(input as Input, context) });
+  /** A worktree is named with its document, which is what a grant names; the two must belong together. */
+  const of = async <T extends { file: string }>(input: { id: string }, worktree: Promise<T>) => {
+    const found = await worktree;
+    if (found.file !== input.id) throw new WorkspaceError("not_found", "That worktree is not this document's. Use office.worktree.list to see the document's.");
+    return found;
+  };
+
+  return [
+    defined<{ id: string }>({
+      ...query, id: ids.get, acts: [{ act: "read", resource: "drive.file", target: "id" }],
+      description: "Reads a document's \"Agent changes need review\" setting: whether it is on, who besides the document's managers may merge, and whether you may change it. While it is on, every change an agent, an app or a service account makes to the document's content goes into a worktree, which a person reviews and merges; people keep editing the main document. `limit` says why it cannot be turned on, when it cannot: the organization does not offer worktrees, the file is a PDF, or this server has no Worktree service.",
+      input: { type: "object", required: ["id"], properties: { id: fileId } }, output: settingSchema,
+    }, ({ id }, context) => reviews.setting(context, id)),
+
+    defined<DocumentReviewUpdate>({
+      ...command, id: ids.update, idempotent: true, acts: [{ act: "manage_access", resource: "drive.file", target: "id" }],
+      description: "Turns a document's \"Agent changes need review\" on or off, or names its reviewers. Only a person who manages the document may: its owner, or in a shared drive whoever manages the file. Edit access does not include it, and an agent, an app or a service account is always refused, whatever it was granted. Give expectedVersion, the version read with office.review.get. Turning it off keeps the document's worktrees for review; none is merged by that, and a task queued before still writes to a worktree.",
+      input: { type: "object", required: ["id", "expectedVersion"], properties: {
+        id: fileId, expectedVersion: { type: "integer", minimum: 0, description: "The version the change is made to; 0 for a setting nobody changed yet." },
+        enabled: { type: "boolean" },
+        reviewers: { type: "array", maxItems: 50, items: { type: "string" }, description: "The ids of the people who may merge besides the document's managers. They still need edit access when they merge." },
+      } },
+      output: settingSchema,
+    }, (input, context) => reviews.update(context, input)),
+
+    defined<{ id: string }>({
+      ...query, id: ids.list, acts: [{ act: "read", resource: "drive.file", target: "id" }],
+      description: "Lists a document's worktrees, the newest first: each with its state (written, submitted, merged or discarded), who wrote it and through which agent or app, who submitted, reviewed and merged it, and what you may do to it now. An agent finds here the worktree its changes went into.",
+      input: { type: "object", required: ["id"], properties: { id: fileId } }, output: { type: "array", items: worktreeSchema },
+    }, ({ id }, context) => reviews.list(context, id), offeredTo),
+
+    defined<{ id: string; worktree: string }>({
+      ...query, id: ids.read, acts: [{ act: "read", resource: "drive.file", target: "id" }],
+      description: "Reads one worktree of a document by the document's id and the worktree's: its state, the task it was made in, the main document's revision it was branched from, who wrote, submitted, reviewed, merged or discarded it and through which agent or app, and what you may do to it now.",
+      input: one, output: worktreeSchema,
+    }, (input, context) => of(input, reviews.read(context, input.worktree)), offeredTo),
+
+    defined<{ id: string; worktree: string }>({
+      ...command, id: ids.submit, idempotent: false, acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+      description: "Submits a worktree for review: it takes no more changes until a reviewer asks for some. Whoever wrote it submits it, an agent included, or a person who may edit the document. Submitting merges nothing: only a person merges.",
+      input: one, output: worktreeSchema,
+    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.submit(context, input.worktree); }, working),
+
+    defined<{ id: string; worktree: string; decision: "approved" | "changes_requested"; note?: string }>({
+      ...command, id: ids.review, idempotent: false, acts: [{ act: "merge_worktree", resource: "drive.file", target: "id" }],
+      description: "Records a reviewer's word on a submitted worktree: approved, or changes_requested, which gives it back to its author to write on. A person who manages the document or one of its reviewers does this, with edit access; an agent never does.",
+      input: { type: "object", required: ["id", "worktree", "decision"], properties: {
+        id: fileId, worktree: worktreeId, decision: { type: "string", enum: ["approved", "changes_requested"] },
+        note: { type: "string", maxLength: 2000, description: "What the author should know." },
+      } },
+      output: worktreeSchema,
+    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.review(context, { id: input.worktree, decision: input.decision, note: input.note }); }, working),
+
+    defined<{ id: string; worktree: string; expectedRevision?: number }>({
+      ...command, id: ids.merge, idempotent: false, acts: [{ act: "merge_worktree", resource: "drive.file", target: "id" }],
+      description: "Merges a submitted worktree into the main document as it is at that moment. Only a person merges: one who manages the document or one of its reviewers, who must be allowed to edit it then. An agent, an app or a service account is refused, its own worktree included. Changes that no longer fit the document are refused as a conflict and merge nothing. expectedRevision, the main document's revision you looked at, refuses the merge when the document moved since.",
+      input: { type: "object", required: ["id", "worktree"], properties: {
+        id: fileId, worktree: worktreeId, expectedRevision: { type: "integer", description: "The main document's revision the review was made against." },
+      } },
+      output: worktreeSchema,
+    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.merge(context, { id: input.worktree, expectedRevision: input.expectedRevision }); }, working),
+
+    defined<{ id: string; worktree: string }>({
+      ...command, id: ids.discard, idempotent: false, effect: "destructive", acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+      description: "Discards a worktree that is being written or was submitted: nothing of it reaches the main document, and it cannot be brought back. Whoever wrote it may, or a person who may merge it.",
+      input: one, output: worktreeSchema,
+    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.discard(context, input.worktree); }, working),
+  ];
+}

@@ -29,6 +29,8 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { OFFICE_REPOSITORY } from "./locale/repository.ts";
+import { reviewHolds } from "./review/holds.ts";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { peopleOf } from "./people.ts";
@@ -66,7 +68,7 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
@@ -163,10 +165,12 @@ export const exchange: ServerModule = {
       upgraded.clear();
     });
     const endpoint = nodes.endpoint;
+    const reviews = services.find(OFFICE_REPOSITORY);
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
+      reviewHolds: reviews && reviewHolds(reviews, tasks),
     });
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
     services.provide(COLLABORATION, collaborating.collaboration);

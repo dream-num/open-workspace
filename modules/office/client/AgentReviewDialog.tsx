@@ -6,7 +6,7 @@ import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/c
 import type { EditorDialogProps } from "@open-workspace/client-core/editor/session";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { formatWhen } from "@open-workspace/client-core/model";
+import { can, formatWhen } from "@open-workspace/client-core/model";
 import "./settings.css";
 
 /*
@@ -84,6 +84,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
         <label htmlFor={`${id}-enabled`}>{t("office.review.enabled")}</label>
         <span className="office-settings-help office-settings-limit" id={`${id}-help`}>{t("office.review.help")}</span>
         {reason && <span className="office-settings-limit" id={`${id}-reason`}>{reason}</span>}
+        {setting.unattributed && <span className="office-settings-limit" role="note">{t("office.review.local")}</span>}
       </div>
       {worktrees && <section aria-labelledby={`${id}-worktrees`}>
         <h3 id={`${id}-worktrees`}>{t("office.review.worktrees")}</h3>
@@ -99,6 +100,8 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
             <td>{worktree.reviewed ? `${step(worktree.reviewed)} · ${t(worktree.reviewed.decision === "approved" ? "office.review.approved" : "office.review.changesRequested")}` : t("office.review.none")}</td>
             <td>{step(worktree.merged)}</td>
             <td>
+              {worktree.state === "written" && can(file, "canEdit") && <button type="button" disabled={busy}
+                onClick={() => { location.hash = `#/file/${file.id}/worktree/${encodeURIComponent(worktree.id)}`; location.reload(); }}>{t("office.review.join")}</button>}
               {worktree.canSubmit && <button type="button" disabled={busy} onClick={() => { void act(ids.submit, worktree.id); }}>{t("office.review.submit")}</button>}
               {worktree.canMerge && <button type="button" className="primary" disabled={busy} onClick={() => { void act(ids.merge, worktree.id); }}>{t("office.review.merge")}</button>}
               {worktree.canMerge && <button type="button" disabled={busy} onClick={() => { void act(ids.review, worktree.id, { decision: "changes_requested" }); }}>{t("office.review.requestChanges")}</button>}

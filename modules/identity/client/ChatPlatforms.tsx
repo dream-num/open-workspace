@@ -96,7 +96,7 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
       {!platforms.length ? <p>{t("identity.platformSetup.noPlatforms")}</p> : platforms.map(entry =>
         <div className="ad-card id-platform-card" key={entry.platform}>
           <div className="id-heading"><h3>{platformName(t, entry.platform)}</h3><a className="ad-button primary" href={home + "/new/" + encodeURIComponent(entry.platform)}
-            aria-label={t("identity.platformSetup.setUpNamed", { platform: platformName(t, entry.platform) })}>{t("identity.platformSetup.setUp")}</a></div>
+            aria-label={t("identity.platformSetup.setupFor", { platform: platformName(t, entry.platform) })}>{t("identity.platformSetup.setUp")}</a></div>
           <dl>{Object.entries(features).map(([key, label]) => <div key={key}>
             <dt>{t(label)}</dt><dd>{t(entry.supports[key as keyof PlatformSupport] ? "identity.platformSetup.supported" : "identity.platformSetup.unsupported")}</dd>
           </div>)}</dl>

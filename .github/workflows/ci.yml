@@ -166,7 +166,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
+          # The project's own machines keep pnpm's store on disk between jobs; fetching GitHub's copy took them minutes.
+          cache: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && '' || 'pnpm' }}
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh

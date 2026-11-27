@@ -119,7 +119,7 @@ export function meetCapabilities(service: MeetService, calls?: (context: Executi
   const update: Capability<MeetingInput & { meeting: string; expectedRevision?: number }> = {
     definition: {
       ...write, id: "meet.meeting.update", version: 1, module: "meet", effect: "write", idempotent: true,
-      acts: [{ act: "edit", resource: "meet.meeting", reaches: ["people"] }],
+      acts: [{ act: "edit", resource: "meet.meeting", target: "meeting", reaches: ["people"] }],
       description: "Changes a meeting, as its host or a co-host: title, schedule, access, guests, who is invited and, for the host, who co-hosts. Narrower rules apply to its running call at once: whoever they no longer let in is removed.",
       input: { type: "object", required: ["meeting"], additionalProperties: false, properties: { meeting: which.meeting, expectedRevision: { type: "integer", description: "The revision it was read at; a later change refuses this one." }, ...fields } },
       output: one("meeting", meetingSchema),

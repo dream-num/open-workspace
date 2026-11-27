@@ -17,8 +17,10 @@
 
 /* A worktree's review (MergeReview.tsx): the document as merging would leave it, beside what merging changes. It takes
    most of the window, as Google Docs' review of suggested edits keeps the document in view beside its list; the
-   column beside the editor is 360px, the width of the workspace's side panel beside an editor (docs/ui/copilot.md). */
-.app-dialog.app-dialog.office-merge { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; inline-size: min(1200px, calc(100vw - 32px)); block-size: min(840px, calc(100vh - 32px)); overflow: hidden; }
+   column beside the editor is 360px, the width of the workspace's side panel beside an editor (docs/ui/copilot.md). Its
+   size includes its padding: the workspace's dialogs leave theirs outside, which here would put a phone's beyond the
+   window. */
+.app-dialog.app-dialog.office-merge { box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; inline-size: min(1200px, calc(100vw - 32px)); block-size: min(840px, calc(100vh - 32px)); overflow: hidden; }
 .office-merge-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; min-block-size: 0; }
 .office-merge-result { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-block-size: 0; }
 .office-merge h3 { font-size: var(--ow-font-size-14); font-weight: 500; margin-block: 0; }

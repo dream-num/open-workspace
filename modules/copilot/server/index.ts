@@ -140,18 +140,20 @@ export const copilot: ServerModule = {
       description: "Sorts what changed for a person since their agent last looked, and says whether any of it needs the agent to act, so that the main model is asked only when it does.",
     }],
     // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
-    // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read.
+    // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read. Each
+    // names the inside agent's line its calls are metered in (AGP-073): a person talking with their agent, or the
+    // agent working on its own.
     aiFeatures: [{
-      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true,
+      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
       description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
     }, {
-      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked",
+      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked", meter: "conversation",
       description: "Turns what a person says into Copilot's prompt with a speech model; the audio goes to the model while they speak.",
     }, {
-      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked",
+      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked", meter: "conversation",
       description: "Reads an answer of Copilot aloud with a speech model when its person asks, sending the answer's text.",
     }, {
-      id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself",
+      id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself", meter: "onItsOwn",
       description: "Each person's agent works on its own, on a schedule within working hours and when something concerns its person, sending what changed and what the workspace's tools give back for them.",
     }],
   },

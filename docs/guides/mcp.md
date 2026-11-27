@@ -330,8 +330,22 @@ Each part writes the skills for what it owns beside its code and adds them as it
 | `admin-storage` | `connectors/storage` | administrators | The data directory or an S3-compatible store, `storage:move`, `db:move` |
 | `admin-backup-restore` | `platform/server-core` | administrators | The journal, backup sets, restoring, the hold and its release, the drill |
 | `admin-cluster` | `platform/server-core` | administrators | Enabling a cluster, join tokens, draining and removing machines, upgrading |
+| `admin-feishu-lark` | `connectors/feishu` | administrators | Feishu and Lark: the custom app, the App ID entered once and the request address after it, the three secrets, the event, the scopes, the release |
+| `admin-agent-permissions` | `modules/identity` | administrators | Requests and who decides them, confirmations, "ask first" for apps and service accounts, grant durations and app access, My agents, "Agent changes need review" and offering worktrees |
+| `admin-flows` | `modules/automation` | administrators | Who makes flows and their limits, pausing a flow, connections for flows with their keys, tests and approvals, connectors (outside agents and MCP servers) |
+| `admin-calendar` | `modules/calendar` | administrators | Business calendars: working days and hours, holidays, the organization's own days, in versions |
+| `admin-chat` | `modules/chat` | administrators | The Matrix homeserver and its login key, guests, history for new members, retention, conversations without managers |
+| `admin-drive` | `modules/drive` | administrators | Sharing floors and the largest upload, a file's settings and access, handing files over, shared drives and their policies |
+| `admin-exchange` | `modules/office` | administrators | Where documents are worked on and how many threads, collaboration across machines and the Univer license |
+| `admin-knowledge` | `modules/knowledge` | administrators | Content indexing by source and place, private embeddings, search by meaning and answers |
+| `admin-language-packs` | `modules/localization` | administrators | Default language, region and time zone, the languages offered, language packs and glossaries |
+| `admin-nextcloud` | `connectors/nextcloud` | administrators | The Nextcloud address, a private network, members connecting their own accounts |
+| `admin-notifications` | `modules/notifications` (outbound) | administrators | Push through APNs, FCM and the phone makers' services with their keys, notification mail, retention, the test |
+| `admin-sites` | `modules/sites` | administrators | The Sites origin, a draft's limits, programs publishing, the company home |
+| `admin-todos` | `modules/todos` | administrators | The reminder before a to-do's due time |
+| `admin-translation` | `modules/translation` | administrators | Translation in Chat and of documents, automatic translation, glossaries |
 
-Feishu and Lark get their runbook from their own connector, in its `skills` folder, the way Slack's comes from `connectors/slack`; it is not written yet.
+Every part that declares settings or administrative capabilities has a runbook, its own or one of the part it serves that names them; `pnpm check` fails for one that has none. `open-workspace skills list` puts the names in one column as wide as the longest.
 
 A runbook opens nothing and holds no credential. Each one says what it sets up, what to read first, the steps by capability and setting, what is done outside the workspace and exactly what to copy from where, how to verify, what each failure means, and how to undo; and each states three rules: never ask for a secret in the conversation (the administrator types it into the Admin field the skill names), ask before anything that changes how people sign in or deletes, restores or moves data, and say what could not be verified. The administrative capabilities a runbook names are served over MCP only where the organization opened administration to programs (`workspace.mcpAdministration`); the runbook says so and leads the administrator through Admin otherwise. For an offline installation from a checked-out workspace with its dependencies already installed, run `npm install --offline --no-audit --no-fund --prefix <local-directory> ./apps/cli` at the repository root. Run `<local-directory>/node_modules/.bin/open-workspace login --server <workspace-url>` and then `open-workspace skills get core` using that installed command.
 

@@ -10,9 +10,9 @@
 //   - when it is for administrators, the parts of a runbook, each under its heading, and the three rules every such
 //     skill states: never ask for a secret, ask before what changes sign-in or deletes, restores or moves data, and
 //     say what could not be verified.
-// A broken rule fails the check. Besides, it reports the parts that declare settings or administrative capabilities
-// and ship no skill: as a report and not a failure for now, since most parts were written before skills were asked
-// of them; it becomes a failure once the list is empty.
+// A part that declares settings or administrative capabilities has a runbook for them, its own or another part's that
+// names them. A broken rule fails the check, and so does a part with something to configure and no runbook: an
+// administrator's agent would have nothing to set it up by (X9; every part had one by 2026-11-27).
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -115,8 +115,15 @@ export function serviceVariables(root) {
   return found;
 }
 
+/** What a part declares that a runbook would set up, in words: "2 settings, 1 administrative capability". */
+const declared = (entry) => [
+  ...(entry.settings.length ? [`${entry.settings.length} setting${entry.settings.length === 1 ? "" : "s"}`] : []),
+  ...(entry.capabilities.length ? [`${entry.capabilities.length} administrative capabilit${entry.capabilities.length === 1 ? "y" : "ies"}`] : []),
+].join(", ");
+
 /**
- * Checks every skill of a server against what the server has. Answers the broken rules and the report's lines.
+ * Checks every skill of a server against what the server has, and that every part with something to configure has a
+ * runbook for it. Answers the broken rules.
  * `server` is what scripts/capabilities.mjs read: its skills, its capabilities, its settings each with the part that
  * declares it and its variable, the variables besides, and its version.
  */
@@ -128,12 +135,8 @@ export function checkSkills(server) {
     variables: new Set([...server.settings.map((setting) => setting.variable), ...server.variables]),
   };
   const problems = server.skills.flatMap((skill) => skillProblems(skill, known));
-  const report = uncoveredParts(server.skills, server.capabilities, server.settings).map((entry) => {
-    const has = [
-      ...(entry.settings.length ? [`${entry.settings.length} setting${entry.settings.length === 1 ? "" : "s"}`] : []),
-      ...(entry.capabilities.length ? [`${entry.capabilities.length} administrative capabilit${entry.capabilities.length === 1 ? "y" : "ies"}`] : []),
-    ].join(", ");
-    return `${entry.part}: ${has}`;
-  });
-  return { problems, report };
+  for (const entry of uncoveredParts(server.skills, server.capabilities, server.settings)) {
+    problems.push(`${entry.part}: it declares ${declared(entry)} and ships no runbook for them: write skills/<name>/SKILL.md beside its code and add the folder to the server's skills as it starts (SERVER_SKILLS), or name them in the runbook of the part they serve`);
+  }
+  return { problems };
 }

@@ -784,3 +784,22 @@ test("an agent's call is recorded with the task, the operation and the grant ite
   assert.deepEqual([own.task, typeof own.operationId, own.grantItems, own.operation], ["own", "string", undefined, undefined]);
   assert.deepEqual(await ids({ agent: true, limit: 1 }), ["seventh"]);
 });
+
+test("an agent's call is recorded as the act its capability narrowed it to, not every act declared (AP4, AP5)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit });
+  const item = { id: "item-1", grant: "app-grant", acts: ["edit", "write_worktree"], resource: { kind: "test.fixture" }, confirm: false, source: "consent" as const, grantedBy: "u1", createdAt: 1 };
+  registry.registerGrantStore({ items: async () => [item], consume: async () => {}, bindTask: async () => {} });
+  const both = [{ act: "edit", resource: "test.fixture" }, { act: "write_worktree", resource: "test.fixture", reaches: ["people" as const] }];
+  const tool = note({ definition: definition({ acts: both }) });
+  // As Office does for a document held for review: the capability asks one of its two declared acts.
+  tool.acts = async (input) => tool.definition.acts!.filter((act) => act.act === (input.text === "held" ? "write_worktree" : "edit"));
+  registry.register([tool]);
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  await registry.execute("notes.note.add", { text: "plain" }, { ...app, requestId: "plain" });
+  await registry.execute("notes.note.add", { text: "held" }, { ...app, requestId: "held" });
+  const [held, plain] = await audit.list({ workspace: "default", limit: 2 });
+  assert.deepEqual(plain.operation?.acts, [{ act: "edit", resource: "test.fixture" }]);
+  assert.equal(plain.operation?.reaches, undefined);
+  assert.deepEqual([held.operation?.acts, held.operation?.reaches], [[{ act: "write_worktree", resource: "test.fixture" }], ["people"]]);
+});

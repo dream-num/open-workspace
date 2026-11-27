@@ -599,6 +599,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const declared = selectCapabilityActs(definition.acts, values);
     // A capability may narrow the declared acts by the resource's state; it never adds one the catalog does not show.
     const selected = capability.acts ? (await capability.acts(values, context)).filter(act => declared.includes(act)) : declared;
+    if (capability.acts && agentCall(context)) {
+      // The record says the act the call is, as the capability narrowed it, not every act it could have been.
+      const reaches = [...new Set(selected.flatMap((act) => act.reaches ?? []))];
+      if (selected.length) operation.acts = selected.map(({ act, resource }) => ({ act, resource }));
+      else delete operation.acts;
+      if (reaches.length) operation.reaches = reaches;
+      else delete operation.reaches;
+    }
     const acts = selected.filter(act => isStoredGrantResourceKind(act.resource));
     const resolved = await capability.resources?.(values, context) ?? [];
     const uses = [...(Array.isArray(resolved) ? resolved : resolved.uses)];

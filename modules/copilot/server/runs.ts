@@ -279,6 +279,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const outside = await outsideTools(registry, catalog, acting(live), keep, connector);
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
+      ...(entry.openWorld ? { openWorld: true } : {}),
       ...(as ? { request: as.request, title: as.title } : {}),
       async execute(call, given, signal) {
         const input = as ? as.request(given) : given;
@@ -340,11 +341,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     };
   }
 
-  function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal, because?: string): Promise<boolean> {
+  function ask(live: Live, call: string, tool: AgentTool, signal?: AbortSignal, because?: string, input?: unknown): Promise<boolean> {
     if (live.stopping || signal?.aborted) return Promise.resolve(false);
     const why = because ?? (tool.effect === "destructive" ? "It cannot be undone." : "It reaches outside the workspace.");
     const question: RunAsk = {
-      id: randomUUID(), call, capability: tool.capability, effect: tool.effect,
+      id: randomUUID(), call, capability: tool.capability, effect: tool.effect, ...(input === undefined ? {} : { input }),
       question: `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${why} ${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
@@ -412,11 +413,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   /**
    * A mention through a chat platform whose statement of who spoke does not cover the message (Teams) may read and
    * answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a captured
-   * token can carry another body naming them (requirements-agent-permissions 13.1, the owner on 2026-11-28).
+   * token can carry another body naming them (requirements-agent-permissions 13.1, section 11 items 27 and 28). A read
+   * that sends to an outside service (open world) waits too, since it takes the person's data out of the workspace.
    */
-  function confirmed(live: Live, effect: string, ruled: AgentDecision): AgentDecision {
-    if (live.mention?.tools !== "own" || !live.mention.confirmChanges || effect === "none" || ruled.decision !== "allowed") return ruled;
-    return { ...ruled, decision: "ask", because: "This was asked in a chat whose platform does not prove who wrote the message, so each change waits for your yes in Open Workspace." };
+  function confirmed(live: Live, tool: Pick<AgentTool, "effect" | "openWorld">, ruled: AgentDecision): AgentDecision {
+    if (live.mention?.tools !== "own" || !live.mention.confirmChanges || ruled.decision !== "allowed") return ruled;
+    if (tool.effect === "none" && !tool.openWorld) return ruled;
+    return { ...ruled, decision: "ask", because: "This was asked in a chat whose platform does not prove who wrote the message, so it waits for your yes in Open Workspace." };
   }
 
   function hooks(live: Live): AgentHooks {
@@ -444,7 +447,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           return decide(id, { allow: false, outcome: "refused", reason: ruled.because });
         };
         const capability = { id: tool.capability, effect: tool.effect };
-        const ruled = confirmed(live, tool.effect, await registry.agentDecision(deciding, capability));
+        const ruled = confirmed(live, tool, await registry.agentDecision(deciding, capability));
         if (ruled.decision === "forbidden") return forbidden(ruled);
         if (ruled.decision === "ask" && live.background && options.work) {
           // Nobody is there to answer: what the rules ask first waits for the person as a proposal (WSA-066).
@@ -462,7 +465,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           }
           if (live.base.delegation) return forbidden(ruled);
           const fingerprint = fingerprintOf(tool.capability, tool.request ? tool.request(input) : input);
-          const allowed = await ask(live, id, tool, signal, ruled.because);
+          const allowed = await ask(live, id, tool, signal, ruled.because, tool.request ? tool.request(input) : input);
           if (!allowed) return decide(id, { allow: false, outcome: "declined", reason: live.stopping ? "The run was stopped." : "The person declined this step. Do not try it again." });
           const current = await checkAction(live, tool, input);
           if (current) return decide(id, current);

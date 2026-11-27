@@ -425,3 +425,56 @@ test("an administrator's agent is offered the runbooks for administration and re
   assert.doesNotMatch(member, /admin-slack|admin-models|identity_platform_installation/);
   runs.close();
 });
+
+test("a mention whose speaker the platform does not prove asks before each change and each read that leaves, and nothing else (section 11 items 27, 28)", async () => {
+  const config = memoryConfig();
+  const configuration = createConfiguration({ definitions: policySettings, repository: config, secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  const tool = (capability: string, effect: "none" | "write", openWorld = false) => ({
+    name: capability.replaceAll(".", "_"), capability, description: capability + ".", input: { type: "object" as const }, effect, ...(openWorld && { openWorld }),
+    execute: async () => ({ text: "{}", isError: false }),
+  });
+  const read = tool("drive.file.list", "none"), outside = tool("automation.connection.read", "none", true);
+  const write = tool("drive.file.share", "write"), forbidden = tool("drive.file.forbidden", "write");
+  const asked: { capability: string; input: unknown }[] = [];
+  async function run(mention: Parameters<ReturnType<typeof createRuns>["start"]>[2]) {
+    const repository = memoryCopilot();
+    const decisions: Record<string, unknown> = {};
+    const runs = createRuns({
+      repository, contexts, profiles, settings, agents: createAgents({ repository, configuration, policy: createPolicy(configuration, () => "none") }),
+      taskModel: async () => ({ state: "ready" }),
+      registry: {
+        // Ada's own rules allow all of these but the one a rule forbids.
+        agentDecision: async (_context: ExecutionContext, { id }: { id: string }) => id === forbidden.capability
+          ? { decision: "forbidden", rule: { key: "test", level: "organization" }, because: "A rule forbids it." }
+          : { decision: "allowed", rule: { key: "test", level: "default" }, because: "" },
+        catalog: async () => [], execute: async (id: string, input: { id?: string }) => id === mentionTaskCapabilities.get ? { id: input.id, author: "ada", state: "running" } : { ok: true },
+        register() {}, definitions: () => [],
+      } as unknown as CapabilityRegistry,
+      provider: scripted(async (hooks) => {
+        for (const [call, each, input] of [["c1", read, { folder: "f" }], ["c2", outside, { operation: "lookup" }], ["c3", write, { id: "f1", email: "chen@example.com" }], ["c4", forbidden, {}]] as const) {
+          decisions[each.capability] = await hooks.before({ id: call, tool: each, input });
+        }
+        return { answer: "Done.", state: "done" };
+      }),
+    });
+    const started = await runs.start({ prompt: "Share the plan" }, ada, mention);
+    for await (const event of runs.follow(started.id, 0, ada, AbortSignal.timeout(5000))) {
+      if (event.type !== "ask") continue;
+      asked.push({ capability: event.ask.capability, input: event.ask.input });
+      await runs.answer(started.id, event.ask.id, true, ada);
+    }
+    runs.close();
+    return decisions;
+  }
+  const confirming = await run({ task: "t-unsigned", prompt: "Share the plan", tools: "own", confirmChanges: true });
+  // A read inside the workspace is not asked; a read that leaves it and a change are, with what they would be done with.
+  assert.deepEqual(asked, [{ capability: outside.capability, input: { operation: "lookup" } }, { capability: write.capability, input: { id: "f1", email: "chen@example.com" } }]);
+  assert.deepEqual([confirming[read.capability], confirming[outside.capability], confirming[write.capability]], [{ allow: true }, { allow: true }, { allow: true }]);
+  // A rule that forbids still forbids: it is not turned into a question.
+  assert.deepEqual(confirming[forbidden.capability], { allow: false, outcome: "refused", reason: "A rule forbids it." });
+  // The same person's own run without the flag, from a platform that signs who spoke, asks nothing her rules allow.
+  asked.length = 0;
+  const signed = await run({ task: "t-signed", prompt: "Share the plan", tools: "own" });
+  assert.deepEqual(asked, []);
+  assert.deepEqual([signed[read.capability], signed[outside.capability], signed[write.capability]], [{ allow: true }, { allow: true }, { allow: true }]);
+});

@@ -20,6 +20,8 @@ export interface AgentTool {
   description: string;
   input: JsonSchema;
   effect: CapabilityDefinition["effect"];
+  /** The capability reaches outside the workspace even to read (an outside service's operation, X8). */
+  openWorld?: boolean;
   /**
    * What the capability is called with, from what the model gave, where the two differ: an outside service's
    * operation is offered as a tool of its own and called through the connection's capability (X8). A proposal keeps

@@ -7,6 +7,13 @@ export type ChatTaskState = (typeof chatTaskStates)[number];
 
 const waitReasons = ["grant", "input"] as const;
 
+/**
+ * Why an answer stays in the task's page and the thread shows only that it is there (CHAT-103): someone in the
+ * conversation is outside the people the app may reply to, or cannot open what the answer was made from.
+ */
+export const answerKeptReasons = ["audience", "files"] as const;
+export type AnswerKept = (typeof answerKeptReasons)[number];
+
 /** One task per workspace, source message and connector (AGP-084, CHAT-102). */
 export type MentionTask = {
   id: string;

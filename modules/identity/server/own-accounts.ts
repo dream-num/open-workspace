@@ -750,31 +750,25 @@ export function ownAccounts(options: OwnAccountsOptions) {
       const email = input.email.trim().toLowerCase();
       if (!name) throw new WorkspaceError("invalid_input", "Enter your name.");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new WorkspaceError("invalid_input", `"${input.email}" is not an address to sign in with.`);
-      if ((input.password === undefined) === (input.passkey !== true)) throw new WorkspaceError("invalid_input", "Choose a password, or a passkey to add next.");
-      if (input.password !== undefined) {
-        const problem = passwordProblem(input.password, { email, name });
-        if (problem) throw new WorkspaceError("invalid_input", problemText[problem]);
-      }
       if (await repository.ownAccount(email)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
       // The organization's name and language go first, through the capabilities Admin's pages call, as the caller,
       // who owns the first organization: a value either refuses stops the step before any account is made.
       const organization = await organized(input, context);
       const now = clock();
-      const hash = input.password !== undefined ? await hashPassword(input.password) : undefined;
       const user: User = { id: LOCAL_USER, name, email };
       await repository.atomically(async (store) => {
         // The server's machine printed the link, and its holder gives the address: it is taken as theirs.
         await store.putUser(user, now, true);
         if (!await store.createOwnAccount(email, LOCAL_USER, now)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
-        if (hash) await store.putPassword(LOCAL_USER, hash, now);
         await store.addAdministrator(email, now);
         await store.claimAdministrator(email, LOCAL_USER);
         // Every set-up link left stops working: the workspace has its administrator.
         for (const left of await store.openAccountLinks("install", { userId: LOCAL_USER }, now)) await store.takeAccountLink(left.id, now);
       });
       await memberships.admit({ user, emailVerified: true, administrator: true }, now);
-      await events?.publish(context, accountEvents.created.type, { account: LOCAL_USER, way: hash ? "password" : "passkey" }, { subject: LOCAL_USER });
-      return { account: LOCAL_USER, email, organization, waysIn: hash ? "password" : "passkey" };
+      // Its way in follows on the same session, by the routes a signed-in person adds one with, which tell of it.
+      await events?.publish(context, accountEvents.created.type, { account: LOCAL_USER }, { subject: LOCAL_USER });
+      return { account: LOCAL_USER, email, organization };
     }),
     capability<{ userId: string }>(accountCapabilities.recoveryLink, async ({ userId }, context) => {
       if (context.delegation || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "A recovery link is issued by an administrator on the workspace's own page.");
@@ -828,7 +822,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
 /** Who opened the set-up link, until they give their name. */
 const SETUP_NAME = "Set-up";
 
-interface AdministratorInput { name: string; email: string; password?: string; passkey?: boolean; organization: string; uiLocale?: string; formatLocale?: string; timeZone?: string }
+interface AdministratorInput { name: string; email: string; organization: string; uiLocale?: string; formatLocale?: string; timeZone?: string }
 
 const problemText: Record<string, string> = {
   short: "Use at least 12 characters. A few words together are easy to remember.",

@@ -97,8 +97,11 @@ async function administrator(server: Workspace, input: object = {}) {
   assert.equal(opened.status, 200, JSON.stringify(opened.body));
   const who = server.sessionOf(opened);
   const made = await server.ok("identity.setup.administrator", {
-    name: "Ada Lovelace", email: "ada@example.com", password: PASSWORD, organization: "Analytical Engines", uiLocale: "zh-CN", formatLocale: "en-GB", timeZone: "Europe/London", ...input,
+    name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines", uiLocale: "zh-CN", formatLocale: "en-GB", timeZone: "Europe/London", ...input,
   }, who);
+  // The way in, as the page adds it: a route of the signed-in person, never a capability's input.
+  const chosen = await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, who);
+  assert.equal(chosen.status, 200, JSON.stringify(chosen.body));
   return { who, token, made };
 }
 
@@ -121,7 +124,7 @@ for (const engine of engines) {
       assert.equal((before.body.steps as { required?: boolean }[])[0].required, true);
 
       const { who, token, made } = await administrator(server);
-      assert.deepEqual(made, { account: "local-user", email: "ada@example.com", organization: { id: "default", name: "Analytical Engines" }, waysIn: "password" });
+      assert.deepEqual(made, { account: "local-user", email: "ada@example.com", organization: { id: "default", name: "Analytical Engines" } });
       // The link worked once: opened again, it is refused as a used one, and nothing more is told without signing in.
       const again = await server.begin(token);
       assert.equal(again.status, 404);
@@ -150,7 +153,7 @@ for (const engine of engines) {
       assert.equal(listed.error, false);
       assert.equal((listed.body as SetupView).left, 3);
       // A second administrator cannot be made this way.
-      const second = await server.capability("identity.setup.administrator", { name: "Eve", email: "eve@example.com", password: PASSWORD, organization: "Other" }, ada);
+      const second = await server.capability("identity.setup.administrator", { name: "Eve", email: "eve@example.com", organization: "Other" }, ada);
       assert.equal(second.status, 409);
     });
 

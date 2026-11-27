@@ -172,8 +172,8 @@ test("BRG-061: Discord is offered with the connection the workers keep, and its 
     await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
     const main = page.getByRole("main");
     const declared = main.getByLabel("Credentials Discord issues", { exact: true });
-    await expect(declared.locator("dt")).toHaveText(["Application ID", "Bot token"]);
-    await expect(declared.locator("dd")).toHaveText(["Shown once entered", "Secret, never shown again"]);
+    await expect(declared.locator("dt")).toHaveText(["Application ID", "Bot token", "Server IDs"]);
+    await expect(declared.locator("dd")).toHaveText(["Shown once entered", "Secret, never shown again", "Shown once entered"]);
     const card = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "Discord", exact: true }) });
     for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
       ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
@@ -189,6 +189,7 @@ test("BRG-061: Discord is offered with the connection the workers keep, and its 
     await expect(main.getByRole("status", { name: "Connection" })).toHaveText("Connection Closed while the installation is not receiving");
     await expect(main.getByLabel("Application ID", { exact: true })).toBeVisible();
     await expect(main.getByLabel("Bot token", { exact: true })).toHaveAttribute("type", "password");
+    await expect(main.getByLabel("Server IDs", { exact: true })).toHaveAttribute("type", "text");
     expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await main.getByRole("button", { name: "Remove" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();

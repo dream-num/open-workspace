@@ -54,11 +54,12 @@ function Connection({ row }: { row: ChatInstallation }) {
   if (!connection) return null;
   const options = { dateStyle: "medium", timeStyle: "short" } as const;
   const time = (at: number) => displayFormats()?.dateTime(at, options) ?? new Intl.DateTimeFormat(locale, options).format(at);
-  const text = connection.state === "connected" && connection.since !== undefined ? t("identity.platformSetup.connected", { time: time(connection.since) })
+  const text = connection.state === "connected" ? connection.since !== undefined ? t("identity.platformSetup.connected", { time: time(connection.since) }) : t("identity.platformSetup.connectedNow")
     : connection.state === "reconnecting" ? t("identity.platformSetup.reconnecting", { reason: t(`identity.platformSetup.reason.${connection.reason ?? "dropped"}`) })
       : t("identity.platformSetup.connectionOff");
-  return <p className="id-connection" role="status" aria-label={t("identity.platformSetup.connection")}>
-    <span className={`ad-status ${connection.state === "connected" ? "" : connection.state === "off" ? "not_loaded" : "planned"}`}>{t("identity.platformSetup.connection")}</span> {text}</p>;
+  return <><p className="id-connection" role="status" aria-label={t("identity.platformSetup.connection")}>
+    <span className={`ad-status ${connection.state === "connected" ? "" : connection.state === "off" ? "not_loaded" : "planned"}`}>{t("identity.platformSetup.connection")}</span> {text}</p>
+    {connection.notes?.map(note => <p className="id-connection" role="note" key={note}>{t(`identity.platformSetup.note.${note}`)}</p>)}</>;
 }
 
 export default function ChatPlatforms({ route }: AdminPageProps) {

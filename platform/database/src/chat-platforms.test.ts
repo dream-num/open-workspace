@@ -23,7 +23,7 @@ for (const engine of databaseKinds) {
     const { apps, chatPlatforms: chat, platformGrants: grants } = await open(t);
     const speaker = { platform: "test-chat", workspace: "team", user: "speaker" };
     const row = { id: "first", appName: "Bot", platform: speaker.platform, installation: speaker.workspace, workspace: "default",
-      state: "active" as const, createdAt: 10, updatedAt: 10, createdBy: "ada" };
+      state: "active" as const, credentials: {}, createdAt: 10, updatedAt: 10, createdBy: "ada" };
     const hash = "a".repeat(64);
     async function provision(store: typeof chat) {
       assert.ok(await store.create(row));

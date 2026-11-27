@@ -1,5 +1,5 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
-import { platformLinkSchema, platformManifestSchema, platformSpeakerSchema, platformSupportSchema } from "./chat-platform.ts";
+import { platformCredentialFieldSchema, platformLinkSchema, platformManifestSchema, platformSpeakerSchema, platformSupportSchema, type PlatformCredentialField } from "./chat-platform.ts";
 import { platformDelegationSchema } from "./chat-platform-grants.ts";
 import type { EventDefinition } from "./event.ts";
 
@@ -8,23 +8,32 @@ export function chatEventsPath(platform: string, installation: string) {
   return `/workspace-api/chat-platforms/${encodeURIComponent(platform)}/${encodeURIComponent(installation)}/events`;
 }
 
+/** A credential the platform's connector declared, as an installation shows it: whether it is there, and what it
+ * is only when it is not a secret. */
+export interface InstallationCredential extends PlatformCredentialField {
+  set: boolean;
+  value?: string;
+}
+
 export const installationStates = ["pending", "active", "off"] as const;
 export type InstallationState = (typeof installationStates)[number];
 export interface ChatInstallation {
   /** Also the dedicated OAuth client for consent to reply to mentions. */
   id: string;
   platform: string;
-  installation: string;
+  /** The platform's id of the installation. Absent until the credential it is taken from is entered (`installationFrom`). */
+  installation?: string;
   botUserId?: string;
   state: InstallationState;
   appName: string;
   manifest: Record<string, unknown>;
-  requestUrl: string;
+  /** The address the platform delivers to. Absent while the installation id is not known. */
+  requestUrl?: string;
   verifiedAt?: number;
   reason?: "revoked";
   revokedAt?: number;
-  signingSecretSet: boolean;
-  botTokenSet: boolean;
+  /** One entry for each credential the platform declares, in its order. */
+  credentials: InstallationCredential[];
   createdAt: number;
   updatedAt: number;
   createdBy: string;
@@ -33,6 +42,8 @@ export interface ChatInstallation {
 const id = { type: "string", minLength: 1 };
 // Dot segments are normalized away in the callback URL. NUL and unpaired surrogates cannot round-trip through both databases.
 const installationId = { ...id, pattern: "^(?!\\.{1,2}$)[^\\u0000\\uD800-\\uDFFF]+$" };
+/** Whether a value can be an installation's id, by the same rule as the create input, for an id taken from a credential. */
+export const validInstallationId = (value: string) => new RegExp(installationId.pattern).test(value);
 const flag = { type: "boolean" };
 const state = { type: "string", enum: installationStates };
 const time = { type: "integer" };
@@ -40,8 +51,9 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
   ({ type: "object" as const, additionalProperties: false, properties, required });
 export const chatInstallationSchema = object({
   id, platform: id, installation: id, botUserId: id, state, appName: id, manifest: platformManifestSchema, requestUrl: id,
-  verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time, signingSecretSet: flag, botTokenSet: flag, createdAt: time, updatedAt: time, createdBy: id,
-}, ["id", "platform", "installation", "state", "appName", "manifest", "requestUrl", "signingSecretSet", "botTokenSet", "createdAt", "updatedAt", "createdBy"]);
+  verifiedAt: time, reason: { enum: ["revoked"] }, revokedAt: time,
+  credentials: { type: "array", items: object({ id, secret: flag, set: flag, value: id }, ["id", "secret", "set"]) }, createdAt: time, updatedAt: time, createdBy: id,
+}, ["id", "platform", "state", "appName", "manifest", "credentials", "createdAt", "updatedAt", "createdBy"]);
 
 const prefix = "identity.platform";
 const base = {
@@ -55,27 +67,27 @@ export const chatPlatformCapabilities = {
   platforms: {
     ...query, id: `${prefix}.list`,
     acts: [{ act: "read", resource: "workspace.catalog" }],
-    description: "Lists the chat platforms registered on this server and the operations each supports, so an administrator can choose which platform to install.",
-    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema }) },
+    description: "Lists the chat platforms registered on this server, the operations each supports and the credentials an installation of each needs, by id and whether it is a secret.",
+    output: { type: "array", items: object({ platform: id, supports: platformSupportSchema, credentials: { type: "array", items: platformCredentialFieldSchema }, installationFrom: id },
+      ["platform", "supports", "credentials"]) },
   },
   create: {
     ...command, id: `${prefix}.installation.create`,
     acts: [{ act: "create", resource: "identity.app", undo: "identity.platform.installation.remove" }],
-    description: "Creates a pending installation and returns the manifest and public events URL. A manual bot user id is accepted only on platforms without token-based identification.",
-    input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform", "installation"]),
-    output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }),
+    description: "Creates a pending installation and returns the manifest and, once the installation id is known, the public events URL. The installation id is given here, except on a platform whose list entry names installationFrom: there it is the value of that credential, entered with update, and is refused here. A manual bot user id is accepted only on platforms without token-based identification.",
+    input: object({ platform: id, installation: installationId, botUserId: id, appName: id }, ["platform"]),
+    output: object({ installation: chatInstallationSchema, manifest: platformManifestSchema, requestUrl: id }, ["installation", "manifest"]),
   },
   update: {
     ...command, id: `${prefix}.installation.update`,
-    acts: [{ act: "edit", resource: "identity.app" },
-      { act: "rotate", resource: "identity.app", when: "signingSecret" }, { act: "rotate", resource: "identity.app", when: "botToken" }],
-    description: "Sets or rotates credentials and turns the installation off or on. When on, it activates automatically once both credentials and the bot user id are present.",
-    input: object({ id, state: { enum: ["off", "on"] }, signingSecret: id, botToken: id, botUserId: id }, ["id"]), output: chatInstallationSchema,
+    acts: [{ act: "edit", resource: "identity.app" }, { act: "rotate", resource: "identity.app", when: "credentials" }],
+    description: "Sets or rotates credentials, given as a map from the ids the platform declares to their values, and turns the installation off or on. When on, it activates automatically once every declared credential and the bot user id are present. Entering the credential the platform's installationFrom names sets the installation id, which another installation may not already have.",
+    input: object({ id, state: { enum: ["off", "on"] }, credentials: { type: "object", additionalProperties: id, minProperties: 1 }, botUserId: id }, ["id"]), output: chatInstallationSchema,
   },
   list: {
     ...query, id: `${prefix}.installation.list`,
     acts: [{ act: "read", resource: "identity.app" }],
-    description: "Lists the organization's chat installations with their manifest, events URL, credential presence, first verified request time and any revocation.",
+    description: "Lists the organization's chat installations with their manifest, events URL, which credentials are set, first verified request time and any revocation.",
     output: { type: "array", items: chatInstallationSchema },
   },
   remove: {
@@ -89,7 +101,7 @@ export const chatPlatformCapabilities = {
 export const chatPlatformEvents = {
   changed: {
     type: `${prefix}.installation.changed`, version: 1, description: "A chat installation was created, updated or removed, including automatic activation, first verified contact and token revocation.",
-    data: object({ id, platform: id, installation: id, change: { enum: ["created", "updated", "removed"] } }),
+    data: object({ id, platform: id, installation: id, change: { enum: ["created", "updated", "removed"] } }, ["id", "platform", "change"]),
   },
   mention: {
     type: `${prefix}.mention.received`, version: 1, description: "A signed platform mention was stored for hand-over. Its text stays in the delivery store.",

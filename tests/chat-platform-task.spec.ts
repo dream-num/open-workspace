@@ -17,7 +17,7 @@ for (const viewport of chatViewports) {
       const made = await call<{ installation: { id: string } }>(admin, "identity.platform.installation.create",
         { platform: "test-chat", installation: "test-team-" + randomUUID(), appName: "Monthly reports" });
       installation = made.installation.id;
-      await call(admin, "identity.platform.installation.update", { id: installation, signingSecret: "fixture-signing", botToken: "fixture-token" });
+      await call(admin, "identity.platform.installation.update", { id: installation, credentials: { signingSecret: "fixture-signing", botToken: "fixture-token" } });
       const route = "#/platform-task/" + await seedChatTask(owner, installation);
       await owner.request.post(api("sign-out"));
       await visit(owner, route);

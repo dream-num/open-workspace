@@ -42,6 +42,16 @@ The public `@open-workspace/core/voice` entry defines session requests, the `ope
 
 The [contract](src/chat-platform.ts) separates signature verification, reading a delivery and building requests for a sender (AGP-089). Mentions carry the installation for the delivery claim and the speaker's own platform team for account linking. Ignored deliveries carry fixed codes for logs and counters. The caller supplies the task state and the text to display. Each connector runs the [server-core contract tests](../server-core/src/testing/chat-platform.ts) against its own fixture. [Slack](../../connectors/slack/README.md) runs them first.
 
+## AP9 What Feishu adds to the connector interface
+
+Three additions, each optional or with a default, and then the credentials every connector declares ([AP9](https://github.com/dream-num/open-workspace/issues/469)):
+
+- [x] `open(delivery, secret)` for a platform that encrypts its deliveries. The caller verifies first, then reads the plain delivery it returns.
+- [x] `authorize(credential)` and `authorized(response)` for a platform whose stored credential is exchanged for a short-lived bearer. That one request carries the credential, so it has a type of its own, `PlatformCredentialRequest`, which the caller never queues.
+- [x] `sent(response, request?)` also receives the request it answers, for a platform whose answer to an edit names no message.
+- [x] `credentials` and `sendsWith`: a connector declares what an installation keeps, as an ordered list of `{ id, secret }`, and which of them requests are sent with. `verify`, `open` and `authorize` take the values by those ids, the installation's update takes a map, and its view lists each declared credential with whether it is set. Slack declares its two, and the two fixed fields are gone.
+- [x] `installationFrom`: a connector may name the credential its installation's id is taken from, so the id is entered once. The installation's `installation` and `requestUrl` and the manifest's address are absent until it is, and `PlatformManifestOptions.requestUrl` is optional.
+
 ## AP8.2 Chat platform installations
 
 - [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.

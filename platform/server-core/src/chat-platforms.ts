@@ -18,7 +18,11 @@ export function chatPlatforms() {
       entries.set(entry.platform, entry);
     },
     get: (platform: string) => entries.get(platform),
-    list: () => Array.from(entries.values(), ({ platform, supports }) => ({ platform, supports })),
+    /** What an administrator chooses from: each platform, what it supports and the credentials its connector declares. */
+    list: () => Array.from(entries.values(), ({ platform, supports, connect }) => {
+      const { credentials, installationFrom } = connect();
+      return { platform, supports, credentials: credentials.map(({ id, secret }) => ({ id, secret })), ...(installationFrom === undefined ? {} : { installationFrom }) };
+    }),
   };
 }
 export const CHAT_PLATFORMS = token<ReturnType<typeof chatPlatforms>>("workspace.chat-platforms", "registered chat platform connectors");

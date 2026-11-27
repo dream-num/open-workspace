@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
+import type { PlatformCredentials, PlatformDelivery } from "@open-workspace/core/chat-platform";
 
 function header(headers: PlatformDelivery["headers"], name: string): string | undefined {
   const matches = Object.entries(headers).filter(([key]) => key.toLowerCase() === name);
@@ -11,7 +11,8 @@ function header(headers: PlatformDelivery["headers"], name: string): string | un
 }
 
 /** Slack signs the timestamp as sent and the UTF-8 encoding of the original body. */
-export function validSlackSignature(delivery: PlatformDelivery, secret: string, now: number): boolean {
+export function validSlackSignature(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean {
+  const secret = credentials?.signingSecret;
   if (typeof delivery?.rawBody !== "string" || !delivery.headers || typeof delivery.headers !== "object"
     || typeof secret !== "string" || !secret || !Number.isFinite(now)) return false;
   const timestamp = header(delivery.headers, "x-slack-request-timestamp");

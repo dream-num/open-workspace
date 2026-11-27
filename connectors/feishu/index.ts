@@ -1,0 +1,39 @@
+import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
+import { openFeishu } from "./encryption.ts";
+import type { FeishuPlatform } from "./hosts.ts";
+import { feishuManifest } from "./manifest.ts";
+import { feishuDeliveryId, readFeishu } from "./receive.ts";
+import { feishuAuthorized, feishuIdentified, feishuRequests, feishuSent } from "./requests.ts";
+import { validFeishuDelivery } from "./signature.ts";
+
+export { feishuHosts, type FeishuPlatform } from "./hosts.ts";
+
+/** Feishu sends files. This connector does not build them yet. */
+export const feishuSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true } as const;
+
+/** The four values the developer console issues for an app. The App ID is public and is also the installation's id. */
+export const feishuCredentials = [
+  { id: "appId", secret: false }, { id: "appSecret", secret: true }, { id: "verificationToken", secret: true }, { id: "encryptKey", secret: true },
+] as const;
+
+/** `platform` chooses the service: `feishu` for open.feishu.cn, `lark` for open.larksuite.com. */
+export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "feishu"): ChatPlatformConnector {
+  return {
+    platform,
+    supports: feishuSupport,
+    credentials: feishuCredentials,
+    // The tenant access token is issued for the app's id and secret.
+    sendsWith: ["appId", "appSecret"],
+    // Every event names the app it was sent to, and the developer console shows the same App ID.
+    installationFrom: "appId",
+    verify: validFeishuDelivery,
+    open: openFeishu,
+    deliveryId: feishuDeliveryId,
+    read: delivery => readFeishu(delivery, botUserId, platform),
+    ...feishuRequests(platform),
+    identified: feishuIdentified,
+    authorized: feishuAuthorized,
+    sent: feishuSent,
+    manifest: options => feishuManifest(platform, options),
+  };
+}

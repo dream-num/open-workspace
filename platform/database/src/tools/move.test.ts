@@ -126,13 +126,13 @@ async function seeded() {
   await platforms.useLink("default", speaker, now + 1);
   await platforms.issueLinkAddress("a".repeat(64), { organization: "default", speaker, expiresAt: now + 600_000 });
   const disabled = { id: "disabled", appName: "Example app", workspace: "default", platform: "slack", installation: "new-team", state: "off" as const, reason: "revoked" as const, revokedAt: now,
-    createdBy: "u-ada", createdAt: now, updatedAt: now };
+    credentials: {}, createdBy: "u-ada", createdAt: now, updatedAt: now };
   await platforms.create(disabled);
   const signingId = "00000000-0000-4000-8000-000000000002", tokenId = "00000000-0000-4000-8000-000000000003";
   await config.putSecret(signingId, "sealed-signing-fixture", 1, now);
   await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
   await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
-    signingRef: "secret:" + signingId, tokenRef: "secret:" + tokenId });
+    credentials: { signingSecret: { ref: "secret:" + signingId }, botToken: { ref: "secret:" + tokenId } } });
   await sqlitePlatformSchedules(database).add("default", weeklySchedule, "2026-11-01T00:00:00Z");
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },

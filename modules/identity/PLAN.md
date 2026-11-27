@@ -93,6 +93,12 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 - [x] Identify the bot at setup and send connector requests through the guarded transport. Retry rate limits in the worker and tell administrators when revocation disables their installation. The [sending tests](../../apps/api/src/chat-platform-sending.test.ts) cover AGP-089 and the credential setup in AGP-091.
 
+## AP9 Feishu through the same installation
+
+- [x] Open an encrypted delivery after verifying it, exchange a stored credential for the platform's bearer before sending, and pass the request to `sent`. The [Feishu API test](../../apps/api/src/chat-platform-feishu.test.ts) covers the three on both databases, and Slack's tests run unchanged.
+- [x] Keep an installation's credentials by the ids its connector declares: migration 257 on both databases, a map in `identity.platform.installation.update`, each declared credential's presence in a view, readiness once all are there, and only the refused sending secrets forgotten on revocation. Slack and the fixture platform moved with it.
+- [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
+
 ## AP8.3 Chat platform setup (AGP-091)
 
 - [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.

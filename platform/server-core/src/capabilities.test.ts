@@ -8,7 +8,7 @@ import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-works
 import type { AgentPolicy } from "./agents.ts";
 import { memoryAudit, noteAudit } from "./audit.ts";
 import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
-import { memoryIdempotency } from "./idempotency.ts";
+import { memoryIdempotency, type IdempotencyRepository } from "./idempotency.ts";
 import { memoryRequests } from "./requests/memory.ts";
 import { createRequests } from "./requests/service.ts";
 import { memoryTasks } from "./tasks/memory.ts";
@@ -444,7 +444,7 @@ test("a rule nobody set asks an outside app's person and a person's own agent, a
   assert.deepEqual(await registry.execute("notes.note.send", { text: "Two" }, service), { id: "n1" });
 });
 
-function confirming(policy?: AgentPolicy) {
+function confirming(policy?: AgentPolicy, idempotency: IdempotencyRepository = memoryIdempotency()) {
   let clock = 1_000_000;
   const tasks = createTasks({
     repository: memoryTasks(), now: () => clock, asked: (id) => requests.standing(id),
@@ -454,7 +454,7 @@ function confirming(policy?: AgentPolicy) {
   });
   const requests = createRequests({ repository: memoryRequests(), tasks, now: () => clock });
   requests.registerManagers({ type: "identity.serviceaccount", managedBy: async (context) => context.actor.id === "lead" ? ["job"] : [], people: async () => ["lead"] });
-  const registry = createRegistry({ requests, idempotency: memoryIdempotency(), now: () => clock, defer: (_id, input, context) => tasks.enqueue("notes.task.run", input, context, { ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}) }) });
+  const registry = createRegistry({ requests, idempotency, now: () => clock, defer: (_id, input, context) => tasks.enqueue("notes.task.run", input, context, { ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}) }) });
   if (policy) registry.registerAgentPolicy(policy);
   tasks.registerAgentCheck(registry.recheckTask);
   tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 9, maxWaitingPerOrganization: 9, organizationShare: 1 });
@@ -548,6 +548,26 @@ test("a key whose confirmed act ran answers what it answered, without asking aga
   const theirs = await refused(registry.execute("notes.draft.send", { draft: "d1" }, other));
   assert.deepEqual([theirs.code, theirs.detail.request?.state], ["forbidden", "waiting"]);
   assert.equal(sent.length, 1);
+});
+
+test("looking for what a key answered claims nothing, so a repeat meanwhile is not told it is still running (issue 483)", async () => {
+  const store = memoryIdempotency();
+  const claimed: string[] = [];
+  const watched: IdempotencyRepository = { ...store, claim: (entry) => { claimed.push(entry.key); return store.claim(entry); } };
+  const { registry, requests, app, signedIn, refused } = confirming(undefined, watched);
+  const keyed = { ...app(), idempotencyKey: "look-only" };
+  const quote = { to: ["chen@example.com"] };
+  // Asked about, nothing is claimed: a repeat that comes meanwhile asks about the same act and is not told a key is running.
+  const [asked, meanwhile] = await Promise.all([refused(registry.execute("notes.note.send", quote, keyed)), refused(registry.execute("notes.note.send", quote, keyed))]);
+  assert.deepEqual([asked.code, meanwhile.code, meanwhile.detail.request?.id === asked.detail.request?.id], ["forbidden", "forbidden", true]);
+  assert.deepEqual(claimed, []);
+  await requests.decide(signedIn(), asked.detail.request!.id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, keyed), { id: "sent-1" });
+  // Run, the act claims its keys; its repeat is answered from them by a look alone.
+  const afterRun = claimed.length;
+  assert.ok(afterRun > 0);
+  assert.deepEqual(await registry.execute("notes.note.send", quote, keyed), { id: "sent-1" });
+  assert.equal(claimed.length, afterRun);
 });
 
 test("a trusted terminal's call runs without asking first, and a task's credential is never trusted (K1)", async () => {

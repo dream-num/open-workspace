@@ -177,7 +177,7 @@ The [work package](https://github.com/dream-num/open-workspace/issues/501), on B
 - [x] Send test message with reasons in words; sending within each platform's rate.
 - [x] Who may send; CHAT_TARGETS for the recipient picker, for a purpose, and its check by id.
 - [x] Admin › Connections › Chat platforms: targets beside the installations.
-- [x] BAT-04 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/chat-targets.test.ts`); the page's spec `tests/chat-targets.spec.ts`.
+- [x] BAT-04 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/chat-targets.test.ts`); the page's spec `tests/chat-targets.spec.ts`, passed on the owner's Mac runner.
 - [ ] A Teams channel, a Google Chat space and a Discord channel through their apps, with BR4 to BR6.
 
 ## Every step

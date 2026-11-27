@@ -91,6 +91,11 @@ export interface DocumentWorktree {
   reviewed?: WorktreeStep & { decision: "approved" | "changes_requested"; note?: string };
   merged?: WorktreeStep & { revision: number };
   discarded?: WorktreeStep;
+  /**
+   * Answered by office.worktree.open: the address, after the workspace's own, of the page a browser agent opens to work
+   * in this worktree (`agentPage`), to which it adds `?token=` and its access token.
+   */
+  page?: string;
   /** What the caller may do to it now. An agent never reviews or merges, whatever its access (AGP-052). */
   canSubmit: boolean;
   canMerge: boolean;
@@ -111,4 +116,19 @@ export interface WorktreePreview {
   message?: string;
   /** The main document's revision now: give it to office.worktree.merge as expectedRevision. */
   revision: number;
+  /**
+   * Asked with `content`, and when it fits: what the main document would hold after the merge, in the shape its editor
+   * saves (a workbook's, a document's, a presentation's, a smart table's or a board's data), so that a reviewer, a
+   * person or a program, looks at the result before merging it.
+   */
+  content?: unknown;
 }
+
+/**
+ * The page a browser agent works in (AGP-053): the document opened for the app the agent is, with the app's token.
+ * An agent driving a person's browser cannot be told from the person; on this page the editor asks its session's ticket
+ * and its every request with the app's token, so its changes carry the app's delegation and are held like any app's.
+ * The token is given after the address as `?token=`, read once, taken out of the address and kept by nothing.
+ */
+export const agentPage = (file: string) => `#/file/${encodeURIComponent(file)}/agent`;
+export const AGENT_PAGE_TOKEN = "token";

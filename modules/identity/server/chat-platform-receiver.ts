@@ -32,11 +32,14 @@ export function serveChatPlatformEvents({ app, config }: ServerContext, chat: Ch
         if (!row || row.state === "off") return { status: 404 };
         // A replacement character introduced by decoding would change the bytes the connector verifies.
         if (!request.body || !isUtf8(request.body)) return { status: 401 };
-        const delivery = { headers: request.headers, rawBody: request.body.toString("utf8") };
+        const received = { headers: request.headers, rawBody: request.body.toString("utf8") };
         const secret = row.signingRef && await secrets.read(row.signingRef);
         const connector = registered.connect(row.botUserId);
         const at = now();
-        if (!secret || !connector.verify(delivery, secret, at)) return { status: 401 };
+        if (!secret || !connector.verify(received, secret, at)) return { status: 401 };
+        // A platform that encrypts its deliveries is read from the plain body the same secret opens.
+        const delivery = connector.open ? connector.open(received, secret) : received;
+        if (!delivery) return { status: 401 };
         const event = connector.read(delivery);
         // One signing secret may serve multiple installations. Verify the destination before recording contact.
         const deliveryId = event.kind === "challenge" ? undefined : connector.deliveryId(delivery);

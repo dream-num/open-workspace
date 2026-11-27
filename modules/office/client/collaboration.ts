@@ -14,7 +14,7 @@ import { routes } from "@open-workspace/core/api";
 import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import type { OfficeMountOptions } from "./session";
-import { agentToken, onAgentPage } from "./agent-page";
+import { onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
 import { packLanguage, univerLocale } from "./commands";
 
 /*
@@ -125,16 +125,24 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
  * what the app may change there, as it does for every request of this page.
  */
 async function agentWorktree(unit: string): Promise<string | undefined> {
-  const token = agentToken(unit);
+  // The page's token is taken once, here, and kept from now on by this editor alone (`prepare` takes it next).
+  const token = takeHeldToken(unit);
   if (!token) throw new Error("This page is for a browser agent: open it with ?token= and the access token of the app the agent is.");
+  appTokens.set(unit, token);
   const response = await fetch(routes.capability(officeReviewCapabilities.open), {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ id: unit }), cache: "no-store",
   });
   const body = await response.json().catch(() => ({})) as Partial<DocumentWorktree> & { code?: string; message?: string };
+  const by = body.written?.by;
+  // The page says whom it works as: the app, or for a service account the account itself.
+  setAgentApp(unit, response.ok ? by?.app?.name ?? by?.agent?.name ?? by?.name ?? "" : "");
   if (response.ok && body.id) return body.id;
   if (body.code === "invalid_input" || body.code === "not_enabled") return undefined;
   throw new Error(body.message ?? response.statusText);
 }
+
+/** The app's token of an agent's page, between taking it from the page and handing it to its editor's HTTP service. */
+const appTokens = new Map<string, string>();
 
 /** The worktree of `unit` the page's address opens, if it names one: `#/file/<unit>/worktree/<worktree id>`. */
 export function worktreeIn(unit: string) {
@@ -166,8 +174,11 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeM
   }
   // A browser agent's page: every request of the collaboration client, its session's ticket first, carries the app's
   // token, so that the server sees the app the agent is and not the person whose browser it drives (AGP-053).
-  const token = file && !options.view && onAgentPage(file.id, window.location.hash) ? agentToken(file.id) : undefined;
-  if (token) await asTheApp(univer, token);
+  const token = file && !options.view ? appTokens.get(file.id) : undefined;
+  if (file && token) {
+    appTokens.delete(file.id);
+    await asTheApp(univer, token);
+  }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
 }
@@ -191,13 +202,15 @@ const types: Record<OfficeKind, UniverInstanceType> = {
 async function asTheApp(univer: Univer, token: string) {
   // Univer's network package is the docs preset's; this chunk loads on a browser agent's page alone.
   const { HTTPService } = await import("@univerjs/preset-docs-core");
-  univer.__getInjector().get(HTTPService).registerHTTPInterceptor({
+  const interceptor = univer.__getInjector().get(HTTPService).registerHTTPInterceptor({
     priority: 100,
     interceptor: (request, next) => {
       if (new URL(request.url, window.location.href).origin === window.location.origin) request.headers.set("Authorization", `Bearer ${token}`);
       return next(request);
     },
   });
+  // The token goes with the editor.
+  univer.onDispose(() => interceptor.dispose());
 }
 
 /**

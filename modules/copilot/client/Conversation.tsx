@@ -153,6 +153,8 @@ function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
         <button type="button" className="secondary" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</button>
         <button type="button" className="primary" onClick={() => void answer(turn, true)}>{t("copilot.ask.allow")}</button>
       </div>
+      {/* The question is a request (AP3): it is decided here, on its page, or on a phone, by the same decision. */}
+      <p className="cp-ask-elsewhere">{t("copilot.ask.elsewhere")} <a href={turn.ask.link ?? `#/requests/${encodeURIComponent(turn.ask.id)}`}>{t("copilot.ask.open")}</a></p>
     </div>}
     {run.state === "failed" && <p className="cp-failed" role="alert"><strong>{t("copilot.failed")}</strong> {run.error}</p>}
     {run.state === "done" && run.error && <p className="cp-note" role="note">{run.error}</p>}

@@ -40,9 +40,9 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async use(workspace, use) { const found = state.uses.get(`${workspace}\u0000${use}`); return found && copy(found); },
     async putUse(setting) { state.uses.set(`${setting.workspace}\u0000${setting.use}`, copy(setting)); },
     async addUsage(record) { checkedAudioSeconds(record.audioSeconds); state.usage.push(copy(record)); },
-    async usage(workspace, { use, outcome, before, limit }) {
+    async usage(workspace, { use, outcome, meter, before, limit }) {
       return state.usage
-        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome))
+        .filter((record) => record.workspace === workspace && (!use || record.use === use) && (!outcome || record.outcome === outcome) && (!meter || record.meter === meter))
         .filter((record) => {
           if (before === undefined) return true;
           if (typeof before === "number") return record.at < before;
@@ -70,6 +70,13 @@ export function memoryModels(options: { pending?: string[] } = {}): ModelsReposi
     async spent(workspace, since, actor) {
       return state.usage.filter((record) => record.workspace === workspace && record.at >= since && (!actor || record.actor.id === actor))
         .reduce((sum, record) => sum + (record.costMicros ?? 0), 0);
+    },
+    async spentByMeter(workspace, since) {
+      const lines: Partial<Record<UsageRecord["meter"], number>> = {};
+      for (const record of state.usage) {
+        if (record.workspace === workspace && record.at >= since) lines[record.meter] = (lines[record.meter] ?? 0) + (record.costMicros ?? 0);
+      }
+      return lines;
     },
     async atomically(change) {
       const before = structuredClone(state);

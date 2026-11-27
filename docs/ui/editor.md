@@ -139,6 +139,35 @@ Not compared yet: Google's dialog was not captured for this step, so neither its
 
 File › Agent changes, below File › Settings, opens the document's "Agent changes need review" (AP5) in the same dialog and with the same measures: one checkbox with its help in 12px/16px, disabled with the reason where it cannot be turned on, and below it "Worktrees of this document", a table in 12px/16px with the columns State, Written by, Reviewed by, Merged by and Actions (Open, Submit for review, Merge, Ask for changes, Discard, as the reader may). Open reloads the editor on the worktree, at `#/file/<id>/worktree/<worktree id>`. Google's editors have no such setting, so there is nothing to compare it with; its place follows theirs for what belongs to one document.
 
+Where the organization does not offer worktrees and the document's setting is off, the entry is disabled, with "Your organization does not offer this. An administrator turns it on in Admin" as its reason; for a PDF, with the SDK's reason. On a phone the entry is under the editor's More actions.
+
+### Reviewing a worktree
+
+A submitted worktree has **Review changes** in place of Merge and Ask for changes, for those who may review or merge it: the document's owner, whoever manages it and the reviewers its setting names. Anyone else who may read the document sees the button disabled, with "Only the document's owner, whoever manages it and its reviewers see what merging would make, since it holds changes nobody has merged yet" in 12px/16px below it (the owner, 2026-11-28). It opens **Review agent changes**, the review of the whole worktree, which follows Google Docs' review of suggested edits (Tools › Review suggested edits), where the document stays in view with the suggestions in place and a list beside it accepts or rejects them:
+
+| Part | The workspace | Why it differs from Google |
+| --- | --- | --- |
+| The document | On the left, "After merging": the product's own editor on the Univer SDK's merge preview, read-only as a viewer's canvas is (it selects, scrolls, copies and prints; it does not edit or comment) | Google marks each suggestion in the document itself. The SDK merges a worktree whole and shows the result, not the marks |
+| The list | On the right, a column 360px wide: who wrote it, whether it fits the document as it is or is applied over what people wrote meanwhile, and "What merging changes", a 12px/16px table of Where, Now and After merging (cells of a sheet as `Sheet1!A3`, paragraphs of a document as `¶ 2`, the first 50) | Google lists each suggestion with its own Accept and Reject. A slide, a smart table or a whiteboard is shown whole, and the list says it is not compared change by change |
+| The answers | At the bottom: Back to the list, Discard, Ask for changes, and Merge, filled | Google accepts or rejects each suggestion, or all. Here all of the worktree, since the SDK merges it whole |
+
+The dialog is the workspace's dialog (24px padding, 28px corners, its title 24px/32px) made as large as the window allows: `min(1200px, 100vw − 32px)` by `min(840px, 100vh − 32px)`, the editor in a 1px `--ow-color-outline-variant` frame with 8px corners and 24px between it and the list. On a phone (under 600px) it takes the window less 8px on each side with 16px padding, the editor at least 280px high above the list. Merge passes the revision the review was made against; a document that moved meanwhile is reviewed again, with "The document changed while you were looking".
+
+Measured on 2026-11-27 by `tests/agent-review.spec.ts` on the production build in Chrome on the owner's Mac, light theme, a submitted worktree of a sheet (run 46003255517):
+
+| Window | Dialog | Editor | List | Text |
+| --- | --- | --- | --- | --- |
+| 1440×900 | 1200×840 at (120, 30), white, 24px padding, 28px corners | 768×656 | 360×684 | Title 24px/32px, list 14px/20px, Google Sans Variable then Roboto Variable |
+| 390×844 | 374×812 at (8, 16), 16px padding, 28px corners | 342×376 | 342×252, below the editor | The same |
+
+The dialog's size includes its padding: the workspace's other dialogs leave theirs outside, which an earlier run (45989968966) showed putting the review 8px beyond each side of a phone's window.
+
+### A browser agent's page
+
+`#/file/<id>/agent?token=…` opens the editor as an app (AGP-053). A line over the editor's top edge says so, "Working as Pricing: what is changed here is the app's, and its changes to a reviewed document wait for a person's review.": 14px/20px medium on `--ow-color-inverse-surface`, 16px corners, 6px by 16px padding, 8px below the editor's top, at most 640px wide, centred. Agent changes, Settings and Copy link in the File menu are disabled with "This page works for an app. Open the document yourself to do this". Google's editors have nothing like it.
+
+Not compared yet: Google Docs' review of suggested edits was not captured for this step (the browser of the batch that built it had no access to Google's products), so its sizes are not recorded here, and the layout above follows the workspace's dialog and the 360px of the workspace's side panel beside an editor ([copilot.md](copilot.md)). The browser test `tests/agent-review.spec.ts` measures the dialog at 1440×900 and 390×844 and attaches the measures and the screen.
+
 ## Embedded
 
 A host's page opens a file's editor in a frame at `/embed/editor` with a session it was issued (AT-02; [Drive, Embedded picker](drive.md#embedded-picker) for the picker).

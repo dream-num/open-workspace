@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { TaskView } from "@open-workspace/core/task";
@@ -19,7 +20,7 @@ import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
 import { createAgents } from "./workspace-agent.ts";
 import { createPolicy, policySettings } from "./policy.ts";
-import { createRuns } from "./runs.ts";
+import { createRuns, talksWithItsPerson } from "./runs.ts";
 import { serverSkills } from "@open-workspace/server-core/server-skills";
 import { createTimeService, fixedClock } from "@open-workspace/intl/time";
 
@@ -218,56 +219,92 @@ test("startup preserves a worker's live mention, reconciles a cancelled task, an
   api.close();
 });
 
-test("a page that stops following stops nothing; cancelling does, and declines the question the run waits on", async () => {
+/**
+ * A registry whose one destructive capability asks first, as the pipeline does (AP3): refused with a waiting request
+ * until it is approved, then run once; and the request service as a run reads it.
+ */
+function asking(entries: Partial<CatalogEntry>[]) {
+  const state = { request: undefined as { id: string; state: "waiting" | "approved" | "declined" | "cancelled" } | undefined, ran: 0 };
+  const base = registry(entries);
+  base.execute = async () => {
+    if (state.request?.state === "approved") { state.ran++; state.request = undefined; return { ok: true }; }
+    state.request ??= { id: "request-1", state: "waiting" };
+    throw new WorkspaceError("forbidden", "It cannot be undone.", { detail: { resolution: "approve_yourself", request: { id: state.request.id, state: "waiting", link: "/#/requests/request-1" } } });
+  };
+  const requests = {
+    async standing(id: string) { return state.request?.id === id ? { state: state.request.state } : { state: "approved" as const }; },
+    async decide(_context: ExecutionContext, id: string, decision: "approve" | "decline") { if (state.request?.id === id) state.request.state = decision === "approve" ? "approved" : "declined"; },
+    async cancel(_context: ExecutionContext, id: string) { if (state.request?.id === id && state.request.state === "waiting") state.request.state = "cancelled"; },
+  };
+  return { registry: base, requests, state };
+}
+
+test("a page that stops following stops nothing; cancelling does, and takes back the request the run waits on", async () => {
   const repository = memoryCopilot();
-  let asked: Promise<unknown> | undefined;
-  const tool = { name: "drive_file_trash", capability: "drive.file.trash", description: "Moves a file to Trash.", input: { type: "object" as const }, effect: "destructive" as const, execute: async () => ({ text: "{}", isError: false }) };
+  let result: Promise<{ text: string; isError: boolean }> | undefined;
+  const entry = { id: "drive.file.trash", module: "drive", channels: ["mcp"], availability: { state: "ready" }, effect: "destructive", kind: "command", description: "Moves a file to Trash.", input: { type: "object" } } as Partial<CatalogEntry>;
+  const { registry: trashing, requests, state } = asking([entry]);
   const runs = createRuns({
-    repository, contexts, profiles, settings,
-    registry: registry([{ id: "drive.file.trash", module: "drive", channels: ["mcp"], availability: { state: "ready" }, effect: "destructive", kind: "command", description: tool.description, input: tool.input }]),
-    provider: scripted(async (hooks) => {
-      hooks.event({ type: "tool.started", call: "c1", tool, input: { id: "f1" } });
-      asked = hooks.before({ id: "c1", tool, input: { id: "f1" } });
-      const answer = await asked as { allow: boolean; reason?: string };
-      hooks.event({ type: "tool.ended", call: "c1", tool, isError: !answer.allow, text: answer.reason ?? "{}" });
-      return { answer: "", state: "done" };
-    }),
+    repository, contexts, profiles, settings, registry: trashing, requests,
+    provider: {
+      ...scripted(async () => ({ answer: "", state: "done" })),
+      start(_task, tools, hooks) {
+        const tool = tools[0];
+        const done = (async () => {
+          hooks.event({ type: "tool.started", call: "c1", tool, input: { id: "f1" } });
+          assert.equal((await hooks.before({ id: "c1", tool, input: { id: "f1" } })).allow, true, "the pipeline asks, not the gate");
+          result = tool.execute("c1", { id: "f1" }, new AbortController().signal);
+          const answer = await result;
+          hooks.event({ type: "tool.ended", call: "c1", tool, isError: answer.isError, text: answer.text });
+          return { answer: "", state: "done" as const };
+        })();
+        return { done, steer() {}, abort() {} };
+      },
+    },
   });
   const started = await runs.start({ prompt: "Trash it" }, ada);
   const page = new AbortController();
-  const following = (async () => { for await (const event of runs.follow(started.id, 0, ada, page.signal)) if (event.type === "ask") page.abort(); })();
+  let question: RunEvent | undefined;
+  const following = (async () => { for await (const event of runs.follow(started.id, 0, ada, page.signal)) if (event.type === "ask") { question = event; page.abort(); } })();
   await following;
+  assert.equal(question?.type === "ask" && question.ask.id, "request-1", "the question is the request");
   assert.equal((await runs.read(started.id, ada)).state, "waiting", "the page went away and the run still waits");
   const stopped = await runs.cancel(started.id, ada);
   assert.equal(stopped.state, "cancelled");
-  assert.deepEqual(await asked, { allow: false, outcome: "declined", reason: "The run was stopped." });
+  assert.deepEqual(await result, { text: "The run was stopped.", isError: true });
+  assert.equal(state.request?.state, "cancelled", "what nothing will run is taken back");
   assert.equal((await repository.run("default", started.id))?.steps[0].outcome, "declined");
+  assert.equal(state.ran, 0);
 });
 
-test("confirming a change validates the current target revision and a failed read keeps its earlier revision", async () => {
+test("confirming a change validates the current target revision before the approved call is made again", async () => {
   let revision = 4;
   const ref = { workspace: ada.workspace, type: "drive.file", id: "budget" };
   const surface = { schemaVersion: 1 as const, workspaceId: ada.workspace, moduleId: "office", contextId: "budget-view", surfaceId: "sheet", providerId: "office.sheet", resources: [ref], capturedAt: Date.now() };
-  const tool = { name: "archive", capability: "fixture.archive", description: "Archives the resource.", effect: "destructive" as const, input: { type: "object" as const }, execute: async () => ({ text: "", isError: false }) };
-  const read = { ...tool, name: "read", capability: "fixture.read", effect: "none" as const };
-  const args = { id: ref.id };
+  const entry = { id: "fixture.archive", module: "fixture", channels: ["mcp"], availability: { state: "ready" }, effect: "destructive", kind: "command", description: "Archives the resource.", input: { type: "object" } } as Partial<CatalogEntry>;
+  const { registry: archiving, requests, state } = asking([entry]);
   const results: string[] = [];
   const runs = createRuns({
-    repository: memoryCopilot(), registry: registry(), profiles, settings,
+    repository: memoryCopilot(), registry: archiving, requests, profiles, settings,
     contexts: {
       resolve: async () => ({ ...surface, sight: "content", resources: [{ ref, revision, may: { read: true, edit: true } }], refused: [], contentRefs: [], note: "" }),
       revisionOf: async () => revision,
     },
-    provider: scripted(async (hooks) => {
-      const answer = await hooks.before({ id: "confirm", tool, input: args });
-      results.push(answer.allow ? "allowed" : answer.outcome);
-      const call = { id: "read", tool: read, input: args };
-      assert.equal((await hooks.before(call)).allow, true);
-      await hooks.after(call, { isError: true, text: "The read failed." });
-      const next = await hooks.before({ id: "retry", tool, input: args });
-      results.push(next.allow ? "allowed" : next.outcome);
-      return { answer: "", state: "done" };
-    }),
+    provider: {
+      ...scripted(async () => ({ answer: "", state: "done" })),
+      start(_task, tools, hooks) {
+        const tool = tools[0];
+        const done = (async () => {
+          assert.equal((await hooks.before({ id: "confirm", tool, input: { id: ref.id } })).allow, true);
+          hooks.event({ type: "tool.started", call: "confirm", tool, input: { id: ref.id } });
+          const answer = await tool.execute("confirm", { id: ref.id }, new AbortController().signal);
+          results.push(answer.text);
+          hooks.event({ type: "tool.ended", call: "confirm", tool, isError: answer.isError, text: answer.text });
+          return { answer: "", state: "done" as const };
+        })();
+        return { done, steer() {}, abort() {} };
+      },
+    },
   });
   const run = await runs.start({ prompt: "Archive the sheet.", context: surface }, ada);
   for await (const event of runs.follow(run.id, 0, ada, new AbortController().signal)) {
@@ -276,7 +313,9 @@ test("confirming a change validates the current target revision and a failed rea
       await runs.answer(run.id, event.ask.id, true, ada);
     }
   }
-  assert.deepEqual(results, ["conflict", "conflict"]);
+  assert.equal(results.length, 1);
+  assert.match(results[0], /changed after Copilot read it/);
+  assert.equal(state.ran, 0, "nothing was written over a newer revision");
 });
 
 test("a delegated tool uses its current grant role and scopes", async () => {
@@ -424,4 +463,21 @@ test("an administrator's agent is offered the runbooks for administration and re
   assert.match(member, /- core: /);
   assert.doesNotMatch(member, /admin-slack|admin-models|identity_platform_installation/);
   runs.close();
+});
+
+test("only a run its person started there and then is their conversation, where an administrator's agent may administer (section 13.1)", () => {
+  const signedIn: ExecutionContext = { workspace: "default", role: "admin", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write", "admin"], channel: "http", requestId: "r1" };
+  assert.equal(talksWithItsPerson(signedIn), true, "the page, over HTTP");
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "page" }), true);
+  // A flow's step, in its run's task and over flows, whichever of the two it carries.
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "automation", taskId: "task-1" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "automation" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, taskId: "task-1" }), false);
+  // An outside program, an app acting for her, a mention, and an agent's own call.
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "mcp" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, channel: "cli" }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, delegation: { client: "app", grant: "g1" } } as ExecutionContext), false);
+  assert.equal(talksWithItsPerson(signedIn, { task: "mention-1" } as never), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, actor: { ...signedIn.actor, agent: { id: "agent-ada", name: "Mochi" } } }), false);
+  assert.equal(talksWithItsPerson({ ...signedIn, actor: { id: "svc", name: "Robot", kind: "service" } }), false);
 });

@@ -221,12 +221,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const flow = await ok<FlowView>("automation.flow.create", { definition }, ada);
     await turnOn(flow);
-    // Ada starts it herself: a run her assistant starts is the app's, whose step that leaves the workspace asks her
-    // first (decision 0042, AGP-031), and a flow's step does not wait for that answer yet (#485).
-    const first = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { order: "3 chairs" } }, ada);
+    // Her assistant starts it over MCP: the run is the app's, and its step that leaves the workspace first waits for
+    // Ada's confirmation (decision 0042, AGP-031), which her assistant cannot give; she approves it.
+    const assistant = await app("Ada's assistant", ada);
+    const first = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { order: "3 chairs" } }, assistant.headers);
+    const confirming = await until(() => run(first.run), (view) => view.state !== "queued" && view.state !== "running");
+    assert.deepEqual([confirming.state, confirming.steps[0].awaiting?.for], ["waiting", "request"], JSON.stringify(confirming.steps));
+    const request = confirming.steps[0].awaiting!.request!;
+    assert.equal((await capability("workspace.request.decide", { id: request, decision: "approve" }, assistant.headers)).status, 403, "an app does not decide for its person");
+    assert.equal(agent.calls.length, 0);
+    await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
 
-    // The first use waits for an administrator, and nothing is sent until one approves (AGT-11).
-    const waiting = await until(() => run(first.run), (view) => view.state === "waiting");
+    // The first use then waits for an administrator, and nothing is sent until one approves (AGT-11).
+    const waiting = await until(() => run(first.run), (view) => view.state === "waiting" && view.steps[0].waiting !== undefined);
     assert.equal(waiting.steps[0].waiting?.for, "approval");
     assert.equal(agent.calls.length, 0);
     const [pending] = await ok<{ id: string }[]>("automation.admin.approval.list", { state: "pending" }, hedy);

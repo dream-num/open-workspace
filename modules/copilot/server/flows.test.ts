@@ -64,8 +64,17 @@ async function world() {
   /** What a stand-in message reads, by its id. */
   const messages = new Map<string, string>();
   const policy = createPolicy(configuration, (capability) => tools[capability]);
+  /** What the agent asked its person, as the request service keeps it (AP3): its proposals. */
+  const asked: { id: string; capability: string; input: Record<string, unknown>; agent?: string; message?: string; state: "waiting" | "approved" }[] = [];
   const registry = {
     agentDecision: policy.decide,
+    async ask(id: string, input: Record<string, unknown>, context: ExecutionContext) {
+      const found = asked.find((entry) => entry.capability === id && JSON.stringify(entry.input) === JSON.stringify(input) && entry.state === "waiting");
+      if (found) return { id: found.id, state: found.state, link: `/#/requests/${found.id}` };
+      const made = { id: `q${asked.length + 1}`, capability: id, input, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}), state: "waiting" as const };
+      asked.push(made);
+      return { id: made.id, state: made.state, link: `/#/requests/${made.id}` };
+    },
     definitions: () => definitions,
     catalog: async () => definitions.map((entry): CatalogEntry => ({ ...entry, availability: { state: "ready" } })),
     async execute(id: string, input: Record<string, unknown>, context: ExecutionContext) {
@@ -108,7 +117,18 @@ async function world() {
   const events = { subscribe() {}, async publish() {}, listen() { return () => {}; } } as unknown as Events;
   const tasks = createTasks({ repository: memoryTasks(), now });
   const agents = createAgents({ repository, configuration, policy, now });
-  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, now });
+  // The request service as Copilot reads it: what waits for the person, each as its agent asked it.
+  const requests = {
+    async list() {
+      return asked.filter((entry) => entry.state === "waiting").map((entry) => ({
+        id: entry.id, kind: "confirmation", state: entry.state, capability: entry.capability, app: { client: `agent:${entry.agent}`, name: "Mochi" },
+        ...(typeof entry.input.id === "string" ? { resource: { type: "automation.flow", id: entry.input.id } } : {}),
+      }));
+    },
+    async cancel() { return undefined; },
+    async standing(id: string) { return { state: asked.find((entry) => entry.id === id)?.state ?? "cancelled" }; },
+  } as unknown as NonNullable<Parameters<typeof createWork>[0]["requests"]>;
+  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, requests, now });
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
@@ -116,6 +136,7 @@ async function world() {
     settings: async () => ({ maxTurns: 10, retentionDays: 548 }),
   });
   work.attach(runs);
+  work.define();
   const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, events, now });
   const agent = await agents.ensure(ada);
   const choose = async (key: string, value: unknown) => {
@@ -123,7 +144,7 @@ async function world() {
     await configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: stored.version, actor: "ada" });
   };
   return {
-    repository, configuration, work, flows, agent, executed, calls, offered, messages, choose,
+    repository, configuration, work, flows, agent, executed, calls, offered, messages, choose, asked, tasks,
     set script(next: typeof script) { script = next; },
     at(value: number | string) { clock = typeof value === "number" ? value : Date.parse(value); },
     get now() { return clock; },
@@ -145,11 +166,11 @@ test("WAT-14: the agent decides with tools that only read, and under For me a ru
   assert.equal(judged.decision, "proposed");
   assert.deepEqual(judged.sources, [{ workspace: "acme", type: "chat.conversation", id: "c1" }]);
   assert.equal(judged.agent?.name, `${at.agent.name} · Ada's agent`);
-  const [proposal] = await at.work.proposals(ada, { state: "waiting" });
-  assert.deepEqual([proposal.id, proposal.capability, proposal.input.id, proposal.input.mode], [judged.proposal, "automation.flow.run", "contract-flow", "live"]);
-  assert.match(proposal.why, /legal approved/);
+  const [proposal] = at.asked;
+  assert.deepEqual([proposal.id, proposal.capability, proposal.input.id, proposal.input.mode, proposal.agent], [judged.proposal, "automation.flow.run", "contract-flow", "live", at.agent.id]);
   const [entry] = await at.work.activities(ada, {});
-  assert.deepEqual([entry.outcome, entry.capability, entry.sources?.[0].id], ["proposed", "automation.flow.run", "c1"]);
+  assert.deepEqual([entry.outcome, entry.capability, entry.sources?.[0].id, entry.confirmation], ["proposed", "automation.flow.run", "c1", proposal.id]);
+  assert.match(entry.reason ?? "", /legal approved/);
   assert.ok(!at.executed.some((call) => call.id === "automation.flow.run"), "nothing ran before Ada's yes");
 
   // Asked again while the proposal waits, the answer is the proposal: no model is called.
@@ -242,23 +263,24 @@ test("WAT-16: Ada posts the same numbers to a space three Fridays running; Mochi
   });
   await at.flows.repeated(post("m1", "2026-11-06T16:00:00Z"));
   await at.flows.repeated(post("m2", "2026-11-13T16:02:00Z"));
-  assert.deepEqual(await at.work.proposals(ada, {}), [], "two Fridays are not yet a habit");
+  assert.equal(at.asked.length, 0, "two Fridays are not yet a habit");
   await at.flows.repeated(post("m3", "2026-11-20T16:01:00Z"));
-  const [proposal] = await at.work.proposals(ada, { state: "waiting" });
+  const [proposal] = at.asked;
   assert.equal(proposal.capability, "automation.flow.create");
   const definition = proposal.input.definition as { schedule: { cron: string }; do: Record<string, { call: string; with: Record<string, unknown> }>[]; document: { metadata: { schedule: { timeZone: string } } } };
   assert.equal(definition.schedule.cron, "1 16 * * 5", "every Friday at the time she posted");
   assert.equal(definition.document.metadata.schedule.timeZone, "UTC");
   assert.deepEqual(definition.do[0].postMessage, { call: "chat.message.send:1@default", with: { conversation: "space-1", text: "Signups this week:  120" } }, "what she posted last; spaces do not make it other work");
-  assert.match(proposal.why, /nothing runs until you check it and turn it on/);
+  assert.match((await at.work.activities(ada, {})).find((entry) => entry.confirmation === proposal.id)?.reason ?? "", /nothing runs until you check it and turn it on/);
   assert.ok(!at.executed.some((call) => call.id.startsWith("automation.")), "nothing was made or run");
   assert.ok(at.executed.filter((call) => call.id === "chat.message.get").every((call) => call.agent === at.agent.id), "her posts were read as her agent");
   // A fourth Friday proposes nothing again; her own agent's posts are not hers.
   await at.flows.repeated(post("m1", "2026-11-27T16:00:00Z"));
-  assert.equal((await at.work.proposals(ada, {})).length, 1);
-  // Accepting saves the flow as she read it: automation.flow.create makes it off.
-  const accepted = await at.work.accept({ ...ada, channel: "http" }, proposal.id);
-  assert.equal(accepted.proposal.state, "accepted");
+  assert.equal(at.asked.length, 1);
+  // Approved, its task saves the flow as she read it: automation.flow.create makes it off.
+  proposal.state = "approved";
+  await at.tasks.tick();
+  await at.tasks.idle();
   assert.deepEqual(at.executed.filter((call) => call.id.startsWith("automation.")).map((call) => [call.id, call.agent]), [["automation.flow.create", at.agent.id]]);
 });
 
@@ -286,7 +308,7 @@ test("WSA-029: an approval addressed to Ada is approved by her agent where her r
   // Under Suggest, the agent proposes the answer instead of giving it.
   await at.choose("copilot.agentAutonomy", "suggest");
   await at.flows.approvals(asked("expenses"));
-  const [proposal] = await at.work.proposals(ada, { state: "waiting" });
+  const [proposal] = at.asked;
   assert.deepEqual([proposal.capability, proposal.input.approved], ["automation.decision.answer", true]);
   assert.equal(at.executed.length, 1);
 });

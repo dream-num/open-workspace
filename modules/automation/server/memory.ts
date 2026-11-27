@@ -165,8 +165,8 @@ export function memoryAutomation(): AutomationRepository {
     },
     async waitOf(run, step) { const found = [...state.waits.values()].find((entry) => entry.run === run && entry.step === step); return found && copy(found); },
     async wait(workspace, id) { const found = state.waits.get(id); return found?.workspace === workspace ? copy(found) : undefined; },
-    async waits(workspace, { kind, state: wanted, eventType, limit }) {
-      return [...state.waits.values()].filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType))
+    async waits(workspace, { kind, state: wanted, eventType, run, limit }) {
+      return [...state.waits.values()].filter((entry) => entry.workspace === workspace && (!kind || entry.kind === kind) && (!wanted || entry.state === wanted) && (!eventType || entry.eventType === eventType) && (!run || entry.run === run))
         .sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id)).slice(0, limit).map(copy);
     },
     async settleWait(id, to, at, body, by) {

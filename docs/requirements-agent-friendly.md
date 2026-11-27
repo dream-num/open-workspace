@@ -139,7 +139,7 @@ The capabilities and events each app offers, by the requirements above. Names ar
 | Contacts | `contacts.contact.search`, `create` | `contacts.contact.changed` | COM-06 |
 | Meet and calls | `meet.meeting.create`, `join`, `chat.call.start`, recordings, transcripts | `meet.meeting.started`, `ended`, `rtc.recording.ready`, `transcription.ready` | RTC |
 | Sites | `sites.project.updateFiles`, `sites.release.publish`, `sites.binding.query`, `mutate` | `sites.release.published`, `sites.binding.changed` | SITE-13 |
-| Copilot and the Workspace Agent | `copilot.context.resolve`, `copilot.task.start`, `copilot.agent.get`, `update`, `stop`, `copilot.proposal.list`, `accept`, `decline`, `copilot.activity.list`, `undo` | `copilot.task.completed`, `copilot.agent.acted`, `copilot.proposal.created` | COP, WSA-040 |
+| Copilot and the Workspace Agent | `copilot.context.resolve`, `copilot.task.start`, `copilot.agent.get`, `update`, `stop`; its proposals as requests (`workspace.request.list`, `.decide`); its activity in My agents (`identity.activity.list`, `.undo`) | `copilot.task.completed`, `copilot.agent.acted`, `workspace.request.created` | COP, WSA-040 |
 | Knowledge | `knowledge.search`, `knowledge.passage.get`, `knowledge.entity.get`, `related`, `knowledge.ontology.describe` (all read only) | `knowledge.source.indexed` | KNO-030 |
 | People | `organization.people.search`, `get`; each module's mention in its own content | `<module>.mention.created` | PEO-006, PEO-008 |
 | Models | `models.usage.list` (administrative) | `models.budget.reached` | [design/models.md](design/models.md) |

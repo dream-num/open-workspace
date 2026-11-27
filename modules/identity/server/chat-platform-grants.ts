@@ -53,6 +53,13 @@ export function registerPlatformGrants(server: ServerContext, services: Services
       await repository.atomically(store => requireLiveReply(store, grants, tasks, as, String(installationId), String(deliveryId), now()));
       return [{ resource: { workspace: as.workspace, type: platformMentionReply.resource, id: installationId + "/" + deliveryId }, action: "comment" }];
     },
+    // The reply goes to the thread where its speaker mentioned the bot, which the stored mention fixes: it is that
+    // person's own asking, and is not confirmed again (section 13.1 of the agent permissions, the owner's answer 21).
+    async askedByItsPerson({ installationId, deliveryId }, as) {
+      if (typeof installationId !== "string" || typeof deliveryId !== "string") return false;
+      await repository.atomically(store => requireLiveReply(store, grants, tasks, as, installationId, deliveryId, now()));
+      return true;
+    },
     async run({ installationId, deliveryId, text, links }, as) {
       const local = String(installationId), delivery = String(deliveryId);
       return repository.atomically(async store => {

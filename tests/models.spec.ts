@@ -143,6 +143,8 @@ test("one connection is added and tested and the defaults are chosen: nothing is
   await expect(newest).toContainText("modelsfixture.summary");
   await expect(newest).toContainText("Answered");
   await expect(newest).toContainText("gpt-4.1");
+  // A test fixture is a workspace service, not an inside agent's line (AGP-073).
+  await expect(newest).toContainText("Workspace services");
 
   // The key is never shown again: not on the page, not in the dialog that changes the connection.
   await tab(page, "Connections").click();

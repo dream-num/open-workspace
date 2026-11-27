@@ -80,6 +80,48 @@ function callers({ capability, mcp }: Server) {
   };
   return { ok, tool, tools };
 }
+/** The SDK's own routes on the server's HTTP port, and a session in a worktree as the editors' client opens one. */
+async function sdkRoutes(server: Server, context: TestContext) {
+  await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+  const port = (server.server.app.server.address() as AddressInfo).port;
+  const raw = (method: string, path: string, who: Headers, payload?: object) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+    const sent = httpRequest({ host: "127.0.0.1", port, method, path, headers: { host: "127.0.0.1:4999", ...(payload ? { "content-type": "application/json" } : {}), ...who } }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => { text += chunk; });
+      response.on("end", () => { let body: unknown = text; try { body = JSON.parse(text); } catch { /* Not JSON. */ } resolve({ status: response.statusCode ?? 0, body }); });
+    });
+    sent.on("error", reject);
+    sent.end(payload ? JSON.stringify(payload) : undefined);
+  });
+  /** A session in the worktree at `root`: its ticket, the WebSocket, HELLO, then JOIN of the document. */
+  async function joins(who: Headers, root: string, unit: string) {
+    const asked = await raw("GET", `/universer-api/user/session-ticket?unitID=${unit}`, who);
+    assert.equal(asked.status, 200, JSON.stringify(asked.body));
+    const sessionTicket = (asked.body?.ticket ?? asked.body?.sessionTicket ?? asked.body?.data?.ticket) as string;
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${root}/comb/connect?unitID=${unit}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
+    const received: any[] = [];
+    socket.onmessage = (message) => { received.push(JSON.parse(String(message.data))); };
+    await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The worktree session did not open.")); });
+    context.after(() => socket.close());
+    const until = async (what: string, found: () => boolean) => {
+      const end = Date.now() + 5_000;
+      while (!found()) {
+        if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    };
+    socket.send(JSON.stringify({ cmd: 1, routeKey: "" }));
+    await until("HELLO", () => received.some((message) => message.cmd === 1));
+    socket.send(JSON.stringify({ cmd: 2, routeKey: unit, joinReq: { rooms: [{ roomID: unit, args: "" }] } }));
+    await until("an answer to JOIN", () => received.some((message) => message.cmd === 2) || socket.readyState === WebSocket.CLOSED);
+    const joined = received.find((message) => message.cmd === 2);
+    // The service answers a JOIN with code 1 when it took it, and with its error's code and reason when it did not.
+    return { received, until, joined, admitted: joined?.code === 1 };
+  }
+  return { port, raw, joins };
+}
+
 const json = (who: Headers) => ({ ...who, "content-type": "application/json" });
 const OFFERED = "features.worktree.enabled";
 
@@ -155,12 +197,14 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const ada = await person("ada", "admin");
     const grace = await person("grace", "member");
     const bob = await person("bob", "member");
+    const vera = await person("vera", "member");
     const assistant = await app("Ada's assistant", ada);
     await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
     const pricing = await serviceAccount(server, ok, ada, "Pricing");
 
     const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
     for (const id of ["grace", "bob", pricing.id]) await ok("drive.access.grant", { id: quote, subject: { kind: "user", id }, role: "editor" }, ada);
+    await ok("drive.access.grant", { id: quote, subject: { kind: "user", id: "vera" }, role: "viewer" }, ada);
     const write = (text: string, cell: string): [string, object] => ["office.sheet.write", { id: quote, cell, rows: [[text]] }];
     const content = async (who: Headers) => JSON.stringify((await ok("office.sheet.read", { id: quote }, who)).values);
     const listed = async (who: Headers) => await ok("office.worktree.list", { id: quote }, who) as DocumentWorktree[];
@@ -241,6 +285,34 @@ for (const kind of ["sqlite", "postgres"] as const) {
     // document shows the agent's change beside what people wrote meanwhile.
     const preview = await ok("office.worktree.preview", { id: quote, worktree: mine.id }, grace) as WorktreePreview;
     assert.deepEqual([preview.status, preview.behind, preview.revision > revision], ["fits", true, true]);
+    // What merging would make holds the agent's unmerged change, so it is shown to those who may review or merge the
+    // worktree and to its own agent, not to every reader (the owner, 2026-11-28): a reviewer reads it over HTTP and
+    // MCP; an editor who is not a reviewer and a viewer are refused it on both, and still see whether it fits.
+    const result = await ok("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, grace) as WorktreePreview;
+    assert.match(JSON.stringify(result.content), /Lamp 40.*Chair 70|Chair 70.*Lamp 40/s);
+    const overMcp = await tool("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, grace);
+    assert.equal(overMcp.refused, false, JSON.stringify(overMcp.output).slice(0, 300));
+    assert.match(JSON.stringify(overMcp.output.content), /Lamp 40/);
+    for (const reader of [bob, vera]) {
+      const refused = await capability("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, reader);
+      assert.deepEqual([refused.status, refused.body.code], [403, "forbidden"], JSON.stringify(refused.body).slice(0, 300));
+      assert.doesNotMatch(JSON.stringify(refused.body), /Lamp/);
+      const refusedOverMcp = await tool("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, reader);
+      assert.equal(refusedOverMcp.refused, true);
+      assert.match(JSON.stringify(refusedOverMcp.output), /reviewers its setting names/);
+      assert.doesNotMatch(JSON.stringify(refusedOverMcp.output), /Lamp/);
+      const status = await ok("office.worktree.preview", { id: quote, worktree: mine.id }, reader) as WorktreePreview;
+      assert.deepEqual([status.status, status.behind, status.content], ["fits", true, undefined], "whether it fits is not its content");
+    }
+    // The agent still reads its own worktree's result, and another agent does not.
+    const ownResult = await tool("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, assistant.headers);
+    assert.equal(ownResult.refused, false, JSON.stringify(ownResult.output).slice(0, 300));
+    assert.match(JSON.stringify(ownResult.output.content), /Lamp 40/);
+    assert.equal((await capability("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, pricing.headers)).status, 403);
+    // Each is told whether it may look, so that the page offers the review only to them.
+    const previews = async (who: Headers) => (await listed(who)).find((entry) => entry.id === mine.id)!.canPreview;
+    assert.deepEqual([await previews(ada), await previews(grace), await previews(bob), await previews(vera), await previews(assistant.headers), await previews(pricing.headers)],
+      [true, true, false, false, true, false]);
     const stale = await capability("office.worktree.merge", { id: quote, worktree: mine.id, expectedRevision: revision }, grace);
     assert.equal(stale.status, 409, "the document moved since that revision");
     const merged = await ok("office.worktree.merge", { id: quote, worktree: mine.id, expectedRevision: preview.revision }, grace) as DocumentWorktree;
@@ -340,32 +412,31 @@ for (const kind of ["sqlite", "postgres"] as const) {
     await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
     const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
     await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
-    // The agent's session is answered its worktree before it edits, as office.worktree.open says.
+    // The agent's session is answered its worktree before it edits, as office.worktree.open says, and the page where a
+    // browser agent works in it with its token (AGP-053).
     const mine = (await tool("office.worktree.open", { id: quote }, assistant.headers)).output as DocumentWorktree;
-    assert.equal(mine.state, "written");
+    assert.deepEqual([mine.state, mine.page], ["written", `#/file/${quote}/agent`]);
 
     // The SDK's routes are on the HTTP server itself.
-    await server.server.app.listen({ port: 0, host: "127.0.0.1" });
-    const port = (server.server.app.server.address() as AddressInfo).port;
-    const raw = (method: string, path: string, who: Headers, payload?: object) => new Promise<{ status: number; body: any }>((resolve, reject) => {
-      const sent = httpRequest({ host: "127.0.0.1", port, method, path, headers: { host: "127.0.0.1:4999", ...(payload ? { "content-type": "application/json" } : {}), ...who } }, (response) => {
-        let text = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk) => { text += chunk; });
-        response.on("end", () => { let body: unknown = text; try { body = JSON.parse(text); } catch { /* Not JSON. */ } resolve({ status: response.statusCode ?? 0, body }); });
-      });
-      sent.on("error", reject);
-      sent.end(payload ? JSON.stringify(payload) : undefined);
-    });
+    const { raw, joins } = await sdkRoutes(server, context);
     const root = `/universer-api/worktrees/${mine.id}`;
 
-    // Who may read the document reads the worktree; a member it was not shared with does not.
+    // Who may read the document sees the worktree's state; a member it was not shared with does not.
     const read = await raw("GET", root, ada);
     assert.equal(read.status, 200, JSON.stringify(read.body));
     assert.match(JSON.stringify(read.body), /"draft"/);
     assert.equal((await raw("GET", root, assistant.headers)).status, 200);
     const stranger = await raw("GET", root, carol);
     assert.notEqual(stranger.status, 200, JSON.stringify(stranger.body));
+    // An editor that only shows the document, as the reviewer's preview of a merge, is held as a viewer's: it looks,
+    // copies and prints, and neither edits nor comments, whatever its person may do in the document (AGP-052).
+    const asking = { requests: [{ unitID: quote, objectID: quote, actions: [0, 1, 5, 6] }] };
+    const actions = (answer: { body: any }) => (answer.body.objectActions[0].actions as { allowed: boolean }[]).map((entry) => entry.allowed);
+    assert.deepEqual(actions(await raw("POST", "/universer-api/authz/-/object/-/batch_allowed", ada, asking)), [true, true, true, true]);
+    assert.deepEqual(actions(await raw("POST", "/universer-api/authz/view/-/object/-/batch_allowed", ada, asking)), [true, false, false, true]);
+    const one = await raw("POST", `/universer-api/authz/view/1/object/${quote}/allowed`, ada, { unitID: quote, objectID: quote, actions: [0, 1] });
+    assert.deepEqual((one.body.actions as { allowed: boolean }[]).map((entry) => entry.allowed), [true, false]);
+    assert.deepEqual(actions(await raw("POST", "/universer-api/authz/view/-/object/-/batch_allowed", carol, asking)), [false, false, false, false], "and nothing for who may not read it");
     // Nobody makes, submits, merges or discards a worktree there: those are the workspace's capabilities.
     for (const [path, payload] of [["/universer-api/worktrees", { worktreeID: "elsewhere", units: [quote] }], [`${root}/ready`, {}], [`${root}/merge`, {}], [`${root}/discard`, {}]] as const) {
       const refused = await raw("POST", path, ada, payload);
@@ -374,41 +445,107 @@ for (const kind of ["sqlite", "postgres"] as const) {
     }
     assert.equal(((await ok("office.worktree.get", { id: quote, worktree: mine.id }, ada)) as DocumentWorktree).state, "written", "and nothing changed its state");
 
-    /** A session in the worktree, as the editors' client opens it: its ticket, the WebSocket, HELLO, then JOIN of the document. */
-    async function session(who: Headers) {
-      const asked = await raw("GET", `/universer-api/user/session-ticket?unitID=${quote}`, who);
-      assert.equal(asked.status, 200, JSON.stringify(asked.body));
-      const sessionTicket = (asked.body?.ticket ?? asked.body?.sessionTicket ?? asked.body?.data?.ticket) as string;
-      const socket = new WebSocket(`ws://127.0.0.1:${port}${root}/comb/connect?unitID=${quote}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
-      const received: any[] = [];
-      socket.onmessage = (message) => { received.push(JSON.parse(String(message.data))); };
-      await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The worktree session did not open.")); });
-      context.after(() => socket.close());
-      const until = async (what: string, found: () => boolean) => {
-        const end = Date.now() + 5_000;
-        while (!found()) {
-          if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-      };
-      socket.send(JSON.stringify({ cmd: 1, routeKey: "" }));
-      await until("HELLO", () => received.some((message) => message.cmd === 1));
-      socket.send(JSON.stringify({ cmd: 2, routeKey: quote, joinReq: { rooms: [{ roomID: quote, args: "" }] } }));
-      await until("an answer to JOIN", () => received.some((message) => message.cmd === 2) || socket.readyState === WebSocket.CLOSED);
-      return { received, until, joined: received.find((message) => message.cmd === 2) };
-    }
+    const session = (who: Headers) => joins(who, root, quote);
     // The owner joins the agent's worktree and hears what the agent writes there as it is committed (AGP-051).
     const joined = await session(ada);
-    assert.ok(joined.joined && !JSON.stringify(joined.joined).includes("PERMISSION_DENIED"), JSON.stringify(joined.joined));
+    assert.ok(joined.admitted, JSON.stringify(joined.joined));
     assert.equal((await tool("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp 40"]] }, assistant.headers)).refused, false);
     await joined.until("the agent's change in the worktree's session", () => joined.received.some((message) => message.cmd === 6 && message.collaMsg?.newCsEvent?.cs));
     assert.doesNotMatch(JSON.stringify((await ok("office.sheet.read", { id: quote }, ada)).values), /Lamp/, "which is still not in the main document");
     // A session opened with the app's token joins its own worktree: that is where a delegated session writes (AGP-053).
     const delegated = await session(assistant.headers);
-    assert.ok(delegated.joined && !JSON.stringify(delegated.joined).includes("PERMISSION_DENIED"), JSON.stringify(delegated.joined));
+    assert.ok(delegated.admitted, JSON.stringify(delegated.joined));
     // Someone the document was not shared with is not let into the room.
     const outside = await session(carol);
-    assert.ok(!outside.joined || /PERMISSION_DENIED|do not have access/.test(JSON.stringify(outside.joined)), JSON.stringify(outside.received));
+    assert.equal(outside.admitted, false, JSON.stringify(outside.received));
+
+    // route, which answers the result's snapshot to those who may review or merge it, and to nobody else (AGP-052).
+    // route, which answers the result's snapshot to who may read the document, and to nobody else (AGP-052).
+    assert.equal((await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers)).refused, false);
+    await ok("office.sheet.write", { id: quote, cell: "A5", rows: [["Chair 70"]] }, ada);
+    const evaluated = await raw("GET", `${root}/units/${quote}/merge-preview`, ada);
+    assert.equal(evaluated.status, 200, JSON.stringify(evaluated.body).slice(0, 500));
+    assert.deepEqual([evaluated.body.evaluation.status, evaluated.body.evaluation.preview.snapshot.unitID], ["preview", quote]);
+    assert.notEqual((await raw("GET", `${root}/units/${quote}/merge-preview`, carol)).status, 200);
+    // Only those who may review or merge the worktree are answered there, not every reader (the owner, 2026-11-28): an
+    // editor who is not a reviewer is refused, and answered once the document's setting names them.
+    const bob = await person("bob", "member");
+    await ok("drive.access.grant", { id: quote, subject: { kind: "user", id: "bob" }, role: "editor" }, ada);
+    const hidden = await raw("GET", `${root}/units/${quote}/merge-preview`, bob);
+    assert.deepEqual([hidden.status, hidden.body.code], [403, "forbidden"], JSON.stringify(hidden.body).slice(0, 300));
+    assert.doesNotMatch(JSON.stringify(hidden.body), /Lamp|Chair/);
+    await ok("office.review.update", { id: quote, expectedVersion: 1, reviewers: ["bob"] }, ada);
+    const named = await raw("GET", `${root}/units/${quote}/merge-preview`, bob);
+    assert.deepEqual([named.status, named.body.evaluation?.status], [200, "preview"], JSON.stringify(named.body).slice(0, 300));
+    // The agent that wrote it is answered its own worktree's result there too.
+    const own = await raw("GET", `${root}/units/${quote}/merge-preview`, assistant.headers);
+    assert.deepEqual([own.status, own.body.evaluation?.status], [200, "preview"], JSON.stringify(own.body).slice(0, 300));
+  });
+
+  scenario(kind, "AGP-051: reading or joining an agent's worktree needs edit access to the document, or a reviewer's place (the owner, 2026-11-28)", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    const bob = await person("bob", "member");
+    const vera = await person("vera", "member");
+    const dan = await person("dan", "member");
+    const assistant = await app("Ada's assistant", ada);
+    const other = await app("Everything", ada);
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    // Bob may edit the quote; Vera and Dan may only read it, and Dan is a reviewer its setting names.
+    await ok("drive.access.grant", { id: quote, subject: { kind: "user", id: "bob" }, role: "editor" }, ada);
+    for (const id of ["vera", "dan"]) await ok("drive.access.grant", { id: quote, subject: { kind: "user", id }, role: "viewer" }, ada);
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true, reviewers: ["dan"] }, ada);
+    assert.equal((await tool("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp 40"]] }, assistant.headers)).refused, false);
+    const [mine] = await ok("office.worktree.list", { id: quote }, ada) as DocumentWorktree[];
+    const people: [string, Headers, boolean][] = [
+      ["the owner", ada, true], ["an editor", bob, true], ["a reader", vera, false], ["a reviewer who only reads", dan, true],
+      ["the agent that wrote it", assistant.headers, true], ["another agent", other.headers, false],
+    ];
+
+    // Each is told whether they may read what it holds, over HTTP and MCP; every reader sees that it exists and its state.
+    for (const [who, headers, reads] of people) {
+      const read = await ok("office.worktree.get", { id: quote, worktree: mine.id }, headers) as DocumentWorktree;
+      assert.deepEqual([read.state, read.canRead], ["written", reads], who);
+      const listed = await tool("office.worktree.list", { id: quote }, headers);
+      assert.deepEqual([listed.refused, listed.output[0]?.canRead], [false, reads], `${who} over MCP`);
+    }
+
+    // The worktree's own routes: its content and its room for those, its state for every reader of the document.
+    const { raw, joins } = await sdkRoutes(server, context);
+    const root = `/universer-api/worktrees/${mine.id}`;
+    const snapshot = `${root}/snapshot/2/unit/${quote}/rev/0`;
+    for (const [who, headers, reads] of people) {
+      const content = await raw("GET", snapshot, headers);
+      if (reads) assert.equal(content.status, 200, `${who}: ${JSON.stringify(content.body).slice(0, 300)}`);
+      else {
+        assert.notEqual(content.status, 200, `${who}: ${JSON.stringify(content.body).slice(0, 300)}`);
+        assert.doesNotMatch(JSON.stringify(content.body), /Lamp|Desk/, who);
+      }
+      const joined = await joins(headers, root, quote);
+      assert.equal(joined.admitted, reads, `${who}: ${JSON.stringify(joined.received).slice(0, 300)}`);
+    }
+    const refused = await raw("GET", snapshot, vera);
+    assert.match(JSON.stringify(refused.body), /requires edit access to its document, or being one of its reviewers/);
+    assert.equal((await raw("GET", root, vera)).status, 200, "a reader sees the worktree's state");
+    assert.notEqual((await raw("GET", root, other.headers)).status, 200, "another agent does not");
+
+    // Submitted, the reviewer who only reads sees what merging would make, as item 25 says; the reader does not.
+    assert.equal((await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers)).refused, false);
+    const reviewed = await ok("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, dan) as WorktreePreview;
+    assert.match(JSON.stringify(reviewed.content), /Lamp 40/);
+    const hidden = await tool("office.worktree.preview", { id: quote, worktree: mine.id, content: true }, vera);
+    assert.equal(hidden.refused, true);
+    assert.doesNotMatch(JSON.stringify(hidden.output), /Lamp/);
+    assert.equal((await raw("GET", `${root}/units/${quote}/merge-preview`, dan)).status, 200);
+    assert.notEqual((await raw("GET", `${root}/units/${quote}/merge-preview`, vera)).status, 200);
+
+    // Given edit access, the reader reads the worktree and joins its room at once.
+    await ok("drive.access.grant", { id: quote, subject: { kind: "user", id: "vera" }, role: "editor" }, ada);
+    assert.equal((await raw("GET", snapshot, vera)).status, 200);
+    assert.equal((await joins(vera, root, quote)).admitted, true);
   });
 
   scenario(kind, "AGP-070, AGP-071: an app's session on the collaboration routes is decided by its grant at each call, and reaches only its own worktree", async (context, variables) => {
@@ -446,7 +583,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(await status(versions(plain), other.headers), 200);
     assert.equal(await status(versions(quote), writer.headers), 200, "nor the quote's beyond its item");
 
-    // The Worktree routes: each agent its own worktree, and a person with access any.
+    // The Worktree routes: each agent its own worktree, and a person who may edit the document any.
     assert.equal(await status(worktree(mine.id), writer.headers), 200);
     assert.notEqual(await status(worktree(theirs.id), writer.headers), 200, "not another agent's worktree");
     assert.notEqual(await status(worktree(mine.id), other.headers), 200);
@@ -489,8 +626,22 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.equal((await tool("office.worktree.submit", { id: file, worktree: mine.id }, assistant.headers)).output.state, "submitted");
       assert.equal((await tool("office.worktree.merge", { id: file, worktree: mine.id }, assistant.headers)).refused, true, "an agent does not merge its own");
       assert.doesNotMatch(await content(), /Lamp/);
-      assert.equal((await ok("office.worktree.preview", { id: file, worktree: mine.id }, ada) as WorktreePreview).status, "fits");
-      assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id }, ada) as DocumentWorktree).state, "merged");
+      // The reviewer reads the document as merging would leave it before merging: the SDK's preview, over the main
+      // document that moved since, with the agent's lamp beside the person's chair (AGP-052).
+      // An agent reads the result of its own worktree, never another agent's (AGP-051), over HTTP and MCP.
+      const own = await tool("office.worktree.preview", { id: file, worktree: mine.id, content: true }, assistant.headers);
+      assert.equal(own.refused, false, JSON.stringify(own.output).slice(0, 300));
+      assert.match(JSON.stringify(own.output.content), /Lamp 40/);
+      const other = await server.capability("office.worktree.preview", { id: file, worktree: mine.id, content: true }, pricing.headers);
+      assert.deepEqual([other.status, other.body.code], [403, "forbidden"], JSON.stringify(other.body).slice(0, 300));
+      assert.doesNotMatch(JSON.stringify(other.body), /Lamp/);
+      assert.equal((await server.capability("office.worktree.preview", { id: file, worktree: mine.id }, pricing.headers)).status, 200, "whether it fits is not its content");
+      const looked = await ok("office.worktree.preview", { id: file, worktree: mine.id, content: true }, ada) as WorktreePreview;
+      assert.deepEqual([looked.status, looked.behind], ["fits", true]);
+      for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(JSON.stringify(looked.content), new RegExp(text), `${text} in the preview`);
+      assert.equal((await ok("office.worktree.preview", { id: file, worktree: mine.id }, ada) as WorktreePreview).content, undefined, "only when asked");
+      assert.doesNotMatch(await content(), /Lamp/, "looking changes nothing");
+      assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id, expectedRevision: looked.revision }, ada) as DocumentWorktree).state, "merged");
       const after = await content();
       for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(after, new RegExp(text), `${text} after the merge`);
 
@@ -499,6 +650,13 @@ for (const kind of ["sqlite", "postgres"] as const) {
       assert.doesNotMatch(await content(), /Rug/);
       const theirs = (await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[]).find((entry) => entry.written.by.kind === "service")!;
       await ok("office.worktree.submit", { id: file, worktree: theirs.id }, pricing.headers);
+      // Nothing moved since it was made: the result is the frozen draft, over MCP too.
+      const elsewhere = await tool("office.worktree.preview", { id: file, worktree: theirs.id, content: true }, assistant.headers);
+      assert.equal(elsewhere.refused, true, "one agent does not read another's draft over MCP either");
+      assert.doesNotMatch(JSON.stringify(elsewhere.output), /Rug/);
+      const unmoved = await tool("office.worktree.preview", { id: file, worktree: theirs.id, content: true }, ada);
+      assert.deepEqual([unmoved.refused, unmoved.output.status, unmoved.output.behind], [false, "fits", false]);
+      assert.match(JSON.stringify(unmoved.output.content), /Rug 80/);
       assert.equal((await ok("office.worktree.merge", { id: file, worktree: theirs.id }, pricing.headers).catch(() => "refused")), "refused");
       const merged = await tool("office.worktree.merge", { id: file, worktree: theirs.id }, ada);
       assert.deepEqual([merged.refused, merged.output.state, merged.output.merged?.by.id], [false, "merged", "ada"]);

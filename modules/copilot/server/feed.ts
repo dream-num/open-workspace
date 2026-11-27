@@ -1,6 +1,7 @@
 import type { AgentRuleView } from "@open-workspace/core/agent-activity";
 import type { AgentWorkNote, InsideAgentFeed } from "@open-workspace/server-core/agent-feed";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { Requests } from "@open-workspace/server-core/requests";
 import type { Policy } from "./policy.ts";
 import type { CopilotRepository, StoredActivity } from "./repository.ts";
 import type { Work } from "./work.ts";
@@ -9,7 +10,7 @@ import type { Work } from "./work.ts";
  * What Copilot tells My agents (AGP-040; decision 0069, item 7). The page is the identity module's and reads what
  * agents did from the audit record. Copilot adds what only it knows of a person's Workspace Agent: where its work on
  * its own stands, the rules in effect with who set and locked each (decision 0042, item 5), and its notes on its work:
- * why it started, the rule that asked or refused, the proposal that waits, and what it decided without calling
+ * why it started, the rule that asked or refused, the request of a proposal that waits, and what it decided without calling
  * anything. Identity asks when a person opens the page, and works without the answer; Copilot asks identity nothing.
  */
 
@@ -17,14 +18,15 @@ import type { Work } from "./work.ts";
 const MOST = 500;
 
 /**
- * The task a note belongs to, as the audit names the calls it is about: the chain it names, else that of the proposal
- * its person answered, else that of the agent's run, or the note alone when it belongs to none. A proposal is made in a
- * run and answered in a chain of its own.
+ * The task a note belongs to, as the audit names the calls it is about: the chain it names, else that of the agent's
+ * run, or the note alone when it belongs to none. A proposal and the act its approval runs share the chain it was
+ * asked in.
  */
-const taskOf = (entry: StoredActivity) => entry.chain ?? (entry.outcome === "proposed" || !entry.proposal ? entry.run && `copilot.run:${entry.run}` : `copilot.proposal:${entry.proposal}`) ?? `copilot.note:${entry.id}`;
+const taskOf = (entry: StoredActivity) => entry.chain ?? (entry.run && `copilot.run:${entry.run}`) ?? `copilot.note:${entry.id}`;
 
-export function agentFeed(options: { repository: CopilotRepository; policy: Policy; work: Work; configuration: ConfigurationService }): InsideAgentFeed {
-  const { repository, policy, work, configuration } = options;
+export function agentFeed(options: { repository: CopilotRepository; policy: Policy; work: Work; configuration: ConfigurationService; requests?: Pick<Requests, "standing"> }): InsideAgentFeed {
+  const { policy, work, configuration, requests } = options;
+  const { repository } = options;
 
   async function noteOf(entry: StoredActivity): Promise<AgentWorkNote> {
     const base = {
@@ -33,11 +35,13 @@ export function agentFeed(options: { repository: CopilotRepository; policy: Poli
       ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.resource ? { resource: entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources } : {}),
     };
     if (entry.outcome !== "proposed") return { ...base, outcome: entry.outcome, ...(entry.reason ? { reason: entry.reason } : {}) };
-    // A proposal waits until its person answers it or it lapses: the note says how it stands now, not when it was made.
-    const proposal = entry.proposal ? await repository.proposal(entry.workspace, entry.proposal) : undefined;
-    if (proposal?.state === "waiting") return { ...base, outcome: "waiting", request: proposal.id, ...(entry.reason ? { reason: entry.reason } : {}) };
-    const answered = proposal ? `The proposal was ${proposal.state}${proposal.reason ? `: ${proposal.reason}` : "."}` : "The proposal is no longer kept.";
-    return { ...base, outcome: "refused", ...(entry.proposal ? { request: entry.proposal } : {}), reason: answered };
+    // A proposal waits until its person decides its request or it lapses: the note says how it stands now. Once
+    // approved, what its act did is a note of its own.
+    const standing = entry.confirmation ? await requests?.standing(entry.confirmation).catch(() => undefined) : undefined;
+    if (standing?.state === "waiting") return { ...base, outcome: "waiting", request: entry.confirmation!, ...(entry.reason ? { reason: entry.reason } : {}) };
+    if (standing?.state === "approved") return { ...base, outcome: "done", request: entry.confirmation!, reason: "Its person approved it." };
+    const answered = standing?.message ?? "The request is no longer kept.";
+    return { ...base, outcome: "refused", ...(entry.confirmation ? { request: entry.confirmation } : {}), reason: answered };
   }
 
   return {

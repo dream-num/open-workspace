@@ -48,8 +48,9 @@ test.describe("The Workspace Agent and flows", () => {
     await startEmpty({ request });
     await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
     await capability(request, "copilot.agent.get");
-    const left = (await capability<{ id: string }[]>(request, "copilot.proposal.list", { state: "waiting" })).body;
-    for (const proposal of Array.isArray(left) ? left : []) await capability(request, "copilot.proposal.decline", { id: proposal.id });
+    // What an earlier run left waiting for the person's decision is declined, so that each test sees its own (AP3).
+    const left = (await capability<{ id: string }[]>(request, "workspace.request.list", { role: "decider" })).body;
+    for (const asked of Array.isArray(left) ? left : []) await capability(request, "workspace.request.decide", { id: asked.id, decision: "decline" });
   });
   test.afterEach(async ({ request }) => {
     for (const flow of (await capability<{ id: string }[]>(request, "automation.flow.list", { format: "document" })).body) await capability(request, "automation.flow.delete", { id: flow.id });
@@ -97,7 +98,7 @@ test.describe("The Workspace Agent and flows", () => {
     await expect(waiting).toBeVisible();
     expect((await capability<unknown[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body).toEqual([]);
     // Her yes starts the run as hers.
-    await waiting.getByRole("button", { name: "Accept" }).click();
+    await waiting.getByRole("button", { name: "Approve" }).click();
     await expect.poll(async () => (await capability<{ state: string }[]>(request, "automation.run.list", { format: "document", flow: made.body.id })).body.map((run) => run.state), { timeout: 30_000 })
       .toEqual(["done"]);
   });

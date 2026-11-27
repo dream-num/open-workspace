@@ -7,6 +7,8 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import { DAILY_BUDGET_SETTING, type ProfileInEffect } from "@open-workspace/copilot-contracts";
 import { createRegistry } from "@open-workspace/server-core/capabilities";
+import { createRequests } from "@open-workspace/server-core/requests";
+import { memoryRequests } from "@open-workspace/server-core/requests/memory";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
@@ -22,7 +24,7 @@ import { memoryCopilot } from "./memory.ts";
 import { createPolicy, policySettings } from "./policy.ts";
 import type { Profiles } from "./profile.ts";
 import { createRuns } from "./runs.ts";
-import { BURST_MS, concerned, createWork, QUEUE, WAKE, WorkFailure, workSettings } from "./work.ts";
+import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, WAKE, WorkFailure, workSettings } from "./work.ts";
 import { createAgents } from "./workspace-agent.ts";
 
 /*
@@ -75,9 +77,16 @@ async function world(options: Options = {}) {
   definitions.push(...options.definitions ?? []);
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
+  // What the agent did as its work on its own, as its actor says: a model a tool calls is metered so (AGP-073).
+  const ownWork: string[] = [];
   const holds = new Map<string, Promise<void>>();
   const policy = createPolicy(configuration, (capability) => tools[capability]);
-  const registry = createRegistry();
+  const taskStore = memoryTasks();
+  // What the agent's rules ask first is a request of the request service (AP3), which its tasks wait for.
+  let requests: ReturnType<typeof createRequests> | undefined;
+  const tasks = createTasks({ repository: taskStore, now, asked: (id) => requests!.standing(id) });
+  requests = createRequests({ repository: memoryRequests(), tasks, now });
+  const registry = createRegistry({ requests, now });
   registry.registerAgentPolicy(policy);
   registry.register(definitions.map(definition => ({
     definition,
@@ -85,6 +94,7 @@ async function world(options: Options = {}) {
       const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
+      if (context.actor.agent?.onItsOwn) ownWork.push(id);
       await holds.get(id);
       return { id: id + ":" + executed.length };
     },
@@ -138,14 +148,12 @@ async function world(options: Options = {}) {
     async publish(_context: ExecutionContext, type: string, data: Record<string, unknown>) { published.push({ type, data }); },
     listen() { return () => {}; },
   } as unknown as Events;
-  const taskStore = memoryTasks();
-  const tasks = createTasks({ repository: taskStore, now });
   const agents = createAgents({ repository, configuration, policy, now });
-  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, now });
+  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, requests, now });
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
-    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, work, now,
+    repository, registry, contexts, profiles, provider: provider(() => models), backgroundProvider: provider(() => work.budgeted), agents, work, requests, now,
     settings: async () => ({ maxTurns: 10, retentionDays: 548 }),
   });
   work.attach(runs);
@@ -156,7 +164,9 @@ async function world(options: Options = {}) {
   const waiting = async () => Promise.all((await tasks.list({ workspace: "acme", queue: QUEUE, states: ["queued", "waiting"], limit: 100 })).map(async (task) => (await taskStore.get(task.id))!));
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
-    repository, configuration, work, runs, agent, executed, holds, calls, told, published, subscribers, tasks, handTask, waiting, choose,
+    repository, configuration, work, runs, agent, executed, ownWork, holds, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose,
+    /** Runs what the queue has due now, a proposal's task among them. */
+    async turn() { await tasks.tick(); await tasks.idle(); },
     set script(next: typeof script) { script = next; },
     set down(value: boolean) { down = value; },
     at(value: number | string) { clock = typeof value === "number" ? value : Date.parse(value); },
@@ -287,44 +297,61 @@ test("a routine that loses access says so once with a button, is paused after fi
   assert.equal(runs, 6);
 });
 
-test("what the agent may not do directly waits as a proposal its person accepts or declines; an agent never answers it (WAT-12, WSA-012, WSA-066)", async () => {
+test("what the agent may not do directly is a request its person decides, and its task runs the act once on approval; an agent never decides it (WAT-12, WSA-012, WSA-066, AP3)", async () => {
   const world_ = await world({ triage: false });
   // Under For me, speaking for Ada in Chat is proposed; her own to-do is done.
   world_.script = () => [{ capability: "chat.message.send", input: { space: "team", text: "The deck is ready." } }, { capability: "todos.item.create", input: { title: "Send the deck" } }];
   await world_.handTask("Tell the team the deck is ready.");
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
   assert.deepEqual(world_.executed.map((call) => [call.id, call.agent]), [["todos.item.create", world_.agent.id]], "only what affects Ada alone was done, by her agent");
-  const [proposal] = await world_.work.proposals(ada, {});
-  assert.deepEqual([proposal.capability, proposal.state, proposal.to, proposal.rule?.key], ["chat.message.send", "waiting", ["team"], "copilot.agentAutonomy"]);
-  assert.ok(world_.told.some((request) => request.key === `copilot.proposal:${proposal.id}`), "its person is told");
+  const signedIn: ExecutionContext = { ...ada, channel: "page" };
+  const [asked] = await world_.requests.list(signedIn, { role: "decider" });
+  assert.deepEqual([asked.kind, asked.capability, asked.app, asked.rule?.key, asked.mayDecide], ["confirmation", "chat.message.send", { client: `agent:${world_.agent.id}`, name: `${world_.agent.name} · Ada's agent` }, "copilot.agentAutonomy", true]);
+  assert.equal((await world_.work.status(ada)).waiting, 1);
   const activity = await world_.work.activities(ada, {});
-  assert.deepEqual(activity.map((entry) => [entry.capability, entry.outcome, Boolean(entry.resource)]).sort(), [["chat.message.send", "proposed", false], ["todos.item.create", "done", true]]);
+  assert.deepEqual(activity.map((entry) => [entry.capability, entry.outcome, entry.confirmation ?? null]).sort(), [["chat.message.send", "proposed", asked.id], ["todos.item.create", "done", null]]);
+  // Its task waits for the decision.
+  await world_.turn();
+  const [task] = await world_.tasks.list({ workspace: "acme", queue: QUEUE, states: ["waiting"], limit: 10 }).then((found) => found.filter((entry) => entry.kind === PROPOSAL));
+  assert.equal(task?.waitingFor, `A decision on request ${asked.id}.`);
 
-  // The agent cannot accept its own proposal; its person can, and the act runs as her agent.
-  const asAgent = { ...ada, actor: { ...ada.actor, agent: { id: world_.agent.id, name: "Mochi · Ada's agent" } } };
-  await assert.rejects(world_.work.accept(asAgent, proposal.id), /Only the agent's person/);
-  await assert.rejects(world_.work.accept({ ...ada, actor: { id: "bob", name: "Bob", kind: "person" } }, proposal.id), /no such proposal/);
-  await assert.rejects(world_.work.accept({ ...ada, delegation: { client: "assistant", name: "Assistant", grant: "g1" } }, proposal.id),
-    (error: WorkspaceError) => error.code === "forbidden" && (error.toBody().detail as { resolution: string }).resolution === "approve_yourself");
-  assert.deepEqual((await world_.work.proposals(ada, { state: "waiting" })).map(entry => entry.id), [proposal.id]);
-  const accepted = await world_.work.accept(ada, proposal.id, { space: "team", text: "The deck is ready, see Drive." });
-  assert.deepEqual([accepted.proposal.state, accepted.proposal.answeredBy], ["accepted", "ada"]);
-  assert.deepEqual(world_.executed.at(-1), { id: "chat.message.send", input: { space: "team", text: "The deck is ready, see Drive." }, actor: "ada", agent: world_.agent.id });
-  await assert.rejects(world_.work.accept(ada, proposal.id), /accepted already/);
-  assert.ok(world_.published.some((event) => event.type === "copilot.proposal.answered" && event.data.state === "accepted" && event.data.by === "ada"));
+  // The agent, an app and another person do not decide it; its person does, and the act runs once as her agent.
+  const asAgent = { ...signedIn, actor: { ...ada.actor, agent: { id: world_.agent.id, name: "Mochi · Ada's agent" } } };
+  await assert.rejects(world_.requests.decide(asAgent, asked.id, "approve"), (error: WorkspaceError) => error.code === "forbidden");
+  await assert.rejects(world_.requests.decide({ ...signedIn, delegation: { client: "assistant", name: "Assistant", grant: "g1" } }, asked.id, "approve"), (error: WorkspaceError) => error.code === "forbidden" || error.code === "not_found");
+  await assert.rejects(world_.requests.decide({ ...signedIn, actor: { id: "bob", name: "Bob", kind: "person" } }, asked.id, "approve"), (error: WorkspaceError) => error.code === "not_found");
+  await world_.requests.decide(signedIn, asked.id, "approve");
+  await world_.requests.decide(signedIn, asked.id, "approve");
+  await world_.turn();
+  await world_.turn();
+  assert.deepEqual(world_.executed.filter((call) => call.id === "chat.message.send"), [{ id: "chat.message.send", input: { space: "team", text: "The deck is ready." }, actor: "ada", agent: world_.agent.id }], "approved twice, it ran once");
+  assert.equal((await world_.tasks.get(task.id))?.state, "done");
+  assert.equal(world_.ownWork.at(-1), "chat.message.send", "the approved act is named as the agent's work on its own");
+  assert.ok((await world_.work.activities(ada, {})).some((entry) => entry.capability === "chat.message.send" && entry.outcome === "done" && entry.confirmation === asked.id));
 
-  // A rule that now forbids it refuses the acceptance, said with the rule.
+  // Declined, its task fails with the reason, and nothing is sent.
   await world_.handTask("Tell the team again.");
   await world_.work.wake({ person: "ada", reason: "person" }, wakeOf(ada));
-  const [again] = await world_.work.proposals(ada, { state: "waiting" });
+  const [again] = await world_.requests.list(signedIn, { role: "decider" });
+  await world_.requests.decide(signedIn, again.id, "decline", "Not now");
+  await world_.turn();
+  const declined = (await world_.tasks.list({ workspace: "acme", queue: QUEUE, states: ["failed"], limit: 10 })).find((entry) => entry.kind === PROPOSAL);
+  assert.equal(declined?.error?.message, `Request ${again.id} was declined: Not now`);
+
+  // A rule that forbids it by the time it is approved refuses the act, with the rule.
+  const later = await world_.work.propose(ada, { capability: "chat.message.send", input: { space: "team", text: "Later." }, effect: "write", why: "Speaking in Chat asks first.", source: { kind: "schedule" } });
   await world_.choose("copilot.agentSpeaksChat", "forbidden");
-  await assert.rejects(world_.work.accept(ada, again.id), /forbid|may not/);
-  assert.equal((await world_.work.proposals(ada, { state: "failed" })).length, 1);
-  // One nobody answered in the time the rules give lapses, and says so.
-  const old = await world_.work.propose(ada, { capability: "chat.message.send", input: { space: "team", text: "Later." }, effect: "write", why: "Speaking in Chat asks first.", source: { kind: "schedule" } });
-  world_.at(world_.now + 31 * 24 * 60 * 60_000);
-  assert.deepEqual((await world_.work.proposals(ada, { state: "lapsed" })).map((entry) => [entry.id, entry.reason]), [[old.id, "Nobody answered it in the time the rules give."]]);
-  await assert.rejects(world_.work.decline(ada, old.id), /lapsed already/);
+  await world_.requests.decide(signedIn, later.request, "approve");
+  await world_.turn();
+  await world_.turn();
+  assert.equal((await world_.tasks.get(later.task!))?.state, "failed");
+  assert.equal(world_.executed.filter((call) => call.id === "chat.message.send").length, 1);
+  // One nobody decides within its life lapses, and its task fails saying so.
+  const old = await world_.work.propose(ada, { capability: "reports.report.send", input: { to: "team" }, effect: "write", why: "Reports go out on Fridays.", source: { kind: "schedule" } });
+  world_.at(world_.now + 8 * 24 * 60 * 60_000);
+  await world_.requests.sweep();
+  await world_.turn();
+  assert.match((await world_.tasks.get(old.task!))?.error?.message ?? "", /lapsed/);
 });
 
 test("what the agent made is noted with where it lives, for its person's activity and for what it made (WAT-13, WSA-013)", async () => {

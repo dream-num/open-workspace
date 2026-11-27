@@ -47,9 +47,12 @@ export function isoDuration(parts: DurationParts): string {
 /** The longest a duration is, counting a day as 25 hours, the longest a natural day is: for bounding waits before a zone is known. */
 export const longestMs = (parts: DurationParts) => parts.days * 25 * 3_600_000 + parts.ms;
 
-/** What a step of a durable run waits for, while it waits: a time, an event, or a person's decision. */
+/**
+ * What a step of a durable run waits for, while it waits: a time, an event, a person's decision, or a request of the
+ * request service: the confirmation a rule asks first for its act, decided by its person or administrators (AP3).
+ */
 export interface FlowStepAwait {
-  for: "time" | "event" | "decision";
+  for: "time" | "event" | "decision" | "request";
   /** Says it in words: "Waiting until 9:00", "Waiting for Ada or Bob to approve". */
   reason: string;
   /** When the wait ends by itself: the time a `wait` waits for, or when a `listen` or a decision gives up. */
@@ -60,6 +63,9 @@ export interface FlowStepAwait {
   decision?: string;
   /** For `decision`: who may answer it. */
   approvers?: { id: string; name?: string }[];
+  /** For `request`: the request's id, which `workspace.request.decide` names, and the page that decides it. */
+  request?: string;
+  link?: string;
 }
 
 /** A decision a run waits for, as the people who may answer it see it. */
@@ -150,8 +156,8 @@ export const decisionOperations = {
 export const durableEvents = {
   awaiting: {
     type: "automation.run.awaiting", version: 1, resource: "automation.run",
-    description: "A run stopped at a step that waits: until a time, for an event, or for a person's decision. It is kept as waiting and goes on when what it waits for comes, or its time runs out.",
-    data: shape({ id, flow: id, revision: { type: "integer", minimum: 0 }, for: { enum: ["time", "event", "decision"] }, until: time, event: text, decision: id }, ["id", "flow", "revision", "for"]),
+    description: "A run stopped at a step that waits: until a time, for an event, for a person's decision, or for a request whose confirmation a rule asks for the step's act (workspace.request.get). It is kept as waiting and goes on when what it waits for comes, or its time runs out.",
+    data: shape({ id, flow: id, revision: { type: "integer", minimum: 0 }, for: { enum: ["time", "event", "decision", "request"] }, until: time, event: text, decision: id, request: id }, ["id", "flow", "revision", "for"]),
   },
   decisionRequested: {
     type: "automation.decision.requested", version: 1, resource: "automation.decision",

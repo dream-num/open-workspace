@@ -1,4 +1,4 @@
-import type { ActShown, RequestKind, RequestResource, RequestState } from "@open-workspace/core/request";
+import type { ActShown, RequestKind, RequestPlan, RequestResource, RequestState } from "@open-workspace/core/request";
 
 /*
  * Where requests are kept (AP3; decision 0069, item 5): in the workspace database, both kinds, beside the tasks that
@@ -19,13 +19,17 @@ export interface RequestRecord {
    */
   key: string;
   asker: { id: string; name: string; kind: string };
-  /** The app the asking came through, with the grant it holds for its person. */
+  /** The app the asking came through, with the grant it holds for its person; a person's own agent as `agent:<id>`, with none. */
   app?: { client: string; name: string; grant: string };
   capability?: string;
   description?: string;
   action?: string;
   resource?: RequestResource;
   shown?: ActShown;
+  /** For a confirmation: the act's input, when it is short enough to read. */
+  input?: Record<string, unknown>;
+  /** For a plan: its acts as its administrator reviews them. Their fingerprints are in `payload`. */
+  plan?: RequestPlan;
   rule?: { key: string; level: string };
   message?: string;
   /** The SHA-256 of the act's canonical text, for a confirmation and an exception (AGP-031). */

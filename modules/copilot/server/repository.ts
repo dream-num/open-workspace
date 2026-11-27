@@ -1,6 +1,6 @@
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type {
-  ActivityView, AgentFace, AgentPersona, FailureView, ProposalState, ProposalView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
+  ActivityView, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
 import type { SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
@@ -87,7 +87,7 @@ export interface StoredNote { workspace: string; person: string; id: string; tex
 
 /*
  * The agent at work on its own (WA2, migration 184): its work state, what changed for it since it last looked, its
- * proposals, its activity and its failures, each its person's. Kept as JSON beside the columns that are searched.
+ * activity and its failures, each its person's. Its proposals are requests of the request service (AP3, migration 260). Kept as JSON beside the columns that are searched.
  */
 
 /** An agent's work: whether its person stopped it, when it looks next, and today's spending (WSA-015). */
@@ -132,13 +132,12 @@ export interface StoredInboxItem {
   text: string;
 }
 
-export type StoredProposal = ProposalView & { workspace: string; person: string };
 export type StoredActivity = ActivityView & {
   workspace: string;
   person: string;
   /** The request id of the call it is about, when it is about one the pipeline took: what ties it to the audit's record. */
   request?: string;
-  /** The chain that call was made in, when it is neither a run's nor a proposal's. */
+  /** The chain that call was made in, when it is not a run's: a proposal's and the act its approval ran. */
   chain?: string;
   /** When its person undid it in My agents, and who: what it made is then no longer listed as made. */
   undoneAt?: number;
@@ -192,11 +191,6 @@ export interface CopilotRepository {
   inbox(workspace: string, person: string, limit: number): Promise<StoredInboxItem[]>;
   /** Removes what a wake has taken. Answers how many. */
   takeInbox(workspace: string, person: string, ids: string[]): Promise<number>;
-  /** Keeps a proposal: a new one, or a change of one whose state is still `expectedState`. Answers whether it was kept. */
-  putProposal(proposal: StoredProposal, expectedState?: ProposalState): Promise<boolean>;
-  proposal(workspace: string, id: string): Promise<StoredProposal | undefined>;
-  /** A person's proposals, the latest first, in one state or all. */
-  proposals(workspace: string, person: string, filter: { state?: ProposalState; limit: number }): Promise<StoredProposal[]>;
   addActivity(entry: StoredActivity): Promise<void>;
   activity(workspace: string, id: string): Promise<StoredActivity | undefined>;
   /** A person's activity, the latest first, before a time for the next page. */

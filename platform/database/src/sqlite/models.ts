@@ -32,7 +32,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks, version = excluded.version,
       changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const addUsage = sql(`INSERT INTO models_usage (id, workspace_id, at, actor, module, use_id, connection_id, model, operation, input_tokens, output_tokens, cost_micros,
-    duration_ms, outcome, detail, request_id, attempt, audio_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    duration_ms, outcome, detail, request_id, attempt, audio_seconds, meter, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const audioSeconds = sql("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = ? AND at >= ?");
   const calls = sql("SELECT use_id, COUNT(*) AS calls FROM models_usage WHERE workspace_id = ? AND at >= ? GROUP BY use_id");
   const features = sql("SELECT * FROM models_features WHERE workspace_id = ? ORDER BY feature_id");
@@ -46,6 +46,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const pendingMoves = sql("SELECT workspace_id FROM models_feature_moves ORDER BY workspace_id");
   const moved = sql("DELETE FROM models_feature_moves WHERE workspace_id = ?");
   const spent = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ?");
+  const spentByMeter = sql("SELECT meter, COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ? GROUP BY meter");
   // Who made a call is kept as the actor's JSON: a person's share is read from it.
   const spentBy = sql("SELECT COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = ? AND at >= ? AND json_extract(actor, '$.id') = ?");
   return repositoryOf<ModelsRepository>(database, {
@@ -64,6 +65,7 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putUse: (entry) => void putUse.run(...useValues(entry)),
     audioSeconds: (workspace, since) => Number((audioSeconds.get(workspace, since) as { seconds: number }).seconds),
     spent: (workspace, since, actor) => Number(((actor ? spentBy.get(workspace, since, actor) : spent.get(workspace, since)) as { micros: number }).micros),
+    spentByMeter: (workspace, since) => Object.fromEntries((spentByMeter.all(workspace, since) as { meter: string; micros: number }[]).map((row) => [row.meter, Number(row.micros)])),
     addUsage: (entry) => void addUsage.run(...usageValues(entry)),
     calls: (workspace, since) => Object.fromEntries((calls.all(workspace, since) as { use_id: string; calls: number }[]).map((row) => [row.use_id, Number(row.calls)])),
     features: (workspace) => (features.all(workspace) as FeatureRow[]).map(featureRow),
@@ -73,11 +75,12 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
     putArrival: (entry) => void putArrival.run(...arrivalValues(entry)),
     pendingMoves: () => (pendingMoves.all() as { workspace_id: string }[]).map((row) => row.workspace_id),
     moved: (workspace) => void moved.run(workspace),
-    usage: (workspace, { use: useId, outcome, before, limit }) => {
+    usage: (workspace, { use: useId, outcome, meter, before, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (useId) { where.push("use_id = ?"); values.push(useId); }
       if (outcome) { where.push("outcome = ?"); values.push(outcome); }
+      if (meter) { where.push("meter = ?"); values.push(meter); }
       if (typeof before === "number") { where.push("at < ?"); values.push(before); }
       else if (before) { where.push("(at, id) < (?, ?)"); values.push(before.at, before.id); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);

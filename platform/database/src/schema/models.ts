@@ -2,7 +2,7 @@ import { checkedAudioSeconds } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
 import type { ModelKind } from "@open-workspace/server-core/models";
 import type {
-  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelRef, UsageOutcome, UsageRecord, UseSetting,
+  ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, UsageOutcome, UsageRecord, UseSetting,
 } from "@open-workspace/models-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -112,11 +112,22 @@ const features = (big: string) => `
     WHERE EXISTS (SELECT 1 FROM models_defaults) OR EXISTS (SELECT 1 FROM models_uses WHERE models_uses.workspace_id = workspaces.id);
 `;
 
+const meters = `
+  ALTER TABLE models_usage ADD COLUMN meter TEXT NOT NULL DEFAULT 'service';
+  ALTER TABLE models_usage ADD COLUMN app TEXT;
+  UPDATE models_usage SET meter = 'conversation' WHERE use_id IN ('copilot.chat', 'copilot.voice', 'copilot.speech');
+  UPDATE models_usage SET meter = 'onItsOwn' WHERE use_id IN ('copilot.autonomous', 'copilot.triage');
+  CREATE INDEX models_usage_meter ON models_usage (workspace_id, meter, at);
+`;
+
 export const modelsMigrations: Migration[] = [
   { id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // Speech is counted in seconds of audio (V1; docs/design/voice-input.md, section 4).
   { id: 161, name: "the seconds of audio of a call", sqlite: "ALTER TABLE models_usage ADD COLUMN audio_seconds REAL;", postgres: "ALTER TABLE models_usage ADD COLUMN audio_seconds DOUBLE PRECISION;" },
   { id: 178, name: "AI features an administrator turns on, and the organizations whose features are kept on", sqlite: features("INTEGER"), postgres: features("BIGINT") },
+  // Whose cost each call is, and the outside app it came through (AP7, AGP-073). Calls kept before are the inside
+  // agent's by the uses Copilot had then, and a workspace service otherwise; none recorded an app.
+  { id: 266, name: "whose cost a call of a model is, and the app it came through", sqlite: meters, postgres: meters },
 ];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -168,11 +179,12 @@ export const useRow = (row: UseRow): UseSetting => ({
 export interface UsageRow {
   id: string; workspace_id: string; at: number; actor: string; module: string; use_id: string; connection_id: string; model: string; operation: string;
   input_tokens: number | null; output_tokens: number | null; cost_micros: number | string | null; duration_ms: number; outcome: string; detail: string | null;
-  request_id: string; attempt: number; audio_seconds?: number | string | null;
+  request_id: string; attempt: number; audio_seconds?: number | string | null; meter: string; app: string | null;
 }
 export const usageValues = (entry: UsageRecord) => [
   entry.id, entry.workspace, entry.at, JSON.stringify(entry.actor), entry.module, entry.use, entry.connection, entry.model, entry.operation,
   entry.inputTokens ?? null, entry.outputTokens ?? null, entry.costMicros ?? null, entry.durationMs, entry.outcome, entry.detail ?? null, entry.requestId, entry.attempt, checkedAudioSeconds(entry.audioSeconds) ?? null,
+  entry.meter, json(entry.app),
 ];
 export const usageRow = (row: UsageRow): UsageRecord => ({
   id: row.id, workspace: row.workspace_id, at: Number(row.at), actor: JSON.parse(row.actor) as Actor, module: row.module, use: row.use_id,
@@ -181,6 +193,7 @@ export const usageRow = (row: UsageRow): UsageRecord => ({
   ...(row.cost_micros !== null ? { costMicros: number(row.cost_micros) } : {}), durationMs: Number(row.duration_ms), outcome: row.outcome as UsageOutcome,
   ...(row.detail !== null ? { detail: row.detail } : {}), requestId: row.request_id, attempt: Number(row.attempt),
   ...(row.audio_seconds !== null && row.audio_seconds !== undefined ? { audioSeconds: Number(row.audio_seconds) } : {}),
+  meter: row.meter as ModelMeter, ...(row.app !== null ? { app: parsed<{ id: string; name: string }>(row.app)! } : {}),
 });
 
 export interface FeatureRow { workspace_id: string; feature_id: string; enabled: number | boolean; noticed: number | boolean; version: number; changed_at: number | string; changed_by: string }

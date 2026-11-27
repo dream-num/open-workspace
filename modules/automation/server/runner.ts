@@ -10,7 +10,8 @@ import { createTimeService, instant, type ITimeService } from "@open-workspace/i
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { confirmedAgentCall, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { requestPage, type RequestRef } from "@open-workspace/core/request";
+import { askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
@@ -69,6 +70,11 @@ class Stop extends Error {
   key?: string;
   /** The failure was a wait whose time ran out: the DSL's timeout error. */
   timeout?: boolean;
+  /**
+   * For a wait for a request (AP3): the refusal that carries it, which the run's task is refused with in turn, so that
+   * the task itself waits for the decision as whom it runs as, an app's or a service account's, and goes on with it.
+   */
+  refusal?: WorkspaceError;
   constructor(state: "waiting" | "failed", error?: FlowRunError, wait?: EngineWait, awaiting?: EngineAwait) {
     super(error?.message ?? state);
     this.state = state;
@@ -82,7 +88,8 @@ class Stop extends Error {
  * Steps the engine runs itself (X6): a call through an outside connection is a capability of the catalog, so that it
  * is listed, described and checked like every step, and it is run here because it needs what no capability is told:
  * which run and which step it is, so that an approval is the flow's and a callback finds its step again. The pipeline
- * is still asked whether the call may be made (`registry.check`); the step answers its output, or what it waits for.
+ * is still asked whether the call may be made (`registry.claim`), which asks first where a rule says so; the step answers
+ * its output, or what it waits for.
  */
 export interface EngineStepInput {
   run: DocumentRun;
@@ -108,6 +115,19 @@ export interface EngineAwait extends FlowStepAwait { came?(): Promise<boolean> }
 export type EngineStepResult = { output: unknown } | { waiting: EngineWait } | { awaiting: EngineAwait };
 export type EngineStep = (step: EngineStepInput) => Promise<EngineStepResult>;
 
+/**
+ * The request for a confirmation a step's refusal carries, waiting for its person or for the administrators who
+ * answer for a service account (AGP-034): what a flow's run waits for. A request for access is someone else's to
+ * grant and the step fails with it, as it says how to ask.
+ */
+function confirmationOf(problem: unknown): { request: RequestRef; resolution: "approve_yourself" | "ask_admin" } | undefined {
+  if (!isWorkspaceError(problem) || problem.code !== "forbidden") return undefined;
+  const detail = problem.toBody().detail as { resolution?: string; request?: Partial<RequestRef> } | undefined;
+  const request = detail?.request;
+  if ((detail?.resolution !== "approve_yourself" && detail?.resolution !== "ask_admin") || !request || typeof request.id !== "string" || request.state !== "waiting") return undefined;
+  return { request: { id: request.id, state: "waiting", link: typeof request.link === "string" ? request.link : requestPage(request.id), ...(typeof request.expiresAt === "number" ? { expiresAt: request.expiresAt } : {}) }, resolution: detail.resolution };
+}
+
 /** A `try`'s `catch`: which errors it takes, the variable it names the error by, and its steps. */
 type CatchSpec = { errors?: { with?: Record<string, unknown> }; as?: string; when?: string; exceptWhen?: string; do?: FlowTasks };
 
@@ -124,6 +144,11 @@ export interface RunnerOptions {
   limits(workspace: string): Promise<Limits & { runsPerDay: number; pauseAfterFailedRuns: number; pauseAfterFailingDays: number }>;
   /** The steps the engine runs itself, by their capability's id. */
   steps?: Readonly<Record<string, EngineStep>>;
+  /**
+   * Where a request a step waits for stands (AP3): a step a rule asks first about waits for the confirmation its
+   * call was refused with, and the run goes on when it is decided. Without it such a step fails with the refusal.
+   */
+  requests?: { standing(id: string): Promise<{ state: string; message?: string } | undefined> };
   now?(): number;
   /** The clock and the zones' rules a wait's days are counted by (F3). Left out: the system's, on `now`. */
   time?: ITimeService;
@@ -161,10 +186,10 @@ export function startRunner(options: RunnerOptions) {
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
   /** Queues a run that is kept: its task runs it as its actor. */
-  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run)) {
+  async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run), like?: string) {
     // An organization's run is the service account's work, whoever of its administrators started or resumed it.
     const as = run.actor.kind === "service" ? taskContext(run) : requester;
-    const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch" });
+    const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) });
     const queued = { ...run, task: task.id, state: "queued" as const };
     await store.putDocumentRun(queued);
     await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
@@ -192,7 +217,9 @@ export function startRunner(options: RunnerOptions) {
       const latest = await store.documentRun(workspace, id);
       if (!latest || latest.state !== "waiting") return undefined;
       const { error: _error, endedAt: _endedAt, reason: _reason, ...rest } = latest;
-      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`);
+      // It goes on as its task ran, whoever ended the wait: a run an app started stays the app's, and its next step
+      // is asked about as the app's (section 13, item 3 of the agent permissions).
+      return queueIn(store, rest, `${latest.id}:wake:${latest.task}`, runContext(rest), latest.task);
     });
   }
 
@@ -250,9 +277,15 @@ export function startRunner(options: RunnerOptions) {
       const type = state === "done" ? flowEvents.completed.type : state === "failed" ? flowEvents.failed.type : state === "cancelled" ? flowEvents.cancelled.type : undefined;
       if (type) await events.publish(runContext(run, run.id), type, eventOf(ended), { subject: run.id });
       if (state === "waiting" && wait) await events.publish(runContext(run, run.id), flowEvents.waiting.type, { ...eventOf(ended), for: wait.for, connection: wait.connection }, { subject: run.id });
+      // A run that ended waits for no request any more: what its steps waited for is settled with it, since nothing
+      // else ends a request's wait but the request's decision, which a run that ended no longer needs.
+      if (state === "done" || state === "failed" || state === "cancelled") {
+        for (const wait of await store.waits(run.workspace, { kind: "request", state: "pending", run: run.id, limit: 500 })) await store.settleWait(wait.id, "cancelled", now());
+      }
       if (state === "waiting" && awaiting) {
         await events.publish(runContext(run, run.id), durableEvents.awaiting.type, {
           ...eventOf(ended), for: awaiting.for, ...(awaiting.until !== undefined ? { until: awaiting.until } : {}), ...(awaiting.event ? { event: awaiting.event } : {}), ...(awaiting.decision ? { decision: awaiting.decision } : {}),
+          ...(awaiting.request ? { request: awaiting.request } : {}),
         }, { subject: run.id });
       }
     });
@@ -615,14 +648,23 @@ export function startRunner(options: RunnerOptions) {
           const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
           const step: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
           // A run a person's own agent started was decided when it started, by the agent's rule on running the flow
-          // (WSA-011); its steps are the flow's, as in a run the person started, and are not asked about one by one.
-          const asked = acting.actor.agent && !acting.delegation ? confirmedAgentCall(step, fingerprintOf(parsed.id, input)) : step;
+          // (WSA-011, section 13 of the agent permissions, item 3); its steps are the flow's, as in a run the person
+          // started, and are not asked about one by one: the rule that asks first has its answer in that decision,
+          // while a rule that forbids still forbids. The run keeps who started it, the agent on its actor.
+          const asked: ExecutionContext = acting.actor.agent && !acting.delegation ? askedInPerson(step, fingerprintOf(parsed.id, input)) : step;
           const engine = options.steps?.[parsed.id];
+          // The step's own key: what a rule asks first about it is confirmed for this step of this run, and runs once.
+          const once: ExecutionContext = { ...asked, idempotencyKey: `${run.id}:${key}` };
           let output: unknown;
           if (engine) {
-            // The pipeline is asked whether the call may be made as it is now; the engine then makes it itself.
-            const { refusal } = await registry.check(parsed.id, input, asked);
-            if (refusal) throw new WorkspaceError(refusal.code, refusal.message);
+            // The pipeline is asked whether the call may be made as it is now, making the request a rule that asks
+            // first makes and claiming an approved confirmation before the act (AGP-031); the engine then makes it. A
+            // step that goes on from its engine's own wait, an approval or a callback, claimed its act before it
+            // waited: it is checked again as it is now, and not asked about a second time.
+            if (known?.state === "waiting" && known.wait !== undefined) {
+              const { refusal } = await registry.check(parsed.id, input, once);
+              if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+            } else await registry.claim(parsed.id, input, once);
             const result = await engine({ run, key, pointer, name, task, input, definition: flowDocument, context: asked, signal });
             if ("waiting" in result) {
               const { came: _came, ...wait } = result.waiting;
@@ -639,13 +681,33 @@ export function startRunner(options: RunnerOptions) {
             }
             output = result.output;
           } else {
-            output = await registry.execute(parsed.id, input, { ...asked, idempotencyKey: `${run.id}:${key}`, ...(preview ? { preview: true as const } : {}) });
+            output = await registry.execute(parsed.id, input, { ...once, ...(preview ? { preview: true as const } : {}) });
           }
           await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
           exported(task, output, variables);
           return { kind: "next" };
         } catch (problem) {
           if (problem instanceof Stop) throw problem;
+          // A rule asks first about this step's act (decision 0042, AGP-031): the step and the run wait for the
+          // request its call was refused with, and go on when it is decided (requests-agent-permissions, section 13,
+          // item 3). Approved, the same call under the step's key runs once; otherwise it is refused for that reason.
+          const asked = !preview ? confirmationOf(problem) : undefined;
+          if (asked && options.requests) {
+            const { request, resolution } = asked;
+            const awaiting: FlowStepAwait = {
+              for: "request", request: request.id, link: request.link, ...(request.expiresAt !== undefined ? { until: request.expiresAt } : {}),
+              reason: resolution === "ask_admin" ? `Waiting for an administrator to approve ${name} (request ${request.id}).` : `Waiting for ${run.actor.name} to approve ${name} (request ${request.id}).`,
+            };
+            await record({ ...base, state: "waiting", attempt, startedAt: started, input, awaiting });
+            // Kept by the request it waits for, so that its decision finds the run without looking through others.
+            await repository.addWait({
+              id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: `${key}${REQUEST_WAIT}${request.id}`, kind: "request", state: "pending",
+              createdAt: now(), until: request.expiresAt ?? now() + waitDays * DAY, eventType: request.id, actor: run.actor,
+            });
+            const stop = new Stop("waiting", undefined, undefined, awaiting);
+            stop.refusal = problem as WorkspaceError;
+            throw stop;
+          }
           if (problem instanceof RetryLater && !last) {
             await record({ ...fresh(key, pointer, name, iteration), state: "retrying", attempt, startedAt: started, input, error: fail("unavailable", problem.message) });
             throw problem;
@@ -669,6 +731,8 @@ export function startRunner(options: RunnerOptions) {
       } catch (problem) {
         if (problem instanceof Stop) {
           run = await end(run, problem.state, problem.error, problem.wait, problem.awaiting);
+          // The task waits for the request with the run, and the request service wakes it once it is decided.
+          if (problem.refusal) throw problem.refusal;
           // What the step waits for may have come while the run was being kept as waiting: then it goes on now.
           if (problem.state === "waiting" && (await problem.wait?.came?.() || await problem.awaiting?.came?.())) await wake(run.workspace, run.id);
           if (problem.state === "failed") throw new WorkspaceError(problem.error && FINAL.has(problem.error.code) ? problem.error.code : "precondition_failed", problem.message);
@@ -755,8 +819,37 @@ export function startRunner(options: RunnerOptions) {
     return "started" as const;
   }
 
+  // A step that waits for a request goes on once it is approved: the request service wakes the run's task, which makes
+  // the same call again under the step's key, so that it runs once (AP3, #485). A request that ended otherwise ends
+  // the step and its run with the reason, here, since its task ends without running again.
+  if (options.requests) events.subscribe({
+    name: "automation.requests", types: ["workspace.request.approved", "workspace.request.declined", "workspace.request.lapsed", "workspace.request.cancelled"],
+    async handle(event) {
+      const id = (event.data as { id?: unknown }).id;
+      if (typeof id !== "string") return;
+      // The steps that wait for this request, by the request: an approved one only stops waiting, its task goes on.
+      for (const wait of await repository.waits(event.workspace, { kind: "request", state: "pending", eventType: id, limit: 50 })) {
+        const approved = event.type === "workspace.request.approved";
+        if (!await repository.settleWait(wait.id, approved ? "received" : "cancelled", now())) continue;
+        if (approved) continue;
+        const run = await repository.documentRun(wait.workspace, wait.run);
+        const key = wait.step.slice(0, wait.step.lastIndexOf(REQUEST_WAIT));
+        const step = run?.state === "waiting" ? (await repository.steps(run.id)).find((each) => each.key === key && each.state === "waiting" && each.awaiting?.request === id) : undefined;
+        if (!run || !step) continue;
+        const standing = await options.requests?.standing(id).catch(() => undefined);
+        const error: FlowRunError = { code: "forbidden", message: standing?.message ?? `Request ${id} was ${(event.data as { state?: string }).state ?? "not approved"}.` };
+        const { awaiting: _awaiting, ...rest } = step;
+        await repository.putStep({ ...rest, state: "failed", durationMs: now() - (step.startedAt ?? now()), error });
+        await end(run, "failed", error);
+      }
+    },
+  });
+
   return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, begin };
 }
+
+/** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */
+const REQUEST_WAIT = "#request:";
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */
 export const PER_MINUTE = 30;

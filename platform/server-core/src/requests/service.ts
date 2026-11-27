@@ -154,8 +154,9 @@ export function createRequests(options: RequestsOptions): Requests {
 
   /** The deciders the caller is now: themselves, the administrators when they are one, and what they manage. */
   async function keysOf(context: ExecutionContext): Promise<string[]> {
-    // Only a person decides: a service account, an agent's own account and the workspace itself are never asked.
-    if (context.actor.kind !== "person") return [];
+    // Only a person decides: a service account, an agent's own account and the workspace itself are never asked. Nor
+    // is an app acting for a person, or a task's credential: what their person may decide is not theirs to read.
+    if (context.actor.kind !== "person" || context.delegation) return [];
     const keys = [deciderKey({ kind: "person", id: context.actor.id })];
     if (administers(context.role) || context.scopes.includes("admin")) keys.push(deciderKey({ kind: "administrators" }));
     for (const provider of managers.values()) {
@@ -179,8 +180,14 @@ export function createRequests(options: RequestsOptions): Requests {
       mayDecide: request.state === "waiting" && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)),
     };
   }
+  /**
+   * Whether the context asked the request itself: its person did, in person or through any app, and an app or a
+   * task's credential did only through that same app. Another app of the same person asked nothing of it.
+   */
+  const askedBy = (request: RequestRecord, context: ExecutionContext) => request.asker.id === context.actor.id
+    && (!context.delegation || request.app?.client === context.delegation.client);
   const sees = (request: RequestRecord, keys: string[], context: ExecutionContext) => request.workspace === context.workspace
-    && (request.asker.id === context.actor.id || request.decidedBy?.id === context.actor.id
+    && (askedBy(request, context) || (!context.delegation && request.decidedBy?.id === context.actor.id)
       || (request.state === "waiting" && decidersNow(request).some((key) => keys.includes(key))));
   const unknown = () => new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
   async function visible(context: ExecutionContext, id: string) {
@@ -398,7 +405,7 @@ export function createRequests(options: RequestsOptions): Requests {
 
     async cancel(context, id) {
       const { request, keys } = await visible(context, id);
-      if (request.asker.id !== context.actor.id) throw new WorkspaceError("forbidden", "Only whoever asked takes a request back.");
+      if (!askedBy(request, context)) throw new WorkspaceError("forbidden", "Only whoever asked takes a request back.");
       if (request.state !== "waiting") return viewOf(request, keys, context);
       const ended = await repository.atomically(async (store) => {
         const after = await store.end(id, { state: "cancelled", at: now() });

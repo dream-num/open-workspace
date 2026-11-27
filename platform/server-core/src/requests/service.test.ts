@@ -77,7 +77,10 @@ test("a request for access goes to any one of a shared drive's managers, who alo
 
   // Whoever asked does not decide, nor does a manager through an app.
   assert.equal((await refusal(requests.decide(person("ada"), asked.id, "approve"))).code, "not_found");
-  const through = await refusal(requests.decide(person("grace", "member", { delegation: app }), asked.id, "approve"));
+  // Through an app a manager is no decider, and the request is not the app's to see.
+  assert.equal((await refusal(requests.decide(person("grace", "member", { delegation: app }), asked.id, "approve"))).code, "not_found");
+  // The app that asked sees it, and is told that a decision is its person's own.
+  const through = await refusal(requests.decide(person("ada", "member", { delegation: app }), asked.id, "approve"));
   assert.deepEqual([through.code, (through.detail as { resolution: string }).resolution], ["forbidden", "approve_yourself"]);
   assert.equal((await refusal(requests.decide(person("grace", "member", { actor: { id: "grace", name: "grace", kind: "person", agent: { id: "a", name: "Mochi" } } }), asked.id, "approve"))).code, "forbidden");
 
@@ -176,6 +179,34 @@ test("a confirmation is its person's to decide, a service account's goes to thos
   assert.deepEqual([exception.kind, exception.route], ["exception", [["person:root"], ["administrators"]]]);
   assert.equal((await refusal(requests.decide(person("ada"), exception.id, "approve"))).code, "not_found", "nobody excepts themselves");
   assert.equal((await requests.decide(person("root", "admin"), exception.id, "approve")).state, "approved");
+});
+
+test("an app or a task's credential decides nothing, and sees and takes back only what it asked itself", async () => {
+  const { requests } = setup();
+  const other = { client: "other", name: "Other", grant: "g9" };
+  const asked = (await requests.askAccess(person("ada", "member", { delegation: app }), { type: "drive.file", id: "sales/q3" }, "edit"))!;
+  const mine = (await requests.askAccess(person("ada"), { type: "drive.file", id: "sales/q4" }, "edit"))!;
+  // Grace manages the drive; through an app, or a task's credential, she is no decider and sees nothing of it.
+  for (const delegation of [app, { ...app, task: "t1" }]) {
+    const grace = person("grace", "member", { delegation });
+    assert.deepEqual(await requests.list(grace, { role: "decider" }), []);
+    assert.equal((await refusal(requests.get(grace, asked.id))).code, "not_found");
+    assert.equal(await requests.concerns(grace, asked.id), false, "nor do its events reach her app");
+  }
+  assert.equal(await requests.concerns(person("grace"), asked.id), true);
+  // Ada's other app sees neither her own request nor her first app's, and takes neither back.
+  const otherApp = person("ada", "member", { delegation: other });
+  assert.deepEqual(await requests.list(otherApp, { role: "asker" }), []);
+  for (const id of [asked.id, mine.id]) {
+    assert.equal(await requests.concerns(otherApp, id), false);
+    assert.equal((await refusal(requests.cancel(otherApp, id))).code, "not_found");
+  }
+  // The app that asked follows it and takes it back; Ada herself sees both.
+  const viaApp = person("ada", "member", { delegation: app });
+  assert.deepEqual((await requests.list(viaApp, { role: "asker" })).map((request) => request.id), [asked.id]);
+  assert.equal((await refusal(requests.cancel(viaApp, mine.id))).code, "not_found");
+  assert.equal((await requests.cancel(viaApp, asked.id)).state, "cancelled");
+  assert.deepEqual((await requests.list(person("ada"), { role: "asker" })).map((request) => request.id).sort(), [asked.id, mine.id].sort());
 });
 
 test("whoever asked takes a request back, and nobody else does", async () => {

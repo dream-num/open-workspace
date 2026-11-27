@@ -178,6 +178,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         assert.equal((await api.capability("workspace.request.get", { id: asked.id }, ivan)).status, 404);
         const told = await ok<{ notifications: { app: string; link?: string; title: string }[] }>("notifications.notification.list", { app: "requests" }, member);
         assert.ok(told.notifications.some((entry) => entry.link === asked.link && entry.title.includes(`Assistant ${channel}`)), JSON.stringify(told));
+        // An app is no decider of its person's: the assistant lists nothing to decide, and the member's other app
+        // neither sees the assistant's request nor takes it back.
+        assert.deepEqual(await done("workspace.request.list", { role: "decider" }, assistant.headers), []);
+        const otherApp = await api.app(`Other app ${channel}`, member, { items: [kindGrant("workspace.request", "read", "cancel")] });
+        assert.equal((await call("workspace.request.get", { id: asked.id }, otherApp.headers)).ok, false);
+        assert.equal((await api.capability("workspace.request.get", { id: asked.id }, otherApp.headers)).status, 404);
+        assert.equal((await done("workspace.request.list", {}, otherApp.headers) as WorkspaceRequest[]).some((request) => request.id === asked.id), false);
+        assert.equal((await api.capability("workspace.request.cancel", { id: asked.id }, otherApp.headers)).status, 404);
         // The assistant follows its request, and cannot answer it: deciding is not served to programs.
         assert.equal((await done("workspace.request.get", { id: asked.id }, assistant.headers)).state, "waiting");
         assert.equal((await call("workspace.request.decide", { id: asked.id, decision: "approve" }, assistant.headers)).ok, false);
@@ -313,7 +321,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: requests 
         assert.equal(passedOn.notifications.filter((entry) => entry.link === `/#/requests/${own.id}`).length, 2);
         assert.equal((await ok<WorkspaceRequest[]>("workspace.request.list", { role: "decider" }, grace)).some((request) => request.id === own.id), false, "the managers' turn is over");
         assert.ok((await requests.sweep(Date.now() + 14 * DAY_MS + 2000)).lapsed >= 1);
-        assert.equal((await done("workspace.request.get", { id: own.id }, agent.headers)).state, "lapsed");
+        assert.equal((await ok<WorkspaceRequest>("workspace.request.get", { id: own.id }, member)).state, "lapsed");
+        // The member asked it in the page: it is not the agent's to read, though the agent's task waited for it.
+        assert.equal((await api.capability("workspace.request.get", { id: own.id }, agent.headers)).status, 404);
         await turn();
         await turn();
         const failed = await done("workspace.task.get", { id: late }, agent.headers) as TaskView;

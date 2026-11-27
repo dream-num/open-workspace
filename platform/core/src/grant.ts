@@ -208,6 +208,7 @@ const resourceKindFlags = {
   "workspace.task": true, // A queued task, its execution state and authorized result.
   "workspace.queue": true, // A queue of background work and its operating state.
   "workspace.result": true, // An authorized continuation of a workspace capability result.
+  "workspace.request": true, // A request for a grant, a confirmation, access or an exception, and its decision.
   "workspace.cluster": true, // The workspace cluster and its deployment settings.
   "workspace.node": true, // A machine registered as a cluster member.
   "workspace.token": true, // A token issued to let a machine join the cluster.

@@ -694,6 +694,11 @@ export function startRunner(options: RunnerOptions) {
               reason: resolution === "ask_admin" ? `Waiting for an administrator to approve ${name} (request ${request.id}).` : `Waiting for ${run.actor.name} to approve ${name} (request ${request.id}).`,
             };
             await record({ ...base, state: "waiting", attempt, startedAt: started, input, awaiting });
+            // Kept by the request it waits for, so that its decision finds the run without looking through others.
+            await repository.addWait({
+              id: randomUUID(), workspace: run.workspace, run: run.id, flow: run.flow, step: `${key}${REQUEST_WAIT}${request.id}`, kind: "request", state: "pending",
+              createdAt: now(), until: request.expiresAt ?? now() + waitDays * DAY, eventType: request.id, actor: run.actor,
+            });
             const stop = new Stop("waiting", undefined, undefined, awaiting);
             stop.refusal = problem as WorkspaceError;
             throw stop;
@@ -813,13 +818,19 @@ export function startRunner(options: RunnerOptions) {
   // the same call again under the step's key, so that it runs once (AP3, #485). A request that ended otherwise ends
   // the step and its run with the reason, here, since its task ends without running again.
   if (options.requests) events.subscribe({
-    name: "automation.requests", types: ["workspace.request.declined", "workspace.request.lapsed", "workspace.request.cancelled"],
+    name: "automation.requests", types: ["workspace.request.approved", "workspace.request.declined", "workspace.request.lapsed", "workspace.request.cancelled"],
     async handle(event) {
       const id = (event.data as { id?: unknown }).id;
       if (typeof id !== "string") return;
-      for (const run of await repository.documentRuns(event.workspace, { state: "waiting", limit: 500 })) {
-        const step = (await repository.steps(run.id)).find((each) => each.state === "waiting" && each.awaiting?.for === "request" && each.awaiting.request === id);
-        if (!step) continue;
+      // The steps that wait for this request, by the request: an approved one only stops waiting, its task goes on.
+      for (const wait of await repository.waits(event.workspace, { kind: "request", state: "pending", eventType: id, limit: 50 })) {
+        const approved = event.type === "workspace.request.approved";
+        if (!await repository.settleWait(wait.id, approved ? "received" : "cancelled", now())) continue;
+        if (approved) continue;
+        const run = await repository.documentRun(wait.workspace, wait.run);
+        const key = wait.step.slice(0, wait.step.lastIndexOf(REQUEST_WAIT));
+        const step = run?.state === "waiting" ? (await repository.steps(run.id)).find((each) => each.key === key && each.state === "waiting" && each.awaiting?.request === id) : undefined;
+        if (!run || !step) continue;
         const standing = await options.requests?.standing(id).catch(() => undefined);
         const error: FlowRunError = { code: "forbidden", message: standing?.message ?? `Request ${id} was ${(event.data as { state?: string }).state ?? "not approved"}.` };
         const { awaiting: _awaiting, ...rest } = step;
@@ -831,6 +842,9 @@ export function startRunner(options: RunnerOptions) {
 
   return { start, resume, wake, end, starting, scheduled, runContext, taskContext, hold, begin };
 }
+
+/** Between a step's key and the request it waits for, in the key of that wait: one wait for each request a step asks. */
+const REQUEST_WAIT = "#request:";
 
 /** How many runs one flow starts in a minute at most, as W7's flows. */
 export const PER_MINUTE = 30;

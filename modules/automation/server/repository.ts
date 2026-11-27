@@ -173,7 +173,8 @@ export interface RunWait {
   flow: string;
   /** The step's key in its run. */
   step: string;
-  kind: "time" | "event" | "decision";
+  /** `request`: a step a rule asks first about waits for its request (AP3), whose id is `eventType`. */
+  kind: "time" | "event" | "decision" | "request";
   state: "pending" | "received" | "expired" | "cancelled";
   createdAt: number;
   /** When it ends by itself. */

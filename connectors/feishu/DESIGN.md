@@ -8,8 +8,8 @@ Feishu differs from Slack in three ways, and each is an optional member of the [
 
 | Feishu | The interface |
 | --- | --- |
-| Encrypts the body of what it delivers | `open(delivery, secret)` returns the plain delivery after `verify`. `deliveryId`, `read` and the registry's `installation` take what it returns. |
-| Issues a bearer for the app's id and secret, valid for two hours | `authorize(credential)` builds the exchange and `authorized(response)` reads it. The caller keeps the bearer until shortly before it ends. |
+| Encrypts the body of what it delivers | `open(delivery, credentials)` returns the plain delivery after `verify`. `deliveryId`, `read` and the registry's `installation` take what it returns. |
+| Issues a bearer for the app's id and secret, valid for two hours | `authorize(credentials)` builds the exchange and `authorized(response)` reads it. The caller keeps the bearer until shortly before it ends. |
 | Answers an updated card without naming the message | `sent(response, request)` is also given the request, and reads the id from the address the connector built. |
 
 ## Sources
@@ -38,20 +38,24 @@ Feishu's API is written here from its published pages and not from memory. Each 
 | [API scopes](https://open.feishu.cn/document/server-docs/application-scope/introduction) | Where scopes are requested, and that the console imports them in bulk |
 | [Topics](https://open.feishu.cn/document/im-v1/message/thread-introduction) | What a topic is, for the reply |
 
-## Secrets
+## Credentials
 
-Feishu issues four values for one app, and an installation keeps two secrets. [Each secret](secrets.ts) holds two values written as `first:second` and divided at the first colon. The first is a value Feishu generates; the second may be typed by a developer and keeps any colon of its own.
+Feishu issues four values for one app. The connector [declares](index.ts) each as a credential of its own, in the order the console shows them, and the caller keeps them under these ids and hands them back by id:
 
-| Secret | Value | Read by |
+| Id | Secret | Read by |
 | --- | --- | --- |
-| Signing secret | `<Verification Token>:<Encrypt Key>` | `verify` and `open` |
-| Bot token | `<App ID>:<App Secret>` | `authorize`, and nothing else |
+| `appId` | no | `authorize` |
+| `appSecret` | yes | `authorize`, and nothing else |
+| `verificationToken` | yes | `verify`, for the check of the address |
+| `encryptKey` | yes | `verify` and `open` |
 
-A secret that is not in this form verifies nothing and builds no exchange.
+`sendsWith` names `appId` and `appSecret`: a change to either identifies the bot again, and when Feishu refuses the exchange it is the app secret that is forgotten. A value is taken exactly as it was entered. While one that a step needs is missing, that step verifies nothing, opens nothing or builds no exchange.
+
+The App ID is entered twice: as the installation's id, because the request address contains it, and as this credential, because the caller knows no platform's fields and hands a connector only what it declared.
 
 ## Receiving a delivery
 
-**An event is signed.** `verify(delivery, secret, now)` computes the SHA-256 of the timestamp, the nonce, the Encrypt Key and the body as it arrived, in that order, and compares it in constant time with `X-Lark-Signature`, read as hexadecimal in either case. Header names are matched without regard to case, and each must occur once. Feishu signs only where an Encrypt Key is set, so the connector requires one: an unsigned event is refused whether or not its body opens (AGP-089).
+**An event is signed.** `verify(delivery, credentials, now)` computes the SHA-256 of the timestamp, the nonce, the Encrypt Key and the body as it arrived, in that order, and compares it in constant time with `X-Lark-Signature`, read as hexadecimal in either case. Header names are matched without regard to case, and each must occur once. Feishu signs only where an Encrypt Key is set, so the connector requires one: an unsigned event is refused whether or not its body opens (AGP-089).
 
 **The window.** The timestamp of `X-Lark-Request-Timestamp` must lie within five minutes of the caller's clock, both boundaries included. Feishu's pages publish no tolerance and no unit. Five minutes is [Slack's](https://docs.slack.dev/authentication/verifying-requests-from-slack/), which the workspace's other signed callbacks use; a value of eleven digits or more is read as milliseconds and a shorter one as seconds.
 
@@ -63,7 +67,7 @@ A secret that is not in this form verifies nothing and builds no exchange.
 
 | Field | From |
 | --- | --- |
-| `installation` | `header.tenant_key`, the tenant the event was sent for |
+| `installation` | `header.app_id`, the app the event was sent to, which is the App ID the developer console shows |
 | `speaker.platform` | `feishu` or `lark`, the platform the installation was made for |
 | `speaker.workspace` | `event.sender.tenant_key`, the speaker's own tenant |
 | `speaker.user` | `event.sender.sender_id.open_id` |
@@ -73,7 +77,7 @@ A secret that is not in this form verifies nothing and builds no exchange.
 | `sentAt` | `event.message.create_time`, already in milliseconds |
 | `text` | The `text` of a `text` message, or the title and lines of a `post` message, with each mention key (`@_user_1`) replaced by `@` and the name Feishu gives for it, the longest key first |
 
-A message with `chat_type` `p2p` is written to the bot and needs no mention. In a `group` the message is a mention only when `mentions` names the bot's `open_id`. A speaker whose tenant is not the event's reads as `outside_installation`, as a Slack speaker from another team does. A sender whose `sender_type` is not `user`, or who is the bot, reads as `from_a_bot`. Another event type, an event of the older schema and a message that is neither text nor rich text read as `not_a_mention`. The user id inside the tenant (`user_id`), the name, and everything else Feishu says about the sender are not read (AGP-060).
+A message with `chat_type` `p2p` is written to the bot and needs no mention. In a `group` the message is a mention only when `mentions` names the bot's `open_id`. The installation is the app, and the tenant it runs in is the event's `header.tenant_key`. A speaker whose own tenant is not that one reads as `outside_installation`, as a Slack speaker from another team does. A sender whose `sender_type` is not `user`, or who is the bot, reads as `from_a_bot`. Another event type, an event of the older schema and a message that is neither text nor rich text read as `not_a_mention`. The user id inside the tenant (`user_id`), the name, and everything else Feishu says about the sender are not read (AGP-060).
 
 **Taking a delivery once.** Feishu sends an event again after 15 seconds, 5 minutes, 1 hour and 6 hours until it is answered with 200 within three seconds, and its page on this event says that a message can arrive twice and is to be told apart by `message_id`, not by `event_id`. So a message event's delivery id is its `message_id`, and every other event's is its `event_id`. One message under two events is one mention.
 
@@ -81,7 +85,7 @@ A message with `chat_type` `p2p` is written to the bot and needs no mention. In 
 
 Every address is under the platform's host: `https://open.feishu.cn` or `https://open.larksuite.com`.
 
-**The bearer.** `authorize(credential)` builds `POST /open-apis/auth/v3/tenant_access_token/internal` with `app_id` and `app_secret` in its body. It is the only request with a secret in it, it presents no bearer, and its type has no place for one. `authorized` returns `tenant_access_token` and `expire`, which is in seconds. Feishu answers the same bearer until it has less than thirty minutes left. Every other request declares `authorization: "bearer"` and carries no credential; the caller adds the bearer when it sends.
+**The bearer.** `authorize(credentials)` builds `POST /open-apis/auth/v3/tenant_access_token/internal` with `app_id` and `app_secret` in its body, from the credentials `appId` and `appSecret`. It is the only request with a secret in it, it presents no bearer, and its type has no place for one. `authorized` returns `tenant_access_token` and `expire`, which is in seconds. Feishu answers the same bearer until it has less than thirty minutes left. Every other request declares `authorization: "bearer"` and carries no credential; the caller adds the bearer when it sends.
 
 **The bot.** `identify()` is `GET /open-apis/bot/v3/info`, and `identified` returns `bot.open_id`, which is what a mention of the bot carries.
 
@@ -109,7 +113,7 @@ A bearer that Feishu no longer accepts (`99991663` and its neighbours) is `unkno
 
 ## Setting up the app
 
-Feishu's developer console takes no file for a whole app. [`manifest`](manifest.ts) is therefore what an administrator enters there, in the console's order (AGP-091): the console's address, a custom app with the bot capability, the request address with an Encrypt Key required, `im.message.receive_v1` subscribed as the app, the scopes, that a version must be released, and the form of the two secrets. The request address must be HTTPS without credentials or a fragment.
+Feishu's developer console takes no file for a whole app. [`manifest`](manifest.ts) is therefore what an administrator enters there, in the console's order (AGP-091): the console's address, a custom app with the bot capability, the request address with an Encrypt Key required, `im.message.receive_v1` subscribed as the app, the scopes, that a version must be released, and the console's name for each credential the installation asks for. The request address must be HTTPS without credentials or a fragment.
 
 | Scope | For |
 | --- | --- |
@@ -117,11 +121,15 @@ Feishu's developer console takes no file for a whole app. [`manifest`](manifest.
 | `im:message.p2p_msg:readonly` | Messages written to the bot directly |
 | `im:message:send_as_bot` | Sending, replying and updating a card as the bot |
 
-Identifying the bot and asking for a bearer need no scope. The Admin page names the fields in Feishu's words: the tenant key, "Verification Token and Encrypt Key, as token:key" and "App ID and App Secret, as id:secret".
+Identifying the bot and asking for a bearer need no scope. The Admin page draws one input for each declared credential and labels it in Feishu's words: App ID, App Secret, Verification Token, Encrypt Key. The installation's id is labelled App ID as well.
 
 ## What identity does with it
 
-Identity is the caller and holds every secret. Its receiver verifies, then opens, then reads; a delivery the secret does not open is answered 401 like one it does not verify. Its sender exchanges the stored credential before the first request, keeps the bearer in the process until a minute before it ends, drops it when a request fails as `unknown` or `revoked`, and treats an exchange refused as `revoked` as it treats a revoked Slack token. The [API test](../../apps/api/src/chat-platform-feishu.test.ts) runs the whole of it against a stand-in for Feishu.
+Identity is the caller and holds every credential, by the ids declared here. Its receiver verifies, then opens, then reads; a delivery the credentials do not open is answered 401 like one they do not verify. Its sender exchanges the app's id and secret before the first request, keeps the bearer in the process until a minute before it ends, drops it when a request fails as `unknown` or `revoked`, and treats an exchange refused as `revoked` as it treats a revoked Slack token. The [API test](../../apps/api/src/chat-platform-feishu.test.ts) runs the whole of it against a stand-in for Feishu.
+
+## Settled
+
+Two points that were open in the first step were decided on the [package's issue](https://github.com/dream-num/open-workspace/issues/469) and are built: the installation is the app, by its App ID, and the tenant stays the speaker's team; and the four values are four declared credentials, kept by id, in place of two packed secrets.
 
 ## Not done
 
@@ -135,8 +143,6 @@ What Feishu's pages leave unsaid, with what is built until a real tenant or the 
 
 - **The check of the address.** Built from the page: unsigned, encrypted, with the Verification Token inside. If a tenant shows that Feishu signs it as well, it verifies by its signature and nothing changes.
 - **The timestamp.** Its unit is not published, and neither is whether a retry carries the first sending's time. If it does, a retry more than five minutes after the first sending is refused, and a mention made while the server was down for longer is lost, as it is with Slack after its last retry. Proposed if so: a window that covers Feishu's schedule of retries, since the kept delivery id already refuses a repeat for seven days.
-- **The installation is the tenant.** The request address contains the tenant key, so an administrator needs it before the first event, and the developer console shows the app's id, not the tenant's key. Until the owner decides, the tenant key is what the brief names. Proposed: the app id as the installation of a custom app, which the console shows and each event's header carries, with the tenant kept for the speaker.
-- **Four values in two secrets.** `token:key` and `id:secret` fit the installation contract as it is. Proposed: named credential fields in the installation contract, declared by the connector, so that the Admin page asks for each value by its name.
 - **The speaker is an `open_id`.** It is the id this app sees for the person, so links end when the app is replaced by another. `union_id` survives that for apps of one developer. Proposed: stay with `open_id`, which is also what a private message is addressed to.
 - **A private reply.** Built as the bot's own message to the speaker, which needs the person to be within the app's availability. Feishu also has a card only one person sees in the group, which is shown only on clients that are online, gives no notification and is not available in topic groups; it was not used for the way to sign in.
 - **How a card shows text.** `plain_text` is documented as ordinary text beside `lark_md`, which reads Markdown; the page read for it is the one for card JSON 2.0, since the 1.0 page was not available in a readable form. Whether line breaks show, and whether an address inside the text can be clicked, only a client shows. The invitation to link and the state that waits for input both carry an address in their text. If it cannot be clicked, the caller should pass it as a link, which `state` and `private` do not take today.

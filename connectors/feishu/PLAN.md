@@ -11,6 +11,8 @@ The [work package](https://github.com/dream-num/open-workspace/issues/469) bring
 - [x] Write the configuration an administrator enters in the developer console and where each issued value goes (AGP-091).
 - [x] Register `feishu` and `lark`, have identity open deliveries and exchange credentials, and name Feishu's fields on the Admin page in English and Chinese.
 - [x] Run AGP-AT-09 through the composed server on SQLite and PostgreSQL against a stand-in: an installation made, the address checked, refused deliveries, an unlinked speaker invited, a mention taken once and handed over, a state, its update and an answer sent.
+- [x] Declare the four credentials, `appId`, `appSecret`, `verificationToken` and `encryptKey`, and read them by id in place of two packed secrets. Identity keeps an installation's credentials by the declared ids (migration 257), and Slack declares its own two ([decision on the issue](https://github.com/dream-num/open-workspace/issues/469)).
+- [x] Make the app the installation: its id is the App ID of the developer console, which every event's header carries, and the tenant stays the speaker's team.
 - [ ] Run against a real Feishu tenant and a real Lark tenant, and settle each point under [Open](DESIGN.md#open).
 - [ ] Send files in an answer.
 - [ ] Serve an app from Feishu's app directory, which is installed in many tenants and obtains its bearer differently.

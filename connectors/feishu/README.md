@@ -15,13 +15,13 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 ## Owns
 
 - Feishu's signature on an event, the check of the request address, and the decryption of both
-- Reading `im.message.receive_v1`: the tenant as the installation, the speaker's own tenant and `open_id`, a mention of the bot in a group, a message written to the bot directly, and the id a message is taken once by
+- Reading `im.message.receive_v1`: the app as the installation, the speaker's own tenant and `open_id`, a mention of the bot in a group, a message written to the bot directly, and the id a message is taken once by
 - The requests for the bearer, the bot's identity, a private message, an answer, a state and their updates, and the reading of Feishu's answers
-- What an administrator enters in Feishu's developer console, and which issued values go into which secret
+- The four credentials an installation keeps, and what an administrator enters in Feishu's developer console
 
 ## Offers to others
 
-`feishuConnector(botUserId?, platform = "feishu")` implements the [chat platform interface](../../platform/core/src/chat-platform.ts), with its optional members `open`, `authorize` and `authorized`. Without a bot id it writes the configuration and answers the address check. `platform` is `feishu` for `open.feishu.cn` or `lark` for `open.larksuite.com`.
+`feishuConnector(botUserId?, platform = "feishu")` implements the [chat platform interface](../../platform/core/src/chat-platform.ts), with its optional members `open`, `authorize` and `authorized`, and declares its credentials. Without a bot id it writes the configuration and answers the address check. `platform` is `feishu` for `open.feishu.cn` or `lark` for `open.larksuite.com`.
 
 | Supports | In this step |
 | --- | --- |
@@ -34,14 +34,16 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 ## Setting it up
 
-An administrator creates the installation with the tenant's key, since the request address contains it. The workspace answers with the [configuration](manifest.ts) to enter in the developer console: a custom app with the bot capability, the request address under Events and callbacks, an Encrypt Key (required), the event `im.message.receive_v1` subscribed as the app, three scopes, and a released version. Feishu issues four values, and the installation keeps them as its two secrets:
+An administrator creates the installation with the App ID the developer console shows, since the request address contains it and every event names it. The workspace answers with the [configuration](manifest.ts) to enter in the console: a custom app with the bot capability, the request address under Events and callbacks, an Encrypt Key (required), the event `im.message.receive_v1` subscribed as the app, three scopes, and a released version. Feishu issues four values, and the installation keeps each under its own id:
 
-| Secret of the installation | Holds | Written as |
-| --- | --- | --- |
-| Signing secret | Verification Token and Encrypt Key | `token:key` |
-| Bot token | App ID and App Secret | `id:secret` |
+| Credential | In the console | Secret | Used for |
+| --- | --- | --- | --- |
+| `appId` | App ID | no | The exchange for a bearer, with the secret |
+| `appSecret` | App Secret | yes | The exchange for a bearer |
+| `verificationToken` | Verification Token | yes | The check of the request address |
+| `encryptKey` | Encrypt Key | yes | The signature of an event, and opening every body |
 
-Enter the signing secret before saving the request address in the console: Feishu checks the address at once, and only the right key and token answer it.
+Enter the Verification Token and the Encrypt Key before saving the request address in the console: Feishu checks the address at once, and only the right key and token answer it. The installation receives once all four are there and the bot is identified.
 
 ## Plan
 
@@ -49,12 +51,13 @@ Enter the signing secret before saving the request address in the console: Feish
 | --- | --- | --- |
 | AP9.1 | Connector, the interface's three additions, contract tests, configuration | done against signed and encrypted fixtures |
 | AP9.2 | Registration of both services, identity's use of the additions, the API test against a stand-in | done on SQLite and PostgreSQL |
-| AP9.3 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
+| AP9.3 | Credentials declared by the connector and kept by id, and the app as the installation | done, Slack moved with it |
+| AP9.4 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
 
 ## Rules here
 
 - Verify the exact incoming body, then open it, then read it. Nothing reads an encrypted body.
 - A delivery that is not signed is refused, so an app without an Encrypt Key cannot be served. Only the check of the address is taken unsigned, and only when the Encrypt Key opens it and it carries the Verification Token.
-- A tenant key and an `open_id` select a link made at workspace sign-in. Nothing else Feishu says about a person is read.
-- The app secret appears in one request, the exchange for a bearer. No other function is given it, and no request is built with the bearer.
+- A tenant key and an `open_id` select a link made at workspace sign-in. Nothing else Feishu says about a person is read. A speaker of another tenant than the one the app runs in is outside the installation.
+- The app secret appears in one request, the exchange for a bearer, and no request is built with the bearer. Verifying and opening read the two keys and nothing else of what they are handed.
 - Feishu's API is written from its published pages, each named in the design. What a page does not say is under Open, not guessed in the code.

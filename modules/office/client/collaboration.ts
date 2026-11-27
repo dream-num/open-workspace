@@ -8,9 +8,10 @@ import { catchError, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
 import { flushCollaborationCache } from "./collaboration-cache";
-import type { CollaborationState, MountOptions } from "@open-workspace/client-core/editor/session";
+import type { CollaborationState } from "@open-workspace/client-core/editor/session";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import type { OfficeKind } from "./kinds";
+import type { OfficeMountOptions } from "./session";
 import { packLanguage, univerLocale } from "./commands";
 
 /*
@@ -65,7 +66,7 @@ type Entry = [PluginCtor<Plugin>, object | undefined];
  * Facade of the client needs them from its start. `withCore` adds the collaboration core, for a Univer that does
  * not have it yet. Answers them and the command that opens the version history.
  */
-export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false, unit?: string) {
+export async function collaborationPlugins(kind: OfficeKind, container: HTMLElement, withCore: boolean, protectedFile = false, unit?: string, view?: OfficeMountOptions["view"]) {
   // The session's ticket and WebSocket name the unit, as its other requests do in their paths, so that the way in of
   // a cluster sends them to the collab process its consistent hashing gives the unit (N4, cluster/gateway.ts): the
   // sessions of one document meet on one process, which is also what a Univer license for one node needs.
@@ -73,24 +74,28 @@ export async function collaborationPlugins(kind: OfficeKind, container: HTMLElem
   // A worktree of the document (AP5), opened at `#/file/<id>/worktree/<worktree id>`: the SDK's Worktree client gives
   // the worktree's own snapshot, changeset and session addresses, so a person with edit access works in an agent's
   // worktree as in the document, beside the agent. Loaded only then, so that no other document carries it.
-  const worktree = unit ? worktreeIn(unit) : undefined;
+  const worktree = view || !unit ? undefined : worktreeIn(unit);
   const branch = worktree ? (await import("@univerjs-pro/collaboration-worktree-client")).createWorktreeCollaborationConfig({ origin: window.location.origin, worktreeID: worktree }) : undefined;
-  // The history viewer mounts inside the editor's container, which it finds by id.
+  // The history viewer mounts inside the editor's container, which it finds by id. A document only shown has none.
   container.id ||= `univer-${crypto.randomUUID()}`;
-  const history = await historyOf(kind)?.();
-  await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
+  const history = view ? undefined : await historyOf(kind)?.();
+  if (history) await historyStyles[kind === "smartdoc" ? "doc" : kind]?.();
   const plugins: Entry[] = [
     ...(withCore ? [[UniverCollaborationPlugin as PluginCtor<Plugin>, undefined] as Entry] : []),
     [UniverCollaborationClientPlugin, {
       socketService: BrowserCollaborationSocketService,
       // A protected file keeps nothing in the browser (EN2, ENT-025): no offline editing, and its own Univer, so that
-      // other documents keep theirs. Whether one instance could hold both is to be confirmed with the SDK.
-      enableOfflineEditing: !protectedFile,
+      // other documents keep theirs. Whether one instance could hold both is to be confirmed with the SDK. Nor does a
+      // document that is only shown, which has the same unit as the document open beside it.
+      enableOfflineEditing: !protectedFile && !view,
       // Several tabs of one person each take part on their own, as several people do.
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
-      authzUrl: `${base()}/authz`,
-      snapshotServerUrl: branch?.snapshotServerUrl ?? `${base()}/snapshot`,
+      // A document only shown is held as a viewer's by the workspace's answer, whatever else the person may do in it.
+      authzUrl: view ? `${base()}/authz/view` : `${base()}/authz`,
+      // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
+      ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
+      snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,
       collabSubmitChangesetUrl: branch?.collabSubmitChangesetUrl ?? `${base()}/comb`,
       collabWebSocketUrl: `${branch?.collabWebSocketUrl ?? `${base().replace(/^http/, "ws")}/comb/connect`}${forUnit}`,
       loginUrlKey: `${window.location.origin}/`,
@@ -121,11 +126,12 @@ export function register(univer: Univer, plugins: Entry[]) {
 }
 
 /** The person the client works as, and its texts in the editor's language. */
-export async function prepare(univer: Univer, kind: OfficeKind, options: MountOptions, file?: { id: string; protected?: boolean }) {
+export async function prepare(univer: Univer, kind: OfficeKind, options: OfficeMountOptions, file?: { id: string; protected?: boolean }) {
   const { user } = options.collaboration!;
   const injector = univer.__getInjector();
   // A protected file: the local cache is off before anything loads, and whatever an earlier session left is cleared.
-  if (file?.protected) {
+  // A document only shown keeps nothing either, and clears nothing: its unit is the one of the editor beside it.
+  if (file?.protected || options.view) {
     const cache = injector.get(ILocalCacheService);
     cache.disableLocalCache();
     // Turned off, the SDK's cache still saves a tab's waiting changes, and copies them aside, when a change meets a
@@ -134,7 +140,7 @@ export async function prepare(univer: Univer, kind: OfficeKind, options: MountOp
     cache.updateOfflineData = () => undefined;
     cache.backupOfflineData = async () => undefined;
     cache.loadOfflineData = async () => null;
-    await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
+    if (file?.protected) await Promise.all([cache.clearOfflineData(file.id, null), cache.clearOfflineData(file.id, user.id)]).catch(() => undefined);
   }
   for (const pack of await texts(kind, options.locale)) injector.get(LocaleService).load({ [univerLocale(options.locale)]: pack as never });
   injector.get(UserManagerService).setCurrentUser({ userID: user.id, name: user.name, avatar: user.avatar ?? "" });
@@ -151,11 +157,14 @@ const types: Record<OfficeKind, UniverInstanceType> = {
   slide: UniverInstanceType.UNIVER_SLIDE, base: UniverInstanceType.UNIVER_BASE, board: UniverInstanceType.UNIVER_BOARD, pdf: UniverInstanceType.UNIVER_PDF,
 };
 
-/** Loads the file's unit from the server and waits until it takes part; answers whether it was there. */
-export async function loadUnit(univer: Univer, kind: OfficeKind, id: string) {
+/**
+ * Loads the file's unit from the server and, unless it is only shown, waits until it takes part; answers whether it
+ * was there.
+ */
+export async function loadUnit(univer: Univer, kind: OfficeKind, id: string, together = true) {
   const injector = univer.__getInjector();
   if (!await injector.get(DataLoaderService).loadUnit(id, types[kind])) return false;
-  await injector.get(CollaborationController).readyForCollab(id);
+  if (together) await injector.get(CollaborationController).readyForCollab(id);
   return true;
 }
 

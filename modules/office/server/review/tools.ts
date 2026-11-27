@@ -133,14 +133,19 @@ export function reviewTools({ reviews, offered, engine }: ReviewToolOptions): Ca
       input: { type: "object", required: ["id"], properties: { id: fileId } }, output: worktreeSchema,
     }, ({ id }, context) => reviews.open(context, id), working),
 
-    defined<{ id: string; worktree: string }>({
+    defined<{ id: string; worktree: string; content?: boolean }>({
       ...query, id: ids.preview, acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Says what merging a submitted worktree would come to now, without merging it: fits, with `behind` true when the main document changed since the worktree was made and its changes would be transformed over those; conflict, with the reason, when they no longer fit; or merged. Answers the main document's revision too, to give to office.worktree.merge as expectedRevision.",
-      input: one, output: { type: "object", required: ["id", "file", "status", "revision"], properties: {
+      description: "Says what merging a submitted worktree would come to now, without merging it: fits, with `behind` true when the main document changed since the worktree was made and its changes would be transformed over those; conflict, with the reason, when they no longer fit; or merged. Answers the main document's revision too, to give to office.worktree.merge as expectedRevision. With content true and when it fits, `content` is the document the merge would make, in the shape its editor saves, so that the reviewer reads the result before merging it.",
+      input: { type: "object", required: ["id", "worktree"], properties: {
+        id: fileId, worktree: worktreeId,
+        content: { type: "boolean", description: "Also answer the document as the merge would make it. It can be large: a whole workbook or presentation." },
+      } },
+      output: { type: "object", required: ["id", "file", "status", "revision"], properties: {
         id: { type: "string" }, file: { type: "string" }, status: { type: "string", enum: ["fits", "conflict", "merged"] },
         behind: { type: "boolean" }, message: { type: "string" }, revision: { type: "number" },
+        content: { type: "object", description: "The document after the merge, as its editor saves it: a workbook's, a document's, a presentation's, a smart table's or a board's data." },
       } },
-    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.preview(context, input.worktree); }, working),
+    }, async (input, context) => { await of(input, reviews.read(context, input.worktree)); return reviews.preview(context, input.worktree, input.content === true); }, working),
 
     defined<{ id: string; worktree: string }>({
       ...command, id: ids.submit, idempotent: false, acts: [{ act: "write_worktree", resource: "drive.file", target: "id" }],

@@ -138,7 +138,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   const type = univerLocale(locale);
   const packs = await localePacks[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.slide"));
-  const joined = together && await together.collaborationPlugins("slide", container, true, file.protected, file.id);
+  const joined = together && await together.collaborationPlugins("slide", container, true, file.protected, file.id, options.view);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
@@ -175,7 +175,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
 
     const api = FUniver.newAPI(univer);
     if (together) await together.prepare(univer, "slide", options, file);
-    const loaded = together && await together.loadUnit(univer, "slide", file.id) ? api.getPresentation(file.id) : null;
+    const loaded = together && await together.loadUnit(univer, "slide", file.id, !options.view) ? api.getPresentation(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this presentation.");
     const template = localTemplate(file.templateId, locale);
     const templatePages = !data ? template?.slides?.map(({ title }) =>

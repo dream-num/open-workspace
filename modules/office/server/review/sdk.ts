@@ -56,7 +56,7 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
     return unit;
   };
 
-  return {
+  const engine: WorktreeEngine = {
     async create(caller, at) {
       // The main document's unit must exist before a worktree can branch from it.
       const { revision } = await main.open(caller, at.unit);
@@ -97,11 +97,18 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
     async reopen(caller, worktree) { await asked(() => worktrees.reopenWorktree({ worktreeID: worktree }, context(caller))); },
     async discard(caller, worktree) { await asked(() => worktrees.discardWorktree({ worktreeID: worktree }, context(caller))); },
 
-    async evaluate(caller, at) {
+    async evaluate(caller, at, content = false) {
       const evaluation = await asked(() => worktrees.evaluateWorktreeUnitMerge({ worktreeID: at.worktree, unitID: at.unit }, context(caller)));
       switch (evaluation.status) {
-        case "not-behind": return { status: "fits", behind: false };
-        case "preview": return { status: "fits", behind: true };
+        // The main document did not move since the worktree was made: merging makes it the frozen draft.
+        case "not-behind": return { status: "fits", behind: false, ...(content ? { content: (await engine.read(caller, at)).snapshot } : {}) };
+        // It moved: the SDK transformed the draft's changes over it, and its preview is the document that would make.
+        case "preview": {
+          if (!content) return { status: "fits", behind: true };
+          const { snapshot, sheetBlocks } = evaluation.preview;
+          const merged = await dataOf(snapshot.type, { snapshot, sheetBlocks: [...sheetBlocks ?? []], changesets: [], targetRevision: snapshot.rev });
+          return { status: "fits", behind: true, content: merged };
+        }
         case "conflict": return { status: "conflict", message: evaluation.error.message };
         case "already-merged": return { status: "merged" };
         default: return { status: "conflict", message: "This document is not one the worktree can merge." };
@@ -124,6 +131,7 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
       return { status: "conflict", message: `The worktree is ${worktree.status} and did not merge.` };
     },
   };
+  return engine;
 }
 
 /** The checks of the Worktree service for whoever reaches it without the workspace's word: the SDK's endpoint. */

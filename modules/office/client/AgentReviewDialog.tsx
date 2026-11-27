@@ -7,6 +7,7 @@ import type { EditorDialogProps } from "@open-workspace/client-core/editor/sessi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { can, formatWhen } from "@open-workspace/client-core/model";
+import { MergeReview } from "./MergeReview";
 import "./settings.css";
 
 /*
@@ -33,6 +34,8 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
   const [busy, setBusy] = useState(false);
   /** The switch as the person just set it, shown while the server keeps it; what the server answers replaces it. */
   const [asked, setAsked] = useState<boolean>();
+  /** The submitted worktree whose merge the reviewer looks at, in the dialog's place (MergeReview.tsx). */
+  const [reviewing, setReviewing] = useState<DocumentWorktree>();
 
   const load = useCallback(async () => {
     const read = await callCapability<DocumentReviewSetting>(ids.get, { id: file.id });
@@ -81,6 +84,10 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
   const locked = !setting?.canChange || (Boolean(setting.limit) && !setting.enabled);
   const reason = setting?.limit && !setting.enabled ? t(limits[setting.limit.code]) : setting && !setting.canChange ? t("office.review.ownerOnly") : "";
 
+  if (reviewing) {
+    return <MergeReview file={file} worktree={reviewing} who={who(reviewing.written.by)} onClose={onClose}
+      onBack={() => setReviewing(undefined)} onDone={() => { setReviewing(undefined); void load().catch((cause) => setError(messageOf(cause))); }}/>;
+  }
   return <Dialog className="office-settings office-review" title={t("office.review.title")} onClose={onClose}>
     {!setting && !error && <p role="status">{t("office.review.loading")}</p>}
     {setting && <>
@@ -109,8 +116,9 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
               {worktree.state === "written" && can(file, "canEdit") && <button type="button" disabled={busy}
                 onClick={() => { location.hash = `#/file/${file.id}/worktree/${encodeURIComponent(worktree.id)}`; location.reload(); }}>{t("office.review.join")}</button>}
               {worktree.canSubmit && <button type="button" disabled={busy} onClick={() => { void act(ids.submit, worktree.id); }}>{t("office.review.submit")}</button>}
-              {worktree.canMerge && <button type="button" className="primary" disabled={busy} onClick={() => { void act(ids.merge, worktree.id); }}>{t("office.review.merge")}</button>}
-              {worktree.canMerge && <button type="button" disabled={busy} onClick={() => { void act(ids.review, worktree.id, { decision: "changes_requested" }); }}>{t("office.review.requestChanges")}</button>}
+              {/* A submitted worktree is merged, or given back, from its review, where the result is shown first (AGP-052). */}
+              {worktree.state === "submitted" && <button type="button" className={worktree.canMerge ? "primary" : undefined} disabled={busy}
+                onClick={() => setReviewing(worktree)}>{t("office.review.review")}</button>}
               {worktree.canDiscard && <button type="button" disabled={busy} onClick={() => { void act(ids.discard, worktree.id); }}>{t("office.review.discard")}</button>}
             </td>
           </tr>)}</tbody>

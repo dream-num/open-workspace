@@ -28,7 +28,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   if (options.collaboration) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("sheet", container, true, file.protected, file.id);
+  const joined = together && await together.collaborationPlugins("sheet", container, true, file.protected, file.id, options.view);
   const type = univerLocale(locale);
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
@@ -45,7 +45,7 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
 
   try {
     if (together) await together.prepare(univer, "sheet", options, file);
-    const loaded = together && await together.loadUnit(univer, "sheet", file.id) ? univerAPI.getWorkbook(file.id) : null;
+    const loaded = together && await together.loadUnit(univer, "sheet", file.id, !options.view) ? univerAPI.getWorkbook(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this spreadsheet.");
     const workbook = loaded || univerAPI.createWorkbook({ ...data as IWorkbookData | undefined, id: file.id, name: file.name });
     // A shared workbook opens on its first sheet, as Google's does: the sheet someone else, or a program, last

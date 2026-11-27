@@ -271,17 +271,21 @@ export function documentReviews(options: ReviewOptions) {
       return view(context, open, await repository.review(context.workspace, file.id));
     },
 
-    /** What merging a submitted worktree would come to now, without merging it: for whoever may read the document. */
-    async preview(context: ExecutionContext, id: string): Promise<WorktreePreview> {
+    /**
+     * What merging a submitted worktree would come to now, without merging it: for whoever may read the document.
+     * With `content`, the document the merge would make, so that the reviewer looks at it first (AGP-052).
+     */
+    async preview(context: ExecutionContext, id: string, content = false): Promise<WorktreePreview> {
       const kept = await found(context, id);
       const caller = callerOf(context);
       const { revision } = await collaboration?.open(caller, kept.file) ?? { revision: kept.baseRevision };
       if (kept.state === "merged") return { id: kept.id, file: kept.file, status: "merged", revision };
       if (kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state}; only a submitted one is evaluated, since its changes are frozen then.`);
-      const evaluation = await needEngine().evaluate(caller, { worktree: kept.id, unit: kept.file });
+      const evaluation = await needEngine().evaluate(caller, { worktree: kept.id, unit: kept.file }, content);
       return {
         id: kept.id, file: kept.file, status: evaluation.status, revision,
-        ...(evaluation.status === "fits" ? { behind: evaluation.behind } : {}), ...(evaluation.status === "conflict" ? { message: evaluation.message } : {}),
+        ...(evaluation.status === "fits" ? { behind: evaluation.behind, ...(evaluation.content !== undefined ? { content: evaluation.content } : {}) } : {}),
+        ...(evaluation.status === "conflict" ? { message: evaluation.message } : {}),
       };
     },
 

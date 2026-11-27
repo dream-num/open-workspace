@@ -48,7 +48,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
   const { locale } = options;
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("pdf", container, false, file.protected, file.id);
+  const joined = together && await together.collaborationPlugins("pdf", container, false, file.protected, file.id, options.view);
   const mobile = await phoneFor(options.formFactor, () => import("./phone.pdf"));
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), mobile, Boolean(together));
   try {
@@ -66,7 +66,7 @@ export const mount: MountEditor<PdfSession> = async (container, file, data, opti
     const api = newAPI();
     type Data = NonNullable<Parameters<typeof api.createPdf>[0]>;
     if (together) await together.prepare(univer, "pdf", options, file);
-    const loaded = together && await together.loadUnit(univer, "pdf", file.id) ? api.getPdf(file.id) : null;
+    const loaded = together && await together.loadUnit(univer, "pdf", file.id, !options.view) ? api.getPdf(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this PDF.");
     const pdf = loaded || api.createPdf({ ...(data as Data | undefined ?? getPdfsEmptySnapshot(file.id, file.name)), id: file.id, name: file.name });
     return {

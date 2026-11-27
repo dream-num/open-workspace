@@ -128,7 +128,9 @@ export interface WorktreePreview {
  * The page a browser agent works in (AGP-053): the document opened for the app the agent is, with the app's token.
  * An agent driving a person's browser cannot be told from the person; on this page the editor asks its session's ticket
  * and its every request with the app's token, so its changes carry the app's delegation and are held like any app's.
- * The token is given after the address as `?token=`, read once, taken out of the address and kept by nothing.
+ * The token is given after the address as `?token=`, taken out of the address before the page's shell reads it, and
+ * kept by that document's editor alone; the address as it was opened stays in the browser's own history. The page's
+ * live session needs the person to be signed in in that browser.
  */
 export const agentPage = (file: string) => `#/file/${encodeURIComponent(file)}/agent`;
 export const AGENT_PAGE_TOKEN = "token";

@@ -416,9 +416,13 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     async admitRoute(id, input, context) {
       const recording: Recording = { operation: {}, operationId: operationIdOf(context) };
       try {
-        const { grantCheck } = await admitted(id, input, context, recording, false, true);
+        const { grantCheck, confirmation, askAgain } = await admitted(id, input, context, recording, false, true);
+        // A confirmation holds for one act (AGP-031), and a route keeps no receipt to answer a repeat from: once it
+        // was used, the same call on the route is a new act and asks again.
+        if (confirmation?.usedAt !== undefined) throw await askAgain!();
         // A single use is spent by the call it lets through, here as in `execute`.
         await grantCheck(true);
+        if (confirmation) await options.requests?.used(confirmation.id);
       } catch (error) {
         noteRefusal(error, context, recording);
         await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", recording);

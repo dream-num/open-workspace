@@ -165,7 +165,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const checked = await done<{ findings: { severity: string; code: string }[] }>("automation_flow_verify", { id: flow.id, revision: flow.draftRevision }, assistant.headers);
     assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), []);
     await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, ada);
-    const started = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { item: "Pens" } }, assistant.headers);
+    // Ada starts it herself: a run her assistant starts is the app's, whose step that leaves the workspace asks her
+    // first (decision 0042, AGP-031), and a flow's step does not wait for that answer yet (#485).
+    const started = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item: "Pens" } }, ada);
 
     // The call carries the connection's proof: signed with its secret, by the scheme the service checks itself.
     const [placed] = await until(() => service.at("/orders").filter((call) => call.method === "POST"), (all) => all.length >= 1);
@@ -291,7 +293,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, ada);
 
     // The flow waits for approval and says so; nothing has been sent.
-    const first = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { item: "Grace" } }, assistant.headers);
+    // Started by Ada herself, as in AGT-10 (#485).
+    const first = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item: "Grace" } }, ada);
     const waiting = await until(() => done<FlowRunView>("automation_run_get", { id: first.run }, assistant.headers), (view) => view.state === "waiting" || view.state === "failed" || view.state === "done");
     assert.deepEqual([waiting.state, waiting.reason], ["waiting", "Waiting for an administrator to approve this flow's use of CRM."]);
     assert.deepEqual([waiting.steps[0].state, waiting.steps[0].waiting?.for, waiting.steps[0].waiting?.connection], ["waiting", "approval", crm.id]);

@@ -74,9 +74,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const audit = (capability: string) => http<{ capability: string; outcome: string; actor: { id: string }; operation?: { service?: string; use?: string; ending?: string; residency?: { action: string; region?: string } } }[]>("admin.audit.list", { capability }, hedy);
     /** A capability as an MCP tool of an app the person signed in: its answer, or its refusal. */
-    const tool = async (who: { headers: Headers }, id: string, input: object) => {
+    const tool = async (who: { headers: Headers }, id: string, input: object, person?: Headers): Promise<{ refused: boolean; text: string; body: any }> => {
       const { body } = await app.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, who.headers);
       assert.ok(body.result, JSON.stringify(body));
+      // What leaves the workspace asks the app's person first (AGP-031): given, the person approves and the call is made again.
+      if (person && body.result.isError && await app.confirm(body.result.structuredContent, person)) return tool(who, id, input);
       return { refused: Boolean(body.result.isError), text: body.result.content[0].text as string, body: body.result.isError ? body.result.structuredContent : JSON.parse(body.result.content[0].text) };
     };
     return { app, hedy, olga, grace, http, setting, outside, own, use, audit, tool };
@@ -99,7 +101,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([failed.status, failed.body.code], [503, "unavailable"]);
     assert.match(failed.body.message, /gpt-4\.1-mini was not asked: your organization keeps documents on its own servers, and Cloud is not one of them\./);
     const app2 = await app.app("Grace's assistant", grace);
-    const viaMcp = await tool(app2, "modelsfixture.document.summarize", { text: "The quarterly report." });
+    const viaMcp = await tool(app2, "modelsfixture.document.summarize", { text: "The quarterly report." }, grace);
     assert.equal(viaMcp.refused, true);
     assert.match(viaMcp.text, /keeps documents on its own servers/);
     // Nothing went outside: the stand-in was asked for the private model only.
@@ -159,7 +161,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([batch.status, batch.body.code, batch.body.detail.state], [429, "rate_limited", "budget"]);
     assert.match(batch.body.message, /your organization's AI budget for this month is used up \(\$0\.\d\d of \$0\.01\)/);
     assert.equal((await asked()).length, before);
-    const viaMcp = await tool(await app.app("Grace's assistant", grace), "modelsfixture.text.summarize", { text: "Ship on Friday.", priority: "batch" });
+    const viaMcp = await tool(await app.app("Grace's assistant", grace), "modelsfixture.text.summarize", { text: "Ship on Friday.", priority: "batch" }, grace);
     assert.deepEqual([viaMcp.refused, viaMcp.body.code], [true, "rate_limited"]);
     // Interactive work warns and goes on.
     const interactive = await summarize("interactive");

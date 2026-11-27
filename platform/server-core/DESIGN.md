@@ -148,6 +148,16 @@ The API binds one `CHAT_PLATFORMS` registry per server. Each installed connector
 
 The API binds `OUTSIDE_TRANSPORT` to the webhook sender's guarded HTTPS connection for identity. It makes one request to a public address, limits each body to 64 KiB, and returns the status, response body and optional `retryAfterMs`. A redirect returns its status to the caller.
 
+## Connections the workers keep (BR6)
+
+Where a platform delivers only over a connection the receiver opens (BRG-061, decision 0071), `keptConnections` (`src/kept-connections.ts`) holds such connections in the processes that run the worker. It knows no platform: a module adds a `KeptConnectionSource` that names the keys of the connections it wants and holds one when asked.
+
+- **One holder.** Each wanted connection is the lease `kept:<source>:<key>` in the cluster's lease table (`ClusterRepository.takeLease`, in the database's time). Every round, 10 seconds by default, the process takes or renews it until 30 seconds later; where it holds it, it opens the connection. The holder is the process, not the machine, so two worker processes of one machine never share a lease.
+- **Taken over.** A clean stop (`stop`, before the worker drains) closes every connection, lets each say where it stands, and gives the lease back: another process takes it at its next round. A process that dies stops renewing; once the lease lapses another takes it. One that was paused past its lease learns at its next round that another holds it and lets go without touching the lease. Two processes may be connected for a moment then; the receiver takes each delivery once by its id, and the source writes only as the holder.
+- **Ended.** A connection that ends is opened again after `max(its afterMs, backoff(attempt))`, the task queue's backoff, its attempts counted again from one after it was connected. It is closed when it is no longer wanted.
+- **Where it runs.** `apps/api` starts it with the worker and stops it first on a clean stop or when the machine is removed; tests drive `round()` themselves.
+- **Sockets.** `OUTSIDE_SOCKET` opens a WebSocket with Node's own client, to `wss:` alone. Node's client takes no lookup of its own, so the address is not checked against private networks as the guarded HTTPS transport checks it; the connector checks the host (Discord's own) instead.
+
 ## Open
 
 - **Which delegated calls leave a record.** The record is written first wherever one is written: every command, every refusal, a query marked `audited`, every call made with a task's credential, and Drive's record of a copy leaving. A plain query an app makes for a person, a list or a search, still leaves none, as for a person. Whether an outside agent's every call is recorded (AGP-042 lists "which capabilities it called") is not settled here; it would multiply the audit log's rows.

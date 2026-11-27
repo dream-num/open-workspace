@@ -30,6 +30,11 @@ Proves: AGT-03, AGT-04, AGT-06's callback.
 
 Proves: CL-10 in `../api/src/worker-roles.test.ts` (a worker killed with a conversion and a document task; another does both once) and the hand-back in `platform/server-core/src/tasks/queue.test.ts`.
 
+## BR6: Kept connections
+
+- [x] Start the kept connections with the worker; stop them first on a clean stop and when the machine is removed.
+- [x] BAT-11: two servers on one PostgreSQL; the one holding Discord's connection stops, the other takes it over, resumes the session, and every mention is handed over once (`../api/src/chat-platform-discord.test.ts`).
+
 ## AP8.2 Chat platform installations
 
 - [x] The standalone worker test starts with deliveries in two organizations and checks that the default and an organization override expire different rows.

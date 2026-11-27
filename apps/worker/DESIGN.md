@@ -26,6 +26,10 @@ startWorker({ tasks, events, idempotency, purge, intervalMs });
 
 The existing hourly purge asks identity which organizations have stored deliveries and applies each organization's current retention period to its received timestamps.
 
+## Kept connections (BR6)
+
+A process that runs the worker starts `KEPT_CONNECTIONS` with it ([server-core](../../platform/server-core/DESIGN.md#connections-the-workers-keep-br6)): one connection per active installation of a platform that delivers over a connection the receiver opens, Discord's Gateway first, held by the one process that holds its lease. A clean stop closes them first, so that the session stays resumable and the lease is given back, then drains the tasks. A process killed stops renewing; another takes the connection over once the lease lapses, 30 seconds at most, and resumes from the last delivery taken.
+
 ## Open
 
 - When the database as a queue stops being enough

@@ -158,6 +158,13 @@ export interface CapabilityRegistry {
    * asks first about it. A refusal for any other reason is thrown, as the call would be refused.
    */
   ask(id: string, input: unknown, context: ExecutionContext): Promise<RequestRef | undefined>;
+  /**
+   * For a step a module runs itself, as a flow's engine runs a call through a connection (X6): takes the call through
+   * the pipeline as `execute` would, making the request a rule that asks first makes, and claims an approved
+   * confirmation for this one act before it is done, so that it happens once (AGP-031). A refusal is thrown as the call
+   * would be refused, with the waiting request in `detail.request`. Answers the confirmation it claimed, if any.
+   */
+  claim(id: string, input: unknown, context: ExecutionContext): Promise<{ confirmedBy?: string }>;
   authorizeResult(id: string, input: unknown, context: ExecutionContext, output: unknown): Promise<void>;
   /**
    * For a route that stands for a capability (`ProgramRoute` in module.ts): takes the call a program's request
@@ -476,6 +483,21 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", recording);
         const asked = error instanceof WorkspaceError ? (error.toBody().detail as { request?: RequestRef } | undefined)?.request : undefined;
         if (asked?.state === "waiting") return asked;
+        throw error;
+      }
+    },
+
+    async claim(id, input, context) {
+      const recording: Recording = { operation: {}, operationId: operationIdOf(context) };
+      try {
+        const { confirmation, askAgain } = await admitted(id, input, context, recording);
+        if (!confirmation) return {};
+        // One whose act ran already holds for that act alone; of two claims at once, one marks it and runs.
+        if (confirmation.usedAt !== undefined || !await options.requests?.used(confirmation.id)) throw await askAgain!();
+        return { confirmedBy: confirmation.id };
+      } catch (error) {
+        noteRefusal(error, context, recording);
+        await audit(id, context, error instanceof WorkspaceError ? error.code : "internal", recording);
         throw error;
       }
     },

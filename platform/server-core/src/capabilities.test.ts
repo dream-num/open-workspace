@@ -641,6 +641,23 @@ test("a module asks its person first whatever the rules say, with why, and the a
   assert.deepEqual(await registry.execute("notes.note.send", { to: ["li@example.com"] }, own()), { id: "sent-2" });
 });
 
+test("a step its module runs itself makes the request, and claims the approved confirmation once before its act (AGP-031, #485)", async () => {
+  const { registry, requests, sent, app, signedIn, refused } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const step = (): ExecutionContext => ({ ...app(), channel: "automation", idempotencyKey: "run-1:/do/0" });
+  const first = await refused(registry.claim("notes.note.send", quote, step()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  assert.equal((await refused(registry.claim("notes.note.send", quote, step()))).detail.request?.id, first.detail.request!.id, "asked again while it waits, the same request");
+  await requests.decide(signedIn(), first.detail.request!.id, "approve");
+  assert.deepEqual(await registry.claim("notes.note.send", quote, step()), { confirmedBy: first.detail.request!.id });
+  // Claimed once: the same act again is asked about anew. Nothing ran through the pipeline; the module acts itself.
+  const again = await refused(registry.claim("notes.note.send", quote, step()));
+  assert.notEqual(again.detail.request?.id, first.detail.request!.id);
+  assert.equal(sent.length, 0);
+  // What nothing asks first about is claimed with no confirmation.
+  assert.deepEqual(await registry.claim("notes.note.send", quote, { ...signedIn(), channel: "automation" }), {});
+});
+
 test("an app cannot show its person's answer itself: only a task carries an approved request's", async () => {
   const { registry, sent, app, refused } = confirming();
   const quote = { to: ["chen@example.com"] };

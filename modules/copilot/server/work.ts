@@ -338,14 +338,19 @@ export function createWork(options: WorkOptions) {
     const why = clip(proposal.why, 500);
     const acting = await actingFor(context, proposal.run ? `copilot.run:${proposal.run}` : `copilot.proposal:${randomUUID()}`);
     await options.agents.prepare(acting);
-    const asked = await registry.ask(proposal.capability, input, askFirst(acting, why, proposal.rule, title));
+    // A proposal is one operation, by a key of its own: the asking and the act its task makes once approved are the
+    // same call, one step in My agents, and confirmed for this proposal alone.
+    const key = `copilot.proposal:${randomUUID()}`;
+    const asked = await registry.ask(proposal.capability, input, askFirst({ ...acting, idempotencyKey: key }, why, proposal.rule, title));
     if (!asked) throw new WorkspaceError("conflict", "Nothing asked about this act.");
     const task = asked.state === "waiting" || asked.state === "approved" ? await tasks?.enqueue(PROPOSAL, {
       capability: proposal.capability, input, effect: proposal.effect, why, ...(proposal.rule ? { rule: proposal.rule } : {}), source: proposal.source,
-      ...(proposal.run ? { run: proposal.run } : {}), title, request: asked.id,
+      ...(proposal.run ? { run: proposal.run } : {}), title, request: asked.id, key,
     }, acting, { idempotencyKey: `proposal:${asked.id}`, priority: "batch", maxAttempts: 3 }) : undefined;
     await record(context, {
-      capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId,
+      // The asking's request id, which the audit's records of the asking and of the task's waiting call carry too: one
+      // step in My agents.
+      capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
       ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
     });
     return { request: asked.id, ...(task ? { task: task.id } : {}) };
@@ -357,7 +362,7 @@ export function createWork(options: WorkOptions) {
    * it with the waiting request and the queue keeps the task waiting; a request that ended otherwise fails it.
    */
   async function runProposal(input: unknown, run: TaskRun) {
-    const given = input as { capability: string; input: Values; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title: string; request: string };
+    const given = input as { capability: string; input: Values; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title: string; request: string; key?: string };
     // A request decided before the task first ran is its answer: declined, lapsed or taken back, nothing is done.
     const standing = await options.requests?.standing(given.request);
     if (standing && standing.state !== "waiting" && standing.state !== "approved") {
@@ -368,7 +373,7 @@ export function createWork(options: WorkOptions) {
     await options.agents.prepare(acting);
     let output: unknown;
     try {
-      output = await registry.execute(given.capability, given.input, askFirst(acting, given.why, given.rule, given.title));
+      output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title));
     } catch (error) {
       const waits = isWorkspaceError(error) && (error.toBody().detail as { request?: { state?: string } } | undefined)?.request?.state === "waiting";
       if (!waits) {

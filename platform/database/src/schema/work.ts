@@ -4,6 +4,8 @@ import type { EventEnvelope } from "@open-workspace/core/event";
 import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRecord } from "@open-workspace/server-core/audit";
 import type { IdempotencyEntry } from "@open-workspace/server-core/idempotency";
+import type { RequestKind, RequestState } from "@open-workspace/core/request";
+import { decidersNow, type RequestRecord } from "@open-workspace/server-core/requests/repository";
 import type { TaskRecord } from "@open-workspace/server-core/tasks/repository";
 import type { Migration } from "./migration.ts";
 
@@ -115,7 +117,47 @@ export const workMigrations: Migration[] = [{
     CREATE INDEX audit_log_resource ON audit_log (workspace_id, resource_id, seq);
     CREATE INDEX audit_log_at ON audit_log (workspace_id, at);
   `,
+}, {
+  // AP3: requests for grants, confirmations, access and exceptions, beside the tasks that wait for them. What a
+  // request is asked by and for is one JSON text; what it is found and decided by are columns. `deciders` holds the
+  // keys of the deciders in turn, each between line feeds, so that "what may I decide" reads the organization's
+  // waiting requests and nothing else. At most one request with a key waits in an organization.
+  id: 250,
+  name: "requests and their decisions",
+  sqlite: requests("INTEGER"),
+  postgres: requests("BIGINT"),
 }];
+
+function requests(big: string) {
+  return `
+  CREATE TABLE requests (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id),
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    key TEXT NOT NULL,
+    asker_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    route TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    deciders TEXT NOT NULL,
+    life_ms ${big} NOT NULL,
+    created_at ${big} NOT NULL,
+    expires_at ${big} NOT NULL,
+    decided_at ${big},
+    decided_by TEXT,
+    reason TEXT,
+    used_at ${big},
+    task_id TEXT
+  );
+  CREATE UNIQUE INDEX requests_waiting ON requests (workspace_id, key) WHERE state = 'waiting';
+  CREATE INDEX requests_key ON requests (workspace_id, key, created_at);
+  CREATE INDEX requests_asker ON requests (workspace_id, asker_id, created_at);
+  CREATE INDEX requests_state ON requests (workspace_id, state, created_at);
+  CREATE INDEX requests_expiry ON requests (state, expires_at);
+  CREATE INDEX requests_decided ON requests (decided_at);
+`;
+}
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const parsed = <T>(text: string | null): T | undefined => text === null ? undefined : JSON.parse(text) as T;
@@ -176,3 +218,27 @@ export const idempotencyRow = (row: IdempotencyRow): IdempotencyEntry => ({
   state: row.state as IdempotencyEntry["state"], ...(row.output !== null ? { output: JSON.parse(row.output) } : {}), createdAt: row.created_at, expiresAt: row.expires_at,
 });
 export { json };
+
+export interface RequestRow {
+  id: string; workspace_id: string; kind: string; state: string; key: string; asker_id: string; body: string; route: string; stage: number; deciders: string;
+  life_ms: number | string; created_at: number | string; expires_at: number | string; decided_at: number | string | null; decided_by: string | null; reason: string | null;
+  used_at: number | string | null; task_id: string | null;
+}
+/** The deciders in turn as the column keeps them: each key between line feeds, so that one is found whole. */
+export const decidersText = (keys: readonly string[]) => keys.length ? `\n${keys.join("\n")}\n` : "";
+export const deciderNeedle = (key: string) => `\n${key}\n`;
+export const requestColumns = "id, workspace_id, kind, state, key, asker_id, body, route, stage, deciders, life_ms, created_at, expires_at, decided_at, decided_by, reason, used_at, task_id";
+export function requestValues(request: RequestRecord) {
+  const { id, workspace, kind, state, key, route, stage, lifeMs, createdAt, expiresAt, decidedAt, decidedBy, reason, usedAt, task, ...body } = request;
+  return [id, workspace, kind, state, key, request.asker.id, JSON.stringify(body), JSON.stringify(route), stage, state === "waiting" ? decidersText(decidersNow(request)) : "",
+    lifeMs, createdAt, expiresAt, decidedAt ?? null, json(decidedBy), reason ?? null, usedAt ?? null, task ?? null];
+}
+export function requestRow(row: RequestRow): RequestRecord {
+  const body = JSON.parse(row.body) as Omit<RequestRecord, "id" | "workspace" | "kind" | "state" | "key" | "route" | "stage" | "lifeMs" | "createdAt" | "expiresAt">;
+  return {
+    id: row.id, workspace: row.workspace_id, kind: row.kind as RequestKind, state: row.state as RequestState, key: row.key, ...body,
+    route: JSON.parse(row.route) as string[][], stage: row.stage, lifeMs: Number(row.life_ms), createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
+    ...(row.decided_at !== null ? { decidedAt: Number(row.decided_at) } : {}), ...(row.decided_by ? { decidedBy: JSON.parse(row.decided_by) as { id: string; name: string } } : {}),
+    ...(row.reason !== null ? { reason: row.reason } : {}), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}), ...(row.task_id !== null ? { task: row.task_id } : {}),
+  };
+}

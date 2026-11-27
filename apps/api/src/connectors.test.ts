@@ -339,6 +339,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const own = { name: "My notes server", address: `${sales.base}/mcp`, signIn: { kind: "key" }, key: "key-ada", allow: ["list_opportunities"] };
     // Off by default: Settings offers no adding, and adding is refused with the setting's name.
     assert.equal((await w.offeredTo(ada)).mayAdd, false);
+    // Adding a server reaches outside, so her assistant is asked first; Ada confirms, and the call is then refused by
+    // the setting. The confirmation holds for that one act until it has run.
+    const asked = await tool("automation_connector_add", own, assistant.headers);
+    const request = /Request ([0-9a-f-]{36}) waits for a decision/.exec(asked.text)?.[1];
+    assert.ok(asked.isError && request, asked.text);
+    await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
     const refused = await tool("automation_connector_add", own, assistant.headers);
     assert.equal(refused.isError, true);
     assert.match(refused.text, /automation\.peopleAddServers/);

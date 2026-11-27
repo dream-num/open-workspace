@@ -20,6 +20,7 @@ export default {
   "notifications.source.office": "文档中的评论",
   "notifications.source.notifications": "测试通知",
   "notifications.source.notices": "组织公告",
+  "notifications.source.requests": "待你决定的申请，以及你的申请的答复",
   "notifications.desktop.title": "桌面通知",
   "notifications.desktop.label": "在桌面上显示通知",
   "notifications.desktop.note": "只要此浏览器中打开着工作区，就会显示每条新通知。",

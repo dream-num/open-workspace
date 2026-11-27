@@ -406,8 +406,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         await refuses("apfixture.file.process", { id }, "forbidden", "ask_resource_owner", service);
         await setting("copilot.agentWriteActions", "ask", channel === "http" ? 0 : 2);
         try {
-          const policy = await refuses("apfixture.file.process", { id }, "forbidden", "forbidden_by_policy", service);
-          assert.deepEqual([policy.rule, policy.level], ["copilot.agentWriteActions", "organization"]);
+          // Access comes before asking: nobody is asked to confirm what the account may not do.
+          await refuses("apfixture.file.process", { id }, "forbidden", "ask_resource_owner", service);
+          assert.equal((await api.capability("drive.access.grant", { id, subject: { kind: "user", id: account.id }, role: "editor" }, owner)).status, 200);
+          // A rule a level set asks those who answer for the account, with ask_admin and the request (requirements, section 13).
+          const asked = await refuses("apfixture.file.process", { id }, "forbidden", "ask_admin", service);
+          assert.equal(asked.request.state, "waiting");
+          const seen = await api.capability("workspace.request.get", { id: asked.request.id }, owner);
+          assert.deepEqual([seen.status, seen.body.kind, seen.body.asker.kind, seen.body.mayDecide, seen.body.deciders, seen.body.rule],
+            [200, "confirmation", "service", true, [{ kind: "managers", type: "identity.serviceaccount", id: account.id }], { key: "copilot.agentWriteActions", level: "organization" }]);
+          assert.equal((await api.capability("workspace.request.decide", { id: asked.request.id, decision: "approve" }, member)).status, 404, "another member does not answer for it");
+          assert.equal((await api.capability("workspace.request.decide", { id: asked.request.id, decision: "approve" }, owner)).status, 200);
+          const before = effects;
+          const confirmed = await call("apfixture.file.process", { id }, service);
+          assert.equal(confirmed.ok, true, confirmed.value?.message);
+          await tasks.tick();
+          await tasks.idle();
+          assert.equal(effects, before + 1, "confirmed, the account's work ran once");
         } finally { await setting("copilot.agentWriteActions", "allowed", channel === "http" ? 1 : 3); }
         assert.equal((await api.capability(serviceAccountCapabilities.update.id, { id: account.id, expectedVersion: account.version, scopes: ["read"] }, owner)).status, 200);
         const limited = await api.token({ grant_type: "client_credentials", client_id: account.id, client_secret: credential.secret! });

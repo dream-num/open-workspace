@@ -229,25 +229,33 @@ scenario("separate grants can repeat their own writes while a one-time subscript
   assert.equal(await folder(a.headers, "First plans"), first);
   assert.equal(await folder(b.headers, "Second plans"), second);
   const input = { address: "http://127.0.0.1:12345/events", types: ["files.file.created"], resource: { type: "drive.file", id: first } };
-  const noKey = await invoke(a.headers, "workspace_subscription_create", input);
+  // Sending events to an outside address is asked about first: Ada confirms each operation, and the same call then runs.
+  const confirmed = async (given: object) => {
+    const asked = await invoke(a.headers, "workspace_subscription_create", given);
+    assert.deepEqual([asked.isError, asked.structuredContent.detail.resolution, asked.structuredContent.detail.request.state], [true, "approve_yourself", "waiting"]);
+    assert.equal((await capability("workspace.request.decide", { id: asked.structuredContent.detail.request.id, decision: "approve" }, ada)).status, 200);
+    return invoke(a.headers, "workspace_subscription_create", given);
+  };
+  const noKey = await confirmed(input);
   assert.ok(!noKey.isError);
-  const initial = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
+  const initial = await confirmed({ ...input, idempotencyKey: "notify" });
   assert.ok(!initial.isError);
   const subscription = JSON.parse(initial.content[0].text);
   assert.ok(typeof subscription.secret === "string" && subscription.secret.length > 20);
   const again = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
   assert.equal(again.structuredContent.code, "conflict");
+  // Each confirmed creation ran under its confirmation's own key, and neither receipt keeps the one-time secret.
   const sql = "SELECT output FROM idempotency_keys WHERE capability = 'workspace.subscription.create'";
   if (variables.WORKSPACE_DATABASE === "postgres") {
     const { Client } = await import("pg");
     const client = new Client({ connectionString: variables.WORKSPACE_DATABASE_URL });
     await client.connect();
-    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null"]); }
+    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null", "null"]); }
     finally { await client.end(); }
   } else {
     const { default: Database } = await import("libsql");
     const db = new Database(join(variables.WORKSPACE_DATA, "workspace.sqlite"), { readonly: true });
-    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null"]); }
+    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null", "null"]); }
     finally { db.close(); }
   }
   const bob = await person("bob", "member");

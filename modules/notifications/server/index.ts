@@ -18,6 +18,8 @@ import { testEndpoints } from "./push/endpoints.ts";
 import { createFcm } from "./push/fcm.ts";
 import { createHonor, createHuawei, createOppo, createVivo, createXiaomi } from "./push/makers.ts";
 import { NOTICE_APP, noticeCapabilities } from "./notices.ts";
+import { REQUEST_APP, requestContext, requestNotification } from "./requests.ts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { createRenderer, loadRenderer } from "./render.ts";
 import { NOTIFICATIONS_REPOSITORY } from "./repository.ts";
 import { createNotifications } from "./service.ts";
@@ -37,7 +39,7 @@ import { appOf, handleEvent, listenedTypes } from "./sources.ts";
 export const notifications: ServerModule = {
   manifest: {
     id: "notifications", version: "0.1.0", platform: PLATFORM_API,
-    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES],
+    requires: [NOTIFICATIONS_REPOSITORY, CONFIGURATION, TASKS], optional: [EVENTS, LOCALIZATION, MEMBERSHIPS, IDENTITY, AUTHORIZATION, OUTBOUND_MAIL, CAPABILITIES, REQUESTS],
     provides: [NOTIFICATIONS], configuration: notificationSettings, events: [...notificationEvents, ...noticeEvents],
   },
   async start({ config, app, isOn, modules = [] }, services) {
@@ -61,6 +63,12 @@ export const notifications: ServerModule = {
     // Administrators' notices are listed under an app of their own, which each person can choose about (K3).
     service.source(NOTICE_APP);
     services.provide(NOTIFICATIONS, service);
+    // Requests are told to whoever may decide them and to whoever asked, under an app of their own (AP3).
+    const requests = services.find(REQUESTS);
+    if (requests) {
+      service.source(REQUEST_APP);
+      requests.listen(async (news) => { await service.notify(requestContext(news.request.workspace), requestNotification(news)); });
+    }
 
     // A person's notifications are theirs alone: events about an inbox reach its person and nobody else (K2).
     services.find(AUTHORIZATION)?.register({

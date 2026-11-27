@@ -3,9 +3,11 @@ import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { RequestRecord, RequestRepository } from "@open-workspace/server-core/requests/repository";
 import type { TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
-  auditColumns, auditRow, auditValues, envelopeOf, idempotencyRow, json, taskColumns, taskRow, taskValues, type AuditRow, type IdempotencyRow, type TaskRow,
+  auditColumns, auditRow, auditValues, deciderNeedle, decidersText, envelopeOf, idempotencyRow, json, requestColumns, requestRow, requestValues, taskColumns, taskRow, taskValues,
+  type AuditRow, type IdempotencyRow, type RequestRow, type TaskRow,
 } from "../schema/work.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -35,6 +37,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
     WHERE id = ? AND state = 'running' AND lease_owner = ?`);
   const cancelWaiting = sql(`UPDATE tasks SET state = 'cancelled', ended_at = ?, waiting_for = NULL WHERE id = ? AND state IN (${WAITING})`);
   const cancelRunning = sql("UPDATE tasks SET cancel_requested = 1 WHERE id = ? AND state = 'running'");
+  const wake = sql("UPDATE tasks SET run_after = ? WHERE id = ? AND state = 'waiting'");
   const retry = sql("UPDATE tasks SET state = 'queued', attempts = 0, run_after = ?, error = NULL, ended_at = NULL, cancel_requested = 0 WHERE id = ? AND state IN ('failed', 'cancelled')");
   const counts = sql("SELECT queue, state, COUNT(*) AS count FROM tasks GROUP BY queue, state ORDER BY queue, state");
   const one = (row: unknown) => row ? taskRow(row as TaskRow) : undefined;
@@ -76,6 +79,7 @@ export function sqliteTasks(database: SqliteDatabase): TaskRepository {
       if (!cancelWaiting.run(at, id).changes) cancelRunning.run(id);
       return one(get.get(id));
     },
+    wake: (id, at) => wake.run(at, id).changes > 0,
     retry: (id, at) => { retry.run(at, id); return one(get.get(id)); },
     purge: (before) => void sql("DELETE FROM tasks WHERE ended_at IS NOT NULL AND ended_at < ?").run(before),
     counts: () => counts.all() as { queue: string; state: TaskState; count: number }[],
@@ -170,5 +174,46 @@ export function sqliteIdempotency(database: SqliteDatabase): IdempotencyReposito
     complete: (workspace, actor, key, output) => void complete.run(json(output) ?? "null", workspace, actor, key),
     release: (workspace, actor, key) => void release.run(workspace, actor, key),
     sweep: (now) => void sweep.run(now),
+  }, { joins: true });
+}
+
+export function sqliteRequests(database: SqliteDatabase): RequestRepository {
+  const sql = (text: string) => database.prepare(text);
+  const add = sql(`INSERT INTO requests (${requestColumns}) VALUES (${requestColumns.split(",").map(() => "?").join(", ")}) ON CONFLICT DO NOTHING`);
+  const get = sql("SELECT * FROM requests WHERE id = ?");
+  const waiting = sql("SELECT * FROM requests WHERE workspace_id = ? AND key = ? AND state = 'waiting'");
+  const latest = sql("SELECT * FROM requests WHERE workspace_id = ? AND key = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const end = sql("UPDATE requests SET state = ?, decided_at = ?, decided_by = ?, reason = ?, deciders = '' WHERE id = ? AND state = 'waiting'");
+  const advance = sql("UPDATE requests SET stage = ?, expires_at = ?, deciders = ? WHERE id = ? AND state = 'waiting' AND stage = ?");
+  const use = sql("UPDATE requests SET used_at = ? WHERE id = ? AND state = 'approved' AND used_at IS NULL");
+  const expired = sql("SELECT * FROM requests WHERE state = 'waiting' AND expires_at <= ? ORDER BY expires_at, id LIMIT ?");
+  const decidedSince = sql("SELECT * FROM requests WHERE task_id IS NOT NULL AND decided_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?");
+  const one = (row: unknown) => row ? requestRow(row as RequestRow) : undefined;
+  return repositoryOf<RequestRepository>(database, {
+    add: (request: RequestRecord) => add.run(...requestValues(request)).changes ? one(get.get(request.id))! : one(waiting.get(request.workspace, request.key))!,
+    get: (id) => one(get.get(id)),
+    latest: (workspace, key) => one(latest.get(workspace, key)),
+    list: ({ workspace, asker, deciders, states, limit }) => {
+      const where = ["workspace_id = ?"];
+      const values: unknown[] = [workspace];
+      if (asker) { where.push("asker_id = ?"); values.push(asker); }
+      if (deciders) {
+        if (!deciders.length) return [];
+        where.push(`state = 'waiting' AND (${deciders.map(() => "instr(deciders, ?) > 0").join(" OR ")})`);
+        values.push(...deciders.map(deciderNeedle));
+      }
+      if (states?.length) { where.push(`state IN (${states.map(() => "?").join(", ")})`); values.push(...states); }
+      return (sql(`SELECT * FROM requests WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values, limit) as RequestRow[]).map(requestRow);
+    },
+    end: (id, change) => end.run(change.state, change.at, json(change.by), change.reason ?? null, id).changes ? one(get.get(id)) : undefined,
+    advance: (id, from, expiresAt) => {
+      const request = one(get.get(id));
+      if (!request || from + 1 >= request.route.length) return false;
+      return advance.run(from + 1, expiresAt, decidersText(request.route[from + 1]), id, from).changes > 0;
+    },
+    use: (id, at) => use.run(at, id).changes > 0,
+    expired: (now, limit) => (expired.all(now, limit) as RequestRow[]).map(requestRow),
+    decidedSince: (since, limit) => (decidedSince.all(since, limit) as RequestRow[]).map(requestRow),
+    purge: (before) => void sql("DELETE FROM requests WHERE decided_at IS NOT NULL AND decided_at < ?").run(before),
   }, { joins: true });
 }

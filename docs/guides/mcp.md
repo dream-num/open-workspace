@@ -42,6 +42,9 @@ Modules contribute them when they start ([platform/server-core/src/capabilities.
 | `admin.brand.settings.get`, `admin.brand.update`, `admin.brand.image.set` | Where administration is opened | Admin › Account › Brand: each part of the brand with where it comes from and the version a change names; a change of several parts together, all or none; a logo or mark sent as a PNG, JPEG, GIF or WebP picture within the organization's limits, never SVG. A color text cannot be read in is refused with the contrast measured. Each change publishes `admin.brand.changed` |
 | `workspace.task.get`, `workspace.task.list` | `workspace_task_get`, `workspace_task_list` | Where the caller's tasks stand: queued with their position, running, waiting for a service, retrying, done with the output, failed with the reason, cancelled |
 | `workspace.task.cancel` | `workspace_task_cancel` | Stops a task: at once while it waits, as soon as it can while it runs |
+| `workspace.request.list`, `workspace.request.get` | `workspace_request_list`, `workspace_request_get` | The requests the caller made (`role: "asker"`) or may decide now (`role: "decider"`), and where one stands: waiting with who decides and until when, approved, declined with the reason, lapsed or cancelled |
+| `workspace.request.cancel` | `workspace_request_cancel` | Takes back a request the caller made, while it waits |
+| `drive.access.request` | `drive_access_request` | Asks whoever may grant it for access to a file the caller cannot open or can only read: its owner, a shared drive's managers, then the organization's administrators. Answers the request to follow |
 | `workspace.subscription.create`, `.list`, `.get`, `.update`, `.delete`, `.rotate` | `workspace_subscription_create` and the others | Subscribes an address to kinds of event, narrowed by a resource, delivered as CloudEvents signed by Standard Webhooks; for apps and administrators ([extending.md](extending.md#outside-programs-subscriptions-and-callbacks)) |
 | `workspace.subscription.test` | `workspace_subscription_test` | Sends a test delivery, as a task |
 | `workspace.delivery.list` | `workspace_delivery_list` | A subscription's log of attempts |
@@ -268,6 +271,16 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials https://wor
 ```
 
 The token lasts an hour and there is no refresh token: the program asks again. The tools it is listed are those of a caller that reads and writes; the files it reaches are those it was given a role on by name, and nothing of another organization exists for it. Its changes carry its name in the audit log. Administration is listed and served for it only when an administrator gave it `administer` and the organization opened administration to programs.
+
+## When a call is asked about first
+
+A refusal keeps its code and says the way out in `detail.resolution` (AGP-034). Where someone can be asked, the workspace asks them and the refusal carries the request: `detail.request` with its `id`, its `state`, the `link` of the workspace page that decides it and, while it waits, `expiresAt`.
+
+- **`approve_yourself` with a request.** A rule says to ask first before this act: by default, an act of an app acting for a person that leaves the workspace or cannot be undone (decision 0042). The person is told and decides on the page, signed in. Then make the same call again with the same input: it runs once, however often it is approved or retried. A changed recipient, attachment or resource is another act and asks again, and so does the same call under another `idempotencyKey`, which names another operation. An app does not decide: `workspace.request.decide` is served to the signed-in person alone.
+- **`ask_resource_owner` with a request.** The person's own access falls short. Whoever may grant it by the resource's rules was asked: a file's owner, a shared drive's managers, then the organization's administrators. Once approved, the same call goes through.
+- **`ask_admin` with a request.** A service account's act that a rule a level set asks first about: those who answer for the account decide.
+
+Follow a request with `workspace.request.get`. One nobody decides within its life, 7 days unless the organization set another, lapses and says so. A task whose step is refused this way does not fail: it waits, says which request it waits for in `waitingFor`, and goes on when the request is approved, or fails with the reason when it is declined or lapses.
 
 ## What is not there
 

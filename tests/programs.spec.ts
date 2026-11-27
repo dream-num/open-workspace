@@ -45,6 +45,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     }
   }
   expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_eventtype_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+    // Requests are the host's too (AP3): a program follows and takes back what it asked; deciding is the signed-in person's.
+    "workspace_request_list", "workspace_request_get", "workspace_request_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
@@ -62,7 +64,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
-    "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
+    "drive_access_get", "drive_access_explain", "drive_access_request", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",

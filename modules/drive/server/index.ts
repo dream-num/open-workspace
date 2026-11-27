@@ -28,6 +28,8 @@ import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
+import { driveAccessRequests } from "./requests.ts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
 import { documentsOf, type Announce } from "./documents.ts";
@@ -100,7 +102,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG, REQUESTS], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -759,6 +761,9 @@ export const files: ServerModule = {
         nameOf: async (workspace, userId) => (await memberships?.people(workspace, [userId]).catch(() => []))?.[0]?.name ?? userId,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
+      // Asking for access one does not have, routed and answered by Drive's own rules (AGP-033).
+      const requests = services.find(REQUESTS);
+      if (requests) capabilities.push(...driveAccessRequests({ repository, authorization, requests, memberships }));
     }
     return {
       status: (): ModuleStatus["files"] => ({ ready: true }), capabilities,

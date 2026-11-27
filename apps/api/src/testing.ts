@@ -108,7 +108,19 @@ export async function accountsServer(context: TestContext, variables: Record<str
     const tokens = (await token({ grant_type: DEVICE_GRANT, client_id: client, device_code: started.device_code })).body;
     return { client, tokens, headers: bearer(tokens.access_token) };
   }
-  return { server, database, config, data, call, token, form, capability, mcp, person, organization, app, approval };
+  /**
+   * The person's yes to what their app was asked about first (AGP-031): by default an act of an app that leaves the
+   * workspace or cannot be undone is refused with a request for its confirmation. This approves the request a refusal
+   * carries, signed in as the person, and answers whether there was one waiting: the same call may then be made again.
+   */
+  async function confirm(refusal: unknown, who: Headers) {
+    const request = (refusal as { detail?: { request?: { id?: string; state?: string } } } | undefined)?.detail?.request;
+    if (!request?.id || request.state !== "waiting") return false;
+    const decided = await capability("workspace.request.decide", { id: request.id, decision: "approve" }, who);
+    if (decided.status !== 200) throw new Error(`The confirmation was not approved: ${JSON.stringify(decided.body)}`);
+    return true;
+  }
+  return { server, database, config, data, call, token, form, capability, mcp, person, organization, app, approval, confirm };
 }
 
 type Call = (id: string, input: object) => Promise<{ status: number; body: any }>;

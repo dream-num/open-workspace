@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { readReturn } from "@open-workspace/core/navigation";
 import { linkRoute, sessionScope, useSession } from "./account";
-import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, viewFor, type AppManifest } from "./apps";
+import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
@@ -167,12 +167,14 @@ export function Workspace() {
     ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
     : undefined;
   if (!files || (landing && !error)) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;
-  if (first === "open") {
-    return linked ? <main className="message" role="status"/>
-      : <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
-  }
+  // A file that opens nothing for this person may be one they can ask for: the app that keeps files says how (AGP-033).
+  const Unavailable = scope !== "offline" && id ? unavailableFileOf() : undefined;
+  const unavailable = <main className="message"><h1>{t("workspace.fileUnavailable")}</h1>
+    {Unavailable && id && <Suspense fallback={null}><Unavailable key={id} id={id}/></Suspense>}
+    <a href="#/files">{t("workspace.backToFiles")}</a></main>;
+  if (first === "open") return linked ? <main className="message" role="status"/> : unavailable;
   if (opening) {
-    if (!file) return <main className="message"><h1>{t("workspace.fileUnavailable")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
+    if (!file) return unavailable;
     // A file can outlive its app: the catalog keeps it, and it opens again once the app is installed.
     if (!kind) return <main className="message"><h1>{t("workspace.theAppThatOpensThisFile")}</h1><a href="#/files">{t("workspace.backToFiles")}</a></main>;
     const refused = off(appOfKind(file.kind));

@@ -19,10 +19,14 @@ export interface KeptChatSession {
   /** Sends a request the connector built with the installation's bearer, through the guarded outside transport. */
   send(request: Extract<PlatformRequest, { kind: "request" }>): Promise<PlatformResponse>;
   now(): number;
-  /** The connection receives; `resume` is where a following one resumes from. */
-  connected(resume: string): Promise<void>;
-  /** Hands one delivery to the receiver with where a following connection resumes after it, once it is taken. */
+  /** The connection receives; `resume` is where a following one resumes from. `notes` are what the platform said of
+   * the app that an administrator should know (`keptConnectionNotes`), where the connection asked. */
+  connected(resume: string, notes?: string[]): Promise<void>;
+  /** Hands one delivery to the receiver with where a following connection resumes after it, once it is taken. Throws
+   * where the receiver did not take it; the connection then ends and resumes from the last delivery taken. */
   deliver(delivery: PlatformDelivery, resume: string): Promise<void>;
+  /** Where a following connection resumes, after what was received and passed over without a delivery. */
+  progress(resume: string): Promise<void>;
 }
 
 /** Why a held connection ended. */
@@ -35,7 +39,9 @@ export interface KeptChatEnd extends KeptConnectionEnd {
 
 /** Present on a platform that delivers only over a connection the receiver opens, such as Discord's Gateway. */
 export interface KeptChatConnection {
-  /** Holds one installation's connection until it ends or `session.signal` aborts. */
+  /** Holds one installation's connection until it ends or `session.signal` aborts. Aborted because the connection is no
+   * longer wanted (`signal.reason` `unwanted`: the installation was turned off, removed or given other credentials), it
+   * ends the platform's session too; otherwise it leaves the session for the next holder to resume. */
   hold(session: KeptChatSession): Promise<KeptChatEnd>;
 }
 

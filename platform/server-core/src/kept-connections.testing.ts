@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import type { ClusterRepository } from "./cluster/repository.ts";
+import { keptConnections, type KeptConnectionSource, type KeptConnectionStatus } from "./kept-connections.ts";
+
+/*
+ * The keeper with real clocks and short leases (300 ms; a holder treats its lease as lapsed 60 ms early): one holder
+ * per connection, a clean stop handing over at once, a holder that stops renewing (paused, cut off from the database,
+ * or killed without giving its leases back) closing its connection by its own deadline and never opening it again,
+ * while another takes it over under a later fence.
+ */
+
+const leaseMs = 300;
+
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 300 && !check(); i++) await wait(5);
+  assert.ok(check(), what);
+}
+
+/** A source whose connections stay open until aborted, or end at once when `failing` names them. */
+function source(wanted: string[], options: { afterMs?: number } = {}) {
+  const open = new Map<string, number>();
+  const reports: [string, KeptConnectionStatus][] = [];
+  const failing = new Set<string>();
+  const aborts: unknown[] = [];
+  const fences = new Map<string, number[]>();
+  let holds = 0;
+  const entry: KeptConnectionSource = {
+    name: "test",
+    wanted: async () => wanted,
+    async hold(key, { signal, fence, report }) {
+      holds++;
+      fences.set(key, [...fences.get(key) ?? [], fence]);
+      if (failing.has(key)) return { reason: "dropped", ...(options.afterMs === undefined ? {} : { afterMs: options.afterMs }) };
+      await report({ state: "connected" });
+      open.set(key, fence);
+      await new Promise<void>((resolve) => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
+      aborts.push(signal.reason);
+      open.delete(key);
+      return { reason: "stopped" };
+    },
+    async report(key, status) { reports.push([key, status]); },
+  };
+  return { entry, open, reports, failing, aborts, fences, holds: () => holds, wanted };
+}
+
+/** The lease store, with a switch that makes renewing throw, as a database that cannot be reached does. */
+function wrap(real: ClusterRepository) {
+  let broken = false;
+  const leases: ClusterRepository = { ...real, async takeLease(...args) {
+    if (broken) throw new Error("The database cannot be reached.");
+    return real.takeLease(...args);
+  } };
+  return { leases, break: (on = true) => { broken = on; } };
+}
+
+/**
+ * The keeper's scenarios on one store of leases: the memory one here, SQLite's and PostgreSQL's in platform/database.
+ * `make` answers an empty store each time.
+ */
+export function keptConnectionsContract(name: string, make: () => Promise<ClusterRepository>) {
+  const store = async () => wrap(await make());
+  const keeper = (leases: ClusterRepository, holder: string, backoff = 5) => keptConnections({ leases, holder, leaseMs, intervalMs: 60_000, backoff: () => backoff });
+
+  test(`${name}: one process holds each connection, gives it back on a clean stop, and the next holds it under a later fence`, async () => {
+    const { leases } = await store();
+    const first = source(["a", "b"]), second = source(["a", "b"]);
+    const one = keeper(leases, "one"), two = keeper(leases, "two");
+    one.add(first.entry);
+    two.add(second.entry);
+    await one.round();
+    await two.round();
+    await until(() => first.open.size === 2, "the first holds both");
+    assert.deepEqual(two.held("test"), [], "the second holds nothing the first holds");
+    const lease = await one.leaseOf("test", "a");
+    assert.equal(lease?.holder, "one");
+    assert.equal(lease?.fence, first.open.get("a"), "the fence is when the lease was taken");
+
+    // A connection no longer wanted is closed as unwanted and its lease given back.
+    first.wanted.splice(1, 1);
+    await one.round();
+    await until(() => !first.open.has("b"), "b closed");
+    assert.deepEqual(first.aborts, ["unwanted"]);
+    await wait(5);
+    assert.equal(await one.leaseOf("test", "b"), undefined);
+
+    await one.stop();
+    assert.equal(first.open.size, 0);
+    assert.deepEqual(first.aborts, ["unwanted", "stopping"]);
+    assert.equal(await one.leaseOf("test", "a"), undefined, "given back");
+    await wait(2);
+    await two.round();
+    await until(() => second.open.size === 2, "the second takes both at once");
+    assert.ok(second.open.get("a")! > first.fences.get("a")![0], "a later fence");
+    await two.stop();
+  });
+
+  test(`${name}: a holder that stops renewing closes by its own deadline and never opens again, and another takes over`, async () => {
+    const { leases } = await store();
+    // The first's connection ends and waits longer than its lease before opening again: as a process paused past its lease.
+    const first = source(["a"], { afterMs: 2 * leaseMs }), second = source(["a"]);
+    const one = keeper(leases, "one"), two = keeper(leases, "two");
+    one.add(first.entry);
+    two.add(second.entry);
+    first.failing.add("a");
+    await one.round();
+    await until(() => first.holds() === 1, "held once");
+    // The first is not renewed again: paused, cut off, or killed without giving its lease back.
+    await wait(leaseMs + 20);
+    await two.round();
+    await until(() => second.open.has("a"), "the second takes it over once the lease lapsed");
+    assert.ok(second.fences.get("a")![0] > first.fences.get("a")![0]);
+    // When the first wakes from its wait, its deadline has passed: it opens nothing again.
+    first.failing.delete("a");
+    await wait(2 * leaseMs);
+    assert.equal(first.holds(), 1, "never held again");
+    assert.deepEqual(one.held("test"), []);
+    // Its next round finds the lease another's, renewed meanwhile, and touches nothing.
+    await two.round();
+    await one.round();
+    assert.equal((await two.leaseOf("test", "a"))?.holder, "two");
+    assert.equal(first.open.size, 0);
+    await one.stop();
+    assert.equal((await two.leaseOf("test", "a"))?.holder, "two", "stopping does not give back what another holds");
+    await two.stop();
+  });
+
+  test(`${name}: a renewal that throws leaves the connection open only until its deadline`, async () => {
+    const { leases, break: breakStore } = await store();
+    const only = source(["a"]);
+    const one = keeper(leases, "one");
+    one.add(only.entry);
+    await one.round();
+    await until(() => only.open.has("a"), "open");
+    breakStore();
+    await one.round();
+    assert.ok(only.open.has("a"), "still open within the lease");
+    await until(() => !only.open.has("a"), "closed by its deadline");
+    assert.deepEqual(only.aborts, ["lost"]);
+    assert.equal(only.holds(), 1);
+    // Once the database answers again, the next round takes it back.
+    breakStore(false);
+    await one.round();
+    await until(() => only.open.has("a"), "open again");
+    await one.stop();
+  });
+
+  test(`${name}: each process takes its share of new connections, and one more`, async () => {
+    const { leases } = await store();
+    const keys = ["a", "b", "c", "d", "e", "f"];
+    const idle = keeper(leases, "idle"), one = keeper(leases, "one"), two = keeper(leases, "two");
+    idle.add(source([]).entry);
+    const first = source(keys), second = source(keys);
+    one.add(first.entry);
+    two.add(second.entry);
+    await idle.round();
+    await one.round();
+    assert.equal(one.held("test").length, 4, "two processes known: 6 / 2 + 1");
+    await two.round();
+    assert.equal(two.held("test").length, 2, "the rest");
+    await Promise.all([idle.stop(), one.stop(), two.stop()]);
+  });
+
+  test(`${name}: a connection that ends is opened again after its backoff, and says why while it waits`, async () => {
+    const { leases } = await store();
+    const only = source(["a"]);
+    only.failing.add("a");
+    const one = keptConnections({ leases, holder: "one", leaseMs: 60_000, intervalMs: 60_000, backoff: () => 10 });
+    one.add(only.entry);
+    await one.round();
+    await wait(60);
+    assert.ok(only.holds() >= 3, "it was opened again");
+    assert.deepEqual(only.reports[0], ["a", { state: "reconnecting", reason: "dropped" }]);
+    only.failing.delete("a");
+    await until(() => only.open.has("a"), "connected");
+    assert.deepEqual(only.reports.at(-1), ["a", { state: "connected" }]);
+    await one.stop();
+    assert.equal(only.open.size, 0);
+  });
+}

@@ -25,6 +25,22 @@ export interface KeptConnectionEnd {
   afterMs?: number;
 }
 
+/** Why a held connection was aborted, as its signal's `reason`: no longer wanted, the process stopping, or its lease lost. */
+export const keptConnectionAborts = { unwanted: "unwanted", stopping: "stopping", lost: "lost" } as const;
+
+/** What a holder is given with each connection it holds. */
+export interface KeptConnectionHold {
+  /** Aborted with one of `keptConnectionAborts` as its reason. */
+  signal: AbortSignal;
+  /**
+   * The fencing token: when this process took the connection's lease, in the database's time. A later holder's is
+   * greater, so what a holder writes about the connection names it, and a write from one that was replaced matches
+   * nothing.
+   */
+  fence: number;
+  report(status: KeptConnectionStatus): Promise<void>;
+}
+
 export interface KeptConnectionSource {
   /** Unique among sources; the start of the names of its leases. */
   name: string;
@@ -34,9 +50,9 @@ export interface KeptConnectionSource {
    * Holds one connection until it ends or `signal` aborts, telling `report` when it is connected. Asked again after
    * it ends, for as long as this process holds its lease. Throwing is an end with the reason `unreachable`.
    */
-  hold(key: string, signal: AbortSignal, report: (status: KeptConnectionStatus) => Promise<void>): Promise<KeptConnectionEnd>;
+  hold(key: string, held: KeptConnectionHold): Promise<KeptConnectionEnd>;
   /** Told when a connection held here ended and waits to be opened again. */
-  report?(key: string, status: KeptConnectionStatus): Promise<void>;
+  report?(key: string, status: KeptConnectionStatus, fence: number): Promise<void>;
 }
 
 export interface KeptConnections {
@@ -44,7 +60,7 @@ export interface KeptConnections {
   readonly holder: string;
   add(source: KeptConnectionSource): void;
   /** Which process holds a connection's lease, and until when, or nothing when none holds it now. */
-  leaseOf(source: string, key: string): Promise<{ holder: string; until: number } | undefined>;
+  leaseOf(source: string, key: string): Promise<{ holder: string; until: number; fence: number } | undefined>;
   /** The keys this process holds now, by source: for tests and measures. */
   held(source: string): string[];
   /** Starts the rounds, the first at once. */
@@ -72,18 +88,37 @@ export interface OutsideSocketEvents {
   /** Once, however it ended; 1006 when the connection was lost without a closing handshake. */
   close(code: number, reason: string): void;
 }
-export type OpenOutsideSocket = (url: string, on: OutsideSocketEvents) => OutsideSocket;
+/**
+ * Opens a WebSocket to `url`, which must be `wss:` and on one of `hosts`: a name there allows itself and its
+ * subdomains (`discord.gg` allows `gateway.discord.gg`). A connector names its platform's own hosts, so that a
+ * connection never goes where an answer it read points to unless it is the platform's.
+ */
+export type OpenOutsideSocket = (url: string, on: OutsideSocketEvents, hosts: readonly string[]) => OutsideSocket;
 
-/** How the server opens an outside WebSocket: `openPublicSocket`, or a stand-in in tests. */
-export const OUTSIDE_SOCKET = token<OpenOutsideSocket>("workspace.outside-socket", "WebSockets to outside wss addresses");
+/** How the server opens an outside WebSocket: `openPublicSocket`, or a stand-in in tests, behind `guardOutsideSocket`. */
+export const OUTSIDE_SOCKET = token<OpenOutsideSocket>("workspace.outside-socket", "WebSockets to the outside wss hosts a connector names");
+
+/** Whether `url` is `wss:`, without credentials, on one of `hosts` or a subdomain of one. */
+export function allowedSocketAddress(url: string, hosts: readonly string[]) {
+  const address = URL.parse(url);
+  if (address?.protocol !== "wss:" || address.username || address.password) return false;
+  const name = address.hostname.toLowerCase();
+  return hosts.some((host) => host.length > 0 && (name === host.toLowerCase() || name.endsWith("." + host.toLowerCase())));
+}
+
+/** Refuses an address that is not `wss:` on the hosts given, whatever opens the socket behind it. */
+export function guardOutsideSocket(open: OpenOutsideSocket): OpenOutsideSocket {
+  return (url, on, hosts) => {
+    if (!allowedSocketAddress(url, hosts)) throw new Error("An outside WebSocket must use wss and one of the hosts its connector names.");
+    return open(url, on, hosts);
+  };
+}
 
 /**
- * Node's WebSocket, to `wss:` addresses only. Which hosts a platform's connection may reach is its connector's to
- * check: unlike the guarded HTTPS transport, Node's client takes no lookup of its own, so the address is not checked
- * against private networks here (connectors/discord accepts Discord's own hosts alone).
+ * Node's WebSocket. Node's client takes no lookup of its own, so the address is not checked against private networks
+ * as the guarded HTTPS transport checks it: only the hosts a connector names are reached.
  */
-export const openPublicSocket: OpenOutsideSocket = (url, on) => {
-  if (URL.parse(url)?.protocol !== "wss:") throw new Error("An outside WebSocket must use wss.");
+export const openPublicSocket: OpenOutsideSocket = guardOutsideSocket((url, on) => {
   const socket = new WebSocket(url);
   let closed = false;
   const end = (code: number, reason: string) => { if (!closed) { closed = true; on.close(code, reason); } };
@@ -95,16 +130,23 @@ export const openPublicSocket: OpenOutsideSocket = (url, on) => {
     send: (text) => { if (socket.readyState === WebSocket.OPEN) socket.send(text); },
     close: (code, reason) => { try { socket.close(code, reason); } catch { socket.close(); } },
   };
-};
+});
 
 interface Held {
   source: KeptConnectionSource;
   key: string;
+  fence: number;
+  /** When the lease may have lapsed, by this process's monotonic clock: past it, the connection is closed. */
+  deadline: number;
+  timer?: ReturnType<typeof setTimeout>;
   controller: AbortController;
   done: Promise<void>;
 }
 
-const leaseName = (source: string, key: string) => `kept:${source}:${key}`;
+const connectionPrefix = "kept:";
+/** Each process that keeps connections holds one of these while it runs, so that every process knows how many share the work. */
+const processPrefix = "kept-process:";
+const leaseName = (source: string, key: string) => `${connectionPrefix}${source}:${key}`;
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
   if (signal.aborted) return resolve();
   const timer = setTimeout(done, ms);
@@ -113,7 +155,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
 });
 
 export function keptConnections(options: {
-  leases: Pick<ClusterRepository, "takeLease" | "releaseLease" | "lease" | "now">;
+  leases: Pick<ClusterRepository, "takeLease" | "releaseLease" | "lease" | "leases" | "forgetLeases" | "now">;
   /** This process, as its leases name it. Two processes never share it, even on one machine. */
   holder: string;
   /** How long a lease lasts unless renewed. A holder that stops without giving it back is replaced after this. */
@@ -121,81 +163,141 @@ export function keptConnections(options: {
   /** How often leases are renewed and wanted connections looked for; well under `leaseMs`. */
   intervalMs?: number;
   backoff?(attempt: number): number;
+  /** This process's monotonic clock in milliseconds, for the deadlines of its leases. */
+  clock?(): number;
   onError?(error: unknown): void;
 }): KeptConnections {
   const { leases, holder } = options;
   const leaseMs = options.leaseMs ?? 30_000;
   const intervalMs = options.intervalMs ?? 10_000;
+  // A lease is treated as lapsed this much before the database would let another process take it.
+  const margin = Math.min(5_000, Math.floor(leaseMs / 5));
   const backoff = options.backoff ?? taskBackoff;
+  const clock = options.clock ?? (() => performance.now());
   const sources = new Map<string, KeptConnectionSource>();
   const held = new Map<string, Held>();
+  const closing = new Set<Promise<void>>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let running: Promise<void> = Promise.resolve();
   let stopped = false;
+  let rounds = 0;
   const fail = (error: unknown) => options.onError?.(error);
+  const alive = (entry: Held) => !entry.controller.signal.aborted && clock() < entry.deadline;
 
-  async function keep(source: KeptConnectionSource, key: string, signal: AbortSignal) {
+  async function keep(entry: Held) {
+    const { source, key, fence, controller: { signal } } = entry;
     let attempt = 0;
-    while (!signal.aborted) {
+    // Never past the lease's deadline: a process that was paused or cut off from the database opens nothing again.
+    while (alive(entry)) {
       let connected = false;
       let end: KeptConnectionEnd;
       try {
-        end = await source.hold(key, signal, async (status) => {
+        end = await source.hold(key, { signal, fence, async report(status) {
           if (status.state === "connected") connected = true;
-          await source.report?.(key, status);
-        });
+          await source.report?.(key, status, fence);
+        } });
       } catch (error) {
         fail(error);
         end = { reason: "unreachable" };
       }
-      if (signal.aborted) return;
+      if (!alive(entry)) return;
       // A connection that was open starts its backoff over: the platform dropped it, it did not refuse it.
       attempt = connected ? 1 : attempt + 1;
-      try { await source.report?.(key, { state: "reconnecting", reason: end.reason }); } catch (error) { fail(error); }
+      try { await source.report?.(key, { state: "reconnecting", reason: end.reason }, fence); } catch (error) { fail(error); }
       await pause(Math.max(end.afterMs ?? 0, backoff(attempt)), signal);
     }
   }
 
-  function open(source: KeptConnectionSource, key: string) {
-    const controller = new AbortController();
-    const entry: Held = { source, key, controller, done: Promise.resolve() };
-    entry.done = keep(source, key, controller.signal).catch(fail);
-    held.set(leaseName(source.name, key), entry);
+  /** Sets when the connection is closed unless its lease is renewed before. */
+  function until(name: string, entry: Held, deadline: number) {
+    entry.deadline = deadline;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => { void close(name, false); }, Math.max(0, deadline - clock()));
+    entry.timer.unref?.();
   }
 
-  async function close(name: string, release: boolean) {
+  function open(source: KeptConnectionSource, key: string, fence: number, deadline: number) {
+    const name = leaseName(source.name, key);
+    const entry: Held = { source, key, fence, deadline, controller: new AbortController(), done: Promise.resolve() };
+    held.set(name, entry);
+    until(name, entry, deadline);
+    entry.done = keep(entry).catch(fail);
+  }
+
+  /** Closes a connection without holding up the round; `release` gives its lease back once it said where it stands. */
+  function close(name: string, release: boolean, why: keyof typeof keptConnectionAborts = release ? "stopping" : "lost"): Promise<void> {
     const entry = held.get(name);
-    if (!entry) return;
+    if (!entry) return Promise.resolve();
     held.delete(name);
-    entry.controller.abort();
-    await entry.done;
-    // Given back only once the connection has closed and said where it stands, so that the next holder resumes from there.
-    if (release) await leases.releaseLease(name, holder).catch(fail);
+    clearTimeout(entry.timer);
+    entry.controller.abort(keptConnectionAborts[why]);
+    const closed = entry.done.then(async () => {
+      if (release) await leases.releaseLease(name, holder).catch(fail);
+    });
+    closing.add(closed);
+    void closed.finally(() => closing.delete(closed));
+    return closed;
   }
 
   async function round() {
     if (stopped) return;
+    rounds++;
+    // One reading of the database's time for the round, and this process's own clock taken before any lease is asked
+    // for: a deadline counted from it is never later than the lease the database records.
+    const started = clock();
+    let at: number;
+    try { at = await leases.now(); } catch (error) { fail(error); return; }
+    const deadline = started + leaseMs - margin;
+    const wanted: { source: KeptConnectionSource; key: string; name: string }[] = [];
     for (const source of sources.values()) {
-      let wanted: Set<string>;
-      try { wanted = new Set(await source.wanted()); } catch (error) { fail(error); continue; }
-      for (const entry of [...held.values()]) {
-        if (entry.source === source && !wanted.has(entry.key)) await close(leaseName(source.name, entry.key), true);
+      let keys: string[];
+      try { keys = await source.wanted(); } catch (error) {
+        fail(error);
+        // What a source cannot say now it still wants: its connections are renewed below.
+        keys = [...held.values()].filter((entry) => entry.source === source).map((entry) => entry.key);
       }
-      for (const key of wanted) {
-        if (stopped) return;
-        const name = leaseName(source.name, key);
-        try {
-          const at = await leases.now();
-          const lease = await leases.takeLease(name, holder, at, at + leaseMs);
-          if (lease.holder === holder) {
-            if (!held.has(name)) open(source, key);
-          } else if (held.has(name)) {
-            // Another process holds it: this one was cut off past its lease. It lets go without touching the lease.
-            await close(name, false);
-          }
-        } catch (error) { fail(error); }
-      }
+      const set = new Set(keys);
+      for (const [name, entry] of held) if (entry.source === source && !set.has(entry.key)) void close(name, true, "unwanted");
+      for (const key of set) wanted.push({ source, key, name: leaseName(source.name, key) });
     }
+    if (stopped) return;
+    // This process's share: as many new connections as the processes that keep connections divide among them, and one
+    // more, so that a process that starts takes its part and one that stops is replaced at once.
+    let share = Infinity;
+    try {
+      await leases.takeLease(processPrefix + holder, holder, at, at + leaseMs);
+      const processes = (await leases.leases(processPrefix)).filter((lease) => lease.expiresAt > at).length;
+      share = Math.ceil(wanted.length / Math.max(1, processes)) + 1;
+    } catch (error) { fail(error); }
+    // Connections another process holds now are not asked for: only those held here are renewed, and free ones taken.
+    let others = new Set<string>();
+    try {
+      others = new Set((await leases.leases(connectionPrefix)).filter((lease) => lease.holder !== holder && lease.expiresAt > at).map((lease) => lease.name));
+    } catch (error) { fail(error); }
+    let room = share - wanted.filter((item) => held.has(item.name)).length;
+    const asked = wanted.filter((item) => held.has(item.name) || (!others.has(item.name) && room-- > 0));
+    await Promise.all(asked.map(async ({ source, key, name }) => {
+      try {
+        const lease = await leases.takeLease(name, holder, at, at + leaseMs);
+        const mine = held.get(name);
+        if (stopped) return;
+        if (lease.holder !== holder) {
+          // Another process holds it: this one was cut off past its lease. It lets go without touching the lease.
+          if (mine) void close(name, false);
+        } else if (mine && mine.fence === lease.takenAt) {
+          until(name, mine, deadline);
+        } else {
+          // Taken anew, or taken back after it lapsed: a new holding, with a new fence.
+          if (mine) await close(name, false);
+          open(source, key, lease.takenAt, deadline);
+        }
+      } catch (error) {
+        // Not renewed: its deadline stands, and the connection closes when it passes.
+        fail(error);
+      }
+    }));
+    // Leases nobody renewed for long are forgotten: those of connections no longer wanted and of processes gone.
+    if (rounds % 30 === 1) await leases.forgetLeases(connectionPrefix.slice(0, -1), at - 10 * leaseMs).catch(fail);
   }
 
   return {
@@ -206,7 +308,7 @@ export function keptConnections(options: {
     },
     async leaseOf(source, key) {
       const [lease, at] = await Promise.all([leases.lease(leaseName(source, key)), leases.now()]);
-      return lease && lease.expiresAt > at ? { holder: lease.holder, until: lease.expiresAt } : undefined;
+      return lease && lease.expiresAt > at ? { holder: lease.holder, until: lease.expiresAt, fence: lease.takenAt } : undefined;
     },
     held: (source) => [...held.values()].filter((entry) => entry.source.name === source).map((entry) => entry.key),
     start() {
@@ -217,10 +319,12 @@ export function keptConnections(options: {
     },
     round: () => (running = running.then(round)),
     async stop() {
+      if (stopped) { await Promise.all(closing); return; }
       stopped = true;
       clearInterval(timer);
       await running.catch(() => undefined);
-      await Promise.all([...held.keys()].map((name) => close(name, true)));
+      await Promise.all([...[...held.keys()].map((name) => close(name, true)), ...closing]);
+      await leases.releaseLease(processPrefix + holder, holder).catch(fail);
     },
   };
 }

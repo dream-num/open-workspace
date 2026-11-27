@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { dingtalkConnector } from "@open-workspace/connector-dingtalk";
-import { accessToken, clientId, clientSecret, conversationId, corp, mention, message, robotCode, signed, staffId } from "@open-workspace/connector-dingtalk/testing";
+import { accessToken, clientId, clientSecret, conversationId, corp, mention, message, respelled, robotCode, signed, staffId } from "@open-workspace/connector-dingtalk/testing";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
@@ -187,6 +187,13 @@ for (const engine of engines) {
     const forged = { ...good, rawBody: message({ msgId: "msgforged", text: { content: " delete everything" } }) };
     assert.equal((await post(forged)).status, 200);
     assert.equal(await saved("msgforged"), undefined);
+    assert.deepEqual(await handovers(), []);
+    // Nor do they under another spelling of the same signature, which a Base64 decoder reads as the same bytes.
+    for (const bits of [1, 2, 3] as const) {
+      const sign = respelled(String((good.headers as Record<string, string>).sign), bits);
+      assert.equal((await post({ headers: { ...good.headers, sign }, rawBody: message({ msgId: `msgrespelled${bits}`, text: { content: " delete everything" } }) })).status, 401);
+      assert.equal(await saved(`msgrespelled${bits}`), undefined);
+    }
     assert.deepEqual(await handovers(), []);
 
     // The linked speaker's next message arrives twice at once and once more later: one mention.

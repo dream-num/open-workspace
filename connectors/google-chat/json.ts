@@ -23,6 +23,8 @@ export const entered = (credentials: PlatformCredentials, name: string): string 
 export const projectNumber = /^[0-9]{1,20}$/;
 /** A Google Workspace customer ID as the Admin console shows it, such as `C01abcd23`. */
 export const customerId = /^C[0-9A-Za-z]{4,20}$/;
+/** The id Google Chat gives a person's Google Workspace domain (`User.domainId`), whose form Google does not document. */
+export const domainId = /^[A-Za-z0-9_-]{1,64}$/;
 /** A service account's address, which always ends in `.gserviceaccount.com`. */
 export const serviceAccount = /^[a-z0-9][a-z0-9.-]*@[a-z0-9][a-z0-9.-]*\.gserviceaccount\.com$/;
 /** Resource names of the Chat API this connector reads and builds requests from. */

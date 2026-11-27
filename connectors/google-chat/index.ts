@@ -13,12 +13,14 @@ export const googleChatSupport = { identify: true, privateReplies: true, threads
 
 /**
  * What the Google Cloud console and the Admin console show, and the service account's key. The project number is
- * also the installation's id, and the customer ID the Google Workspace account the installation serves.
+ * also the installation's id; the customer ID and the domain ID are the Google Workspace account the installation
+ * serves, the first as its spaces name it and the second as its people do.
  */
 export const googleChatCredentials = [{ id: "projectNumber", secret: false }, { id: "serviceAccountEmail", secret: false },
-  { id: "privateKey", secret: true }, { id: "customerId", secret: false }] as const;
+  { id: "privateKey", secret: true }, { id: "customerId", secret: false }, { id: "domainId", secret: false }] as const;
 
-export function googleChatConnector(_botUserId?: string): ChatPlatformConnector {
+/** `now` is the clock an assertion is issued by, in Unix milliseconds: the interface hands `authorize` none. */
+export function googleChatConnector(_botUserId?: string, now: () => number = Date.now): ChatPlatformConnector {
   return {
     platform: googleChatPlatform,
     supports: googleChatSupport,
@@ -37,7 +39,7 @@ export function googleChatConnector(_botUserId?: string): ChatPlatformConnector 
     verify: validGoogleChatDelivery,
     deliveryId: googleChatDeliveryId,
     read: readGoogleChat,
-    ...googleChatRequests(),
+    ...googleChatRequests(now),
     identified: googleChatIdentified,
     member: googleChatMember,
     bot: googleChatBot,

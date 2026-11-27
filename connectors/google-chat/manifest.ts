@@ -21,6 +21,8 @@ export function googleChatManifest({ appName, requestUrl }: PlatformManifestOpti
         buildAsWorkspaceAddOn: false,
         // The console takes up to 25 characters for the name and 40 for the description.
         appName: appName.slice(0, 25), avatarUrl: "Optional: an HTTPS address of a square PNG or JPEG image", description,
+        // New apps read text as Markdown by default; every request also says Chat's syntax, which overrides it.
+        markupSyntax: "Chat",
         interactiveFeatures: true,
         functionality: ["Join spaces and group conversations"],
         connection: { ...(url ? { httpEndpointUrl: url.href } : {}), authenticationAudience: "Project Number" },
@@ -33,6 +35,7 @@ export function googleChatManifest({ appName, requestUrl }: PlatformManifestOpti
       serviceAccountEmail: "Service account email",
       privateKey: "Service account key (the JSON key file, or its private_key)",
       customerId: "Customer ID (Admin console › Account › Account settings)",
+      domainId: "Google Workspace domain ID (the domainId Google Chat gives the company's people)",
     },
   };
 }

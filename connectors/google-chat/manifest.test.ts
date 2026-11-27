@@ -11,6 +11,7 @@ test("the configuration names the Chat API's settings, the HTTP endpoint with th
   const configuration = written.googleCloud.chatApiConfiguration;
   assert.equal(written.googleCloud.api, "Google Chat API");
   assert.equal(configuration.buildAsWorkspaceAddOn, false);
+  assert.equal(configuration.markupSyntax, "Chat");
   assert.deepEqual(configuration.connection, { httpEndpointUrl: requestUrl, authenticationAudience: "Project Number" });
   assert.deepEqual(written.googleCloud.serviceAccount, { roles: [], key: "JSON" });
   assert.deepEqual(Object.keys(written.credentials), credentials.map(field => field.id));

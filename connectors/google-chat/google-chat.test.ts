@@ -37,7 +37,7 @@ test("Google Chat states what this connector does, what it keeps and how its app
   const connector = googleChatConnector(botUserId);
   assert.equal(connector.platform, "googlechat");
   assert.deepEqual(connector.credentials, [{ id: "projectNumber", secret: false }, { id: "serviceAccountEmail", secret: false },
-    { id: "privateKey", secret: true }, { id: "customerId", secret: false }]);
+    { id: "privateKey", secret: true }, { id: "customerId", secret: false }, { id: "domainId", secret: false }]);
   assert.deepEqual(connector.sendsWith, ["serviceAccountEmail", "privateKey"]);
   assert.equal(connector.installationFrom, "projectNumber");
   assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });

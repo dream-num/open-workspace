@@ -24,6 +24,12 @@ test("in a direct message everything is for the app; in a space only a mention o
   const direct = read({ space: { spaceType: "DIRECT_MESSAGE", singleUserBotDm: true, customer: undefined }, message: { annotations: [], argumentText: "summarize the plan" } });
   assert.equal(direct.kind, "mention");
   assert.equal(direct.kind === "mention" && direct.mention.text, "summarize the plan");
+  // Outside a named space an answer is a message of its own: the Chat API names a thread only in named spaces.
+  assert.equal(direct.kind === "mention" && direct.mention.thread, undefined);
+  const group = read({ space: { spaceType: "GROUP_CHAT" } });
+  assert.equal(group.kind === "mention" && group.mention.thread, undefined);
+  const room = read({ space: { spaceType: undefined, type: "ROOM" } });
+  assert.equal(room.kind === "mention" && room.mention.thread, thread);
   // The deprecated type of older events says the same.
   assert.equal(read({ space: { spaceType: undefined, type: "DM" }, message: { annotations: [] } }).kind, "mention");
   assert.deepEqual(read({ message: { annotations: [] } }), { kind: "ignored", reason: "not_a_mention" });
@@ -44,6 +50,9 @@ test("other events, bots, slash commands and people without a Google Workspace d
   assert.deepEqual(read({ message: { sender: { name: speaker, type: "BOT" } } }), { kind: "ignored", reason: "from_a_bot" });
   assert.deepEqual(read({ message: { slashCommand: { commandId: "1" } } }), { kind: "ignored", reason: "not_a_mention" });
   assert.deepEqual(read({ user: { domainId: undefined } }), { kind: "ignored", reason: "outside_installation" });
+  // A space that admits other companies' people is refused whole, as Slack Connect is.
+  assert.deepEqual(read({ space: { externalUserAllowed: true } }), { kind: "ignored", reason: "outside_installation" });
+  assert.deepEqual(read({ message: { space: { name: space, externalUserAllowed: true } } }), { kind: "ignored", reason: "outside_installation" });
   assert.deepEqual(readGoogleChat({ headers: {}, rawBody: "not json" }), { kind: "ignored", reason: "unreadable" });
 });
 

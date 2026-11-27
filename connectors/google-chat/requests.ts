@@ -16,6 +16,13 @@ export const appUser = "users/app";
  */
 export const plain = (text: string) => text.replaceAll("<", "<\u200b");
 
+/**
+ * New Chat apps read a message's text as Markdown unless their configuration says otherwise, where `[label](address)`
+ * would make a link that shows another address than it opens. Every message says it is written in Chat's own syntax,
+ * whatever the app's setting ("Format messages": `markupSyntax` on a request overrides the app's default).
+ */
+export const chatSyntax = { markupSyntax: "MARKUP_SYNTAX_CHAT" } as const;
+
 /** Each link is a button of its own under the text, whose label is plain text and whose action opens the address. */
 function linkCards(links: PlatformAnswer["links"] = []) {
   if (!links.length) return [];
@@ -45,10 +52,11 @@ function message(target: PlatformReplyTarget, text: string, links: PlatformAnswe
   if (messageId !== undefined) {
     // `spaces.messages.patch` changes a message the app made: its text, and its buttons, which an earlier state did not have.
     if (!within(at.space, "messages", messageId)) return { kind: "unsupported", feature: "editAnswer" };
+    // The syntax goes with the text, and not into the mask, which Google refuses.
     return { kind: "request", method: "PATCH", url: `${chatApi}/v1/${messageId}?updateMask=text,cardsV2`, authorization: "bearer", headers: json,
-      body: JSON.stringify({ text: plain(text), cardsV2 }) };
+      body: JSON.stringify({ text: plain(text), ...chatSyntax, cardsV2 }) };
   }
-  return create(at.space, at.thread, { text: plain(text), ...(cardsV2.length ? { cardsV2 } : {}) });
+  return create(at.space, at.thread, { text: plain(text), ...chatSyntax, ...(cardsV2.length ? { cardsV2 } : {}) });
 }
 
 /** The service account's private key, from the PEM Google writes into its JSON key file or from that file itself, whose address must be the one entered. */
@@ -73,7 +81,7 @@ function signingKey(credentials: PlatformCredentials): { email: string; key: Key
   }
 }
 
-export function googleChatRequests() {
+export function googleChatRequests(now: () => number = Date.now) {
   return {
     /** Google Chat has no lookup of the app's own user. The app is `users/app` (`bot`), and the exchange proves the key. */
     identify: (): PlatformRequest => ({ kind: "unsupported", feature: "identify" }),
@@ -86,7 +94,7 @@ export function googleChatRequests() {
     authorize(credentials: PlatformCredentials): PlatformCredentialRequest | PlatformFailure {
       const signer = signingKey(credentials);
       if (!signer) return { failed: "unknown" };
-      const issued = Math.floor(Date.now() / 1000);
+      const issued = Math.floor(now() / 1000);
       const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
       const unsigned = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({ iss: signer.email, scope: chatBotScope, aud: tokenUrl, iat: issued, exp: issued + assertionLife });
       let assertion: string;
@@ -106,7 +114,7 @@ export function googleChatRequests() {
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
       const at = placed(target);
       if (!at || speaker?.platform !== googleChatPlatform || !userName.test(speaker.user)) return { kind: "unsupported", feature: "privateReplies" };
-      return create(at.space, at.thread, { text: plain(text), privateMessageViewer: { name: speaker.user } });
+      return create(at.space, at.thread, { text: plain(text), ...chatSyntax, privateMessageViewer: { name: speaker.user } });
     },
 
     /** `spaces.members.get` for the speaker in the space, as the app. */
@@ -149,6 +157,10 @@ export function googleChatAuthorized({ status, body }: PlatformResponse): Platfo
     const { access_token: bearer, expires_in: expires } = result;
     return id(bearer) && typeof expires === "number" && Number.isSafeInteger(expires) && expires > 0 ? { bearer, expiresIn: expires } : { failed: "unknown" };
   }
+  // An assertion refused for its times says the workspace's clock is wrong, not that the key is: "Invalid JWT: Token
+  // must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values".
+  const described = typeof result.error_description === "string" ? result.error_description : "";
+  if (result.error === "invalid_grant" && /invalid jwt/i.test(described) && /\b(iat|exp)\b|timeframe/i.test(described)) return { failed: "unknown" };
   return { failed: typeof result.error === "string" && refusedGrants.includes(result.error) ? "revoked" : "unknown" };
 }
 

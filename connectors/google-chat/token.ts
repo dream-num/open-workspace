@@ -1,7 +1,7 @@
 import { createPublicKey, verify } from "node:crypto";
 import type { PlatformCredentials, PlatformDelivery } from "@open-workspace/core/chat-platform";
 import { clockSkew, maxTokenLife } from "./hosts.ts";
-import { customerId, entered, id, parsed, projectNumber, record } from "./json.ts";
+import { customerId, domainId, entered, id, parsed, projectNumber, record } from "./json.ts";
 import { readKeys } from "./keys.ts";
 
 /** One value for the name, whatever its case, or `false` when the header is repeated or malformed. */
@@ -48,12 +48,13 @@ export function eventTime(event: Record<string, unknown>): number | undefined {
  * a Bearer token; a JWT signed with RS256 by a key the issuer published; issued by `chat@system.gserviceaccount.com`;
  * for the installation's project number; issued and expiring, used within that time with five minutes of skew, and
  * expiring within a day. Beyond Google's list: the token binds no body, so the event's own time must lie within the
- * token's life of now, and a space that names its Google Workspace customer must name the installation's.
+ * token's life of now, a space that names its Google Workspace customer must name the installation's, and the person
+ * who acted, and the message's sender, must be of the installation's Google Workspace domain.
  */
 export function validGoogleChatDelivery(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number, keys?: string): boolean {
-  const project = entered(credentials, "projectNumber"), customer = entered(credentials, "customerId");
+  const project = entered(credentials, "projectNumber"), customer = entered(credentials, "customerId"), domain = entered(credentials, "domainId");
   const published = readKeys(keys);
-  if (!project || !projectNumber.test(project) || !customer || !customerId.test(customer) || !published || typeof delivery?.rawBody !== "string" || !Number.isFinite(now)) return false;
+  if (!project || !projectNumber.test(project) || !customer || !customerId.test(customer) || !domain || !domainId.test(domain) || !published || typeof delivery?.rawBody !== "string" || !Number.isFinite(now)) return false;
   const token = bearerToken(delivery);
   if (!token) return false;
   const { header: head, claims } = token;
@@ -82,6 +83,13 @@ export function validGoogleChatDelivery(delivery: PlatformDelivery, credentials:
   for (const space of spaces) {
     if (space.customer !== undefined && space.customer !== "customers/" + customer) return false;
   }
+  // The person is of the company only by their domain: nothing else on the event says so, and a space's customer is
+  // absent in a direct message. Someone of another company, or without a domain, is refused; a bot that names none is
+  // read as a bot. The message's sender, which `read` holds to be the same user, may name a domain too, and then the same.
+  const user = record(event.user) ? event.user : undefined;
+  if (user && !(user.type === "BOT" && user.domainId === undefined) && user.domainId !== domain) return false;
+  const sender = record(event.message) && record(event.message.sender) ? event.message.sender : undefined;
+  if (sender && sender.domainId !== undefined && sender.domainId !== domain) return false;
   return true;
 }
 

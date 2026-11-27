@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createVerify } from "node:crypto";
 import { test } from "node:test";
-import { accountKey, bearer, mention, privateKey, serviceAccountEmail, space, speaker, testCredentials, thread } from "./fixtures.ts";
+import { accountKey, bearer, mention, now, privateKey, serviceAccountEmail, space, speaker, testCredentials, thread } from "./fixtures.ts";
 import { googleChatConnector } from "./index.ts";
 
-const connector = googleChatConnector("users/app");
+const connector = googleChatConnector("users/app", () => now);
 const target = { conversation: space, thread };
 const sendable = (request: ReturnType<typeof connector.answer>) => {
   assert.equal(request.kind, "request");
@@ -23,8 +23,9 @@ test("the service account's assertion is signed with its key and sent to Google'
   const read = JSON.parse(Buffer.from(claims, "base64url").toString());
   assert.deepEqual({ ...read, iat: undefined, exp: undefined }, { iss: serviceAccountEmail, scope: "https://www.googleapis.com/auth/chat.bot",
     aud: "https://oauth2.googleapis.com/token", iat: undefined, exp: undefined });
+  // Issued by the connector's clock, an hour long.
+  assert.equal(read.iat, now / 1000);
   assert.equal(read.exp - read.iat, 3600);
-  assert.ok(Math.abs(read.iat * 1000 - Date.now()) < 60_000);
   assert.ok(createVerify("RSA-SHA256").update(head + "." + claims).verify(accountKey.publicKey, Buffer.from(signature, "base64url")));
   assert.ok(!exchange.body.includes("PRIVATE KEY"));
 });
@@ -50,6 +51,8 @@ test("Google's OAuth answers: a bearer, a refused account, a limit and an outage
     assert.deepEqual(answer(400, { error, error_description: "Invalid JWT Signature." }), { failed: "revoked" }, error);
   }
   assert.deepEqual(answer(400, { error: "invalid_scope" }), { failed: "unknown" });
+  // A refusal of the assertion's times is the workspace's clock, not a revoked key.
+  assert.deepEqual(answer(400, { error: "invalid_grant", error_description: "Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim." }), { failed: "unknown" });
   assert.deepEqual(answer(429, {}), { failed: "rate_limited" });
   assert.deepEqual(answer(503, {}), { failed: "unavailable" });
 });
@@ -58,13 +61,15 @@ test("an answer and a state reply in the thread, as the app, with links as butto
   const request = sendable(connector.answer({ ...target, text: "Hi <users/all> and <https://evil.example|here>", links: [{ text: "Plan\nnow", url: "https://workspace.example.test/d/plan" }] }));
   assert.deepEqual([request.method, request.url], ["POST", `https://chat.googleapis.com/v1/${space}/messages?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD`]);
   const body = JSON.parse(request.body);
-  assert.equal(body.text, "Hi <​users/all> and <​https://evil.example|here>");
+  assert.equal(body.text, "Hi <\u200busers/all> and <\u200bhttps://evil.example|here>");
+  // Chat's own syntax, whatever the app's setting: Markdown would make [label](address) a disguised link.
+  assert.equal(body.markupSyntax, "MARKUP_SYNTAX_CHAT");
   assert.deepEqual(body.thread, { name: thread });
   assert.deepEqual(body.cardsV2[0].card.sections[0].widgets[0].buttonList.buttons, [{ text: "Plan now", onClick: { openLink: { url: "https://workspace.example.test/d/plan" } } }]);
   // Without a thread, a message of its own in the space.
   const alone = sendable(connector.state({ conversation: space }, { state: "queued", text: "Queued" }));
   assert.equal(alone.url, `https://chat.googleapis.com/v1/${space}/messages`);
-  assert.deepEqual(JSON.parse(alone.body), { text: "Queued" });
+  assert.deepEqual(JSON.parse(alone.body), { text: "Queued", markupSyntax: "MARKUP_SYNTAX_CHAT" });
 });
 
 test("a later state or the answer updates the app's message in place, its buttons with it", () => {
@@ -72,7 +77,8 @@ test("a later state or the answer updates the app's message in place, its button
   const update = sendable(connector.answer({ ...target, text: "Done", links: [{ text: "Plan", url: "https://workspace.example.test/d/plan" }] }, message));
   assert.deepEqual([update.method, update.url], ["PATCH", `https://chat.googleapis.com/v1/${message}?updateMask=text,cardsV2`]);
   assert.equal(JSON.parse(update.body).cardsV2.length, 1);
-  assert.deepEqual(JSON.parse(sendable(connector.state(target, { state: "running", text: "Working" }, message)).body), { text: "Working", cardsV2: [] });
+  // The syntax goes with the text, never into the mask.
+  assert.deepEqual(JSON.parse(sendable(connector.state(target, { state: "running", text: "Working" }, message)).body), { text: "Working", markupSyntax: "MARKUP_SYNTAX_CHAT", cardsV2: [] });
   // A message of another space, or no message's name, is not sent anywhere.
   assert.deepEqual(connector.answer({ ...target, text: "x" }, "spaces/OTHER/messages/x"), { kind: "unsupported", feature: "editAnswer" });
   assert.deepEqual(connector.answer({ ...target, text: "x" }, "../../v1/other"), { kind: "unsupported", feature: "editAnswer" });
@@ -82,6 +88,7 @@ test("a private message names the speaker as its only viewer, in the space and t
   const request = sendable(connector.private(target, { platform: "googlechat", workspace: "test-domain", user: speaker }, "Link your account"));
   const body = JSON.parse(request.body);
   assert.deepEqual(body.privateMessageViewer, { name: speaker });
+  assert.equal(body.markupSyntax, "MARKUP_SYNTAX_CHAT");
   assert.deepEqual(body.thread, { name: thread });
   assert.deepEqual(connector.private(target, { platform: "slack", workspace: "T1", user: "U1" }, "x"), { kind: "unsupported", feature: "privateReplies" });
   assert.deepEqual(connector.private(target, { platform: "googlechat", workspace: "d", user: "someone@example.test" }, "x"), { kind: "unsupported", feature: "privateReplies" });

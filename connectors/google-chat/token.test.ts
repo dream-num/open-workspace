@@ -61,6 +61,25 @@ test("the token binds no body: the event's time must lie within its life, and a 
   assert.equal(check({ ...signed(mention), rawBody: "not json" }), false);
 });
 
+test("the person and the sender must be of the installation's Google Workspace domain, in a space and in a direct message", () => {
+  const { customer: _customer, ...direct } = mention.space;
+  const dm = { ...direct, spaceType: "DIRECT_MESSAGE", singleUserBotDm: true };
+  const elsewhere = { ...mention.user, domainId: "other-company" };
+  // Another company's person in an external space of ours, and in a direct message with the app, where no customer is named.
+  assert.equal(check(signed({ ...mention, space: { ...mention.space, externalUserAllowed: true }, user: elsewhere, message: { ...mention.message, sender: elsewhere } })), false);
+  assert.equal(check(signed({ ...mention, space: dm, user: elsewhere, message: { ...mention.message, sender: elsewhere } })), false);
+  // Someone with a personal Google account has no domain at all.
+  const { domainId: _domain, ...personal } = mention.user;
+  assert.equal(check(signed({ ...mention, space: dm, user: personal, message: { ...mention.message, sender: personal } })), false);
+  // The event's user and the message's sender are both held to it.
+  assert.equal(check(signed({ ...mention, message: { ...mention.message, sender: elsewhere } })), false);
+  // A bot names no domain and is read as a bot.
+  assert.equal(check(signed({ ...mention, user: { name: "users/9", type: "BOT" }, message: { ...mention.message, sender: { name: "users/9", type: "BOT" } } })), true);
+  // Without the domain the installation serves, nothing verifies.
+  assert.equal(check(signed(mention), now, { ...testCredentials, domainId: "" }), false);
+  assert.equal(check(signed(mention), now, { ...testCredentials, domainId: "not a domain id" }), false);
+});
+
 test("the token must come once, as a Bearer token in the Authorization header", () => {
   const value = token(claims());
   assert.equal(check({ headers: { AUTHORIZATION: "bearer " + value }, rawBody: body() }), true);

@@ -12,7 +12,7 @@ const pair = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
 export const accountKey = pair();
 export const privateKey = accountKey.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 /** A value for each credential the connector declares, as an administrator enters them. */
-export const testCredentials = { projectNumber, serviceAccountEmail, privateKey, customerId };
+export const testCredentials = { projectNumber, serviceAccountEmail, privateKey, customerId, domainId };
 export const botUserId = "users/app";
 export const bearer = "test-google-chat-bearer";
 export const now = 1_800_000_000_000;
@@ -71,7 +71,7 @@ export const thread = space + "/threads/test-thread";
 /** A mention of the app in a space, shaped as the Chat API's Event, Message, User and Space resources are documented. */
 export const mention = {
   type: "MESSAGE",
-  space: { name: space, spaceType: "SPACE", displayName: "Sales", customer: "customers/" + customerId },
+  space: { name: space, spaceType: "SPACE", displayName: "Sales", externalUserAllowed: false, customer: "customers/" + customerId },
   user: { name: speaker, displayName: "Test Speaker", type: "HUMAN", domainId },
   message: {
     name: space + "/messages/test-message.test-message", createTime: "2027-01-15T08:00:00.123456Z",

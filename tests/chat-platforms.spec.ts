@@ -123,3 +123,29 @@ for (const viewport of chatViewports) {
     } finally { await closeAccounts(pages); }
   });
 }
+
+test("AGP-091: Feishu and Lark are offered with what they support, and their setup asks for the tenant key", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [page] = pages;
+  try {
+    // Only an organization's administrator reaches the page, and whoever makes an organization owns it.
+    const organization = await call<{ id: string }>(page, "organization.organization.create", { name: "Feishu setup " + randomUUID() });
+    await workIn(page, organization.id);
+    await visit(page, "#/admin");
+    await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+    const main = page.getByRole("main");
+    for (const name of ["feishu", "lark"]) {
+      const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
+      for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
+        ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
+        await expect(platform.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd"))
+          .toHaveText(supported ? "Supported" : "Not supported");
+      }
+    }
+    await main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "feishu", exact: true }) }).getByRole("link", { name: "Set up" }).click();
+    await expect(main.getByRole("heading", { name: "Set up feishu" })).toBeVisible();
+    await expect(main.getByLabel("App name")).toBeVisible();
+    await expect(main.getByLabel("Tenant key", { exact: true })).toBeVisible();
+    await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
+  } finally { await closeAccounts(pages); }
+});

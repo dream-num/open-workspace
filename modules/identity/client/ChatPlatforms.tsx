@@ -19,6 +19,11 @@ const features = {
   threads: "identity.platformSetup.threads", editAnswer: "identity.platformSetup.editAnswer", states: "identity.platformSetup.states",
   directMessages: "identity.platformSetup.directMessages", files: "identity.platformSetup.files", links: "identity.platformSetup.links",
 } satisfies Record<keyof PlatformSupport, string>;
+// A platform's own names for what an administrator enters, where they differ from the workspace's.
+const feishuNames = { installation: "identity.platformSetup.feishuTenant", signingSecret: "identity.platformSetup.feishuSigning", botToken: "identity.platformSetup.feishuBot" };
+const named: Record<string, { installation?: string; signingSecret?: string; botToken?: string }> = {
+  slack: { installation: "identity.platformSetup.slackTeam" }, feishu: feishuNames, lark: feishuNames,
+};
 
 function Status({ row }: { row: ChatInstallation }) {
   const t = useT();
@@ -117,7 +122,7 @@ function Create({ platform, onCreate }: { platform: string; onCreate: (result: C
     <form className="ad-card id-form" onSubmit={submit}>
       <h2>{t("identity.platformSetup.nameApp")}</h2>
       <label htmlFor="platform-name">{t("identity.platformSetup.appName")}</label><input id="platform-name" name="appName" required/>
-      <label htmlFor="platform-installation">{t(platform === "slack" ? "identity.platformSetup.slackTeam" : "identity.platformSetup.installation")}</label>
+      <label htmlFor="platform-installation">{t(named[platform]?.installation ?? "identity.platformSetup.installation")}</label>
       <input id="platform-installation" name="installation" required/>
       {error && <p className="ad-error" role="alert">{t(error)}</p>}
       <div><button className="ad-button primary" disabled={busy}>{t("identity.platformSetup.create")}</button></div>
@@ -185,7 +190,7 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
       {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: row.platform })}</p>}
       {(["signingSecret", "botToken"] as const).map(field => <fieldset key={field}>
-        <label htmlFor={field}>{t(`identity.platformSetup.${field}`)}</label>
+        <label htmlFor={field}>{t(named[row.platform]?.[field] ?? `identity.platformSetup.${field}`)}</label>
         <small id={field + "-state"}>{t(row[`${field}Set`] ? "identity.platformSetup.set" : "identity.platformSetup.notSet")}</small>
         <input id={field} name={field} type="password" autoComplete="new-password" aria-describedby={field + "-state"} disabled={busy}/>
       </fieldset>)}

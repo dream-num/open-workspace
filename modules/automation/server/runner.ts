@@ -11,7 +11,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { requestPage, type RequestRef } from "@open-workspace/core/request";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { askedInPerson, fingerprintOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { filled, stepInput } from "./engine.ts";
@@ -644,8 +644,9 @@ export function startRunner(options: RunnerOptions) {
           const step: ExecutionContext = { ...acting, channel: "automation", correlationId: run.correlationId, causationId: run.event ?? run.id };
           // A run a person's own agent started was decided when it started, by the agent's rule on running the flow
           // (WSA-011, section 13 of the agent permissions, item 3); its steps are the flow's, as in a run the person
-          // started, and are not asked about one by one. The run keeps who started it.
-          const asked: ExecutionContext = acting.actor.agent && !acting.delegation ? { ...step, actor: { id: step.actor.id, name: step.actor.name, kind: step.actor.kind } } : step;
+          // started, and are not asked about one by one: the rule that asks first has its answer in that decision,
+          // while a rule that forbids still forbids. The run keeps who started it, the agent on its actor.
+          const asked: ExecutionContext = acting.actor.agent && !acting.delegation ? askedInPerson(step, fingerprintOf(parsed.id, input)) : step;
           const engine = options.steps?.[parsed.id];
           // The step's own key: what a rule asks first about it is confirmed for this step of this run, and runs once.
           const once: ExecutionContext = { ...asked, idempotencyKey: `${run.id}:${key}` };

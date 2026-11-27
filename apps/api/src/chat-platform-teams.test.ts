@@ -19,6 +19,13 @@ import { accountsServer, type Headers } from "./testing.ts";
 const page = "https://workspace.example.test";
 const service = "https://smba.trafficmanager.net/amer/";
 const engines = ["sqlite", "postgres"] as const;
+/** People of the tenant: who is a member of the conversations, and who has the app installed for themselves. */
+const colleague = "00000000-0000-4000-8000-0000000000c4";
+const stranger = "00000000-0000-4000-8000-0000000000c5";
+const withoutApp = "00000000-0000-4000-8000-0000000000c6";
+const members = [speaker, colleague, withoutApp];
+/** An activity is taken once by its conversation and its id. */
+const key = (id: string, conversation = mention.conversation.id) => conversation + "\n" + id;
 
 /** What must stay inside the installation: the client secret and the bearer the tenant issues for it. */
 function noCredentials(value: unknown) {
@@ -38,6 +45,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
   const lines: string[] = [];
   const requests: Sent[] = [];
   const reads = { metadata: 0, keys: 0 };
+  const lookups: string[] = [];
   let exchanges = 0;
   let tasks!: Tasks;
   const observer: ServerModule = {
@@ -61,16 +69,29 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
     }
     assert.ok(request.url.startsWith(service + "v3/conversations"), "the Teams platform talks to the activity's own service address");
     assert.ok(request.headers.authorization === `Bearer ${bearer}`, "every request to the Bot Connector presents the issued bearer and never the secret");
+    const member = request.url.match(/\/members\/([^/]+)$/)?.[1];
+    if (member !== undefined) {
+      // Get Single Member, which Teams answers 404 for someone who is not in the conversation.
+      assert.equal(request.method, "GET");
+      lookups.push(decodeURIComponent(member));
+      return members.includes(decodeURIComponent(member)) ? { status: 200, body: JSON.stringify({ id: "29:x", aadObjectId: decodeURIComponent(member) }) }
+        : { status: 404, body: JSON.stringify({ error: { code: "MemberNotFoundInConversation", message: "Not found." } }) };
+    }
     const body = JSON.parse(request.body);
     requests.push({ method: request.method, url: request.url, body });
-    if (request.url === service + "v3/conversations") return { status: 201, body: JSON.stringify({ id: "a:personal-chat", activityId: "private-" + requests.length }) };
+    if (request.url === service + "v3/conversations") {
+      // A personal chat is made only for someone who has the app installed.
+      if (body.members[0].id === withoutApp) return { status: 403, body: JSON.stringify({ error: { code: "ForbiddenOperationException", message: "The app is not installed." } }) };
+      assert.equal(body.activity, undefined, "the message is the second step");
+      return { status: 201, body: JSON.stringify({ id: "a:personal-chat" }) };
+    }
     if (request.method === "PUT") return { status: 200, body: JSON.stringify({ id: decodeURIComponent(request.url.split("/").at(-1)!) }) };
     return { status: 201, body: JSON.stringify({ id: "reply-1" }) };
   };
   try {
     const server = await accountsServer(t, { WORKSPACE_URL: page, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) },
       [...installed, observer], { log: createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } }), outsideTransport });
-    return { ...server, lines, requests, reads, exchanges: () => exchanges, tasks: () => tasks };
+    return { ...server, lines, requests, reads, lookups, exchanges: () => exchanges, tasks: () => tasks };
   } finally {
     if (postgres) t.after(() => postgres.stop());
   }
@@ -121,14 +142,15 @@ for (const engine of engines) {
     assert.equal(requestUrl, `${page}/workspace-api/chat-platforms/teams/${appId}/events`);
     assert.equal(named.body.manifest.azureBot.messagingEndpoint, requestUrl);
     assert.equal(named.body.manifest.teamsApp["manifest.json"].bots[0].botId, appId);
-    assert.deepEqual(named.body.manifest, teamsConnector().manifest({ appName: "Workspace bot", installation: appId, requestUrl }));
+    assert.deepEqual(named.body.manifest, teamsConnector().manifest({ appName: "Workspace bot", installation: appId, revision: named.body.updatedAt, requestUrl }));
 
     const post = async (delivery: PlatformDelivery) => {
       const response = await ws.call("POST", path, delivery.rawBody, { "content-type": "application/json", ...delivery.headers as Headers });
       noCredentials(response);
       return response;
     };
-    const activity = (change: object = {}) => ({ ...mention, ...change });
+    // Each activity is sent now: the activity's own time must lie within its token's life.
+    const activity = (change: object = {}) => ({ ...mention, timestamp: new Date().toISOString(), ...change });
     const listed = async () => (await call(ops.list.id, {})).body.find((row: { id: string }) => row.id === id);
     const saved = (delivery: string) => ws.database.chatPlatforms.delivery(id, delivery);
     const handovers = () => ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 100 });
@@ -156,25 +178,34 @@ for (const engine of engines) {
     const outsideTenant = signed(activity({ channelData: { ...mention.channelData, tenant: { id: "00000000-0000-4000-8000-0000000000ee" } } }), at());
     const elsewhere = signed(activity({ serviceUrl: "https://attacker.example.test/" }), at(), { serviceUrl: "https://attacker.example.test/" });
     for (const refused of [unsigned, expired, otherSigner, otherApp, otherService, outsideTenant, elsewhere]) assert.equal((await post(refused)).status, 401);
-    assert.equal(await saved(mention.id), undefined);
+    assert.equal(await saved(key(mention.id)), undefined);
     assert.deepEqual(await ws.database.chatPlatforms.workspacesWithDeliveries(), []);
     assert.equal((await listed()).verifiedAt, undefined);
     // The keys were read once, and a refused delivery read them again only because what was kept is not older than five minutes.
     assert.deepEqual(ws.reads, { metadata: 1, keys: 1 });
     assert.equal(ws.requests.length, 0);
 
+    // Someone the platform says is not in the conversation makes nothing, and is told nothing.
+    const notMember = activity({ id: "1800000000400", from: { id: "29:stranger", aadObjectId: stranger } });
+    assert.equal((await post(signed(notMember, at()))).status, 200);
+    assert.equal((await saved(key("1800000000400")))?.outcome, "not_a_member");
+    assert.deepEqual(ws.lookups, [stranger]);
+    assert.equal(ws.requests.length, 0);
+
     // A speaker who has not linked their account is told alone how to, in their personal chat with the bot, and nothing is handed over (AGP-060).
     assert.equal((await post(signed(activity(), at()))).status, 200);
     assert.equal(typeof (await listed()).verifiedAt, "number");
-    assert.equal((await saved(mention.id))?.outcome, "not_linked");
+    assert.equal((await saved(key(mention.id)))?.outcome, "not_linked");
     assert.deepEqual(await handovers(), []);
-    assert.equal(ws.requests.length, 1);
-    const invitation = ws.requests[0];
-    assert.deepEqual([invitation.method, invitation.url], ["POST", service + "v3/conversations"]);
-    assert.deepEqual(invitation.body.members, [{ id: speaker }]);
-    assert.deepEqual(invitation.body.channelData, { tenant: { id: tenantId } });
+    // Microsoft's two steps: Create Conversation with the speaker alone, then the message to the chat it made.
+    assert.equal(ws.requests.length, 2);
+    const [opened, invitation] = ws.requests;
+    assert.deepEqual([opened.method, opened.url], ["POST", service + "v3/conversations"]);
+    assert.deepEqual(opened.body.members, [{ id: speaker }]);
+    assert.deepEqual(opened.body.channelData, { tenant: { id: tenantId } });
+    assert.deepEqual([invitation.method, invitation.url], ["POST", service + "v3/conversations/a%3Apersonal-chat/activities"]);
     const link = async (body: Record<string, any>, who: Headers) => {
-      const address = cardText(body.activity).match(/#\/platform-link\/([\w-]{43})$/)?.[1];
+      const address = cardText(body).match(/#\/platform-link\/([\w-]{43})$/)?.[1];
       assert.ok(address, "the private message carries the workspace's link address");
       const preview = await ws.call("POST", routes.platformLinkRequest, { token: address }, who);
       assert.equal(preview.status, 200);
@@ -192,36 +223,46 @@ for (const engine of engines) {
     const results = await Promise.all([post(signed(next, at())), post(signed(next, at()))]);
     assert.deepEqual(results.map(result => result.status), [200, 200]);
     assert.equal((await post(signed(next, at()))).status, 200);
-    const kept = await saved(second);
+    const kept = await saved(key(second));
     assert.equal(kept?.state, "handed");
     const conversation = service + "v3/conversations/" + encodeURIComponent(mention.conversation.id);
-    assert.deepEqual(kept.mention, { installation: appId, speaker: first, text: "@Workspace summarize the plan",
-      conversation, thread: second, deliveryId: second, sentAt: Date.parse(mention.timestamp) });
+    assert.deepEqual({ ...kept.mention, sentAt: undefined }, { installation: appId, speaker: first, text: "@Workspace summarize the plan",
+      conversation, thread: second, deliveryId: key(second), sentAt: undefined });
 
     // A second person links their own Teams account; each one's mention is handed to them alone (AGP-AT-03).
     const member = await ws.person("teams-member", "member");
-    const colleague = "00000000-0000-4000-8000-0000000000c4";
     const theirs = (change: object) => activity({ from: { id: "29:test-colleague", name: "Colleague", aadObjectId: colleague }, ...change });
     assert.equal((await post(signed(theirs({ id: "1800000000500" }), at()))).status, 200);
-    assert.equal((await saved("1800000000500"))?.outcome, "not_linked");
+    assert.equal((await saved(key("1800000000500")))?.outcome, "not_linked");
     assert.deepEqual((await link(ws.requests.at(-1)!.body, member)), { platform: "teams", workspace: tenantId, user: colleague });
     // In their personal chat with the bot no mention is needed.
     const personal = theirs({ id: "1800000000501", text: "what changed this week", entities: [],
       conversation: { conversationType: "personal", tenantId, id: "a:personal-chat" } });
     assert.equal((await post(signed(personal, at()))).status, 200);
-    assert.equal((await saved("1800000000501"))?.state, "handed");
+    assert.equal((await saved(key("1800000000501", "a:personal-chat")))?.state, "handed");
     const events = await handovers();
     assert.deepEqual(events.map(event => [(event.data as { account: string }).account, (event.data as { deliveryId: string }).deliveryId]).sort(),
-      [["teams-admin", second], ["teams-member", "1800000000501"]]);
+      [["teams-admin", key(second)], ["teams-member", key("1800000000501", "a:personal-chat")]]);
     assert.ok(!JSON.stringify(events).includes("summarize the plan"));
     // Something that is no message for the bot is taken once too, with its reason.
     assert.equal((await post(signed(activity({ id: "1800000000600", type: "conversationUpdate" }), at()))).status, 200);
-    assert.equal((await saved("1800000000600"))?.outcome, "not_a_mention");
+    assert.equal((await saved(key("1800000000600")))?.outcome, "not_a_mention");
+
+    // Someone without the app installed for themselves cannot be written to alone: the thread gets a neutral notice, without the link.
+    const uninstalled = activity({ id: "1800000000650", from: { id: "29:without-app", aadObjectId: withoutApp } });
+    const beforeNotice = ws.requests.length;
+    assert.equal((await post(signed(uninstalled, at()))).status, 200);
+    assert.equal((await saved(key("1800000000650")))?.outcome, "not_linked");
+    const [refusedChat, notice] = ws.requests.slice(beforeNotice);
+    assert.deepEqual(refusedChat.body.members, [{ id: withoutApp }]);
+    assert.deepEqual([notice.method, notice.url, notice.body.replyToId], ["POST", `${service}v3/conversations/${encodeURIComponent(mention.conversation.id)}/activities/1800000000650`, "1800000000650"]);
+    assert.equal(cardText(notice.body), "The bot could not write to you privately to link your account. Add the bot's app for yourself, then mention it again.");
+    assert.ok(!JSON.stringify(notice.body).includes("platform-link"));
     const invitations = ws.requests.length;
 
     // A first state and the answer reply to the message that asked, and the next state updates the first in place.
     const connector = teamsConnector(botUserId);
-    const target = { conversation: kept.mention.conversation, thread: kept.mention.thread };
+    const target = { conversation: kept.mention!.conversation, thread: kept.mention!.thread };
     const as: ExecutionContext = { workspace: "default", actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: "teams-fixture" };
     const send = async (request: ReturnType<typeof connector.answer>) => {
       const queued = await queuePlatformRequest(ws.tasks(), as, id, request);
@@ -254,7 +295,7 @@ for (const engine of engines) {
     noCredentials(tool);
     const [overMcp] = JSON.parse(tool.body.result.content[0].text);
     assert.deepEqual([overMcp.id, overMcp.platform, overMcp.state, overMcp.botUserId], [id, "teams", "active", botUserId]);
-    assert.deepEqual(overMcp.manifest, named.body.manifest);
+    assert.deepEqual(overMcp.manifest, (await listed()).manifest);
     assert.equal(overMcp.requestUrl, requestUrl);
 
     // A replaced client secret that the tenant refuses turns the installation off; the address then answers as an unknown one.

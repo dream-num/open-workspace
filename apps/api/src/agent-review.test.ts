@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
 import type { DocumentReviewSetting, DocumentWorktree, WorktreePreview } from "@open-workspace/core/office-review";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
@@ -408,6 +409,56 @@ for (const kind of ["sqlite", "postgres"] as const) {
     // Someone the document was not shared with is not let into the room.
     const outside = await session(carol);
     assert.ok(!outside.joined || /PERMISSION_DENIED|do not have access/.test(JSON.stringify(outside.joined)), JSON.stringify(outside.received));
+  });
+
+  scenario(kind, "AGP-070, AGP-071: an app's session on the collaboration routes is decided by its grant at each call, and reaches only its own worktree", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    const plain = (await ok("office.document.create", { kind: "sheet", name: "Plan", rows: [["Step"]] }, ada)).id as string;
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
+    // Written once, so that the plan has a unit and versions on the collaboration service.
+    await ok("office.sheet.write", { id: plain, cell: "A2", rows: [["Draft"]] }, ada);
+    const item = (id: string, ...actions: string[]): AuthorizationDetail => ({ type: authorizationDetailType, actions, resource: { kind: "drive.file", id } });
+    // One app is given reading and writing worktrees of the quote, and nothing of the plan; another is given everything.
+    const writer = await app("Quote writer", ada, { items: [item(quote, "read"), item(quote, "write_worktree")] });
+    const other = await app("Everything", ada);
+    const mine = (await tool("office.worktree.open", { id: quote }, writer.headers)).output as DocumentWorktree;
+    const theirs = (await tool("office.worktree.open", { id: quote }, other.headers)).output as DocumentWorktree;
+    assert.notEqual(mine.id, theirs.id);
+
+    await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (server.server.app.server.address() as AddressInfo).port;
+    const status = (path: string, who: Headers) => new Promise<number>((resolve, reject) => {
+      const sent = httpRequest({ host: "127.0.0.1", port, method: "GET", path, headers: { host: "127.0.0.1:4999", ...who } }, (response) => { response.resume(); response.on("end", () => resolve(response.statusCode ?? 0)); });
+      sent.on("error", reject);
+      sent.end();
+    });
+    const worktree = (id: string) => `/universer-api/worktrees/${id}`;
+    const versions = (id: string) => `/universer-api/history/${encodeURIComponent(id)}/creators`;
+
+    // The main collaboration routes with an app's token: the app reaches a file by its item, not by its person's access.
+    assert.equal(await status(versions(plain), ada), 200, "the person reads the plan's versions");
+    assert.notEqual(await status(versions(plain), writer.headers), 200, "an app given nothing of the plan does not");
+    assert.equal(await status(versions(plain), other.headers), 200);
+    assert.equal(await status(versions(quote), writer.headers), 200, "nor the quote's beyond its item");
+
+    // The Worktree routes: each agent its own worktree, and a person with access any.
+    assert.equal(await status(worktree(mine.id), writer.headers), 200);
+    assert.notEqual(await status(worktree(theirs.id), writer.headers), 200, "not another agent's worktree");
+    assert.notEqual(await status(worktree(mine.id), other.headers), 200);
+    assert.equal(await status(worktree(theirs.id), ada), 200);
+
+    // The person takes back the app's reading of the quote: its next call is refused, though its worktree is open.
+    const items = await ok("identity.app.grant.list", { app: writer.client }, ada) as GrantItem[];
+    const reading = items.find((entry) => entry.acts.includes("read") && entry.resource.id === quote)!;
+    assert.deepEqual(await ok("identity.app.grant.revoke", { id: reading.id }, ada), { revoked: true });
+    assert.notEqual(await status(worktree(mine.id), writer.headers), 200);
+    assert.notEqual(await status(versions(quote), writer.headers), 200);
+    assert.equal(await status(worktree(mine.id), ada), 200, "the worktree is still the person's to review");
   });
 
   for (const fileKind of Object.keys(kinds)) {

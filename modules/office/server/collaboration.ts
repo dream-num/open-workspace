@@ -17,6 +17,7 @@ import { ErrorCode, UnitAction, UniverType } from "@univerjs/protocol";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { agentCall } from "@open-workspace/server-core/agents";
 import { reviewHeld, type DocumentReview } from "@open-workspace/server-core/document-review";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -110,8 +111,25 @@ export interface CollaborationOptions {
   reviewHolds?: DocumentReview["holds"];
   /** How often open sessions are checked against the workspace's answer. */
   recheckMs?: number;
+  /**
+   * The pipeline, for a session that is not its person's own: an app's or a task's (a delegation), a service
+   * account's, an agent's. Each call of such a session is decided as a program's call on a route is (AGP-070):
+   * reading as `drive.file.read`, changing or commenting as `drive.file.update`, by the policy, the person's access
+   * and the grant's item for that act on that file as they stand now; `admit` records the call, `admits` only asks,
+   * for the sessions checked again while they stay. Absent, such a session is refused.
+   */
+  pipeline?: SessionPipeline;
   log(error: unknown): void;
 }
+
+/** How a session that is not its person's own is decided by the pipeline (`CollaborationOptions.pipeline`). */
+export interface SessionPipeline {
+  admit(context: ExecutionContext, capability: string, input: Record<string, unknown>): Promise<void>;
+  admits(context: ExecutionContext, capability: string, input: Record<string, unknown>): Promise<boolean>;
+}
+
+/** The capability a session's call on a file's main document stands for, by what it does. */
+const standsFor = (action: Action) => action === "read" || action === "read_history" ? "drive.file.read" : "drive.file.update";
 
 /** The caller a request's context names, as the transport put it there. */
 const contextIn = (customData: CustomData | undefined) => customData?.context as ExecutionContext | undefined;
@@ -139,14 +157,28 @@ export function setUpCollaboration(options: CollaborationOptions) {
     if (!context || context.workspace !== found.file.workspace || !documents) return false;
     return documents.allowed(callerOf(context), unitID, action);
   }
-  async function require(context: ExecutionContext | undefined, unitID: string, action: Action, message: string) {
+  /**
+   * Refuses a call the context may not make. One that came from outside, from a session or a request, of a context
+   * that is not its person's own is decided by the pipeline as well, at each call: an app whose item was revoked
+   * stops at its next call (AGP-071). The workspace's own calls were decided where they began: `trusted` ones by the
+   * module itself, `admitted` ones, this port's reads and changes for a capability, by the pipeline that ran it.
+   */
+  async function require(customData: CustomData | undefined, unitID: string, action: Action, message: string) {
+    const context = contextIn(customData);
     if (!await may(context, unitID, action)) throw denied(message);
+    if (context && !customData?.trusted && !customData?.admitted && agentCall(context) && (await unitOf(unitID))?.file) {
+      if (!options.pipeline) throw denied("A program works in a document through the workspace's capabilities, such as office.sheet.write.");
+      await options.pipeline.admit(context, standsFor(action), { id: unitID }).catch((error: unknown) => {
+        if (error instanceof WorkspaceError) throw denied(error.message);
+        throw error;
+      });
+    }
   }
 
   /* ---- the service's own checks, on every way into it ---- */
   service.use("readUnitData", async (ctx, next) => {
     // Drive's copy is written by this module itself, after a change someone was allowed to make.
-    if (!ctx.customData.trusted) await require(contextIn(ctx.customData), ctx.request.unitID, "read", "You do not have access to this document.");
+    if (!ctx.customData.trusted) await require(ctx.customData, ctx.request.unitID, "read", "You do not have access to this document.");
     await next();
   });
   service.use("submitChangeset", async (ctx, next) => {
@@ -154,7 +186,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
     // A change made only of comments needs commenting; anything else needs editing (DOC-05).
     const action = isCommentOnlyChangeset(changeset) ? "comment" : "edit";
     const context = contextIn(ctx.customData);
-    await require(context, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
+    await require(ctx.customData, changeset.unitID, action, action === "edit" ? "You can view this document but not change it." : "You cannot comment on this document.");
     // "Agent changes need review" (AGP-053): an agent's change to the content never reaches the main document, by
     // whatever way it came, a collaboration session opened with a delegation included. A comment is not content.
     if (action === "edit" && context && options.reviewHolds && (await unitOf(changeset.unitID))?.file) {
@@ -190,6 +222,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
     const found = await unitOf(unitID);
     if (!found?.file) return await may(context, unitID, "read") ? "unit" : undefined;
     if (context.workspace !== found.file.workspace || !documents) return undefined;
+    // A session that is not its person's own stays while its grant still lets it read the file, asked unrecorded.
+    if (agentCall(context) && !await options.pipeline?.admits(context, standsFor("read"), { id: unitID })) return undefined;
     const capabilities = await documents.capabilities(callerOf(context), unitID);
     return capabilities?.canRead ? JSON.stringify(capabilities) : undefined;
   }
@@ -205,7 +239,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
   });
   endpoint.use("joinUnit", async (ctx, next) => {
     const context = contextIn(ctx.session.customData);
-    await require(context, ctx.unitID, "read", "You do not have access to this document.");
+    await require(ctx.session.customData, ctx.unitID, "read", "You do not have access to this document.");
     await next();
     const room = present.get(ctx.unitID) ?? new Map();
     present.set(ctx.unitID, room);
@@ -257,18 +291,18 @@ export function setUpCollaboration(options: CollaborationOptions) {
 
   /* ---- versions and comments, by the same answers ---- */
   const versions = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
-    await require(contextIn(ctx.customData), ctx.request.unitID, "read_history", "Seeing versions needs an editor's access.");
+    await require(ctx.customData, ctx.request.unitID, "read_history", "Seeing versions needs an editor's access.");
     await next();
   };
   history.use("getHistoryList", versions);
   history.use("listHistoryCreators", versions);
   history.use("getHistoryChangesets", versions);
   comments.use("listComments", async (ctx, next) => {
-    await require(contextIn(ctx.customData), ctx.request.unitID, "read", "You do not have access to this document.");
+    await require(ctx.customData, ctx.request.unitID, "read", "You do not have access to this document.");
     await next();
   });
   const commenting = async (ctx: { customData: CustomData; request: { unitID: string } }, next: () => Promise<void>) => {
-    await require(contextIn(ctx.customData), ctx.request.unitID, "comment", "You cannot comment on this document.");
+    await require(ctx.customData, ctx.request.unitID, "comment", "You cannot comment on this document.");
     await next();
   };
   comments.use("addComment", commenting);
@@ -278,8 +312,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
   comments.use("deleteComment", async (ctx, next) => {
     // One's own comment, or anyone's for those who manage the document.
     if (ctx.target.authorUserID !== ctx.userID) {
-      await require(contextIn(ctx.customData), ctx.request.unitID, "manage_access", "Only its author or a manager can delete a comment.");
-    } else await require(contextIn(ctx.customData), ctx.request.unitID, "comment", "You cannot comment on this document.");
+      await require(ctx.customData, ctx.request.unitID, "manage_access", "Only its author or a manager can delete a comment.");
+    } else await require(ctx.customData, ctx.request.unitID, "comment", "You cannot comment on this document.");
     await next();
   });
 
@@ -349,7 +383,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
       const file = await fileFor(caller, id);
       if (file.protected) await protectedFor(caller, id, "collaborate");
       const { type } = await collaboration.open(caller, id);
-      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 }, { userID: caller.user, customData: { context: caller.context } });
+      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: id, type, revision: 0 }, { userID: caller.user, customData: { context: caller.context, admitted: true } });
       return { snapshot: await dataOf(type, loaded), revision: loaded.targetRevision, kind: file.kind };
     },
     async submit(caller, id, mutations, baseRevision, change) {
@@ -367,7 +401,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
         unitID: id, type: type as never, baseRev: baseRevision, revision: baseRevision + 1, userID: caller.user, memberID,
         sid: memberID, reqId: 1, mutations,
       });
-      const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context } });
+      const result = await service.submitChangeset({ changeset }, { userID: caller.user, memberID, customData: { context: caller.context, admitted: true } });
       if (result.status === "rejected" || result.status === "retry") {
         if (notification) await notification.cancel().catch(log);
         if (result.error.code === "PERMISSION_DENIED") throw new WorkspaceError("forbidden", result.error.message);

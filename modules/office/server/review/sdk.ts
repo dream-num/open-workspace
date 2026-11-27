@@ -7,7 +7,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { Caller, Documents } from "@open-workspace/server-core/documents";
-import type { Collaboration } from "../collaboration.ts";
+import type { Collaboration, SessionPipeline } from "../collaboration.ts";
 import type { WorktreeEngine, WorktreeUnit } from "./engine.ts";
 import type { ReviewRepository } from "./records.ts";
 import { authorOf } from "./service.ts";
@@ -20,8 +20,11 @@ import { authorOf } from "./service.ts";
  * Two ways lead to the service. The workspace's own, through this adapter, has asked the rules already
  * (review/service.ts) and says so with `trusted`. The SDK's Worktree endpoint, which the editors reach to work in a
  * worktree, is asked here: reading needs read access to the worktree's document, writing a draft needs edit access,
- * an agent writes only the worktree it is the author of, and nobody makes, submits, reopens, merges or discards one
- * there, since those are the workspace's capabilities, which keep the record of who did what.
+ * an agent reads and writes only the worktree it is the author of, and nobody makes, submits, reopens, merges or
+ * discards one there, since those are the workspace's capabilities, which keep the record of who did what. A call of
+ * an agent, an app or a service account is decided by the pipeline too, at each call, as `office.worktree.get` for
+ * reading and `office.worktree.open` for writing: its grant's `read` and `write_worktree` items on the file as they
+ * stand now, so that an app whose item was revoked stops at its next call (AGP-071).
  */
 
 interface Options {
@@ -124,7 +127,9 @@ export function sdkWorktrees({ worktrees, main, dataOf }: Options): WorktreeEngi
 }
 
 /** The checks of the Worktree service for whoever reaches it without the workspace's word: the SDK's endpoint. */
-export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { repository, documents }: { repository: Pick<ReviewRepository, "worktree"> | undefined; documents: Documents | undefined }) {
+export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { repository, documents, pipeline }: {
+  repository: Pick<ReviewRepository, "worktree"> | undefined; documents: Documents | undefined; pipeline?: SessionPipeline;
+}) {
   const denied = (message: string) => new CollabError("PERMISSION_DENIED", message);
   type Asked = { customData: CustomData; request: { worktreeID: string } };
   /** The worktree's record and the caller, when the caller may do `action` to its document. */
@@ -132,6 +137,16 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
     const context = ctx.customData.context as ExecutionContext | undefined;
     const kept = context && await repository?.worktree(context.workspace, ctx.request.worktreeID);
     if (!context || !kept || !documents || !await documents.allowed({ workspace: context.workspace, user: context.actor.id, context }, kept.file, action)) throw denied(message);
+    if (agentCall(context)) {
+      // People with access join an agent's worktree; an agent reads and writes only its own (AGP-051).
+      if (kept.author !== authorOf(context)) throw denied("An agent reads and writes only the worktree it is the author of.");
+      if (!pipeline) throw denied("A program works in a worktree through the workspace's capabilities.");
+      const [capability, input] = action === "read" ? ["office.worktree.get", { id: kept.file, worktree: kept.id }] : ["office.worktree.open", { id: kept.file }];
+      await pipeline.admit(context, capability, input).catch((error: unknown) => {
+        if (error instanceof WorkspaceError) throw denied(error.message);
+        throw error;
+      });
+    }
     return { context, kept };
   }
   const reading = async (ctx: Asked, next: () => Promise<void>) => {
@@ -149,10 +164,8 @@ export function guardWorktrees(worktrees: IUniverCollabWorktreeService, { reposi
   worktrees.use("readUnitData", reading);
   worktrees.use("submitChangeset", async (ctx, next) => {
     if (!ctx.customData.trusted) {
-      const { context, kept } = await allowed(ctx, "edit", "You can view this worktree but not change it.");
+      const { kept } = await allowed(ctx, "edit", "You can view this worktree but not change it.");
       if (ctx.request.changeset.unitID !== kept.file) throw denied("That document is not in this worktree.");
-      // People with edit access join an agent's worktree; an agent writes only its own (AGP-051).
-      if (agentCall(context) && kept.author !== authorOf(context)) throw denied("An agent writes only the worktree it is the author of.");
     }
     await next();
   });

@@ -24,7 +24,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { BUS } from "@open-workspace/server-core/bus";
-import { contextFor } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -72,7 +72,7 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
@@ -170,18 +170,25 @@ export const exchange: ServerModule = {
     });
     const endpoint = nodes.endpoint;
     const reviews = services.find(OFFICE_REPOSITORY);
+    // A session that is not its person's own, an app's, a task's or a service account's, is decided by the pipeline
+    // at each call, as a program's call on a route is (AGP-070): its grant's items on the file as they stand now.
+    const registry = services.find(CAPABILITIES);
+    const pipeline = registry && {
+      admit: (context: ExecutionContext, capability: string, input: Record<string, unknown>) => registry.admitRoute(capability, input, context),
+      admits: async (context: ExecutionContext, capability: string, input: Record<string, unknown>) => !(await registry.check(capability, input, context)).refusal,
+    };
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
-      reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)),
+      reviewHolds: reviews && reviewHolds(reviews, tasks, worktreesOffered(configuration)), ...(pipeline ? { pipeline } : {}),
     });
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
     services.provide(COLLABORATION, collaborating.collaboration);
     // Worktrees (AP5): the SDK's Worktree service on the main one, its drafts in the same database, asked the
     // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.
     const worktreeService = new UniverCollabWorktreeService({ trunk: { service, dbAdapter: storage.database }, dbAdapter: storage.worktrees, runtime });
-    const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents });
+    const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents, ...(pipeline ? { pipeline } : {}) });
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
     services.provide(EDITOR_SNAPSHOTS, {
       async read(caller, id) {

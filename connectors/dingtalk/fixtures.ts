@@ -18,6 +18,16 @@ export function signed(rawBody: string, timestamp = String(now), secret = client
   return { headers: { "content-type": "application/json; charset=utf-8", timestamp, sign: dingtalkSign(timestamp, secret) }, rawBody };
 }
 
+const base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/**
+ * The same signature spelled another way: the last character before the padding with its two unused bits set to
+ * `bits` (1 to 3). A Base64 decoder ignores those bits, so the spelling decodes to the same 32 bytes.
+ */
+export function respelled(sign: string, bits: 1 | 2 | 3): string {
+  const last = base64.indexOf(sign[42]);
+  return sign.slice(0, 42) + base64[(last & ~3) | bits] + "=";
+}
+
 /** A text message that mentions the robot in a group, with the fields DingTalk's page on receiving messages lists. */
 export const mention = {
   conversationId, atUsers: [{ dingtalkId: chatbotUserId }], chatbotCorpId: corp, chatbotUserId, msgId: "msgtestmessage",

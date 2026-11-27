@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clientSecret, message, now, signed, testCredentials } from "./fixtures.ts";
+import { clientSecret, message, now, respelled, signed, testCredentials } from "./fixtures.ts";
 import { dingtalkSign, dingtalkSignatureId, signatureWindow, validDingtalkDelivery } from "./signature.ts";
 
 test("the signature follows the steps of DingTalk's example", () => {
@@ -39,4 +39,20 @@ test("the signature covers the time alone, so its id is what the caller takes on
   assert.equal(dingtalkSignatureId(changed), dingtalkSignatureId(first));
   assert.notEqual(dingtalkSignatureId(signed(message(), String(now + 1))), dingtalkSignatureId(first));
   assert.equal(dingtalkSignatureId({ headers: {}, rawBody: first.rawBody }), undefined);
+});
+
+test("a signature has one spelling, and its id is made of what it decodes to", () => {
+  const good = signed(message());
+  const sign = String((good.headers as Record<string, string>).sign);
+  for (const bits of [1, 2, 3] as const) {
+    // A decoder ignores the last character's two unused bits, so these decode to the same bytes as the signature.
+    const other = respelled(sign, bits);
+    assert.notEqual(other, sign);
+    assert.deepEqual(Buffer.from(other, "base64"), Buffer.from(sign, "base64"));
+    const delivery = { headers: { ...good.headers, sign: other }, rawBody: message({ msgId: "msgrespelled" }) };
+    assert.equal(validDingtalkDelivery(delivery, testCredentials, now), false, other);
+    // It is no signature, so there is nothing to take; the id of the one spelling is made of the decoded bytes.
+    assert.equal(dingtalkSignatureId(delivery), undefined);
+  }
+  assert.equal(dingtalkSignatureId(good), String(now) + "\n" + Buffer.from(sign, "base64").toString("hex"));
 });

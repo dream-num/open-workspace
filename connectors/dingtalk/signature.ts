@@ -13,8 +13,10 @@ export function dingtalkSign(timestamp: string, clientSecret: string): string {
 function signed(delivery: PlatformDelivery): { timestamp: string; sign: string } | undefined {
   if (!delivery?.headers || typeof delivery.headers !== "object") return undefined;
   const timestamp = header(delivery.headers, "timestamp"), sign = header(delivery.headers, "sign");
-  // A timestamp in milliseconds, and the 32 bytes of an HMAC-SHA256 in Base64.
-  if (!timestamp || !sign || !/^\d{1,16}$/.test(timestamp) || !/^[A-Za-z0-9+/]{43}=$/.test(sign)) return undefined;
+  // A timestamp in milliseconds, and the 32 bytes of an HMAC-SHA256 in Base64. The last character before the padding
+  // carries two bits that encode nothing, and a decoder ignores them, so four strings decode to the same bytes: only
+  // the one whose unused bits are zero, the one an encoder writes, is accepted.
+  if (!timestamp || !sign || !/^\d{1,16}$/.test(timestamp) || !/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(sign)) return undefined;
   return { timestamp, sign };
 }
 
@@ -34,8 +36,12 @@ export function validDingtalkDelivery(delivery: PlatformDelivery, credentials: P
   return received.length === expected.length && timingSafeEqual(expected, received);
 }
 
-/** The signature a delivery carries, which the caller takes once. A valid signature is a function of its timestamp. */
+/**
+ * The signature a delivery carries, which the caller takes once. A valid signature is a function of its timestamp.
+ * The id is made of the decoded bytes and not of the string as it was sent, so that no other spelling of a signature
+ * already taken is a signature not taken yet.
+ */
 export function dingtalkSignatureId(delivery: PlatformDelivery): string | undefined {
   const found = signed(delivery);
-  return found && found.timestamp + "\n" + found.sign;
+  return found && found.timestamp + "\n" + Buffer.from(found.sign, "base64").toString("hex");
 }

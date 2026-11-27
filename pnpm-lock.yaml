@@ -645,6 +645,9 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/connector-feishu':
+        specifier: workspace:*
+        version: link:../../connectors/feishu
       '@open-workspace/connector-nextcloud':
         specifier: workspace:*
         version: link:../../connectors/nextcloud

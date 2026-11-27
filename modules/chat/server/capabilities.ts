@@ -28,6 +28,8 @@ import type { ChatSettings } from "./settings.ts";
 // Schemas.
 
 const string = (description: string): JsonSchema => ({ type: "string", description });
+/** A thread's root, by id. Never empty: an empty one would count as given for the acts and as absent for Chat. */
+const threadRoot = (description: string): JsonSchema => ({ type: "string", minLength: 1, description });
 const conversationId = string("The conversation, as chat.conversation.list or chat.conversation.create gives it.");
 const messageId = string("The message, as chat.message.list gives it.");
 const permission: JsonSchema = { type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } } };
@@ -261,7 +263,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         { act: "read", resource: "chat.thread", target: "thread", when: "thread" },
       ],
       input: object({
-        conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
+        conversation: conversationId, thread: threadRoot("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
       }, ["conversation"]),
       output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: { messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" } } },
@@ -276,7 +278,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.message.locate",
       acts: [{ act: "read", resource: "chat.message", target: "message" }],
       description: "Says where a link to a conversation, thread or message leads now: whether the caller still reads the conversation, and whether the thread and message are there, removed or gone, with the reason. Used to return from a file to its thread.",
-      input: object({ conversation: conversationId, thread: string("The thread's root."), message: messageId }, ["conversation"]),
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root."), message: messageId }, ["conversation"]),
       output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
     }, (input, context) => chat.locate(context, input as { conversation: string; thread?: string; message?: string })),
     query({
@@ -298,7 +300,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       ],
       description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
-        conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: string("The root of the thread to reply in."),
+        conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: threadRoot("The root of the thread to reply in."),
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
@@ -327,7 +329,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         mediaType: { type: "string", description: `The recording's container: ${voiceMediaTypes.join(", ")}; parameters such as codecs are ignored. A WAV file of 16-bit PCM is what every speech model reads.` },
         seconds: { type: "number", exclusiveMinimum: 0, description: "How long it lasts. A WAV file says so itself; for any other container this is believed." },
         waveform, language: { type: "string", maxLength: 35, description: "The language spoken, as a tag such as en-US, for the transcript." },
-        thread: string("The root of the thread to reply in."),
+        thread: threadRoot("The root of the thread to reply in."),
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
       }, ["conversation", "audio", "mediaType"]),
       output: message,
@@ -370,7 +372,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.read.mark", idempotent: true,
       acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
       description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow.",
-      input: object({ conversation: conversationId, thread: string("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
       output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
     }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string })),
     query({
@@ -383,7 +385,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.thread.follow", idempotent: true,
       acts: [{ act: "follow", resource: "chat.thread", target: "thread" }],
       description: "Follows or unfollows a thread by its root message: its new replies notify a follower and mark the conversation with a thread badge.",
-      input: object({ conversation: conversationId, thread: string("The thread's root message."), following: { type: "boolean" } }, ["conversation", "thread", "following"]),
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root message."), following: { type: "boolean" } }, ["conversation", "thread", "following"]),
       output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
     }, (input, context) => chat.follow(context, input as { conversation: string; thread: string; following: boolean })),
     query({

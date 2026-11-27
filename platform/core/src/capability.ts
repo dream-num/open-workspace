@@ -75,10 +75,20 @@ export function actTargetProblems(acts: readonly CapabilityAct[], input: JsonSch
   });
 }
 
-/** Whether the caller gave the property: present with any value but `false` (issue 453). */
+/** Whether the caller gave the property, for `when`: present with any value but `false`, an empty one included (issue 453). */
 export function actConditionGiven(input: Readonly<Record<string, unknown>>, name: string): boolean {
   const value = Object.hasOwn(input, name) ? input[name] : undefined;
   return value !== undefined && value !== false;
+}
+
+/**
+ * Whether the property names a part, for `unless`: given, and not an empty string. An entry with `unless` takes an act
+ * away, so only a part that is named may do that: `thread: ""` names no thread, and the act on the conversation stands.
+ * `when` keeps the reading above, since it only adds acts: Drive takes `folder: ""` as the top, and its move must still
+ * be asked for.
+ */
+export function actConditionNames(input: Readonly<Record<string, unknown>>, name: string): boolean {
+  return actConditionGiven(input, name) && input[name] !== "";
 }
 
 /** The key under which a task's reach records whether an entry's condition held: `when`'s property, or `!` and `unless`'s. */
@@ -87,7 +97,7 @@ export function actConditionKey(act: Pick<CapabilityAct, "when" | "unless">): st
 }
 
 export function selectCapabilityActs(acts: readonly CapabilityAct[] | undefined, input: Readonly<Record<string, unknown>>): CapabilityAct[] {
-  return (acts ?? []).filter(({ when, unless }) => (when === undefined || actConditionGiven(input, when)) && (unless === undefined || !actConditionGiven(input, unless)));
+  return (acts ?? []).filter(({ when, unless }) => (when === undefined || actConditionGiven(input, when)) && (unless === undefined || !actConditionNames(input, unless)));
 }
 
 export function capabilityActTargets(acts: readonly CapabilityAct[], input: Readonly<Record<string, unknown>>): { act: string; resource: string; id?: string }[] {

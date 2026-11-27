@@ -42,7 +42,9 @@ test("an entry with unless stands for the whole until the property names a part"
   const acts = [conversation, thread];
   assert.deepEqual(selectCapabilityActs(acts, { conversation: "c" }), [conversation]);
   assert.deepEqual(selectCapabilityActs(acts, { conversation: "c", thread: false }), [conversation]);
-  for (const value of ["", "root", null]) assert.deepEqual(selectCapabilityActs(acts, { conversation: "c", thread: value }), [thread]);
+  for (const value of ["root", null]) assert.deepEqual(selectCapabilityActs(acts, { conversation: "c", thread: value }), [thread]);
+  // An empty string names no part, so it takes no act away; with when it still adds one, as #453 has it.
+  assert.deepEqual(selectCapabilityActs(acts, { conversation: "c", thread: "" }), [conversation, thread]);
   assert.deepEqual(actConditionKey(conversation), "!thread");
   assert.deepEqual(actConditionKey(thread), "thread");
   const input = { type: "object", properties: { conversation: {}, thread: {} } };

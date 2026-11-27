@@ -111,6 +111,18 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     const resource = { workspace: "default", type: "chat.conversation", id: conversation };
     const id = "poll-" + channel;
     const draft = { conversation, text: "@Poll", mentions: [{ ref: { kind: "connector", id, resource }, start: 0, length: 5 }] };
+    // An empty thread root names no thread. Taken as given it dropped the act on the conversation, and Chat then posted
+    // in the main timeline: it is refused instead, by every capability that names a thread (AGP-085).
+    if (withTasks) {
+      const before = (await ok("chat.message.list", { conversation })).messages.length;
+      for (const [capability, input] of [["chat.message.send", { conversation, text: "In no thread", thread: "" }], ["chat.message.list", { conversation, thread: "" }],
+        ["chat.thread.follow", { conversation, thread: "", following: true }], ["chat.read.mark", { conversation, thread: "" }]] as const) {
+        const refused = await call(capability, input);
+        assert.equal(refused.error, true, capability);
+        assert.equal(refused.body.code, "invalid_input", capability);
+      }
+      assert.equal((await ok("chat.message.list", { conversation })).messages.length, before);
+    }
     if (!withTasks) {
       assert.deepEqual((await view()).mentionableConnectors, []);
       assert.ok((await call("chat.message.send", draft)).error);

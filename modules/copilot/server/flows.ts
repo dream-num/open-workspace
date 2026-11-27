@@ -148,11 +148,11 @@ export function createFlowAgents(options: FlowAgentsOptions) {
   const personContext = (workspace: string, person: string, name = person): ExecutionContext => ({
     workspace, actor: { id: person, name, kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: randomUUID(),
   });
-  /** The context the agent acts in for its person outside a run, tied to what started it. */
+  /** The context the agent acts in for its person outside a run, tied to what started it: its work on its own (AGP-073). */
   async function actingFor(context: ExecutionContext, correlation: string): Promise<ExecutionContext> {
     const agent = await agents.acting(context);
     const { idempotencyKey: _key, ...rest } = context;
-    return { ...rest, actor: { ...context.actor, agent }, channel: "mcp", requestId: randomUUID(), correlationId: correlation, causationId: context.requestId };
+    return { ...rest, actor: { ...context.actor, agent: { ...agent, onItsOwn: true } }, channel: "mcp", requestId: randomUUID(), correlationId: correlation, causationId: context.requestId };
   }
   const titleOf = (capability: string) => (registry.definitions().find((entry) => entry.id === capability)?.description ?? capability).split(/(?<=[.!?])\s/)[0].slice(0, 200);
 

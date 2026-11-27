@@ -385,11 +385,11 @@ export function createWork(options: WorkOptions) {
     return undefined;
   }
 
-  /** The context the agent acts in for its person, outside a run: an accepted proposal. */
+  /** The context the agent acts in for its person, outside a run: an accepted proposal, its work on its own (AGP-073). */
   async function actingFor(context: ExecutionContext, correlation: string): Promise<ExecutionContext> {
     const agent = await options.agents.acting(context);
     return {
-      workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: { ...context.actor, agent }, scopes: context.scopes, channel: "mcp",
+      workspace: context.workspace, ...(context.role ? { role: context.role } : {}), actor: { ...context.actor, agent: { ...agent, onItsOwn: true } }, scopes: context.scopes, channel: "mcp",
       requestId: randomUUID(), correlationId: correlation, causationId: context.requestId,
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(context.localization ? { localization: context.localization } : {}),
     };

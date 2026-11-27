@@ -250,12 +250,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   /**
    * The context a call of the run is made in: the person's, through the agents' way in, so that what is kept from
    * agents is kept from Copilot, and tied to the run so the audit log tells its calls apart (COP-10). The actor is the
-   * person, with their agent named on it (WA1).
+   * person, with their agent named on it (WA1), and in a background run marked as the agent's work on its own, so that
+   * a model a tool calls is metered as that work and not as its person's conversation (AGP-073).
    */
   function acting(live: Live): ExecutionContext {
     const { base } = live;
+    const agent = live.self && (live.background ? { ...live.self, onItsOwn: true as const } : live.self);
     return {
-      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: live.self ? { ...base.actor, agent: live.self } : base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
+      workspace: base.workspace, ...(live.role ? { role: live.role } : {}), actor: agent ? { ...base.actor, agent } : base.actor, scopes: live.scopes, channel: "mcp", requestId: randomUUID(),
       correlationId: `copilot.run:${live.record.id}`, causationId: base.requestId,
       ...(live.mention ? { taskId: live.mention.task } : {}),
       ...(base.delegation ? { delegation: base.delegation } : {}), ...(base.localization ? { localization: base.localization } : {}),

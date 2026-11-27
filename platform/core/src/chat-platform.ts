@@ -106,7 +106,9 @@ export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFai
 
 export interface PlatformManifestOptions {
   appName: string;
-  requestUrl: string;
+  /** Absent while the installation's id is not known yet (`installationFrom`): the configuration is then written
+   * without the address, which the administrator copies once it is. */
+  requestUrl?: string;
 }
 
 /** One value an installation keeps for a platform, under the id its connector gives it. A secret is kept in the
@@ -127,6 +129,10 @@ export interface ChatPlatformConnector {
   /** The ids among them that requests are sent with: the one credential that is itself the bearer, or those
    * `authorize` exchanges for one. A change to them identifies the bot again, and `revoked` is said of them alone. */
   readonly sendsWith: readonly string[];
+  /** Where the platform's own id of an installation is one of these credentials, its id: the administrator then
+   * enters it once, as that credential, and a mention's `installation` is its value. Absent where the administrator
+   * names the installation when creating it. The credential is not a secret, since it is part of an address. */
+  readonly installationFrom?: string;
   /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
    * Credentials that lack what the check needs verify nothing. */
   verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;
@@ -200,6 +206,6 @@ export const platformBearerSchema: JsonSchema = {
   oneOf: [object({ bearer: id, expiresIn: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
 };
 export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
-export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id });
+export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id }, ["appName"]);
 export const platformCredentialFieldSchema = object({ id, secret: flag });
 export const platformManifestSchema: JsonSchema = { type: "object" };

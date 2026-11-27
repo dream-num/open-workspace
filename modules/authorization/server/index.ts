@@ -10,6 +10,7 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -79,7 +80,7 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS],
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
     provides: [AUTHORIZATION], configuration: settings,
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -90,6 +91,8 @@ export const authorization: ServerModule = {
     }],
   },
   start(_context, services) {
+    // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("authorization", new URL("../skills/", import.meta.url));
     const configuration = services.get(CONFIGURATION);
     const memberships = services.find(MEMBERSHIPS);
     const events = services.find(EVENTS);

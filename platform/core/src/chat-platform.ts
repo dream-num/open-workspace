@@ -106,6 +106,9 @@ export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFai
 
 export interface PlatformManifestOptions {
   appName: string;
+  /** The installation's id once it is known: a platform whose app configuration names the app's own id (Teams'
+   * bot id) writes it from this. Absent where it is not known yet (`installationFrom`). */
+  installation?: string;
   /** Absent while the installation's id is not known yet (`installationFrom`): the configuration is then written
    * without the address, which the administrator copies once it is. */
   requestUrl?: string;
@@ -120,6 +123,10 @@ export interface PlatformCredentialField {
 /** The values of the fields a connector declared, by id. A field that was not entered yet is absent. */
 export type PlatformCredentials = Readonly<Record<string, string>>;
 
+/** One step of reading the keys a platform publishes for what it signs: the next public HTTPS address to read with
+ * GET, or the keys to hand to `verify` and the seconds they may be kept, or a failure when an answer is not usable. */
+export type PlatformKeyStep = { read: string } | { keys: string; keepFor: number } | PlatformFailure;
+
 export interface ChatPlatformConnector {
   readonly platform: string;
   readonly supports: Readonly<PlatformSupport>;
@@ -133,9 +140,16 @@ export interface ChatPlatformConnector {
    * enters it once, as that credential, and a mention's `installation` is its value. Absent where the administrator
    * names the installation when creating it. The credential is not a secret, since it is part of an address. */
   readonly installationFrom?: string;
-  /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
-   * Credentials that lack what the check needs verify nothing. */
-  verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;
+  /** Present where the platform signs what it delivers with keys it publishes, not with a credential (Bot
+   * Framework's OpenID metadata, then the key set it names). Given the answers read so far, in order, it names the
+   * next address to read or returns the keys. The caller reads them outside any transaction, keeps them for the
+   * platform until they are older than `keepFor`, reads them again sooner when a delivery does not verify with keys
+   * that are older than a few minutes, and hands them to `verify`. Without keys such a connector verifies nothing. */
+  signingKeys?(answers: readonly PlatformResponse[]): PlatformKeyStep;
+  /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds,
+   * and, for a connector with `signingKeys`, the keys they gave. Credentials that lack what the check needs verify
+   * nothing. */
+  verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number, keys?: string): boolean;
   /** Present where a platform encrypts what it delivers. After verification it returns the delivery with its plain
    * body, which deliveryId, read and the registry's installation then take, or nothing when the credentials do
    * not open it. A connector without it is given the delivery as it arrived. */
@@ -151,6 +165,11 @@ export interface ChatPlatformConnector {
   authorized?(response: PlatformResponse): PlatformBearer;
   identify(): PlatformRequest;
   identified(response: PlatformResponse): PlatformIdentified;
+  /** Present where the platform offers no lookup and the bot's id follows from a credential that is no secret
+   * (Teams' bot is `28:` and the app's id). `identify` then answers unsupported and is not sent: the caller
+   * exchanges the credentials once with `authorize`, so that a refused secret is known when it is entered, as a
+   * lookup would show it, and takes the id this returns. Nothing while that credential is missing. */
+  bot?(credentials: PlatformCredentials): string | undefined;
   private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
   /** Non-HTTPS links and links on a platform without link support return unsupported. */
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
@@ -206,6 +225,9 @@ export const platformBearerSchema: JsonSchema = {
   oneOf: [object({ bearer: id, expiresIn: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
 };
 export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
-export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id }, ["appName"]);
+export const platformManifestOptionsSchema = object({ appName: id, installation: id, requestUrl: id }, ["appName"]);
 export const platformCredentialFieldSchema = object({ id, secret: flag });
+export const platformKeyStepSchema: JsonSchema = {
+  oneOf: [object({ read: id }), object({ keys: id, keepFor: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
+};
 export const platformManifestSchema: JsonSchema = { type: "object" };

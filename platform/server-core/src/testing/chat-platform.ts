@@ -88,6 +88,8 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
         identified: identity && connector.identified(identity.response), identifyFailure: connector.identified(refusal),
         manifest: connector.manifest({ appName: "Test app", requestUrl: "https://example.test/events" }),
+        // Before its id is known an installation's configuration is written without the address.
+        unaddressed: connector.installationFrom === undefined ? undefined : connector.manifest({ appName: "Test app" }),
       };
     });
 
@@ -108,6 +110,14 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     assert.equal(new Set(connector.sendsWith).size, connector.sendsWith.length);
     assert.ok(connector.sendsWith.some(id => declared.find(field => field.id === id)?.secret), "a bearer rests on a secret");
     if (!connector.authorize) assert.equal(connector.sendsWith.length, 1, "without an exchange one credential is the bearer");
+    if (connector.installationFrom !== undefined) {
+      const from = declared.find(field => field.id === connector.installationFrom);
+      assert.ok(from, "the installation id is taken from a declared credential");
+      assert.equal(from.secret, false, "an installation id is part of an address, so it is no secret");
+      // What a delivery names as its installation is that credential, so the address and the claim agree.
+      for (const { event } of value.deliveries) assert.equal(event.kind === "mention" && event.mention.installation, credentials[from.id]);
+      assert.equal(typeof value.unaddressed, "object");
+    }
     assert.deepEqual(value.verified, [true, false, false, true, false, false]);
     const [first, repeated, retried, other] = value.deliveries;
     for (const { id, event } of value.deliveries) {

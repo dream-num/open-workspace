@@ -51,12 +51,17 @@ import type { ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepositor
 export interface DeclaredUse { declaration: ModelUseDeclaration; module: string; meter?: AgentMeter }
 
 /**
- * Whose cost a call is (AGP-073): an inside agent's feature is the person's conversations or the agent on its own,
- * and the organization's agent when a service account calls it; anything else is a workspace service, whoever asked.
+ * Whose cost a call is (AGP-073), from what the server set on the call's context and the use's declaration. A call an
+ * inside agent makes, which its module names on the actor, is that agent's: the organization's agent for a service
+ * account, else the agent on its own where its module says so, else its person's conversation. A call nobody's agent
+ * makes takes the line its use's feature declares, the organization's agent again for a service account; anything
+ * else is a workspace service, whoever asked: a person, a flow, an outside app.
  */
 export function meterOf(use: Pick<DeclaredUse, "meter">, context: Pick<ExecutionContext, "actor">): ModelMeter {
+  const { actor } = context;
+  if (actor.agent) return actor.kind === "service" ? "organizationAgent" : actor.agent.onItsOwn ? "onItsOwn" : "conversation";
   if (!use.meter) return "service";
-  return context.actor.kind === "service" ? "organizationAgent" : use.meter;
+  return actor.kind === "service" ? "organizationAgent" : use.meter;
 }
 
 export interface CallsOptions {

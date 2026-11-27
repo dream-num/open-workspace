@@ -7,7 +7,37 @@ import { fileURLToPath } from "node:url";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { compressRtf, writeMsg } from "@open-workspace/mail-server/msg-fixture";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { randomUUID } from "node:crypto";
+import type { MentionTask } from "@open-workspace/core/mention-task";
+import type { TaskReach } from "@open-workspace/core/task";
+import { IDENTITY } from "@open-workspace/server-core/identity";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { MENTION_TASK_RECORD, TASK_BEARER } from "@open-workspace/server-core/task-credentials";
+import { installed } from "./modules.ts";
+import { withoutTaskProviders } from "./task-stand-in.testing.ts";
+import { accountsServer, almostNothing, bearer, PAGE, type Headers } from "./testing.ts";
+
+/** A task's bearer for Ada and its recorded reach, standing in for Identity's and Automation's (AGP-084). */
+const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
+const taskStandIn: ServerModule = {
+  manifest: { id: "mailtaskfixture", platform: 1, version: "1", requires: [IDENTITY], provides: [TASK_BEARER, MENTION_TASK_RECORD] },
+  start(_context, services) {
+    const identity = services.get(IDENTITY);
+    services.provide(TASK_BEARER, async request => {
+      const credential = credentials.get(request.headers.authorization?.split(" ")[1] ?? "");
+      const principal = credential && await identity.delegation!(credential.grant, { id: "ada", name: "ada" });
+      if (principal?.via) return { ...principal, via: { ...principal.via, task: credential.task } };
+    });
+    services.provide(MENTION_TASK_RECORD, async (workspace, task) => {
+      const record = [...credentials.values()].find(entry => entry.task === task);
+      const principal = record && await identity.delegation!(record.grant, { id: "ada", name: "ada" });
+      if (!record || !principal?.via || principal.workspace?.id !== workspace) return;
+      return { id: task, workspace, connector: principal.via.client, author: "ada", conversation: "room", thread: "thread", message: "mention",
+        state: "running", files: record.reach.targets.map(target => target.id), reach: record.reach } as MentionTask;
+    });
+    return {};
+  },
+};
 
 /*
  * E4 through the server's ways in, on both databases, over HTTP and MCP (MAIL-030, MAIL-040, MAIL-050, MAIL-060;
@@ -37,10 +67,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: delivery per recipient, a message attached whole and opened in place, and a sheet card that follows sharing (MAT-03, MAT-04, MAT-09)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const url = await launch(t);
-    const { capability, call, mcp, person } = await accountsServer(t, {
-      WORKSPACE_MODULES: "files,drive,organization,authorization,admin,mail",
+    const { capability, call, mcp, person, app, database } = await accountsServer(t, {
+      WORKSPACE_MODULES: "files,drive,organization,authorization,admin,mail,mailtaskfixture",
       ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
-    }).finally(() => { if (pg) t.after(() => pg.stop()); });
+    }, [...installed, taskStandIn], { accounts: withoutTaskProviders }).finally(() => { if (pg) t.after(() => pg.stop()); });
     const hedy = await person("hedy", "owner");
     const ada = await person("ada", "member");
     const grace = await person("grace", "member");
@@ -86,6 +116,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(check.recipients.map((recipient) => `${recipient.address} ${recipient.access}`), [`${BOB} no_access`, "carol@outside.example outside"]);
     assert.deepEqual((await tool<typeof check>("mail_card_check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, ada)).recipients.map((recipient) => recipient.access), ["no_access"]);
     assert.equal((await capability("mail.card.check", { mailbox: BOB, file: sheet, recipients: [ALICE] }, grace)).status, 404);
+    // A task's bearer for Ada holds the sheet and no mailbox. The check answers for a mailbox, which is outside its reach (AGP-084).
+    await app("Mail task", ada, almostNothing);
+    const grant = (await database.apps.grantsOf("ada"))[0].grant.id;
+    const item = randomUUID();
+    await database.apps.putGrantItem({ id: item, grant, acts: ["read"], resource: { kind: "drive.file", id: sheet }, source: "consent", confirm: false, createdAt: Date.now(), grantedBy: "ada" });
+    const target = { workspace: "default", type: "drive.file", id: sheet };
+    credentials.set("mail-task", { task: randomUUID(), grant, reach: { capability: "mail.card.check", channel: "http", targets: [target], uses: [{ resource: target, action: "read" }],
+      acts: [{ act: "read", resource: "drive.file" }], items: [item] } });
+    const asTask = bearer("mail-task");
+    const taskOverHttp = await capability("mail.card.check", { mailbox: ALICE, file: sheet, recipients: [BOB] }, asTask);
+    assert.deepEqual([taskOverHttp.status, taskOverHttp.body.code], [403, "forbidden"]);
+    const taskOverMcp = (await mcp("tools/call", { name: "mail_card_check", arguments: { mailbox: ALICE, file: sheet, recipients: [BOB] } }, asTask)).body.result as ToolAnswer & { structuredContent?: { code: string } };
+    assert.deepEqual([taskOverMcp.isError, taskOverMcp.structuredContent?.code], [true, "forbidden"]);
 
     // An earlier message from Grace, which Ada attaches whole, with the sheet's title and link, to Grace and two failures.
     await ok("mail.message.send", { mailbox: BOB, to: [ALICE], subject: "Notes", text: "The notes.", attachments: [{ name: "notes.txt", type: "text/plain", content: Buffer.from("step one").toString("base64") }] }, grace);

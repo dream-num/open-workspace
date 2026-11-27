@@ -3,6 +3,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
 import type { Mail } from "./service.ts";
@@ -503,6 +504,9 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
           } } },
         } },
       },
+      // The mailbox it answers for is part of what an app's call reaches, so that a task's reach must hold it (AGP-084).
+      resources: (input: Input, context: ExecutionContext) => agentCall(context) && typeof input.mailbox === "string" && typeof input.file === "string"
+        ? { targets: [{ workspace: context.workspace, type: "mail.mailbox", id: input.mailbox }, { workspace: context.workspace, type: "drive.file", id: input.file }], uses: [] } : [],
       run: (input: Input, context: ExecutionContext) => mail.cardCheck(context, input as never),
     },
     {

@@ -267,7 +267,8 @@ export const copilot: ServerModule = {
     // The panel follows a run as server-sent events, from the last one it had: a page that went away and comes back
     // picks it up again (COP-12). The run is the caller's or it is not found.
     app.get<{ Params: { id: string }; Querystring: { after?: string } }>(RUN_EVENTS, {
-      preHandler: allow("read"),
+      // A run's events as they come: for a program it is reading the run, decided as copilot.run.read is (AGP-070).
+      preHandler: allow("read", { capability: "copilot.run.read", input: (request) => ({ id: (request.params as { id: string }).id }) }),
       schema: {
         summary: "A run's events as they happen", tags: ["copilot"],
         params: { type: "object", required: ["id"], properties: { id: { type: "string", maxLength: 100 } } },

@@ -27,7 +27,8 @@ export const agui: ServerModule = {
   start({ app, allow }, services) {
     const runs = services.get(COPILOT_RUNS);
     app.post(AG_UI_ROUTE, {
-      preHandler: allow("write"),
+      // For a program this is starting a run of Copilot, decided as copilot.run.start is (AGP-070).
+      preHandler: allow("write", { capability: "copilot.run.start" }),
       schema: {
         summary: "Runs Copilot for an AG-UI client", tags: ["ag-ui"],
         description: `Takes AG-UI ${AG_UI_PROTOCOL}'s RunAgentInput and answers with the run's events, as AG-UI events over server-sent events. The thread is a Copilot conversation; a resume entry answers a question the run asked, with { allow }.`,

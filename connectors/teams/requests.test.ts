@@ -78,10 +78,15 @@ test("whether the speaker is a member of the conversation is asked with the bot'
   assert.ok(request.kind === "request");
   assert.deepEqual([request.method, request.url, request.authorization, request.body],
     ["GET", `https://smba.trafficmanager.net/amer/v3/conversations/19%3Atest-channel%40thread.tacv2%3Bmessageid%3D1800000000100/members/${speaker}`, "bearer", ""]);
-  assert.equal(connector.member!({ status: 200, body: JSON.stringify({ id: "29:x", aadObjectId: speaker }) }), true);
-  assert.equal(connector.member!({ status: 404, body: JSON.stringify({ error: { code: "MemberNotFoundInConversation" } }) }), false);
-  assert.deepEqual(connector.member!({ status: 403, body: "{}" }), { failed: "unknown" });
-  assert.deepEqual(connector.member!({ status: 502, body: "" }), { failed: "unavailable" });
+  assert.equal(connector.member!({ status: 200, body: JSON.stringify({ id: "29:x", aadObjectId: speaker.toUpperCase() }) }, mention), true);
+  // The answer must be about the speaker: another member, or a member without an Entra object id, proves nothing.
+  assert.equal(connector.member!({ status: 200, body: JSON.stringify({ id: "29:y", aadObjectId: "00000000-0000-4000-8000-0000000000ff" }) }, mention), false);
+  assert.equal(connector.member!({ status: 200, body: JSON.stringify({ id: "29:y" }) }, mention), false);
+  assert.equal(connector.member!({ status: 404, body: JSON.stringify({ error: { code: "MemberNotFoundInConversation" } }) }, mention), false);
+  // The bot is not in the conversation's roster: nobody can be shown to be a member of it.
+  assert.equal(connector.member!({ status: 403, body: JSON.stringify({ error: { code: "BotNotInConversationRoster" } }) }, mention), false);
+  assert.deepEqual(connector.member!({ status: 403, body: "{}" }, mention), { failed: "unknown" });
+  assert.deepEqual(connector.member!({ status: 502, body: "" }, mention), { failed: "unavailable" });
 });
 
 test("Teams' answers and refusals are read by their codes", () => {

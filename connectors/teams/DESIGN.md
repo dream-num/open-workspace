@@ -18,9 +18,10 @@ The review of BR4 and the owner's answer of 2026-11-28 added five more, each opt
 
 | Teams | The interface |
 | --- | --- |
-| The token does not cover the message, so it does not prove who spoke | `speakerSigned: false`. Identity starts the person's agent with `confirmChanges`, and Copilot makes every call that writes, sends or deletes wait for the person's own yes on the private task page (requirements-agent-permissions, section 11 item 25 and 13.1). |
-| Whether the speaker is in the conversation can be asked | `membership(mention)` builds Get Single Member, `member(response)` reads it; identity asks before a mention is handed over and keeps one whose speaker is not a member as `not_a_member`. |
+| The token does not cover the message, so it does not prove who spoke | `speakerSigned: false`. Identity starts the person's agent with `confirmChanges`, and Copilot makes every call that writes, sends or deletes wait for the person's own yes on the private task page (requirements-agent-permissions, section 11 items 27 and 28 and 13.1). |
+| Whether the speaker is in the conversation can be asked | `membership(mention)` builds Get Single Member, `member(response, mention)` reads it, true only for the speaker's own Entra object id; a 403 because the bot is not in the roster reads as not a member; identity asks before a mention is handed over and keeps one whose speaker is not a member as `not_a_member`. |
 | A message to one person is two requests | `private` builds Create Conversation with a `followUp`, and `followUp(response, request)` builds Send to Conversation to the chat it made. |
+| An answer may carry the person's data into a thread whose speaker is unproven | Nothing in the connector: identity keeps such an answer for the person and posts it only when they choose so (item 28). Teams' part is the private message, in two steps. |
 | Retrying is asked for 412, 502, 503 and 504 | The failure `unavailable`, which the sender turns into a retry with the queue's backoff. |
 | The bearer goes to two hosts and the secret to one | `origins` and `exchangeOrigin`, which the sender checks before it adds either. |
 

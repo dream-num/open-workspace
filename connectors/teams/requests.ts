@@ -157,10 +157,15 @@ export function teamsFollowUp(response: PlatformResponse, request: Sendable): Pl
     headers: json, body: JSON.stringify(kept.activity) };
 }
 
-/** Get Single Member answers the member, or 404 for someone who is not in the conversation. */
-export function teamsMember(response: PlatformResponse): boolean | PlatformFailure {
+/**
+ * Get Single Member answers the member, which must be the speaker by their Entra object id, or 404 for someone who is
+ * not in the conversation. A 403 because the bot is not in the conversation's roster says the same of this
+ * conversation: nobody in it can be shown to be a member, so the mention makes nothing.
+ */
+export function teamsMember(response: PlatformResponse, mention: PlatformMention): boolean | PlatformFailure {
   if (response.status === 404) return false;
   const result = answered(response);
-  if ("failed" in result) return result as PlatformFailure;
-  return id(result.id) ? true : { failed: "unknown" };
+  if ("failed" in result) return (result as PlatformFailure).failed === "not_in_conversation" ? false : result as PlatformFailure;
+  if (!id(result.id)) return { failed: "unknown" };
+  return typeof result.aadObjectId === "string" && result.aadObjectId.toLowerCase() === mention.speaker.user.toLowerCase();
 }

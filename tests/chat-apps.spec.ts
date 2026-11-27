@@ -57,7 +57,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         const asked = page.locator(".consent-items").getByRole("checkbox");
         await expect(asked).toHaveCount(2 + files);
         for (const item of await asked.all()) await expect(item).toBeChecked();
-        await page.getByRole("button", { name: "Allow", exact: true }).click();
+        // The button names what it allows (AGP-030): every item the task asked for, ticked.
+        await page.getByRole("button", { name: `Allow ${2 + files} items`, exact: true }).click();
         await expect(page).toHaveURL(details(task));
       }
       const list = async (thread: string, reader = page) =>

@@ -1,0 +1,61 @@
+---
+name: admin-reporting
+description: Reading what happened in an organization and keeping its work moving - the audit log and its export as CSV or JSON, the organization's events and how long they can be read back, its tasks with cancelling and retrying them, and the organization's services turned on or off. For an administrator's agent; read it before exporting the audit log, cancelling or retrying a task, or turning a service off.
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+
+# Audit, events, tasks and services
+
+Open Workspace {{version}}. Use this when an administrator asks who did something, needs the audit log as a file for a review, wants to know why a delivery or a flow's run is stuck, or wants a service off for the organization's people. The audit log records every act with who acted, through which app or agent, on what, and the outcome; never the content. In Admin: Reporting › Audit and investigation, Reporting › Tasks, and Apps › Overview for the services.
+
+## Rules
+
+1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.
+2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes.
+3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
+4. **Read, then change.** Read the state first, and change a setting from the version it was read at: `capability:admin.setting.list` with scope `organization` answers each setting's value in effect, where it comes from and its version (a secret only as set or not), and `capability:admin.setting.change` takes the key, the value and that `expectedVersion`. A setting of the deployment alone is not changed there: it is a `WORKSPACE_` variable of the server, set on its machine and read at the next start.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+
+## Check first
+
+- `capability:admin.audit.list`: the audit log, newest first, filtered by person, capability, outcome, resource, task, operation, grant or agent.
+- `capability:admin.task.list` with `states` such as `failed` or `waiting`, and a `queue`: each task with where it stands, what it waits for, its attempts and its last error.
+- `capability:admin.event.list`: the organization's events, newest first, as subscribers receive them.
+- `capability:workspace.module.list`: the deployment's services, whether the server runs each and whether the organization has it.
+
+## Steps
+
+1. **Who did it**: `capability:admin.audit.list` with the filters the question gives, a period with `from` and `to` in milliseconds. Read the records as they are; do not guess at what is not there.
+2. **The audit log as a file**: `capability:admin.audit.export` with the same filters and `format` `csv` (for a spreadsheet) or `json` (for a program), at most `limit` records (10,000 unless fewer); `truncated` says when there were more, and then narrow the period and export again. The file names people and files: it is the administrator's, and goes only where they say.
+3. **A task that fails or waits**: read its last error and what it waits for. A task waiting for a request goes on once someone decides it (skill `admin-agent-permissions`): do not retry it. `capability:admin.task.retry` puts a failed or cancelled task back in its queue with its attempts counted afresh, after the cause is fixed; `capability:admin.task.cancel` stops one, at once while it waits and as soon as it can while it runs. A cancelled delivery or run does not happen: ask first, naming the task.
+4. **Events read back**: an app or an administrator reads the organization's events back from a cursor for `setting:workspace.events.retentionDays` days (7), for what a subscription missed. Longer keeps more of what happened readable by subscribers.
+5. **A service for the organization**: `capability:workspace.module.turn` with the `module` and `on`. Off, its capabilities are refused, its apps leave the launcher and its tasks stop at their next step; what it already did stays done. The services every other one stands on cannot be turned off. Ask first: it takes an app away from everyone. The list of services turned off is `setting:workspace.servicesOff`.
+
+## Outside the workspace
+
+Nothing. Where an export goes, and who may read it, is the organization's rule to follow.
+
+## Verify
+
+- An export answers its file's name and media type, and `truncated` false for a complete one.
+- `capability:admin.task.list`: the task retried is queued or done, the one cancelled is `cancelled`.
+- `capability:workspace.module.list`: the service on or off for the organization.
+- Say that the audit log shows what the workspace recorded, not what happened outside it.
+
+## When it fails
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| A retry fails again the same way | The cause is still there: its last error names it. Fix that first |
+| A service cannot be turned off | Every other service stands on it, as Accounts, Organizations, Permissions, Admin, Drive and Data regions do |
+| The export is `truncated` | More records than `limit`: narrow the period or the filters |
+| A subscriber missed events older than the retention | They are no longer readable back; the audit log still has the acts |
+| `forbidden` | The caller is not an owner or administrator of the organization |
+
+## Undo
+
+- A service turned off is turned on again with `capability:workspace.module.turn`; tasks it stopped are retried by hand where they should still run.
+- A cancelled task is put back with `capability:admin.task.retry`. A retried delivery that already reached its receiver is delivered again: ask first.
+- An exported file cannot be called back.

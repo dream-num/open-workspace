@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
   type AnswerKept, type ChatAuthor, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
@@ -534,6 +534,12 @@ export function createChat(deps: ChatDeps) {
     }
   }
 
+  /** The id a person's conversation with themselves is first made at: see `self`. */
+  async function selfId(workspace: string, user: string) {
+    const key = (await settings.matrix(workspace))?.jwtKey;
+    return `self:${key ? createHmac("sha256", key).update(`chat.self\u0000${workspace}\u0000${user}`).digest("base64url").slice(0, 32) : randomUUID()}`;
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
   // What the capabilities call.
 
@@ -627,22 +633,29 @@ export function createChat(deps: ChatDeps) {
     },
 
     /**
-     * The caller's conversation with themselves (BRG-012), made the first time it is used. Its id is derived from the
-     * organization and the person, so that two first uses at once make one; nobody else is ever a member of it.
+     * The caller's conversation with themselves (BRG-012), made the first time it is used. It is found by its key
+     * (selfKey), which no other conversation can have, and only a conversation of kind `self` with that key is ever
+     * handed out. Its id is an HMAC of the organization and the person under the organization's message server key,
+     * in a form chat.conversation.create refuses (a colon), so nobody can make a conversation at it beforehand, nor
+     * learn by trying whether someone has one. Two first uses at once make one: the loser takes its person out of
+     * the room it made and answers the winner's.
      */
-    async self(context: ExecutionContext) {
+    async self(context: ExecutionContext): Promise<ConversationView> {
       const { workspace } = context;
       await callerRole(context);
       const user = context.actor.id;
-      const existing = await repository.direct(workspace, selfKey(user));
-      if (existing && !existing.deletedAt) {
-        const member = await repository.member(workspace, existing.id, user);
-        if (member?.state === "active") return service.conversation(context, existing.id);
+      const key = selfKey(user);
+      const found = await repository.direct(workspace, key);
+      if (found && (found.kind !== "self" || found.directKey !== key || found.createdBy !== user)) {
+        throw new WorkspaceError("unavailable", "Your conversation with yourself can't be opened. Ask an administrator to check Chat.");
       }
-      const id = existing?.id ?? `self-${createHash("sha256").update(`${workspace}\u0000${user}`).digest("hex").slice(0, 40)}`;
+      const existing = found && !found.deletedAt ? found : undefined;
+      if (existing && (await repository.member(workspace, existing.id, user))?.state === "active") return service.conversation(context, existing.id);
+      let id = existing?.id ?? await selfId(workspace, user);
+      if (!existing && await repository.conversation(workspace, id)) id = `self:${randomUUID()}`;
       const at = now();
       const conversation: StoredConversation = {
-        workspace, id, kind: "self", name: "", allowsGuests: false, discoverable: false, settings: defaultSpaceSettings, directKey: selfKey(user),
+        workspace, id, kind: "self", name: "", allowsGuests: false, discoverable: false, settings: defaultSpaceSettings, directKey: key,
         createdBy: user, createdAt: existing?.createdAt ?? at, changedAt: at, lastPosition: existing?.lastPosition ?? 0, lastActivityAt: existing?.lastActivityAt ?? at, version: (existing?.version ?? 0) + 1,
       };
       const member: StoredMember = {
@@ -651,17 +664,20 @@ export function createChat(deps: ChatDeps) {
       };
       const room = existing?.room ?? await provider.createRoom(workspace, { id, kind: "self", name: "" }, await providerMembers(workspace, [member]));
       if (existing?.room) await provider.setMembers(workspace, room, await providerMembers(workspace, [member]));
-      await repository.atomically(workspace, async (store) => {
-        // Made meanwhile by another first use: that one stands, and the room made here is left unused.
-        const made = await store.conversation(workspace, id);
-        if (made && !made.deletedAt && !existing) return;
+      const kept = await repository.atomically(workspace, async (store) => {
+        if (!existing && (await store.direct(workspace, key) || await store.conversation(workspace, id))) return false;
         await store.putConversation({ ...conversation, room });
         await store.putMember(member);
-        await publish(context, "chat.conversation.created", { conversation: id, kind: "self" }, id);
+        // Made again after its person came back: it was made once, and only their membership is new.
+        if (!existing) await publish(context, "chat.conversation.created", { conversation: id, kind: "self" }, id);
         await publish(context, "chat.member.added", { conversation: id, user, role: "member", history: "all", count: null }, id);
         await publish(context, "chat.membership.changed", { conversation: id, member: true }, user);
+        return true;
       });
-      return service.conversation(context, id);
+      if (kept) return service.conversation(context, id);
+      // Another first use won: the room made here keeps nobody, as a deleted space's does, and the winner is answered.
+      await provider.setMembers(workspace, room, []).catch((error: unknown) => deps.log?.(error));
+      return service.self(context);
     },
 
     async update(context: ExecutionContext, input: { conversation: string; name?: string; description?: string; settings?: Partial<SpaceSettings>; discoverable?: boolean; allowsGuests?: boolean; space?: boolean }) {

@@ -9,6 +9,8 @@ export const officeReviewCapabilities = {
   update: "office.review.update",
   list: "office.worktree.list",
   read: "office.worktree.get",
+  open: "office.worktree.open",
+  preview: "office.worktree.preview",
   submit: "office.worktree.submit",
   review: "office.worktree.review",
   merge: "office.worktree.merge",
@@ -39,6 +41,11 @@ export interface DocumentReviewSetting {
   updatedBy?: string;
   /** Whether the caller may change the setting: the document's owner, or whoever manages it in a shared drive. */
   canChange: boolean;
+  /**
+   * True in a deployment without accounts: a program at the MCP endpoint or the command line is then the one local
+   * person, with no delegation to tell it apart, so its changes are that person's and are not held.
+   */
+  unattributed?: true;
   /** Present when the setting cannot be turned on here, with the reason in English for programs. */
   limit?: { code: ReviewLimit; reason: string };
 }
@@ -92,3 +99,16 @@ export interface DocumentWorktree {
 
 /** Whether a worktree still takes its author's changes. */
 export const worktreeOpen = (state: WorktreeState) => state === "written";
+
+/** What merging a submitted worktree would come to now, for a reviewer, without merging it. */
+export interface WorktreePreview {
+  id: string;
+  file: string;
+  /** `fits`: it merges; `conflict`: its changes no longer fit the main document; `merged`: it is merged already. */
+  status: "fits" | "conflict" | "merged";
+  /** Whether the main document changed since the worktree was made, so that merging transforms its changes. */
+  behind?: boolean;
+  message?: string;
+  /** The main document's revision now: give it to office.worktree.merge as expectedRevision. */
+  revision: number;
+}

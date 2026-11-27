@@ -5,6 +5,8 @@ import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
+import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
@@ -115,7 +117,7 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, REQUESTS],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
       events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
@@ -131,6 +133,15 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       });
       services.provide(IDENTITY, signIn.identity);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
+      // Those who answer for a service account decide what a rule asks first of it (decision 0056, AGP-033).
+      if (apps) services.find(REQUESTS)?.registerManagers({
+        type: SERVICE_ACCOUNT_RESOURCE,
+        managedBy: async (caller) => (await apps.serviceAccountsIn(caller.workspace)).filter((account) => account.responsible === caller.actor.id && account.state === "active").map((account) => account.id),
+        async people(workspace, id) {
+          const account = await apps.serviceAccount(id);
+          return account && account.workspace === workspace ? [account.responsible] : [];
+        },
+      });
       // People's approved browsers (EN2): without a store of them, no browser stands and none is approved.
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).

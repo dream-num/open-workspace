@@ -165,9 +165,13 @@ export function createRequests(options: RequestsOptions): Requests {
   const inPerson = (context: ExecutionContext) => context.actor.kind === "person" && !context.delegation && !context.actor.agent;
 
   function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext): WorkspaceRequest {
-    const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, ...shown } = request;
+    const { key: _key, fingerprint: _fingerprint, route, lifeMs: _life, payload: _payload, app, resource, ...shown } = request;
+    // What they could not open, whoever asked is not told the name of by asking: its deciders read it, and so do
+    // they once it is theirs to open.
+    const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decidersNow(request).some((key) => keys.includes(key));
     return {
       ...shown, ...(app ? { app: { client: app.client, name: app.name } } : {}),
+      ...(resource ? { resource: unnamed ? { type: resource.type, id: resource.id } : resource } : {}),
       deciders: decidersNow(request).map(deciderOf).filter((decider): decider is RequestDecider => decider !== undefined),
       stages: route.length, link: requestPage(request.id),
       mayDecide: request.state === "waiting" && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)),

@@ -1,0 +1,30 @@
+import type { PlatformManifestOptions } from "@open-workspace/core/chat-platform";
+import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
+
+/** What the bot needs and no more: mentions in groups, messages written to it, and sending, replying and updating as the bot. */
+export const feishuScopes = ["im:message.group_at_msg:readonly", "im:message.p2p_msg:readonly", "im:message:send_as_bot"] as const;
+export const feishuEvents = ["im.message.receive_v1"] as const;
+
+/**
+ * Feishu's developer console takes no file for a whole app, so this is what an administrator enters there, in the
+ * console's own order, and which of the values it issues go into which of the installation's two secrets (AGP-091).
+ */
+export function feishuManifest(platform: FeishuPlatform, { appName, requestUrl }: PlatformManifestOptions) {
+  const url = URL.parse(requestUrl);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.hash) {
+    throw new Error("The Feishu request address must be HTTPS and contain no credentials or fragment.");
+  }
+  return {
+    console: feishuHosts[platform] + "/app",
+    app: { type: "custom", name: appName, capabilities: ["bot"] },
+    events: {
+      delivery: "request_url", request_url: requestUrl,
+      // Without an Encrypt Key Feishu signs nothing, and an unsigned delivery is refused.
+      encrypt_key: "required",
+      subscribe: feishuEvents.map(event => ({ event, as: "tenant" })),
+    },
+    scopes: { tenant: [...feishuScopes] },
+    release: "required",
+    credentials: { signingSecret: "<Verification Token>:<Encrypt Key>", botToken: "<App ID>:<App Secret>" },
+  };
+}

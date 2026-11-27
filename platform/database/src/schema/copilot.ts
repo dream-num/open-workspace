@@ -180,7 +180,11 @@ export const copilotMigrations: Migration[] = [
   { id: 206, name: "the time a Copilot run reads its prompt in", sqlite: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;" },
   // AP3, step 6: what a person's agent proposes is a request of the request service, with a task that waits for it
   // (migration 250). Its own store goes, with what it held: nothing is kept for compatibility before the first release.
-  { id: 260, name: "Copilot's proposals move onto the request service", sqlite: "DROP TABLE copilot_proposals;", postgres: "DROP TABLE copilot_proposals;" },
+  {
+    id: 260, name: "Copilot's proposals move onto the request service", sqlite: "DROP TABLE copilot_proposals;", postgres: "DROP TABLE copilot_proposals;",
+    // It drops the table, which this release no longer reads.
+    removes: { since: "0.1.0" },
+  },
 ];
 
 /** A row whose whole is its JSON body. */

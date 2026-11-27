@@ -10,8 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AGP-060, AGP-061, AGP-089 to AGP-091 |
 | Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md) |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the contract tests |
-| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. |
-
+| Today | Slack registers its connector with the server. Identity supplies the manifest's events URL, verifies deliveries through the connector and keeps signed mentions. The connector also builds requests for progress and replies and reads Slack's send results. Its runbook for an administrator's agent, `skills/admin-slack`, is added to the server's skills as it starts (X9). |
 ## Owns
 
 - Slack signature verification, installation-scoped delivery ids, the speaker's own team and user id, and the thread to reply to

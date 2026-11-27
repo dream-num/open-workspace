@@ -660,6 +660,9 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/connector-chat-webhooks':
+        specifier: workspace:*
+        version: link:../../connectors/chat-webhooks
       '@open-workspace/connector-feishu':
         specifier: workspace:*
         version: link:../../connectors/feishu
@@ -836,6 +839,15 @@ importers:
       '@open-workspace/sites-client':
         specifier: workspace:*
         version: link:../../modules/sites/client
+
+  connectors/chat-webhooks:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
 
   connectors/feishu:
     dependencies:

@@ -4,6 +4,7 @@ import { teamsServiceUrl } from "./hosts.ts";
 import { entered, id, parsed, record } from "./json.ts";
 import { readKeys } from "./keys.ts";
 
+const guid = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
 /** Microsoft: "Industry-standard clock-skew is 5 minutes." */
 export const clockSkew = 300_000;
 /** The only channel this connector serves, and the endorsement its key must carry. */
@@ -46,14 +47,15 @@ const seconds = (value: unknown) => typeof value === "number" && Number.isFinite
  * Beyond Microsoft's list, the service address must be one of Microsoft's, since replies are sent there, and the
  * activity must be for the installation's own tenant, which a single-tenant app serves alone.
  */
-export function validTeamsDelivery(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number, keys?: string): boolean {
+export function validTeamsDelivery(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number, keys?: string): boolean | "forbidden" {
   const appId = entered(credentials, "appId"), tenantId = entered(credentials, "tenantId");
   const published = readKeys(keys);
-  if (!appId || !tenantId || !published || typeof delivery?.rawBody !== "string" || !Number.isFinite(now)) return false;
+  if (!appId || !guid.test(appId) || !tenantId || !guid.test(tenantId) || !published || typeof delivery?.rawBody !== "string" || !Number.isFinite(now)) return false;
   const token = bearerToken(delivery);
   if (!token) return false;
   const { header: head, claims } = token;
-  if (head.alg !== "RS256" || !published.algorithms.includes("RS256") || !id(head.kid)) return false;
+  // A header that names extensions the reader must understand (RFC 7515, `crit`) names none this connector does.
+  if (head.alg !== "RS256" || !published.algorithms.includes("RS256") || !id(head.kid) || "crit" in head) return false;
   const key = published.keys.find(candidate => candidate.kid === head.kid);
   if (!key) return false;
   let valid = false;
@@ -69,8 +71,22 @@ export function validTeamsDelivery(delivery: PlatformDelivery, credentials: Plat
   if (expires === undefined || now > expires + clockSkew) return false;
   if (claims.nbf !== undefined && (notBefore === undefined || now < notBefore - clockSkew)) return false;
   const activity = parsed(delivery.rawBody);
-  if (!activity || activity.channelId !== teamsChannel || !key.endorsements.includes(teamsChannel)) return false;
+  if (!activity || activity.channelId !== teamsChannel) return false;
+  // The token binds no body, so a captured one could carry an old message as new: the activity's own time must lie
+  // within the token's life of now, with the skew (the review of BR4). A token without a start counts from its end.
+  const issued = seconds(claims.nbf) ?? seconds(claims.iat);
+  const life = issued === undefined ? 0 : Math.max(0, expires - issued);
+  const sentAt = typeof activity.timestamp === "string" ? Date.parse(activity.timestamp) : NaN;
+  if (!Number.isFinite(sentAt) || Math.abs(now - sentAt) > life + clockSkew) return false;
   if (typeof claims.serviceUrl !== "string" || claims.serviceUrl !== activity.serviceUrl || !teamsServiceUrl(activity.serviceUrl)) return false;
   const data = record(activity.channelData) && record(activity.channelData.tenant) ? activity.channelData.tenant.id : undefined;
-  return typeof data === "string" && data.toLowerCase() === tenantId.toLowerCase();
+  if (typeof data !== "string" || data.toLowerCase() !== tenantId.toLowerCase()) return false;
+  // Microsoft: a token whose key does not endorse the activity's channel is refused with 403.
+  return key.endorsements.includes(teamsChannel) ? true : "forbidden";
+}
+
+/** Whether the keys hold the one the delivery's token names, so that a refusal reads them again only when not. */
+export function teamsKeyKnown(delivery: PlatformDelivery, keys: string): boolean {
+  const named = bearerToken(delivery)?.header.kid;
+  return id(named) && (readKeys(keys)?.keys.some(key => key.kid === named) ?? false);
 }

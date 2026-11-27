@@ -2,8 +2,9 @@ import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { teamsSigningKeys } from "./keys.ts";
 import { teamsManifest } from "./manifest.ts";
 import { readTeams, teamsDeliveryId } from "./receive.ts";
-import { teamsAuthorized, teamsBot, teamsIdentified, teamsRequests, teamsSent } from "./requests.ts";
-import { validTeamsDelivery } from "./token.ts";
+import { teamsAuthorized, teamsBot, teamsFollowUp, teamsIdentified, teamsMember, teamsRequests, teamsSent } from "./requests.ts";
+import { teamsKeyKnown, validTeamsDelivery } from "./token.ts";
+import { entraLogin, teamsServiceHosts } from "./hosts.ts";
 
 export { conversationAt, teamsConversation } from "./conversation.ts";
 export { globalServiceUrl, teamsServiceHosts } from "./hosts.ts";
@@ -23,12 +24,20 @@ export function teamsConnector(botUserId?: string): ChatPlatformConnector {
     sendsWith: ["appId", "appSecret", "tenantId"],
     // Every token the Bot Connector service sends names the app as its audience, and the Azure portal shows the same App ID.
     installationFrom: "appId",
+    // The token binds the bot, its time and the service address, not the body: a captured one can carry a message
+    // naming someone else, so changes wait for the person's own yes, and the speaker must be in the conversation.
+    speakerSigned: false,
+    origins: teamsServiceHosts.map(host => "https://" + host),
+    exchangeOrigin: entraLogin,
     signingKeys: teamsSigningKeys,
+    keyKnown: teamsKeyKnown,
     verify: validTeamsDelivery,
     deliveryId: teamsDeliveryId,
     read: delivery => readTeams(delivery, botUserId),
     ...teamsRequests(botUserId),
     identified: teamsIdentified,
+    member: teamsMember,
+    followUp: teamsFollowUp,
     bot: teamsBot,
     authorized: teamsAuthorized,
     sent: teamsSent,

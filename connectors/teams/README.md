@@ -27,11 +27,13 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Supports | In this step |
 | --- | --- |
 | Bot identification | `identify` is true and needs no lookup: the bot is `28:` and the Microsoft App ID (`bot`). Entering the credentials still exchanges them once, which proves the secret. |
-| Replies visible to one speaker | `privateReplies` is true. It is the bot's message in the speaker's personal chat with it, which Teams allows only where the app is installed for that person. |
+| Replies visible to one speaker | `privateReplies` is true. It is the bot's message in the speaker's personal chat with it, in Microsoft's two steps (Create Conversation, then Send to Conversation), which Teams allows only where the app is installed for that person; otherwise the thread gets a neutral notice to add the app. |
 | Threads, editing an answer, showing task states | Yes. An answer or a state replies to the message that asked, in its thread in a channel, and a later state updates that message. |
 | Direct messages | `directMessages` is true. In a personal chat every message is for the bot, without a mention. |
 | Links in an answer | `links` is true. Each HTTPS link is a run of its own in the card, labelled as written. |
 | Files | Teams takes files from a bot that declares them, through a consent card. The connector does not build them, so `files` is false. |
+
+The token on an activity does not cover its body, so it does not prove who wrote the message (`speakerSigned` is false). By the owner's answer of 2026-11-28, a mention in Teams may be read and answered, but every change the person's agent would make for it waits for that person's own yes in the workspace, and a speaker Teams does not place in the conversation makes nothing.
 
 A Teams Workflows webhook, which posts to one conversation without an app, is a send-only target of BR2's target model; it is not part of this connector yet.
 
@@ -55,13 +57,15 @@ An administrator's agent sets it up by the runbook [`admin-teams`](skills/admin-
 | --- | --- | --- |
 | BR4.1 | The interface's two additions (published keys, a bot named by a credential), the connector, its contract tests with tokens signed by a test key | done |
 | BR4.2 | Registration, identity's reading of the keys and naming of the bot, the Admin labels, the API test against stand-ins for Microsoft | done on SQLite and PostgreSQL |
-| BR4.3 | A Workflows webhook as a send-only target | waits for BR2's targets |
-| BR4.4 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
+| BR4.3 | The review: changes confirmed by their person where the speaker is unsigned, the speaker's membership, the private reply in two steps with a notice where the app is missing, retries, the bearer's origins, the delivery id by conversation, the activity's time, the app's version and Chinese texts | done on SQLite and PostgreSQL |
+| BR4.4 | A Workflows webhook as a send-only target | waits for BR2's targets |
+| BR4.5 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
 
 ## Rules here
 
 - Verify the token on the exact activity before reading it. A delivery is taken only when every one of Microsoft's requirements holds, and none of them can be turned off.
-- Nothing is sent to an address an activity names unless its host is one of Microsoft's service hosts, and the tenant's token endpoint is built only from a tenant id that is a GUID.
+- Nothing is sent to an address an activity names unless its host is one of Microsoft's service hosts (`origins`), and the tenant's token endpoint (`exchangeOrigin`) is built only from a tenant id that is a GUID.
+- The speaker's statement is not signed with the message: changes wait for the person's own yes, and the speaker must be a member of the conversation. Nothing here relaxes that.
 - The conversation's tenant and the speaker's Entra object id select a link made at workspace sign-in. Nothing else Teams says about a person is read.
 - The client secret appears in one request, the exchange for a bearer, and no request is built with the bearer.
 - Microsoft's API is written from its published pages, each named in the design. What a page does not say is under Open, not guessed in the code.

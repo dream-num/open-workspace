@@ -13,9 +13,11 @@ test("a mention of the bot in a channel names the app, the speaker by Entra obje
   const delivery = signed({ ...mention, from: { ...mention.from, role: "user", userPrincipalName: "claimed@example.test" } });
   assert.deepEqual(readTeams(delivery, botUserId), { kind: "mention", mention: {
     installation: appId, speaker: who, text: "@Workspace hello",
-    conversation: teamsConversation(serviceUrl, channelConversation), thread: mention.id, deliveryId: mention.id, sentAt,
+    conversation: teamsConversation(serviceUrl, channelConversation), thread: mention.id, deliveryId: channelConversation + "\n" + mention.id, sentAt,
   } });
-  assert.equal(teamsDeliveryId(delivery), mention.id);
+  // An activity is named by its conversation and its id together.
+  assert.equal(teamsDeliveryId(delivery), channelConversation + "\n" + mention.id);
+  assert.notEqual(teamsDeliveryId(activity({ conversation: { ...mention.conversation, id: "19:other@thread.tacv2" } })), teamsDeliveryId(delivery));
   // The installation is the app the verified token was issued for.
   assert.equal(teamsInstallation(delivery), appId);
   assert.equal(teamsInstallation(plain(mention)), undefined);

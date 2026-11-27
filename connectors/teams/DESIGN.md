@@ -14,6 +14,18 @@ Teams differs from Slack and Feishu in three ways, and each is an optional membe
 
 Teams also issues a bearer for stored credentials, as Feishu does, so the connector has `authorize` and `authorized`.
 
+The review of BR4 and the owner's answer of 2026-11-28 added five more, each optional:
+
+| Teams | The interface |
+| --- | --- |
+| The token does not cover the message, so it does not prove who spoke | `speakerSigned: false`. Identity starts the person's agent with `confirmChanges`, and Copilot makes every call that writes, sends or deletes wait for the person's own yes on the private task page (requirements-agent-permissions, section 11 item 25 and 13.1). |
+| Whether the speaker is in the conversation can be asked | `membership(mention)` builds Get Single Member, `member(response)` reads it; identity asks before a mention is handed over and keeps one whose speaker is not a member as `not_a_member`. |
+| A message to one person is two requests | `private` builds Create Conversation with a `followUp`, and `followUp(response, request)` builds Send to Conversation to the chat it made. |
+| Retrying is asked for 412, 502, 503 and 504 | The failure `unavailable`, which the sender turns into a retry with the queue's backoff. |
+| The bearer goes to two hosts and the secret to one | `origins` and `exchangeOrigin`, which the sender checks before it adds either. |
+
+A refused delivery reads the keys again only when its token names a key they do not hold (`keyKnown`), and a key that does not endorse Teams answers 403, as Microsoft asks (`verify` may return `"forbidden"`).
+
 ## Sources
 
 Microsoft's API is written here from its published pages on learn.microsoft.com, read in their Markdown form (the page's address with `?accept=text/markdown`), and not from memory.
@@ -53,7 +65,9 @@ The Azure portal shows three values for one bot. The connector [declares](index.
 
 **The token.** [`verify`](token.ts) holds every requirement Microsoft lists, none of which can be turned off: one `Authorization` header with a Bearer token; a JWT of three base64url parts; `alg` RS256 and a `kid` among the published keys, whose signature over the first two parts verifies with `node:crypto`; `iss` the metadata's issuer; `aud` exactly the installation's App ID, a string; `exp` present and `nbf` where present, each with five minutes of skew; the key's endorsements including the activity's `channelId`, which must be `msteams`; and the token's `serviceUrl` claim equal to the activity's `serviceUrl`. Two checks are the workspace's own: the service address must be one of Microsoft's (below), since replies go there, and `channelData.tenant.id` must be the installation's tenant, compared without regard to case, since a single-tenant app serves its tenant alone. Credentials without the App ID or the tenant, or no keys, verify nothing.
 
-**What the token does not bind.** The token binds the bot, its time and the service address, not the body: a changed text under a valid token verifies. That is Microsoft's protocol, whose integrity rests on TLS and the token's short life. The contract kit's changed delivery for this connector changes the service address, which the token does bind.
+**What the token does not bind.** The token binds the bot, its time and the service address, not the body: a changed text under a valid token verifies. That is Microsoft's protocol, whose integrity rests on TLS and the token's short life. The contract kit's changed delivery for this connector changes the service address, which the token does bind. What follows from it is the owner's answer of 2026-11-28: the connector says `speakerSigned: false`; every change the person's agent would make for such a mention waits for that person's own yes; the speaker must be a member of the conversation; and the activity's own `timestamp` must lie within the token's life of now, plus the skew, so that a captured token cannot carry an old message as new. A token is a bearer: the deployment's reverse proxy must not log the `Authorization` header on `/workspace-api/chat-platforms/`, which the runbook says.
+
+**The rest of the header.** A token whose header has `crit` is refused: it names extensions the reader must understand (RFC 7515), and this connector understands none. The App ID and the tenant must be GUIDs.
 
 **Microsoft's service addresses.** [`teamsServiceUrl`](hosts.ts) takes an address only on `smba.trafficmanager.net` (the public cloud, with a path such as `/amer/` or `/teams/`) or `smba.infra.gcc.teams.microsoft.com` (GCC), over HTTPS, with no credentials, port, query or fragment and a path of plain segments. GCC High and DoD use other sign-in hosts and keys and are not served.
 
@@ -67,7 +81,7 @@ The Azure portal shows three values for one bot. The connector [declares](index.
 | `speaker.user` | `from.aadObjectId`, the person's Microsoft Entra object id |
 | `conversation` | The conversation's own address: the activity's service address, `v3/conversations/` and the conversation's id, encoded |
 | `thread` | The activity's `id`: an answer replies to the message that asked |
-| `deliveryId` | The activity's `id` |
+| `deliveryId` | The conversation's id, a line break and the activity's `id`: Microsoft does not say an activity's id is unique beyond its conversation |
 | `sentAt` | `timestamp`, parsed |
 | `text` | `text`, with each mention entity's own text (`<at>Workspace</at>`) replaced by `@` and the name, the longest first |
 
@@ -75,7 +89,9 @@ A message of `conversationType` `personal` is written to the bot and needs no me
 
 **Why the conversation is an address.** Microsoft asks that a reply be sent to the service address of the activity it answers, and the interface's reply target is a conversation and a thread alone. So the conversation a mention names carries its address, and every request is built from it after its host is checked again ([`conversationAt`](conversation.ts)). A bare conversation id, such as an administrator gives for a weekly report, is on the public cloud's global address `https://smba.trafficmanager.net/teams/`, which Microsoft names for a conversation without an incoming activity.
 
-**Taking an activity once.** A resent activity keeps its `id`, so that is its delivery id. A channel's conversation id names the thread, so an activity id is unique within the installation's deliveries.
+**Taking an activity once.** A resent activity keeps its conversation and its `id`, which together are its delivery id.
+
+**Whether the speaker is in the conversation.** Before a mention is handed over, or a link offered, identity sends `GET {service}v3/conversations/{conversation}/members/{Entra object id}` with the bot's bearer, outside its transaction. A 404 means the speaker is not a member, and the delivery is kept as `not_a_member`; another refusal, or no answer, is answered 503 and nothing is kept, so that Teams sends it again.
 
 ## Requests to send
 
@@ -86,17 +102,19 @@ Every message is an Adaptive Card of version 1.5: one `RichTextBlock` with a `Te
 | A thread (the message that asked) | Reply to Activity: `POST {service}v3/conversations/{conversation}/activities/{activity}` with `replyToId` |
 | A conversation without one | Send to Conversation: `POST {service}v3/conversations/{conversation}/activities` |
 | An earlier message of the bot | Update Activity: `PUT {service}v3/conversations/{conversation}/activities/{message}` |
-| One speaker (`private`) | Create Conversation: `POST {service}v3/conversations` with the bot, the speaker's Entra object id as the one member, the tenant, `isGroup` false and the message as its `activity` |
+| One speaker (`private`) | Create Conversation: `POST {service}v3/conversations` with the bot, the speaker's Entra object id as the one member, the tenant and `isGroup` false; then, from its answer, Send to Conversation: `POST {service}v3/conversations/{id}/activities` with the message |
+| Whether the speaker is a member (`membership`) | Get Single Member: `GET {service}v3/conversations/{conversation}/members/{Entra object id}` |
 
 A conversation whose address is not Microsoft's answers `unsupported` for its feature: only one an administrator named by hand can be one.
 
 **The bearer.** `authorize` builds `POST https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token` with `grant_type=client_credentials`, the App ID, the client secret and the scope `https://api.botframework.com/.default`, form-encoded. It is the only request with a secret in it. `authorized` returns `access_token` and `expires_in`; `invalid_client` and `unauthorized_client` are `revoked`, a 429 is `rate_limited`, the rest `unknown`.
 
-**Microsoft's answers.** `sent` returns the `id` of Reply to Activity, Send to Conversation and Update Activity, and the `activityId` of Create Conversation, recognized by the request's own address.
+**Microsoft's answers.** `sent` returns the `id` of Reply to Activity, Send to Conversation and Update Activity. `followUp` reads Create Conversation's `id`; Teams refuses it with 403 `ForbiddenOperationException` where the app is not installed for the person, which reads as `not_in_conversation`, and identity then posts a neutral notice in the thread, without the link, saying to add the app.
 
 | Microsoft | Reason |
 | --- | --- |
 | HTTP 429 | `rate_limited` |
+| HTTP 412, 502, 503, 504; a 5xx from the token endpoint | `unavailable`: tried again with backoff |
 | 403 or 404 with `BotNotInConversationRoster`, `BotDisabledByAdmin`, `ConversationBlockedByUser`, `ForbiddenOperationException`, `ConversationNotFound`, or the proactive refusal whose `subCode` is `MessageWritesBlocked` | `not_in_conversation` |
 | Anything else, a body that is not Microsoft's, success without an id | `unknown` |
 
@@ -104,7 +122,7 @@ A 401 (`BotNotRegistered`, or a bearer no longer taken) is `unknown`, not `revok
 
 ## Setting up the app
 
-[`manifest`](manifest.ts) is what the administrator does in two places (AGP-091). In the Azure portal: an Azure Bot of the type single tenant, its messaging endpoint once the App ID is known, the Microsoft Teams channel, and the portal's name for each credential. In Teams: the app, whose `manifest.json` of schema 1.31 is written once the App ID is known, since it is the bot's id and the app's: the workspace's name for the app, its address for the developer's three pages, a short and full description, the two icons by name, the bot in the personal, team and group chat scopes with `supportsFiles` false, and the workspace's host as the valid domain. The administrator puts it in a zip with the two icons and uploads it. The messaging endpoint must be HTTPS without credentials or a fragment.
+[`manifest`](manifest.ts) is what the administrator does in two places (AGP-091). The app's `version` is `1.`, a revision of this file, `.` and the installation's last change in seconds, so that it rises with every change and Teams takes an upload as an update. The descriptions are in English, with Chinese in `zh.json`, named by `localizationInfo`. In the Azure portal: an Azure Bot of the type single tenant, its messaging endpoint once the App ID is known, the Microsoft Teams channel, and the portal's name for each credential. In Teams: the app, whose `manifest.json` of schema 1.31 is written once the App ID is known, since it is the bot's id and the app's: the workspace's name for the app, its address for the developer's three pages, a short and full description, the two icons by name, the bot in the personal, team and group chat scopes with `supportsFiles` false, and the workspace's host as the valid domain. The administrator puts it in a zip with the two icons and uploads it. The messaging endpoint must be HTTPS without credentials or a fragment.
 
 ## What identity does with it
 
@@ -112,7 +130,7 @@ Identity is the caller and holds every credential, by the ids declared here. Its
 
 ## Not done
 
-- A Teams Workflows webhook as a send-only target: it belongs to BR2's target model, which is not on the main line yet.
+- A Teams Workflows webhook as a send-only target: it belongs to BR2's target model, whose contracts are not on the main line yet.
 - The app package as a zip with icons: the workspace writes `manifest.json`, and the administrator adds the icons and zips it.
 - Files in an answer.
 - GCC High, DoD and Teams operated by 21Vianet.
@@ -122,10 +140,9 @@ Identity is the caller and holds every credential, by the ids declared here. Its
 
 What Microsoft's pages leave unsaid, with what is built until a real tenant or the owner answers:
 
-- **The initial activity of Create Conversation in a personal chat.** The reference says Create Conversation sends `activity` as the first message and answers its `activityId` "if sent", and Teams' own example sends one for a channel. Whether Teams sends it in a personal chat is not shown. If it does not, the private reply is not delivered and `sent` answers `unknown`; the fix is a second request, which the interface's single request does not carry.
+- **Get Single Member by Entra object id.** Teams' pages show the member's `29:` id from the activity; the review asked for the Entra object id, which the speaker is kept by. If a tenant answers 404 for it, the `29:` id would have to be kept with the mention.
 - **The service hosts.** Teams' examples show `smba.trafficmanager.net` with regional paths, and older pages show other hosts. An activity from any other host is refused. If a tenant shows another of Microsoft's hosts, it is added to the list.
 - **What Teams puts in `text`.** Mentions are written as `<at>…</at>` and replaced; whether Teams also encodes `&`, `<` and `>` as entities in a plain message's text is not documented. The text is passed on as it arrives.
 - **A thread in a group chat.** Reply to Activity in a chat without threads behaves as Send to Conversation, by the reference. The newer `replyChains` route is not used.
-- **Retrying on 412, 502, 503 and 504.** Microsoft advises retrying them with backoff; the interface's reasons have none for "try again", so they read as `unknown` and the send fails. A reason for it would let the queue retry.
 - **The size of the key set.** The guarded transport bounds an answer to 64 KiB. The Bot Framework's key set is a few keys with their certificate chains; if it grows past that, the keys cannot be read and deliveries answer 503.
 - **Deleting.** A message the bot sent is never deleted; the interface has no such request.

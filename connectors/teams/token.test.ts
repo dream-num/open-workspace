@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appId, botFrameworkMetadata, claims, keysUrl, mention, now, otherKey, published, signed, signingKey, testCredentials, token } from "./fixtures.ts";
 import { teamsSigningKeys } from "./keys.ts";
-import { validTeamsDelivery } from "./token.ts";
+import { teamsKeyKnown, validTeamsDelivery } from "./token.ts";
 
 function keysFrom(answers = published()) {
   assert.deepEqual(teamsSigningKeys([]), { read: botFrameworkMetadata });
@@ -42,6 +42,26 @@ test("a token of another issuer, for another app, or signed by another key is re
   assert.equal(check(withToken(none)), false);
 });
 
+test("the activity's own time must lie within the token's life of now, and a header with `crit` is refused", () => {
+  const at = (ms: number) => ({ ...mention, timestamp: new Date(now + ms).toISOString() });
+  const life = (claims().exp - claims().nbf) * 1000;
+  assert.equal(check(signed(at(-(life + 300_000)))), true);
+  assert.equal(check(signed(at(-(life + 300_001)))), false);
+  assert.equal(check(signed(at(life + 300_001))), false);
+  assert.equal(check(signed({ ...mention, timestamp: "yesterday" })), false);
+  assert.equal(check(withToken(token(claims(), signingKey.privateKey, { alg: "RS256", kid: "test-signing-key", crit: ["exp"] }))), false);
+});
+
+test("a key that does not endorse Teams is a refusal of its own, and only GUIDs are an app's and a tenant's ids", () => {
+  assert.equal(check(signed(mention), now, testCredentials, keysFrom(published(["webchat"]))), "forbidden");
+  assert.equal(check(signed(mention, now, { aud: "not-a-guid" }), now, { ...testCredentials, appId: "not-a-guid" }), false);
+  assert.equal(check(signed(mention), now, { ...testCredentials, tenantId: "contoso.example" }), false);
+  // Whether the keys hold the token's key decides whether a refusal reads them again.
+  assert.equal(teamsKeyKnown(signed(mention), keys), true);
+  assert.equal(teamsKeyKnown(withToken(token(claims(), signingKey.privateKey, { alg: "RS256", kid: "unknown" })), keys), false);
+  assert.equal(teamsKeyKnown({ headers: {}, rawBody: "{}" }, keys), false);
+});
+
 test("the token must come once, as a Bearer token in the Authorization header", () => {
   const value = token(claims());
   assert.equal(check({ headers: { AUTHORIZATION: "bearer " + value }, rawBody: JSON.stringify(mention) }), true);
@@ -60,8 +80,7 @@ test("the service address must be the token's and one of Microsoft's, and the ke
     assert.equal(check(signed({ ...mention, serviceUrl }, now, { serviceUrl })), false, serviceUrl);
   }
   assert.equal(check(signed(mention, now, { serviceUrl: undefined })), false);
-  // A key that does not endorse the channel, and an activity of another channel.
-  assert.equal(check(signed(mention), now, testCredentials, keysFrom(published(["webchat"]))), false);
+  // An activity of another channel.
   assert.equal(check(signed({ ...mention, channelId: "webchat" })), false);
 });
 

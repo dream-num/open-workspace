@@ -36,12 +36,21 @@ test("a state without a thread starts the conversation's next message, and a lat
   assert.deepEqual(connector.answer({ conversation: "https://attacker.example.test/v3/conversations/x", thread: "1", text: "x" }), { kind: "unsupported", feature: "threads" });
 });
 
-test("a private reply opens the speaker's personal chat with the bot, by their Entra object id, with the message in it", () => {
-  const request = sent(connector.private({ conversation }, { platform: "teams", workspace: tenantId, user: speaker }, "Link your account"));
-  assert.deepEqual([request.method, request.url], ["POST", "https://smba.trafficmanager.net/amer/v3/conversations"]);
-  assert.deepEqual({ ...request.body, activity: undefined }, { bot: { id: botUserId }, members: [{ id: speaker }], channelData: { tenant: { id: tenantId } },
-    tenantId, isGroup: false, activity: undefined });
-  assert.deepEqual(runs(request.body.activity), [{ type: "TextRun", text: "Link your account" }]);
+test("a private reply opens the speaker's personal chat with the bot by their Entra object id, then sends the message to it", () => {
+  const first = connector.private({ conversation }, { platform: "teams", workspace: tenantId, user: speaker }, "Link your account");
+  assert.ok(first.kind === "request");
+  assert.deepEqual([first.method, first.url], ["POST", "https://smba.trafficmanager.net/amer/v3/conversations"]);
+  assert.deepEqual(JSON.parse(first.body), { bot: { id: botUserId }, members: [{ id: speaker }], channelData: { tenant: { id: tenantId } }, tenantId, isGroup: false });
+  const second = connector.followUp!({ status: 201, body: JSON.stringify({ id: "a:personal chat" }) }, first);
+  assert.ok("kind" in second && second.kind === "request");
+  assert.deepEqual([second.method, second.url], ["POST", "https://smba.trafficmanager.net/amer/v3/conversations/a%3Apersonal%20chat/activities"]);
+  assert.deepEqual(runs(JSON.parse(second.body)), [{ type: "TextRun", text: "Link your account" }]);
+  assert.deepEqual(connector.sent({ status: 201, body: JSON.stringify({ id: "3" }) }), { message: "3" });
+  // Where the app is not installed for the person Teams refuses the first step, and nothing follows.
+  assert.deepEqual(connector.followUp!({ status: 403, body: JSON.stringify({ error: { code: "ForbiddenOperationException" } }) }, first), { failed: "not_in_conversation" });
+  assert.deepEqual(connector.followUp!({ status: 201, body: "{}" }, first), { failed: "unknown" });
+  // The kept service address is checked again.
+  assert.deepEqual(connector.followUp!({ status: 201, body: JSON.stringify({ id: "a:x" }) }, { ...first, followUp: JSON.stringify({ service: "https://attacker.example.test/", activity: {} }) }), { failed: "unknown" });
   assert.deepEqual(connector.private({ conversation }, { platform: "slack", workspace: tenantId, user: speaker }, "x"), { kind: "unsupported", feature: "privateReplies" });
   assert.deepEqual(teamsConnector().private({ conversation }, { platform: "teams", workspace: tenantId, user: speaker }, "x"), { kind: "unsupported", feature: "privateReplies" });
 });
@@ -60,15 +69,24 @@ test("the bearer comes from the app's own tenant for the Bot Framework's scope",
   assert.deepEqual(answer(400, { error: "unauthorized_client", error_codes: [700016] }), { failed: "revoked" });
   assert.deepEqual(answer(400, { error: "invalid_scope" }), { failed: "unknown" });
   assert.deepEqual(answer(429, {}), { failed: "rate_limited" });
+  assert.deepEqual(answer(503, {}), { failed: "unavailable" });
+});
+
+test("whether the speaker is a member of the conversation is asked with the bot's bearer", () => {
+  const mention = { installation: appId, speaker: { platform: "teams", workspace: tenantId, user: speaker }, text: "x", conversation, thread: "1", deliveryId: "d", sentAt: 1 };
+  const request = connector.membership!(mention);
+  assert.ok(request.kind === "request");
+  assert.deepEqual([request.method, request.url, request.authorization, request.body],
+    ["GET", `https://smba.trafficmanager.net/amer/v3/conversations/19%3Atest-channel%40thread.tacv2%3Bmessageid%3D1800000000100/members/${speaker}`, "bearer", ""]);
+  assert.equal(connector.member!({ status: 200, body: JSON.stringify({ id: "29:x", aadObjectId: speaker }) }), true);
+  assert.equal(connector.member!({ status: 404, body: JSON.stringify({ error: { code: "MemberNotFoundInConversation" } }) }), false);
+  assert.deepEqual(connector.member!({ status: 403, body: "{}" }), { failed: "unknown" });
+  assert.deepEqual(connector.member!({ status: 502, body: "" }), { failed: "unavailable" });
 });
 
 test("Teams' answers and refusals are read by their codes", () => {
-  const read = (status: number, body: unknown, request?: Parameters<typeof connector.sent>[1]) => connector.sent({ status, body: JSON.stringify(body) }, request);
+  const read = (status: number, body: unknown) => connector.sent({ status, body: JSON.stringify(body) });
   assert.deepEqual(read(200, { id: "1" }), { message: "1" });
-  const create = connector.private({ conversation }, { platform: "teams", workspace: tenantId, user: speaker }, "x");
-  assert.ok(create.kind === "request");
-  assert.deepEqual(read(201, { id: "a:conversation", activityId: "2" }, create), { message: "2" });
-  assert.deepEqual(read(201, { id: "a:conversation" }, create), { failed: "unknown" });
   for (const code of ["BotNotInConversationRoster", "BotDisabledByAdmin", "ConversationBlockedByUser", "ForbiddenOperationException"]) {
     assert.deepEqual(read(403, { error: { code, message: "x" } }), { failed: "not_in_conversation" });
   }
@@ -78,4 +96,6 @@ test("Teams' answers and refusals are read by their codes", () => {
   for (const [status, body] of [[401, { error: { code: "BotNotRegistered" } }], [413, { error: { code: "MessageSizeTooBig" } }], [500, {}], [200, {}]] as const) {
     assert.deepEqual(read(status, body), { failed: "unknown" });
   }
+  // What Teams asks to be tried again with backoff is tried again.
+  for (const status of [412, 502, 503, 504]) assert.deepEqual(read(status, { error: { code: "ServiceError" } }), { failed: "unavailable" });
 });

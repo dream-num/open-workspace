@@ -1,11 +1,10 @@
-import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
+import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { conversationAt } from "./conversation.ts";
-import { botFrameworkScope, entraLogin } from "./hosts.ts";
+import { botFrameworkScope, entraLogin, teamsServiceUrl } from "./hosts.ts";
 import { entered, id, parsed, record } from "./json.ts";
 import { botPrefix } from "./receive.ts";
 
 type Sendable = Extract<PlatformRequest, { kind: "request" }>;
-type Reason = PlatformFailure["failed"];
 const json = { "content-type": "application/json; charset=utf-8" };
 const guid = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
 
@@ -59,17 +58,27 @@ export function teamsRequests(botUserId?: string) {
     },
 
     /**
-     * A message to the speaker alone, in their personal chat with the bot: Create Conversation with the speaker's
-     * Entra object id as its member and the message as its first activity. Teams answers it only where the app is
-     * installed for that person.
+     * A message to the speaker alone, in their personal chat with the bot, in Microsoft's two steps: Create
+     * Conversation with the speaker's Entra object id as its one member, then Send to Conversation to the id it
+     * answers (`followUp`), which carries the message and the service address. Teams creates it only where the app is
+     * installed for that person, and refuses with 403 otherwise.
      */
     private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest {
       const at = conversationAt(target.conversation);
       if (speaker.platform !== "teams" || !speaker.user.trim() || !speaker.workspace.trim() || !botUserId || !at) {
         return { kind: "unsupported", feature: "privateReplies" };
       }
-      return request("POST", `${at.service}v3/conversations`, { bot: { id: botUserId }, members: [{ id: speaker.user }],
-        channelData: { tenant: { id: speaker.workspace } }, tenantId: speaker.workspace, isGroup: false, activity: activity(text) });
+      return { ...request("POST", `${at.service}v3/conversations`, { bot: { id: botUserId }, members: [{ id: speaker.user }],
+        channelData: { tenant: { id: speaker.workspace } }, tenantId: speaker.workspace, isGroup: false }),
+      followUp: JSON.stringify({ service: at.service, activity: activity(text) }) };
+    },
+
+    /** Get Single Member of the conversation, by the speaker's Entra object id, with the bot's bearer. */
+    membership(mention: PlatformMention): PlatformRequest {
+      const at = conversationAt(mention.conversation);
+      if (!at || mention.speaker.platform !== "teams") return { kind: "unsupported", feature: "threads" };
+      return { kind: "request", method: "GET", url: `${at.service}v3/conversations/${encodeURIComponent(at.id)}/members/${encodeURIComponent(mention.speaker.user)}`,
+        authorization: "bearer", headers: { accept: "application/json" }, body: "" };
     },
 
     answer(reply: PlatformAnswer, messageId?: string): PlatformRequest {
@@ -90,9 +99,13 @@ export function teamsBot(credentials: PlatformCredentials): string | undefined {
 /** Nothing is looked up, so there is no answer to read. */
 export const teamsIdentified = (_response: PlatformResponse): PlatformIdentified => ({ failed: "unknown" });
 
+/** Teams asks for these to be tried again with backoff ("Status codes from agent conversational APIs"). */
+const retried = [412, 502, 503, 504];
+
 /** Microsoft Entra answers a refused client with OAuth 2.0's error codes (RFC 6749, 5.2). */
 export function teamsAuthorized({ status, body }: PlatformResponse): PlatformBearer {
   if (status === 429) return { failed: "rate_limited" };
+  if (status >= 500) return { failed: "unavailable" };
   const result = typeof body === "string" ? parsed(body) : undefined;
   if (!result) return { failed: "unknown" };
   if (status >= 200 && status < 300) {
@@ -113,17 +126,41 @@ function refusal(body: Record<string, unknown> | undefined): string | undefined 
   return typeof inner?.subCode === "string" ? inner.subCode : undefined;
 }
 
-/** A message's id: Reply to activity, Send to conversation and Update activity answer `id`, Create Conversation
- * answers the conversation's `id` and the first message's `activityId`. */
-export function teamsSent({ status, body }: PlatformResponse, request?: Sendable): PlatformSent {
+/** The answer of a call to the Bot Connector service: its JSON body on success, or the reason it was refused. */
+function answered({ status, body }: PlatformResponse): Record<string, unknown> | PlatformFailure {
   if (status === 429) return { failed: "rate_limited" };
+  if (retried.includes(status)) return { failed: "unavailable" };
   const result = typeof body === "string" ? parsed(body) : undefined;
   if (status < 200 || status >= 300) {
     const code = refusal(result);
     if ((status === 403 || status === 404) && code !== undefined && (notInConversation.includes(code) || code === "MessageWritesBlocked")) return { failed: "not_in_conversation" };
     return { failed: "unknown" };
   }
-  const created = request !== undefined && request.method === "POST" && URL.parse(request.url)?.pathname.endsWith("/v3/conversations");
-  const message = created ? result?.activityId : result?.id;
-  return id(message) ? { message } : { failed: "unknown" };
+  return result ?? { failed: "unknown" };
+}
+
+/** A message's id: Reply to Activity, Send to Conversation and Update Activity answer `id`. */
+export function teamsSent(response: PlatformResponse): PlatformSent {
+  const result = answered(response);
+  if ("failed" in result) return result as PlatformFailure;
+  return id(result.id) ? { message: result.id } : { failed: "unknown" };
+}
+
+/** After Create Conversation: Send to Conversation, to the personal chat it answered, with the message the first step kept. */
+export function teamsFollowUp(response: PlatformResponse, request: Sendable): PlatformRequest | PlatformFailure {
+  const result = answered(response);
+  if ("failed" in result) return result as PlatformFailure;
+  const kept = typeof request.followUp === "string" ? parsed(request.followUp) : undefined;
+  const service = typeof kept?.service === "string" ? teamsServiceUrl(kept.service) : undefined;
+  if (!id(result.id) || !service || !record(kept?.activity)) return { failed: "unknown" };
+  return { kind: "request", method: "POST", url: `${service}v3/conversations/${encodeURIComponent(result.id)}/activities`, authorization: "bearer",
+    headers: json, body: JSON.stringify(kept.activity) };
+}
+
+/** Get Single Member answers the member, or 404 for someone who is not in the conversation. */
+export function teamsMember(response: PlatformResponse): boolean | PlatformFailure {
+  if (response.status === 404) return false;
+  const result = answered(response);
+  if ("failed" in result) return result as PlatformFailure;
+  return id(result.id) ? true : { failed: "unknown" };
 }

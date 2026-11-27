@@ -15,10 +15,14 @@ export function teamsInstallation(delivery: PlatformDelivery): string | undefine
 
 const activityOf = (delivery: PlatformDelivery) => typeof delivery?.rawBody === "string" ? parsed(delivery.rawBody) : undefined;
 
-/** An activity is taken once by its id, which a resent activity keeps. */
+/**
+ * An activity is taken once by its conversation and its id, which a resent activity keeps. Microsoft does not say an
+ * activity's id is unique beyond its conversation, so both name it; a line break occurs in neither.
+ */
 export function teamsDeliveryId(delivery: PlatformDelivery): string | undefined {
   const activity = activityOf(delivery);
-  return activity && id(activity.id) ? activity.id : undefined;
+  const conversation = activity && record(activity.conversation) ? activity.conversation.id : undefined;
+  return activity && id(activity.id) && id(conversation) ? conversation + "\n" + activity.id : undefined;
 }
 
 interface Mentioned { text: string; id: string; name: string }
@@ -79,6 +83,6 @@ export function readTeams(delivery: PlatformDelivery, botUserId?: string): Platf
     installation: botUserId.slice(botPrefix.length), speaker: { platform: "teams", workspace: tenant, user: from.aadObjectId },
     text: named(activity.text, mentioned).trim(),
     // An answer replies to the message that asked. In a channel the conversation's id names that message's thread.
-    conversation: teamsConversation(service, conversation.id), thread: activity.id, deliveryId: activity.id, sentAt,
+    conversation: teamsConversation(service, conversation.id), thread: activity.id, deliveryId: conversation.id + "\n" + activity.id, sentAt,
   } };
 }

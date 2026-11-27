@@ -59,7 +59,7 @@ const refusals: Record<string, Extract<PlatformSent, { failed: string }>["failed
   token_expired: "revoked",
 };
 
-function responseData({ status, body }: PlatformResponse): { data: Record<string, unknown> } | PlatformFailure {
+export function responseData({ status, body }: PlatformResponse): { data: Record<string, unknown> } | PlatformFailure {
   if (status === 429) return { failed: "rate_limited" };
   if (!(status >= 200 && status < 300)) return { failed: "unknown" };
   let result: Record<string, unknown> | null;

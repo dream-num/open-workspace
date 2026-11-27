@@ -41,7 +41,7 @@ Never call `capability:identity.platform.installation.update` with `credentials`
 
 In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps to the Slack workspace:
 
-1. **Create New App › From a manifest**, choose the Slack workspace, and paste the manifest. Copy it from Admin › Apps › Chat platforms › the installation › **App manifest** (Copy). It asks for the bot scopes `app_mentions:read` and `chat:write` and subscribes to `app_mention` at the request address. Slack may warn that the address is not verified yet: that is expected until step 4.
+1. **Create New App › From a manifest**, choose the Slack workspace, and paste the manifest. Copy it from Admin › Apps › Chat platforms › the installation › **App manifest** (Copy). It asks for the bot scopes `app_mentions:read` and `chat:write`, and `channels:read` and `groups:read` so that an administrator can add a channel as a target by its link or name, and subscribes to `app_mention` at the request address. Slack may warn that the address is not verified yet: that is expected until step 4.
 2. In the Slack app, **Basic Information › App Credentials › Signing Secret**: Show, copy.
 3. In the workspace, Admin › Apps › Chat platforms › the installation › Credentials: paste it into **Signing secret**, then **Save credentials**.
 4. Back in the Slack app, **Event Subscriptions**: the Request URL must be the installation's **Request address**; choose **Retry** until Slack shows it verified.

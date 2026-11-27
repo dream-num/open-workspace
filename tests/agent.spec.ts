@@ -126,6 +126,35 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
   await expect(tasks.locator(".ma-step .ma-chip", { hasText: "Undone" }).first()).toBeVisible();
 });
 
+test("an administrator's agent asks once for a plan of administration acts; the request's page lists each act, and one approval runs them (section 13.1 of the agent permissions)", async ({ page, request }) => {
+  await agentOf(request);
+  const version = async (key: string) => ((await capability(request, "admin.setting.history", { key })).body as { version: number }[])[0]?.version ?? 0;
+  const wake = { key: "copilot.agentWakeMinutes", value: 90, expectedVersion: await version("copilot.agentWakeMinutes") };
+  await script([
+    { toolCalls: [{ name: "ask_for_plan", arguments: { title: "Look less often", acts: [{ tool: "admin.setting.change", input: wake, why: "Fewer wakes for the pilot." }] } }] },
+    { text: "Done." },
+  ]);
+  const started = (await capability(request, "copilot.run.start", { prompt: "Make the agents look less often." })).body as { id: string };
+  let asked: { id: string; capability: string } | undefined;
+  await expect.poll(async () => {
+    asked = ((await capability(request, "copilot.run.read", { id: started.id })).body as { run: { ask?: { id: string; capability: string } } }).run.ask;
+    return asked?.capability;
+  }, { timeout: 15_000 }).toBe("ask_for_plan");
+  // The request's page shows the set as the administrator reviews it, and one button approves it whole.
+  await page.goto(`/#/requests/${asked!.id}`);
+  const card = page.getByRole("main");
+  await expect(card.getByRole("heading", { name: /asks you to approve a plan$/ })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "What it will do" })).toBeVisible();
+  const act = card.locator("li[data-capability='admin.setting.change']");
+  await expect(act).toHaveCount(1);
+  for (const text of ["copilot.agentWakeMinutes", "Why: Fewer wakes for the pilot."]) await expect(act).toContainText(text);
+  await expect(card).toContainText("Approving lets these acts run once each, in this order, as you. Anything else asks again.");
+  await card.getByRole("button", { name: "Allow this act", exact: true }).click();
+  await expect(card.getByRole("status")).toHaveText("Approved");
+  await expect.poll(async () => ((await capability(request, "copilot.run.read", { id: started.id })).body as { run: { state: string } }).run.state, { timeout: 15_000 }).toBe("done");
+  expect(((await capability(request, "admin.setting.history", { key: "copilot.agentWakeMinutes" })).body as { value?: unknown }[])[0]?.value).toBe(90);
+});
+
 test("the background work is shown above the conversation while Ada talks to the same agent, and Stop there stops it (WAT-02, WAT-10)", async ({ page, request }) => {
   const agent = await agentOf(request);
   // A long answer keeps the background run going while the page looks.

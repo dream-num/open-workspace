@@ -1,4 +1,4 @@
-import type { StoredChatDelivery, StoredInstallation } from "@open-workspace/identity-server/chat-platform-repository";
+import type { StoredChatDelivery, StoredConnection, StoredInstallation } from "@open-workspace/identity-server/chat-platform-repository";
 
 interface InstallationRow {
   id: string; platform: string; installation: string; workspace_id: string; bot_user_id: string | null;
@@ -27,4 +27,21 @@ export const installationValues = (r: StoredInstallation) => [r.id, r.workspace,
 export const updateValues = (r: StoredInstallation) => [r.installation, r.botUserId ?? null, JSON.stringify(r.credentials), r.state, r.updatedAt,
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.workspace, r.id];
 export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state];
-export type { DeliveryRow, InstallationRow };
+interface ConnectionRow {
+  installation_id: string; holder: string; state: StoredConnection["state"]; reason: string | null; since: number | string;
+  resume: string | null; updated_at: number | string;
+}
+export const connectionRow = (r: ConnectionRow): StoredConnection => ({
+  installationId: r.installation_id, holder: r.holder, state: r.state, ...(r.reason === null ? {} : { reason: r.reason }), since: Number(r.since),
+  ...(r.resume === null ? {} : { resume: r.resume }), updatedAt: Number(r.updated_at),
+});
+/** The holder becomes `holder`, starting; what the last one left to resume from stays. */
+export const holdConnectionStatement = (mark: (index: number) => string) => `
+  INSERT INTO chat_platform_connections (installation_id, holder, state, reason, since, resume, updated_at)
+  VALUES (${mark(1)}, ${mark(2)}, 'reconnecting', 'starting', ${mark(3)}, NULL, ${mark(4)})
+  ON CONFLICT (installation_id) DO UPDATE SET holder = excluded.holder, state = excluded.state, reason = excluded.reason,
+    since = excluded.since, updated_at = excluded.updated_at`;
+export const setConnectionStatement = (mark: (index: number) => string) =>
+  `UPDATE chat_platform_connections SET state = ${mark(1)}, reason = ${mark(2)}, since = ${mark(3)}, resume = ${mark(4)}, updated_at = ${mark(5)} WHERE installation_id = ${mark(6)} AND holder = ${mark(7)}`;
+export const setConnectionValues = (r: StoredConnection) => [r.state, r.reason ?? null, r.since, r.resume ?? null, r.updatedAt, r.installationId, r.holder];
+export type { ConnectionRow, DeliveryRow, InstallationRow };

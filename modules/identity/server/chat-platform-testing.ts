@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { ChatPlatformRepository, StoredChatDelivery, StoredInstallation } from "./chat-platform-repository.ts";
+import type { ChatPlatformRepository, StoredChatDelivery, StoredConnection, StoredInstallation } from "./chat-platform-repository.ts";
 
 export function chatPlatformRepositoryContract(engine: string, open: (t: TestContext) => Promise<ChatPlatformRepository>) {
   test(`${engine}: chat installations scope concurrent claims, rollback and expiry`, async t => {
@@ -36,6 +36,34 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
     assert.equal(await repo.delivery("second", "delivery"), undefined);
     await repo.purge("default", 101);
     assert.deepEqual(await repo.workspacesWithDeliveries(), []);
+  });
+
+  test(`${engine}: a kept connection is written by its holder alone, and goes with its installation`, async t => {
+    const repo = await open(t);
+    const installation: StoredInstallation = { id: "kept", appName: "Test", installation: "test-app", platform: "test-kept", workspace: "default",
+      state: "active", botUserId: "test-bot", credentials: {}, createdBy: "test-admin", createdAt: 10, updatedAt: 10 };
+    assert.ok(await repo.create(installation));
+    assert.ok(await repo.create({ ...installation, id: "paused", installation: "test-paused", state: "off" }));
+    assert.ok(await repo.create({ ...installation, id: "unnamed", installation: "pending:unnamed", state: "pending" }));
+    assert.ok(await repo.create({ ...installation, id: "other", platform: "test-chat" }));
+    assert.deepEqual((await repo.activeOn(["test-kept"])).map(row => row.id), ["kept"]);
+    assert.deepEqual((await repo.activeOn(["test-kept", "test-chat"])).map(row => row.id).sort(), ["kept", "other"]);
+    assert.deepEqual(await repo.activeOn([]), []);
+    assert.equal(await repo.connection("kept"), undefined);
+    const held = await repo.holdConnection("kept", "one", 20);
+    assert.deepEqual(held, { installationId: "kept", holder: "one", state: "reconnecting", reason: "starting", since: 20, updatedAt: 20 });
+    const { reason: _starting, ...starting } = held;
+    const connected: StoredConnection = { ...starting, state: "connected", since: 21, resume: '{"session":"s"}', updatedAt: 21 };
+    assert.ok(await repo.setConnection(connected));
+    assert.deepEqual(await repo.connection("kept"), connected);
+    // Another holder takes it over and keeps what it resumes from; the one before can no longer write.
+    const taken = await repo.holdConnection("kept", "two", 30);
+    assert.deepEqual(taken, { installationId: "kept", holder: "two", state: "reconnecting", reason: "starting", since: 30, resume: '{"session":"s"}', updatedAt: 30 });
+    assert.equal(await repo.setConnection({ ...connected, resume: "stale", updatedAt: 31 }), false);
+    assert.ok(await repo.setConnection({ ...taken, resume: undefined, updatedAt: 32 }));
+    assert.equal((await repo.connection("kept"))?.resume, undefined);
+    await repo.remove("default", "kept");
+    assert.equal(await repo.connection("kept"), undefined);
   });
 
   test(`${engine}: speaker links and one-time addresses are scoped to one organization and one speaker`, async t => {

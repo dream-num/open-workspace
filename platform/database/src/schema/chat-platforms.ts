@@ -85,3 +85,21 @@ export const chatPlatformCredentialsMigration: Migration = {
   // It drops the two columns, which this release no longer reads.
   removes: { since: "0.1.0" },
 };
+
+// Where each installation's kept connection stands (BR6, BRG-061): the worker process that holds it, connected or
+// reconnecting with its reason and since when, and what it left to resume from. Written by its holder alone.
+const connections = (time: string) => `
+  CREATE TABLE chat_platform_connections (
+    installation_id TEXT PRIMARY KEY REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
+    holder TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('connected','reconnecting')),
+    reason TEXT,
+    since ${time} NOT NULL,
+    resume TEXT,
+    updated_at ${time} NOT NULL
+  );
+`;
+
+export const chatPlatformConnectionsMigration: Migration = {
+  id: 272, name: "identity: the connections the workers keep for chat installations", sqlite: connections("INTEGER"), postgres: connections("BIGINT"),
+};

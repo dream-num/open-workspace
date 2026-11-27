@@ -31,7 +31,7 @@ test("an administrator reloads an edited or removed model connection after a con
 
 test("a delayed usage page cannot append old calls after the outcome filter changes", async ({ page }) => {
   const make = (id: string, outcome: string) => ({ id, at: 100, actor: { id: "ada", name: "Ada" }, module: "minutes",
-    use: "minutes.summary", connection: "test", model: id, durationMs: 1, attempt: 0, outcome });
+    use: "minutes.summary", connection: "test", model: id, durationMs: 1, attempt: 0, meter: "service", outcome });
   const full = Array.from({ length: 50 }, (_, index) => make("initial-" + index, "done"));
   let release!: () => void;
   const delayed = new Promise<void>((resolve) => { release = resolve; });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel,
@@ -105,6 +106,25 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     : { state: "not_configured" as const, reason: "Chat has no message server in this organization. An administrator sets one in Admin › Apps › Chat." };
   const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
+  });
+  /**
+   * A post with what it reaches resolved for its confirmation (AGP-031): the conversation's members as they are now,
+   * who read it, and the files it carries; bound, a digest of the text and whom it mentions. A conversation that
+   * gains a member after approval is another audience, and asks again.
+   */
+  const posting = (made: Capability<Input>): Capability<Input> => ({
+    ...made,
+    async confirmation(input, context) {
+      const members = (await chat.members(context, String(input.conversation))) as { id: string }[];
+      const files = Array.isArray(input.files) ? (input.files as string[]) : [];
+      return {
+        shown: { audience: members.map((member) => member.id).sort().join(", "), ...(files.length ? { attachments: files.map((id) => ({ id })) } : {}) },
+        bound: {
+          conversation: input.conversation, thread: input.thread ?? null, everyone: input.everyone ?? false, mentions: input.mentions ?? [], meeting: input.meeting ?? null,
+          text: createHash("sha256").update(String(input.text ?? "")).digest("hex"),
+        },
+      };
+    },
   });
   const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
@@ -272,7 +292,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["query"]),
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
-    command({
+    posting(command({
       id: "chat.message.send", version: 2, idempotent: true,
       acts: [
         { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove" },
@@ -294,7 +314,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         throw new WorkspaceError("precondition_failed", "The account or organization for this message changed.");
       }
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
-    }),
+    })),
     command({
       id: "chat.voice.send", version: 2, idempotent: true,
       acts: [

@@ -336,7 +336,8 @@ export function accessCapabilities(authorization: Authorization): Capability[] {
     return { kind: value.kind as "user" | "group" | `${string}.${string}`, id: value.id };
   };
   const at = (context: ExecutionContext, file: string) => fileRef(context.workspace, file);
-  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
+  const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown, confirmation?: Capability["confirmation"]): Capability =>
+    ({ definition, run: run as Capability["run"], ...(confirmation ? { confirmation } : {}) });
   return [
     capability<{ id: string }>({
       ...read, id: "drive.access.get",
@@ -355,7 +356,18 @@ export function accessCapabilities(authorization: Authorization): Capability[] {
       acts: [{ act: "share", resource: "drive.file", target: "id", reaches: ["people"] }],
       description: "Gives a person, a group or everyone in the organization a role on a file or folder, or changes the one they have. Adding people needs the file's setting for adding people; changing someone needs managing; nobody gives more than their own role.",
       input: { type: "object", required: ["id", "subject", "role"], additionalProperties: false, properties: { id, subject: subjectSchema, role: roleSchema } }, output: accessSchema,
-    }, ({ id: file, subject: who, role }, context) => authorization.grant(context, at(context, file), subject(who), role)),
+    }, ({ id: file, subject: who, role }, context) => authorization.grant(context, at(context, file), subject(who), role),
+      // What sharing does now, for its confirmation (AGP-031): whom it gives the role to and over what they hold
+      // already, and the file's owner, read as they are at this moment. A group is named, not listed by its members.
+      async (input, context) => {
+        const who = input.subject as { kind: string; id?: string };
+        const list = await authorization.access(context, at(context, String(input.id)));
+        const current = list.grants.find((grant) => !grant.inherited && grant.subject.kind === who.kind && (grant.subject as { id?: string }).id === who.id)?.role ?? null;
+        return {
+          shown: { audience: who.kind === "members" ? "everyone in the organization" : `${who.kind} ${who.id}`, ...(who.kind === "user" && who.id ? { guests: [who.id] } : {}) },
+          bound: { role: input.role, current, owner: list.owner },
+        };
+      }),
     capability<{ id: string; subject: { kind: string; id?: string } }>({
       ...write, id: "drive.access.revoke",
       acts: [{ act: "revoke", resource: "drive.file", target: "id" }],

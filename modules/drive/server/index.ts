@@ -492,7 +492,12 @@ export const files: ServerModule = {
       });
 
       scope.put<WithId & { Body: { content: unknown; preview: string; base?: number } }>(routes.fileContent(":id"), {
-        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({ id: (request.params as { id: string }).id }) }), bodyLimit: WHOLE_FILE,
+        // The content saved is part of the call: a confirmation of it binds a digest of the snapshot and the version it
+        // is saved over (AGP-031), not the file's id alone.
+        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({
+          id: (request.params as { id: string }).id,
+          content: createHash("sha256").update(JSON.stringify((request.body as { content?: unknown } | undefined)?.content ?? null)).digest("hex"),
+        }) }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
           body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
@@ -598,6 +603,8 @@ export const files: ServerModule = {
     const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
     const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
     const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
+    /** A capability with what its act will do resolved for a confirmation (AGP-031). */
+    const confirmed = (made: Capability, confirmation: NonNullable<Capability["confirmation"]>): Capability => ({ ...made, confirmation });
     const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
       definition, run,
       // Each command below returns one file entry, including creates and copies whose input has no result id.
@@ -695,7 +702,7 @@ export const files: ServerModule = {
         const made = await create(caller, { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null });
         return described((await access.view(caller, made.id))!);
       }),
-      capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
+      confirmed(capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
         ...command, id: "drive.file.update", idempotent: true,
         acts: [
           { act: "edit", resource: "drive.file", target: "id" },
@@ -718,6 +725,16 @@ export const files: ServerModule = {
         if (folder !== undefined) patch.parentId = folder;
         if (starred !== undefined) patch.starred = starred || undefined;
         return described(await change(callerOf(context), id, patch));
+      }), async (input, context) => {
+        // What the change is made to: the file at its revision now, and where a move takes it, whose audience it then
+        // has. A save through the content route names a digest of the snapshot it writes (AGP-031).
+        const caller = callerOf(context);
+        const file = await allowed(caller, String(input.id), "read");
+        const folder = input.folder === undefined ? undefined : input.folder === null ? null : await allowed(caller, String(input.folder), "read");
+        return {
+          shown: { targetVersion: `${contentRevision(file)}`, ...(folder !== undefined ? { audience: folder ? `${folder.name} (${folder.id})` : "My files" } : {}) },
+          bound: { file: file.id, name: file.name, parent: file.parentId ?? null, change: { name: input.name ?? null, folder: input.folder === undefined ? "unchanged" : input.folder, starred: input.starred ?? null, content: input.content ?? null } },
+        };
       }),
       capability<{ id: string }>({
         ...command, id: "drive.file.trash", idempotent: true,

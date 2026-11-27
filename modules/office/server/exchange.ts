@@ -29,6 +29,12 @@ import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { toolChanges } from "./tool-changes.ts";
+import { OFFICE_REPOSITORY } from "./locale/repository.ts";
+import { WORKTREE_ENGINE } from "./review/engine.ts";
+import { reviewHolds } from "./review/holds.ts";
+import { guardWorktrees, sdkWorktrees } from "./review/sdk.ts";
+import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
+import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { peopleOf } from "./people.ts";
@@ -66,8 +72,8 @@ const settings: ConfigDefinition[] = [{
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS],
-    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS], configuration: settings,
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY],
+    provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE], configuration: settings,
   },
   async start({ app, http, config, identify, allow, isOn }, services) {
     const storage = services.get(COLLABORATION_STORAGE);
@@ -163,13 +169,20 @@ export const exchange: ServerModule = {
       upgraded.clear();
     });
     const endpoint = nodes.endpoint;
+    const reviews = services.find(OFFICE_REPOSITORY);
     const collaborating = setUpCollaboration({
       service, endpoint, history: historyService, comments: commentService, documents, memberships, serviceAccounts,
       toolChanges: events && tasks ? toolChanges(storage.database, events, tasks) : undefined,
       runtime, log: (error) => app.log.error(error),
+      reviewHolds: reviews && reviewHolds(reviews, tasks),
     });
     services.find(PASSAGE_SOURCES)?.registerProjection(["doc", "smartdoc", "sheet", "slide"], officePassages);
     services.provide(COLLABORATION, collaborating.collaboration);
+    // Worktrees (AP5): the SDK's Worktree service on the main one, its drafts in the same database, asked the
+    // workspace's rules on every way in (review/sdk.ts). The document tools reach it as WORKTREE_ENGINE.
+    const worktreeService = new UniverCollabWorktreeService({ trunk: { service, dbAdapter: storage.database }, dbAdapter: storage.worktrees, runtime });
+    const worktreeGuard = guardWorktrees(worktreeService, { repository: reviews, documents });
+    services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));
     services.provide(EDITOR_SNAPSHOTS, {
       async read(caller, id) {
         if (!await isOn(caller.workspace)) throw new WorkspaceError("not_enabled", turnedOffReason("exchange"));
@@ -191,6 +204,22 @@ export const exchange: ServerModule = {
     transport.register(endpoint);
     transport.register(new UniverCommentEndpoint({ service: commentService, roomHost: endpoint }));
     transport.register(new UniverHistoryEndpoint(historyService));
+    // A worktree's own snapshot, changeset and session routes, under /universer-api/worktrees/:worktreeID, for the
+    // editors that work in one. It takes its sessions' tickets from the main endpoint's store, as the SDK asks.
+    const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, { ticketStore: nodes.ticketStore, ...(nodes.pubSub ? { pubSub: nodes.pubSub } : {}) });
+    // Who is in a worktree is shown as in the main document, and its rooms are joined by who may read its document.
+    worktreeEndpoint.use("connect", async (ctx, next) => {
+      const context = ctx.session.customData?.context as ExecutionContext | undefined;
+      const [person] = context ? await peopleIn(context.workspace, [ctx.session.userID], context.localization) : [];
+      ctx.member.name = person?.name ?? context?.actor.name ?? ctx.session.userID;
+      if (person?.picture) ctx.member.avatar = person.picture;
+      await next();
+    });
+    worktreeEndpoint.use("joinUnit", async (ctx, next) => {
+      if (!await worktreeGuard.joins(ctx.session.customData, ctx.worktreeID, ctx.unitID)) throw new CollabError("PERMISSION_DENIED", "You do not have access to this worktree's document.");
+      await next();
+    });
+    transport.register(worktreeEndpoint);
     // Exchange stores its source files and results through File: register File first.
     transport.register(new UniverFileEndpoint(fileService));
     // Each conversion waits its turn in the workspace's queue (conversions.ts), where one is there.
@@ -296,6 +325,8 @@ export const exchange: ServerModule = {
         // Exchange and Drive share the document materializer. Finish exports before its final Drive mirrors.
         await collaborating.close();
         await fileService.dispose();
+        // The SDK's order: the Worktree service before the main one, then the adapters, which the database closes.
+        await worktreeService.dispose();
         await service.dispose();
       },
     };

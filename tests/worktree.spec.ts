@@ -7,8 +7,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { actions, cell, saved, SERVER, startEmpty } from "./support/workspace";
 
 /*
- * Worktree stays off (W12, AT-10): no entry of Drive or of an editor offers a branch of a document, and the server
- * refuses one when asked. The switch that keeps it off is on the server (modules/office/server/worktree.ts).
+ * Worktrees are off until an organization offers them (W12, AP5; AT-10): no entry of Drive or of an editor offers a
+ * branch of a document, no command finds one that is ready, and the server refuses one when asked. An administrator
+ * turns the switch on and off in Admin, and it is traced (AT-47). What a document's owner sees of
+ * "Agent changes need review" is in agent-review.spec.ts.
  */
 
 test.beforeEach(startEmpty);
@@ -49,13 +51,13 @@ test("no entry offers a branch of a document, and the server refuses one (AT-10)
   await page.keyboard.press("Escape");
   await expect(cell(page, "Untitled document")).toBeVisible();
 
-  const refused = await request.post("/workspace-api/worktrees", { data: {} });
-  expect(refused.status()).toBe(503);
+  const refused = await request.post("/workspace-api/capabilities/office.worktree.list", { data: { id: "any" } });
+  expect(refused.status()).toBe(403);
   expect((await refused.json()).code).toBe("not_enabled");
 });
 
 
-test("the CLI lists document commands and refuses an old branch command (AT-10)", async () => {
+test("the CLI lists the worktree commands as not enabled and refuses an old branch command (AT-10)", async () => {
   const directory = await mkdtemp(join(tmpdir(), "worktree-cli-"));
   const cli = (args: string[]) => promisify(execFile)(process.execPath, [
     "--experimental-strip-types", "apps/cli/src/main.ts", ...args,
@@ -63,31 +65,36 @@ test("the CLI lists document commands and refuses an old branch command (AT-10)"
   try {
     const { stdout } = await cli(["capabilities"]);
     expect(stdout).toContain("drive.file.list");
-    expect(stdout).not.toMatch(BRANCH);
+    // The worktrees' commands are listed as what they are here: not enabled, with the reason.
+    const branches = stdout.split("\n").filter((line) => BRANCH.test(line));
+    expect(branches.filter((line) => !/not_enabled: Your organization does not offer worktrees/.test(line))).toEqual([]);
     await expect(cli(["worktree", "branch", "merge"])).rejects.toThrow(/is not a command/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test("Admin saves the disabled value live and refuses activation (AT-47)", async ({ page, request }) => {
+test("Admin turns the offer of worktrees on and off, live and traced (AT-47)", async ({ page, request }) => {
   await page.goto("/#/admin/features");
-  const setting = page.getByRole("region", { name: "Document branches" });
+  const setting = page.getByRole("region", { name: "Offer worktrees" });
   await expect(setting.locator(".ad-value")).toHaveText("Off");
-  await setting.getByRole("button", { name: "Change" }).click();
-  await setting.getByRole("button", { name: "Save" }).click();
-  await expect(setting.locator(".ad-source")).toContainText("Set for this organization");
+  const list = () => request.post("/workspace-api/capabilities/office.worktree.list", { data: { id: "any" } });
+  expect((await (await list()).json()).code).toBe("not_enabled");
   try {
-    await page.reload();
-    await expect(setting.locator(".ad-value")).toHaveText("Off");
     await setting.getByRole("button", { name: "Change" }).click();
     await setting.getByRole("checkbox").check();
     await setting.getByRole("button", { name: "Save" }).click();
-    await expect(setting.getByRole("alert")).toContainText("Worktree is off");
-    expect((await request.post("/workspace-api/worktrees/older/merge", { data: {} })).status()).toBe(503);
+    await expect(setting.locator(".ad-source")).toContainText("Set for this organization");
+    await expect(setting.locator(".ad-value")).toHaveText("On");
+    // The server follows at once: it now looks for the file instead of refusing the feature.
+    expect((await (await list()).json()).code).toBe("not_found");
+    await page.reload();
+    await expect(setting.locator(".ad-value")).toHaveText("On");
   } finally {
     await page.reload();
     await setting.getByRole("button", { name: "Use the inherited value" }).click();
     await expect(setting.locator(".ad-source")).toContainText("Default");
+    await expect(setting.locator(".ad-value")).toHaveText("Off");
   }
+  expect((await (await list()).json()).code).toBe("not_enabled");
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { DocumentLocaleRecord, ExportRecord, OfficeRepository } from "./repository.ts";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, OfficeRepository, WorktreeRecord } from "./repository.ts";
 
 /* What every store of the Office module keeps, run against each: memory here, both databases in platform/database. */
 
@@ -41,5 +41,48 @@ export function officeRepositoryContract(name: string, make: () => OfficeReposit
     assert.deepEqual(await store.exportOf("default", "made"), exported("task-1", { file: "made" }));
     assert.deepEqual(await store.export("default", "task-1"), exported("task-1", { file: "made" }));
     assert.equal(await store.export("other", "task-1"), undefined);
+  });
+
+  test(`${name}: a document's review setting changes only from the version read`, async () => {
+    const store = await make();
+    assert.equal(await store.review("default", "quote"), undefined);
+    const on: DocumentReviewRecord = { workspace: "default", file: "quote", enabled: true, reviewers: ["grace"], version: 1, updatedAt: 100, updatedBy: "ada" };
+    assert.equal(await store.saveReview(on, 1), false, "nothing is kept at version 1 yet");
+    assert.equal(await store.saveReview(on, 0), true);
+    assert.equal(await store.saveReview({ ...on, reviewers: [] }, 0), false, "a second first writer finds the first one's");
+    assert.deepEqual(await store.review("default", "quote"), on);
+    const off: DocumentReviewRecord = { ...on, enabled: false, version: 2, disabledAt: 200, updatedAt: 200, updatedBy: "grace" };
+    assert.equal(await store.saveReview(off, 2), false);
+    assert.equal(await store.saveReview(off, 1), true);
+    assert.deepEqual(await store.review("default", "quote"), off);
+    assert.equal(await store.review("other", "quote"), undefined);
+  });
+
+  test(`${name}: a worktree is found by its document, its author and its task, and moves only from the states named`, async () => {
+    const store = await make();
+    const agent = { id: "ada", name: "Ada", kind: "person" as const, app: { client: "quotes", name: "Quotes" } };
+    const worktree = (id: string, change: Partial<WorktreeRecord> = {}): WorktreeRecord => ({
+      workspace: "default", id, file: "quote", state: "written", author: "person:ada|app:quotes", scope: "", baseRevision: 4,
+      written: { by: agent, at: 100 }, updatedAt: 100, ...change,
+    });
+    await store.addWorktree(worktree("w1"));
+    await store.addWorktree(worktree("w2", { scope: "task-7", task: "task-7", written: { by: agent, at: 200 }, updatedAt: 200 }));
+    await store.addWorktree(worktree("w3", { file: "plan", written: { by: agent, at: 300 }, updatedAt: 300 }));
+    assert.deepEqual(await store.worktree("default", "w2"), worktree("w2", { scope: "task-7", task: "task-7", written: { by: agent, at: 200 }, updatedAt: 200 }));
+    assert.deepEqual((await store.worktrees("default", "quote")).map((entry) => entry.id), ["w2", "w1"], "the newest first, of this document only");
+    assert.equal((await store.openWorktree("default", "quote", "person:ada|app:quotes", ""))?.id, "w1");
+    assert.equal((await store.openWorktree("default", "quote", "person:ada|app:quotes", "task-7"))?.id, "w2");
+    assert.equal(await store.openWorktree("default", "quote", "service:invoices", ""), undefined);
+
+    const submitted = worktree("w1", { state: "submitted", submitted: { by: agent, at: 400 }, updatedAt: 400 });
+    assert.equal(await store.moveWorktree(submitted, ["submitted"]), false, "it is still written");
+    assert.equal(await store.moveWorktree(submitted, ["written"]), true);
+    assert.equal(await store.openWorktree("default", "quote", "person:ada|app:quotes", ""), undefined, "a submitted worktree takes no more changes");
+    const grace = { id: "grace", name: "Grace", kind: "person" as const };
+    const merged = { ...submitted, state: "merged" as const, reviewed: { by: grace, at: 500, decision: "approved" as const }, merged: { by: grace, at: 500, revision: 9 }, updatedAt: 500 };
+    assert.equal(await store.moveWorktree(merged, ["written", "submitted"]), true);
+    assert.deepEqual(await store.worktree("default", "w1"), merged);
+    assert.equal(await store.moveWorktree({ ...merged, state: "discarded" }, ["written", "submitted"]), false, "what is merged stays merged");
+    assert.equal(await store.worktree("other", "w1"), undefined);
   });
 }

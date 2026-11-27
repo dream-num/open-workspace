@@ -1,31 +1,30 @@
-import { API } from "@open-workspace/core/api";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WORKTREES_OFFERED } from "@open-workspace/core/office-review";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
+import { DOCUMENT_REVIEW } from "@open-workspace/server-core/document-review";
 import type { ServerModule } from "@open-workspace/server-core/module";
+import { TASKS } from "@open-workspace/server-core/tasks";
+import { OFFICE_REPOSITORY } from "./locale/repository.ts";
+import { reviewHolds } from "./review/holds.ts";
 
-const reason = "Worktree is off in this release. Edit the current document or use version history.";
+/*
+ * Whether the organization offers worktrees (AGP-050, control 1; WT-01, WT-02): off by default, turned on by an
+ * administrator, in a deployment of one person by its owner. Where it is on, the owner of a document may ask that
+ * agent changes to it be reviewed (review/service.ts). Turning it off again stops new worktrees and merges and keeps
+ * what exists; nothing merges by that.
+ */
 const setting: ServerConfigDefinition = {
-  key: "features.worktree.enabled", type: "boolean", version: 1, default: false,
-  label: "Document branches", description: "Worktree is off in this release. Version history, comments and saving remain available.",
-  scopes: ["organization"], effect: "live", narrows: true, retainResetVersion: true,
-  normalize(value) {
-    if (value === true) throw new WorkspaceError("invalid_input", reason);
-    return value;
-  },
+  key: WORKTREES_OFFERED, type: "boolean", version: 1, default: false,
+  label: "Offer worktrees",
+  description: "Lets the owner of a document ask that agent changes to it be reviewed: every change an agent, an app or a service account makes to its content then goes into a worktree, which a person reviews and merges. Off, no document has the setting, and existing worktrees are kept and not merged.",
+  scopes: ["organization"], effect: "live", retainResetVersion: true,
 };
 
-/** W12 registers the feature setting and explicit refusals. It publishes no document-branch capability. */
+/** The organization's switch, and the answer other modules ask before they keep an agent's content (AGP-053). */
 export const documentFeatures: ServerModule = {
-  manifest: { id: "features", version: "0.1.0", platform: 1, essential: true, configuration: [setting] },
-  async start({ app, allow }) {
-    for (const prefix of [`${API}/worktrees`, `${API}/files/:id/worktrees`]) {
-      for (const url of [prefix, `${prefix}/*`]) {
-        app.route({
-          method: ["GET", "POST", "PUT", "PATCH", "DELETE"], url, preHandler: allow("read"), schema: { hide: true },
-          handler: async (_request, reply) => reply.code(503).send({ code: "not_enabled", message: reason }),
-        });
-      }
-    }
+  manifest: { id: "features", version: "0.2.0", platform: 1, essential: true, configuration: [setting], optional: [OFFICE_REPOSITORY, TASKS], provides: [DOCUMENT_REVIEW] },
+  start(_context, services) {
+    const repository = services.find(OFFICE_REPOSITORY);
+    services.provide(DOCUMENT_REVIEW, { holds: repository ? reviewHolds(repository, services.find(TASKS)) : async () => false });
     return {};
   },
 };

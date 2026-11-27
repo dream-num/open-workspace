@@ -19,6 +19,8 @@ export interface UploadBytes {
   blobs: BlobStorage;
   release(keys: string[]): Promise<void>;
   largest(caller: Caller): Promise<number>;
+  /** Refuses an agent's content for a document whose agent changes need review (AGP-053). */
+  heldForReview?(caller: Caller, id: string): Promise<void>;
 }
 
 /**
@@ -168,6 +170,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     }),
     save: async (caller, id, content, base, onSaved) => {
       await access.check(caller, id, "edit");
+      await uploads.heldForReview?.(caller, id);
       return repository.atomically(async (store) => {
         const { workspace, user } = caller;
         const entry = planSave(await store.catalog(workspace), id, content.preview, Date.now(), base);

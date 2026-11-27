@@ -1,5 +1,8 @@
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
-import { exportRow, exportValues, localeRow, localeValues, type ExportRow, type LocaleRow } from "../schema/office.ts";
+import {
+  exportRow, exportValues, localeRow, localeValues, reviewRow, reviewValues, worktreeChange, worktreeRow, worktreeValues,
+  type ExportRow, type LocaleRow, type ReviewRow, type WorktreeRow,
+} from "../schema/office.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
 export function postgresOffice(database: PostgresDatabase): OfficeRepository {
@@ -36,6 +39,40 @@ export function postgresOffice(database: PostgresDatabase): OfficeRepository {
     },
     async exported(on, workspace, id, file) {
       await on.query("UPDATE office_exports SET file_id = $1 WHERE workspace_id = $2 AND id = $3", [file, workspace, id]);
+    },
+    async review(on, workspace, file) {
+      const row = (await on.query<ReviewRow>("SELECT * FROM office_document_reviews WHERE workspace_id = $1 AND file_id = $2", [workspace, file])).rows[0];
+      return row && reviewRow(row);
+    },
+    async saveReview(on, record, expected) {
+      const values = reviewValues(record);
+      const result = expected === 0
+        ? await on.query(`INSERT INTO office_document_reviews (workspace_id, file_id, enabled, reviewers, version, disabled_at, updated_at, updated_by)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (workspace_id, file_id) DO NOTHING`, values)
+        : await on.query(`UPDATE office_document_reviews SET enabled = $3, reviewers = $4, version = $5, disabled_at = $6, updated_at = $7, updated_by = $8
+          WHERE workspace_id = $1 AND file_id = $2 AND version = $9`, [...values, expected]);
+      return (result.rowCount ?? 0) > 0;
+    },
+    async worktree(on, workspace, id) {
+      const row = (await on.query<WorktreeRow>("SELECT * FROM office_worktrees WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && worktreeRow(row);
+    },
+    async worktrees(on, workspace, file) {
+      return (await on.query<WorktreeRow>("SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at DESC, id DESC", [workspace, file])).rows.map(worktreeRow);
+    },
+    async openWorktree(on, workspace, file, author, scope) {
+      const row = (await on.query<WorktreeRow>(`SELECT * FROM office_worktrees WHERE workspace_id = $1 AND file_id = $2 AND author = $3 AND scope = $4 AND state = 'written'
+        ORDER BY created_at DESC LIMIT 1`, [workspace, file, author, scope])).rows[0];
+      return row && worktreeRow(row);
+    },
+    async addWorktree(on, record) {
+      await on.query(`INSERT INTO office_worktrees (workspace_id, id, file_id, state, author, scope, base_revision, record, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, worktreeValues(record));
+    },
+    async moveWorktree(on, record, from) {
+      const result = await on.query("UPDATE office_worktrees SET state = $1, record = $2, updated_at = $3 WHERE workspace_id = $4 AND id = $5 AND state = ANY($6)",
+        [...worktreeChange(record), record.workspace, record.id, from]);
+      return (result.rowCount ?? 0) > 0;
     },
   }, { lock: "office" });
 }

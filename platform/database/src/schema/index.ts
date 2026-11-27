@@ -20,7 +20,7 @@ import { languagePackMigration, languagePackTables } from "./language-packs.ts";
 import { filesMigrations } from "./files.ts";
 import { modelsMigrations } from "./models.ts";
 import { noticeTables, notificationsMigrations } from "./notifications.ts";
-import { officeMigration, officeTables } from "./office.ts";
+import { officeMigration, officeReviewMigrations, officeTables } from "./office.ts";
 import { operationsMigration, operationsTables } from "./operations.ts";
 import { organizationMigrations } from "./organization.ts";
 import { regionMigration, regionTables } from "./region.ts";
@@ -33,7 +33,7 @@ import { recordingDriveMigration, recordingMigration, recordingTables } from "./
 import { workMigrations } from "./work.ts";
 
 /** Every module's steps, in one list: the ids are unique across modules, and each database runs them in order. */
-export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, officeMigration, eventsMigration, todosMigration, translationMigration, operationsMigration, languagePackMigration, mailMigration, mailConnectedMigration, clusterMigration, mailDeliveryMigration, clusterEndpointsMigration, recordingMigration, recordingDriveMigration, mailQueueMigration, clusterLeasesMigration, chatPlatformMigration, chatPlatformLinksMigration, ...platformGrantsMigrations, ...platformSchedulesMigrations].sort((a, b) => a.id - b.id);
+export const workspaceMigrations = [...filesMigrations, ...accountsMigrations, ...configMigrations, ...organizationMigrations, ...workMigrations, ...automationMigrations, ...accessMigrations, ...appsMigrations, ...modelsMigrations, ...subscriptionsMigrations, ...driveMigrations, ...sitesMigrations, embeddingMigration, ...copilotMigrations, ...notificationsMigrations, glossaryMigration, knowledgeMigration, ...rtcMigrations, ...meetMigrations, ...chatMigrations, timeMigration, knowledgeGraphMigration, regionMigration, officeMigration, ...officeReviewMigrations, eventsMigration, todosMigration, translationMigration, operationsMigration, languagePackMigration, mailMigration, mailConnectedMigration, clusterMigration, mailDeliveryMigration, clusterEndpointsMigration, recordingMigration, recordingDriveMigration, mailQueueMigration, clusterLeasesMigration, chatPlatformMigration, chatPlatformLinksMigration, ...platformGrantsMigrations, ...platformSchedulesMigrations].sort((a, b) => a.id - b.id);
 /** The workspace's own tables, in an order that keeps their references: what a row points at is copied first. */
 export const workspaceTables = ["workspaces", "files", "file_contents", "users", "user_identities", "sessions", "sign_in_attempts", "administrators",
   "account_logins", "account_passwords", "account_passkeys", "account_second_steps", "account_recovery_codes", "account_links", "browser_keys", "browser_authenticators",

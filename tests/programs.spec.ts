@@ -72,6 +72,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
+    // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
+    "office_review_get", "office_review_update",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",

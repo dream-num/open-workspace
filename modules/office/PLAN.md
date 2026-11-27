@@ -37,15 +37,31 @@ Needs: W5.
 
 Proves: AT-08, AT-09.
 
-## W12: Worktree stays off
+## W12: Worktrees off by default (done)
 
 Needs: W6.
 
-The Office server registers `features.worktree.enabled` with a default of `false`. An organization can record the disabled value. A request to enable document branches is rejected.
+The Office server registers `features.worktree.enabled` with a default of `false`. While an organization leaves it off, no worktree tool is found and the server refuses whatever asks for one with `not_enabled`. AP5 made the switch one an administrator turns on.
 
-The API tests cover discovery, refused writes, version history for the setting and a queued branch operation on SQLite and PostgreSQL. Browser and CLI checks exercise the normal entry points.
+The API tests cover discovery, the refusals, the setting's version across two instances and a queued branch operation on SQLite and PostgreSQL. Browser and CLI checks exercise the normal entry points.
 
 Proves: AT-10, AT-47.
+
+## AP5: Agent changes need review (in progress)
+
+Needs: AP2.
+
+1. Contracts in `platform/core/src/office-review.ts`; the port `DOCUMENT_REVIEW` in `platform/server-core` (done)
+2. A document's setting and the record of its worktrees, kept on both databases (migrations 255 and 256) (done)
+3. The organization's switch "Offer worktrees" unlocked; `office.review.get` and `office.review.update`, for whoever manages the document and never an agent (done)
+4. An agent's change held from the main document: in the collaboration service for every way in, in Drive's own saves, and for a task queued before the setting was turned off (done)
+5. The worktree's steps, `office.worktree.list`, `get`, `open`, `preview`, `submit`, `review`, `merge` and `discard`, with their events and audit rows; the document tools write a held change to the author's worktree (done)
+6. File › Agent changes: the switch, disabled with the reason, the document's worktrees, Open in the editor (done; not compared with a Google product, which has no such setting)
+7. The SDK's Worktree service, its stores on both databases, its endpoint beside the collaboration endpoint with the workspace's checks, the editors' Worktree client loaded with `import()`, merge and its evaluation (done)
+8. `write_worktree` and `merge_worktree` asked of apps, through the pipeline's `acts` hook (done)
+9. The merge preview's snapshot shown to a reviewer; a session that names its delegation, given to a browser agent ([DESIGN.md](DESIGN.md#open))
+
+Proves: AGP-AT-04 in `apps/api/src/agent-review.test.ts` for each of sheet, doc, smartdoc, slide, base and board, through HTTP and MCP on SQLite and PostgreSQL; `tests/agent-review.spec.ts` (written, not run).
 
 ## MW2: Mobile Office plugins
 

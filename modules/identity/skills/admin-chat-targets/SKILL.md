@@ -17,11 +17,11 @@ People who send see the platform, the workspace and the conversation's name, "Un
 
 ## Rules
 
-1. **Never ask for a secret, and never repeat one.** A webhook's address and a Feishu or Lark signing secret are secrets. Do not ask the administrator to type them into this conversation and never pass one to a capability yourself: the administrator adds a webhook in Admin › Apps › Chat platforms › Add webhook. Nothing ever shows an address again, to anyone; the target says only that it is set.
+1. **Never ask for a secret, and never repeat one.** A webhook's address and a Feishu or Lark signing secret are secrets. Do not ask the administrator to type them into this conversation and never pass one to a capability yourself: the administrator adds a webhook in Admin › Connections › Chat platforms › Add webhook. Nothing ever shows an address again, to anyone; the target says only that it is set.
 2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes. Here that is removing a target, which stops everyone sending to it, and "Send test message", which posts in a real conversation on the platform.
 3. **Say what you could not verify.** You cannot see the platform: a test that was sent is the platform's word that it took the message, not that a person read it.
 4. **Read, then change.** List the targets first, and change one by its id.
-5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, off by default): say so, and walk the administrator through the same steps in Admin › Apps › Chat platforms instead.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, off by default): say so, and walk the administrator through the same steps in Admin › Connections › Chat platforms instead.
 
 ## Check first
 
@@ -31,15 +31,15 @@ People who send see the platform, the workspace and the conversation's name, "Un
 
 ## Steps
 
-**A webhook.** The administrator makes it on the platform (Outside the workspace) and adds it in Admin › Apps › Chat platforms › **Add webhook**: the platform, the address, the signing secret where the bot checks signatures, the conversation's name ("Sales" shows as "Feishu · Sales") and, if they want, the company's workspace name. The workspace takes only the platform's own HTTPS address and refuses any other. You may do the rest once it is listed.
+**A webhook.** The administrator makes it on the platform (Outside the workspace) and adds it in Admin › Connections › Chat platforms › **Add webhook**: the platform, the address, the signing secret where the bot checks signatures, the conversation's name ("Sales" shows as "Feishu · Sales") and, if they want, the company's workspace name. The workspace takes only the platform's own HTTPS address and refuses any other. You may do the rest once it is listed.
 
 **A conversation an app reaches.**
 
 1. Ask for the conversation's link, copied on the platform: a Slack channel's "Copy link" (`https://<workspace>.slack.com/archives/C…`) or the browser's address of it (`https://app.slack.com/client/T…/C…`); a Feishu or Lark group's link that opens it (`https://applink.feishu.cn/client/chat/open?openChatId=oc_…`). A Feishu join link (`…add_by_link?link_token=…`) does not name the group: find it by name instead.
 2. Or find it by name: `capability:identity.platform.target.conversation.search` with the installation's id and the start of the name lists the conversations the app may list, with their ids.
-3. Add it: `capability:identity.platform.target.create` with `platform`, `connection` `app`, `installation`, and either `link` or `conversationId`. Its name is read from the platform; give `conversation` to show another, and `workspace` for the company's workspace name ("Univer"). Names shown must differ within the organization.
+3. Add it: `capability:identity.platform.target.create` with `platform`, `connection` `app`, `installation`, and either `link` or `conversationId`. The app reads the conversation first: one of another workspace than the installation's, a Slack Connect channel (shared with another company) and a person's or a direct message's id are refused. Its name is the platform's; give `conversation` to show another, and `workspace` for the company's workspace name ("Univer"). Names shown must differ within the organization.
 
-**Who may send** (both kinds): `audience` on `capability:identity.platform.target.create` or `capability:identity.platform.target.update`: `everyone` (the default), `groups` with the groups' ids, or `rules` (nobody picks it; only a conversation's automatic forwarding sends there). Guests never send outside. `capability:identity.platform.target.update` also changes the names shown.
+**Who may send** (both kinds): `audience` on `capability:identity.platform.target.create` or `capability:identity.platform.target.update`: `everyone` (the default), `groups` with the groups' ids, or `rules` (nobody picks it for a forward or a flow; only a conversation's automatic forwarding sends there, made by a manager of the space, and with `groups` only by members of those groups). A rule sends as the rule, checked at each send against the person who made it. Guests never send outside. `capability:identity.platform.target.update` also changes the names shown.
 
 **Test it**: `capability:identity.platform.target.test` posts a short message people there can recognize, and answers `sent`, or `why` and a `reason` in words.
 
@@ -68,10 +68,12 @@ The administrator makes the webhook on the platform, signed in as someone who ma
 | `may_not_post` | The platform does not let it post: a Slack workspace's posting restriction, a Feishu bot's keyword or IP rule, a Discord permission. Change that on the platform. |
 | `credentials_refused` | The platform refused the signature or the app's credentials: replace the signing secret, or the installation's credentials. |
 | `rate_limited` | The platform limited the rate. Wait a few seconds; sending waits within each platform's rate by itself. |
+| `missing_permission` | The app lacks a permission: it was installed before its manifest asked for a scope it now needs. Update its scopes on the platform and reinstall it (the platform's runbook, `admin-slack` or `admin-feishu-lark`, says how), then test again. |
 | `connection_off` | The app's installation is off or not ready: see `capability:identity.platform.installation.list`. |
 | `unreachable` | The platform did not answer. Try again later. |
+| `not_allowed` (a queued send) | Whoever sent it may no longer send there: the audience was narrowed, they became a guest, or a rule's maker left its audience. Nothing was posted. |
 | A refusal `invalid_input` on create | The address is not the platform's own webhook address, or the link is not one to a conversation the app reaches, or is of another workspace than the installation's. |
-| A refusal `conflict` | Another target is shown by the same name, or reaches the same conversation. Give a name that tells them apart. |
+| A refusal `conflict` | Another target is shown by the same name, or reaches the same conversation or webhook address. Give a name that tells them apart, or use the target there. |
 
 ## Undo
 

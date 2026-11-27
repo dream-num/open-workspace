@@ -324,9 +324,25 @@ From [the requirements on permissions and consent for agents](requirements-agent
 | AP9 | Feishu's connector, behind AP8's interface (AGP-089 to AGP-091) | `connectors/feishu` | AP8 | AGP-AT-09 | done (#471) against fixtures and a stand-in for the API; a run against a real tenant is the owner's. |
 | AP10 | DingTalk's connector, behind AP8's interface (AGP-089 to AGP-091) | `connectors/dingtalk` | AP8 | AGP-AT-09 | planned |
 | AP11 | WeCom's connector, behind AP8's interface (AGP-089 to AGP-091) | `connectors/wecom` | AP8 | AGP-AT-09 | planned |
-| AP12 | Microsoft Teams' connector, behind AP8's interface (AGP-089 to AGP-091) | `connectors/teams` | AP8 | AGP-AT-09 | planned |
+| AP12 | Microsoft Teams' connector, behind AP8's interface (AGP-089 to AGP-091) | `connectors/teams` | AP8 | AGP-AT-09 | moved to BR4 ([requirements-chat-bridges.md](requirements-chat-bridges.md)) |
 
 AP9 to AP12 do not depend on each other and can be built side by side. Which comes first after Slack is the owner's to name, by where the users are.
+
+## Chat platforms and forwarding
+
+From [the requirements on chat platforms, forwarding and their automation](requirements-chat-bridges.md) and [decision 0071](decisions/0071-chat-bridges.md): one set of targets on Slack, Microsoft Teams, Google Chat, Discord and Feishu, one recipient picker, forwarding a message from Chat, a conversation that keeps forwarding, Flows' trigger and action, and two-way sync platform by platform. It builds on AP8 and AP9 (installations, speakers and replies), Chat (M1) and Flows (F1 to F4). DingTalk (AP10) and WeCom (AP11) follow the first five platforms.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| BR1 | Targets, recipients and rules as contracts; the conversation with oneself; the recipient picker shared by Chat and Flows, with Me, people and conversations, outside conversations and outside people where allowed (BRG-011, BRG-012) | `platform/core`, `platform/client-core`, `modules/chat` | M1, AP8 | BAT-01's inside half: forwarding to Me and to a colleague | planned |
+| BR2 | Admin › Connections › Chat platforms: today's installations and webhook targets for the five platforms; a target found from a pasted link or by name; what each target can do; "Send test message" with reasons; who may use a target (BRG-001 to BRG-006) | `modules/identity`, `connectors/*`, `modules/admin` | AP8, AP9, BR1 | BAT-04 | planned |
+| BR3 | Forward in Chat: the menu, the preview per recipient with links and copies, a line of one's own, sending through targets, the audit; inside only in encrypted conversations and for guests; `chat.message.forward` over HTTP, MCP, the command line and flows (BRG-010, BRG-013 to BRG-015, BRG-035) | `modules/chat`, `modules/identity` | BR1, BR2 | BAT-01, BAT-02, BAT-03 | planned |
+| BR4 | Microsoft Teams' connector: a Workflows webhook target, the Teams app with its bot, mentions and direct messages, behind AP8's interface (BRG-050, BRG-051); takes AP12's place | `connectors/teams`, `modules/identity` | AP8, BR2 | BAT-09 for Teams | planned |
+| BR5 | Google Chat's connector: a space's incoming webhook target, the Chat app, mentions and direct messages (BRG-050, BRG-051) | `connectors/google-chat`, `modules/identity` | AP8, BR2 | BAT-09 for Google Chat | planned |
+| BR6 | Connections the workers keep open: one per installation, held by one machine through a lease and taken over when it stops, its state in Admin; Discord's connector over its Gateway, with its channel webhook target, mentions and direct messages (BRG-061, BRG-050) | `apps/worker`, `platform/server-core`, `modules/identity`, `connectors/discord` | AP8, BR2, N2 | BAT-09 and BAT-11 for Discord | planned |
+| BR7 | Automatic forwarding in a conversation's settings: rules from when they are turned on, shown to members, controlled by managers, checked at each message, stopped with a reason; the organization's policy on what may send outside (BRG-030 to BRG-032, BRG-034, BRG-035) | `modules/chat`, `modules/admin` | BR3 | BAT-05 | planned |
+| BR8 | Flows: the trigger "A conversation receives a message" for Chat and the platforms, the action "Send message" with the picker, the preview before saving, "Customize in Flows" taking a rule over (BRG-033, BRG-040 to BRG-043) | `modules/automation`, `modules/chat` | BR7, F1 | BAT-06, BAT-07, BAT-08 | planned |
+| BR9 | Two-way sync, platform by platform, Slack and Feishu first: paired messages and threads, once on each side, no loops, retries in order, pause and resume, bridged authors as "name (platform)"; each platform offered once verified (BRG-052, BRG-053) | `modules/chat`, `modules/identity`, `connectors/*` | BR7, and BR4 to BR6 for their platforms | BAT-10 per platform | planned |
 
 ## The second phase
 

@@ -44,10 +44,10 @@ When the administrator asks you to help with their requests: list them with `rol
 
 **"Ask first".**
 
-- A person's own Workspace Agent: the rules of the skill `admin-agent-rules` (`allowed`, `ask`, `forbidden` by kind of act, toward whom and per app). On this base its "ask" becomes a proposal its person reads in Copilot (`capability:copilot.proposal.list`), not yet a request of the request service.
+- A person's own Workspace Agent: the rules of the skill `admin-agent-rules` (`allowed`, `ask`, `forbidden` by kind of act, toward whom and per app). Its "ask" is a confirmation request to its person, decided in Copilot's panel, on the request's page or on the Agent page (`capability:workspace.request.list` with `role` `decider`).
 - An outside app acting for a person: by default an act that leaves the workspace or cannot be undone is refused with `approve_yourself` and a confirmation request to that person; the same call made again after approval runs once. A person may also require a confirmation for every use of one grant's item (`capability:identity.app.grant.narrow` with `confirm`).
 - A service account is not asked by a default: only where a level set "ask first", and then its managers decide, and the refusal says `ask_admin`.
-- An administrator's own agent administering through a plan approved once, as the owner settled on 2026-11-27 (requirements-agent-permissions.md, section 13.1), is not on this base: until it is, administration by an agent follows rule 5 above and each act is asked about as any other.
+- An administrator's own agent, in a conversation with that administrator, asks once for a whole plan of administration acts (a request of the kind `plan`, requirements-agent-permissions.md, section 13.1); each act then runs once and is checked again as things are then. Working on its own, in a mention's task or as a flow's step, it is offered no administration.
 
 **What apps may be granted, and for how long.** Each person grants each app for themselves; admitting an app to the organization gives it nobody's files, mail or calendar.
 

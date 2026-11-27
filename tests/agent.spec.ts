@@ -56,9 +56,9 @@ test.beforeEach(async ({ request }) => {
   await startEmpty({ request });
   await fetch(`http://127.0.0.1:${stub.port}/stub/reset`, { method: "POST" });
   await capability(request, "copilot.agent.resume");
-  // What an earlier run left waiting is declined, so that each test sees its own.
-  const left = (await capability(request, "copilot.proposal.list", { state: "waiting" })).body as { id: string }[];
-  for (const proposal of Array.isArray(left) ? left : []) await capability(request, "copilot.proposal.decline", { id: proposal.id });
+  // What an earlier run left waiting for the person's decision is declined, so that each test sees its own (AP3).
+  const left = (await capability(request, "workspace.request.list", { role: "decider" })).body as { id: string }[];
+  for (const asked of Array.isArray(left) ? left : []) await capability(request, "workspace.request.decide", { id: asked.id, decision: "decline" });
 });
 
 async function agentOf(request: APIRequestContext) {
@@ -111,7 +111,7 @@ test("what the agent proposes waits on its page; Ada accepts it there, then undo
   const main = agentPage(page);
   const proposal = main.locator(".ag-proposal[data-capability='calendar.event.create']");
   await expect(proposal).toBeVisible({ timeout: 15_000 });
-  await proposal.getByRole("button", { name: "Accept" }).click();
+  await proposal.getByRole("button", { name: "Approve" }).click();
   await expect(proposal).toHaveCount(0);
   // What it did is in My agents, which the page leads to: there she undoes the folder, by the undo its capability declares.
   await main.getByRole("link", { name: "Open its activity in My agents", exact: true }).click();

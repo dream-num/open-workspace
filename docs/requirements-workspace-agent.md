@@ -130,7 +130,7 @@ When the agent sees its person repeat the same work ("every Friday you collect t
 ### 2.6 For programs and administrators
 
 **WSA-040 P0 Capabilities and events**
-The agent's settings, routines, proposals and activity are capabilities over HTTP, MCP, the command line and flows (AGF-001): `copilot.agent.get`, `update`, `stop`; `copilot.proposal.list`, `accept`, `decline`; `copilot.activity.list`, `undo`; `copilot.policy.get`, `update`, `explain` for the rules of section 2.7. Its acts are events (`copilot.agent.acted`, `copilot.proposal.created`), so flows and outside programs can follow them.
+The agent's settings, routines, proposals and activity are capabilities over HTTP, MCP, the command line and flows (AGF-001): `copilot.agent.get`, `update`, `stop`; its proposals are requests its person decides (`workspace.request.list`, `.get`, `.decide`); its activity is read and undone in My agents (`identity.activity.list`, `undo`); `copilot.policy.get`, `update`, `explain` for the rules of section 2.7. Its acts are events (`copilot.agent.acted`, `workspace.request.created`), so flows and outside programs can follow them.
 
 **WSA-041 P0 Admin**
 Admin › Apps › Workspace Agent: whether proactive mode is on, the level for the organization and groups and whether it is a ceiling or fixed, the routines allowed, kinds of act forbidden, the budget, the model for `copilot.autonomous` (in AI models), the list of agents with their state, and the stop. Names, personas and pictures the organization offers can be added to or limited. The agents' rules of section 2.7 for the organization and each group, and the group administrators who set a group's; a group's administrators see the page for their group alone.

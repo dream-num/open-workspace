@@ -9,6 +9,7 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { formatMessage, loadMessageRuntime } from "@open-workspace/intl/messages";
@@ -112,10 +113,12 @@ function capabilities(sender: Sender): Capability[] {
 export const outbound: ServerModule = {
   manifest: {
     id: MODULE, version: "0.1.0", platform: PLATFORM_API, essential: true,
-    requires: [CONFIGURATION, TASKS, NOTIFICATIONS_REPOSITORY], optional: [SECRETS, EVENTS, AUDIT_LOG],
+    requires: [CONFIGURATION, TASKS, NOTIFICATIONS_REPOSITORY], optional: [SECRETS, EVENTS, AUDIT_LOG, SERVER_SKILLS],
     provides: [OUTBOUND_MAIL], configuration: outboundSettings, events: outboundEvents,
   },
   async start({ app }, services) {
+    // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("outbound", new URL("../../skills/", import.meta.url));
     await loadMessageRuntime();
     const sender = createSender({
       configuration: services.get(CONFIGURATION), tasks: services.get(TASKS), repository: services.get(NOTIFICATIONS_REPOSITORY),

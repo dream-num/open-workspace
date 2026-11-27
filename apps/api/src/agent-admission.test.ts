@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { serviceAccountCapabilities, type ServiceAccountIssue } from "@open-workspace/core/service-account";
+import type { MentionTask } from "@open-workspace/core/mention-task";
 import type { TaskReach } from "@open-workspace/core/task";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -20,7 +21,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
   let effects = 0;
   const records = new Set(["other-thread"]);
   const attempted = new Set<string>();
-  const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
+  const credentials = new Map<string, { task: string; grant: string; reach: TaskReach; record?: Partial<MentionTask> }>();
   const fixture: ServerModule = {
     manifest: { id: "apfixture", platform: 1, version: "1", requires: [CAPABILITIES, TASKS, AUTHORIZATION, IDENTITY], provides: [TASK_BEARER, MENTION_TASK_RECORD] },
     start(_context, services) {
@@ -40,7 +41,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const principal = await identity.delegation!(record.grant, { id: "member", name: "member" });
         if (!principal?.via || principal.workspace?.id !== workspace) return;
         return { id: task, workspace, connector: principal.via.client, author: principal.user.id, conversation: "room", thread: "thread",
-          message: "mention", state: "running", files: record.reach.targets.map(target => target.id), reach: record.reach };
+          message: "mention", state: "running", files: record.reach.targets.map(target => target.id), reach: record.reach, ...record.record } as MentionTask;
       });
       services.get(AUTHORIZATION).register({
         type: "models.use",
@@ -276,6 +277,48 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": agent adm
         const entries = (audit.body as { taskId?: string; actor: { id: string }; outcome: string }[]).filter(row => row.taskId === task);
         assert.deepEqual(entries.map(row => row.outcome).sort(), ["done", "forbidden", "forbidden"]);
         assert.ok(entries.every(row => row.actor.id === "member"));
+      });
+      await scenario("a task credential is held to its live task, its author, its connector and a resource the call names (AGP-071, AGP-084)", async () => {
+        const inside = await file("Held task file", member);
+        const item = await add(inside);
+        const edit = await add(inside, "edit");
+        const read = "drive.file.read";
+        const target = { workspace: "default", type: "drive.file", id: inside };
+        const reading: TaskReach = { capability: read, channel, targets: [target], uses: [{ resource: target, action: "read" }], acts: [{ act: "read", resource: "drive.file" }], items: [item] };
+        const issue = (record?: Partial<MentionTask>, reach = reading) => {
+          const [task, token] = [randomUUID(), randomUUID()];
+          credentials.set(token, { task, grant, reach, ...(record && { record }) });
+          return { task, headers: bearer(token) };
+        };
+        const outside = () => "The call is outside this task's recorded reach.";
+        const live = issue();
+        assert.equal((await call(read, { id: inside }, live.headers)).ok, true);
+        // A call that names no resource is outside every reach, whatever the person's items allow.
+        const listing = await add(undefined, "reach");
+        assert.equal((await call("drive.file.list", {}, app.headers)).ok, true);
+        for (const [id, input] of [["drive.file.list", {}], ["drive.file.search", { query: "Held" }]] as const) {
+          const refusal = await call(id, input, live.headers);
+          assert.deepEqual([refusal.value?.code, refusal.value?.detail?.resolution, refusal.value?.message], ["forbidden", "approve_yourself", outside()], id);
+        }
+        // A task that ended, or that waits for its grant, reads nothing; one that waits for an answer goes on.
+        for (const state of ["completed", "failed", "cancelled"] as const) await refuses(read, { id: inside }, "forbidden", "approve_yourself", issue({ state }).headers);
+        await refuses(read, { id: inside }, "forbidden", "approve_yourself", issue({ state: "waiting_for_input", waitReason: "grant" }).headers);
+        assert.equal((await call(read, { id: inside }, issue({ state: "waiting_for_input", waitReason: "input" }).headers)).ok, true);
+        // The record must be this person's, through this connector, in this organization, and of this task.
+        for (const record of [{ author: "owner" }, { connector: "another-connector" }, { workspace: "elsewhere" }, { id: randomUUID() }]) {
+          await refuses(read, { id: inside }, "forbidden", "approve_yourself", issue(record).headers);
+        }
+        // It starts no queued work, which would outlive the task it is bound to.
+        const editing: TaskReach = { capability: "apfixture.file.process", channel, targets: [target], uses: [{ resource: target, action: "edit" }], acts: [{ act: "edit", resource: "drive.file" }], items: [edit] };
+        const before = effects;
+        await refuses("apfixture.file.process", { id: inside }, "forbidden", "approve_yourself", issue(undefined, editing).headers);
+        await tasks.tick();
+        await tasks.idle();
+        assert.equal(effects, before);
+        // Each refusal is in the audit under its task.
+        const audit = await api.capability("admin.audit.list", { capability: "drive.file.list", limit: 200 }, owner);
+        assert.deepEqual((audit.body as { taskId?: string; outcome: string }[]).filter(row => row.taskId === live.task).map(row => row.outcome), ["forbidden"]);
+        await api.database.apps.revokeGrantItem(listing, Date.now());
       });
       await scenario("sign in after a missing or lapsed token (AGP-AT-06)", async () => {
         await refuses("drive.file.read", { id: "unknown" }, "unauthenticated", "sign_in", bearer("expired"));

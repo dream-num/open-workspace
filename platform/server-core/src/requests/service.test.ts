@@ -210,6 +210,16 @@ test("an app or a task's credential decides nothing, and sees and takes back onl
   assert.deepEqual((await requests.list(person("ada"), { role: "asker" })).map((request) => request.id).sort(), [asked.id, mine.id].sort());
 });
 
+test("a list keeps the caller's own requests before it counts them, so that others' do not crowd them out", async () => {
+  const { requests, pass } = setup();
+  const viaApp = person("ada", "member", { delegation: app });
+  const theApps = (await requests.askAccess(viaApp, { type: "drive.file", id: "sales/a" }, "edit"))!;
+  // Ada then asks more herself, in the page: newer, and none of them the app's.
+  for (const id of ["sales/b", "sales/c", "sales/d", "sales/e"]) { pass(1); await requests.askAccess(person("ada"), { type: "drive.file", id }, "edit"); }
+  assert.deepEqual((await requests.list(viaApp, { role: "asker", limit: 2 })).map((request) => request.id), [theApps.id]);
+  assert.equal((await requests.list(person("ada"), { role: "asker", limit: 2 })).length, 2, "the limit still holds");
+});
+
 test("nobody decides their own request for access or exception, except where they are the organization's one person", async () => {
   for (const alone of [false, true]) {
     let clock = 1_000_000;

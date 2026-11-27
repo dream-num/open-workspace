@@ -162,6 +162,9 @@ export function refusalWith(request: RequestRecord, resolution: Resolution, beca
   return new WorkspaceError("forbidden", `Request ${request.id} ${how}`, { detail, retryable: false });
 }
 
+/** The most requests one list reads from the store while it looks for the caller's own. */
+const MOST_READ = 10_000;
+
 export function createRequests(options: RequestsOptions): Requests {
   const { repository } = options;
   const now = options.now ?? Date.now;
@@ -417,14 +420,23 @@ export function createRequests(options: RequestsOptions): Requests {
     async list(context, input) {
       const keys = await keysOf(context);
       const limit = input.limit ?? 50;
-      const found = input.role === "decider"
-        ? await repository.list({ workspace: context.workspace, deciders: keys, states: ["waiting"], limit })
-        : await repository.list({ workspace: context.workspace, asker: context.actor.id, ...(input.states ? { states: input.states } : {}), limit });
-      const seen = found.filter((request) => sees(request, keys, context));
-      const alone = seen.some((request) => ownAsking(request, context)) && await aloneIn(context.workspace);
-      // What waits for someone else's decision is not listed as the caller's to decide, though they are of its stage.
-      return (input.role === "decider" ? seen.filter((request) => mayDecideNow(request, keys, context, alone)) : seen)
-        .map((request) => viewOf(request, keys, context, alone));
+      // The caller's own are filtered before the limit is applied: an app's list is not cut short by requests its
+      // person made elsewhere, nor a decider's by those they asked themselves. The store is read in growing pages
+      // until enough are kept or it has no more.
+      const read = (count: number) => input.role === "decider"
+        ? repository.list({ workspace: context.workspace, deciders: keys, states: ["waiting"], limit: count })
+        : repository.list({ workspace: context.workspace, asker: context.actor.id, ...(input.states ? { states: input.states } : {}), limit: count });
+      let kept: RequestRecord[] = [];
+      let alone = false;
+      for (let count = limit; ; count *= 4) {
+        const found = await read(count);
+        const seen = found.filter((request) => sees(request, keys, context));
+        alone = seen.some((request) => ownAsking(request, context)) && await aloneIn(context.workspace);
+        // What waits for someone else's decision is not listed as the caller's to decide, though they are of its stage.
+        kept = input.role === "decider" ? seen.filter((request) => mayDecideNow(request, keys, context, alone)) : seen;
+        if (kept.length >= limit || found.length < count || count >= MOST_READ) break;
+      }
+      return kept.slice(0, limit).map((request) => viewOf(request, keys, context, alone));
     },
 
     async decide(context, id, decision, reason) {

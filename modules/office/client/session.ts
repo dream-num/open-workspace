@@ -1,4 +1,5 @@
 import type { FUniver } from "@univerjs/core/facade";
+import type { DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type * as shell from "@open-workspace/client-core/editor/session";
 
 /*
@@ -23,6 +24,12 @@ export interface CommandBridge {
 export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   api: FUniver;
   commands: CommandBridge;
+  /**
+   * The document's "Agent changes need review" as the editor read it from the server once it opened (AP5), which File ›
+   * Agent changes follows: disabled with the reason where it cannot be turned on and is off. Absent until it is read,
+   * and without a workspace server.
+   */
+  review?: Pick<DocumentReviewSetting, "enabled" | "limit">;
 }
 
 export type MountEditor<S extends EditorSession = EditorSession> = shell.MountEditor<S>;

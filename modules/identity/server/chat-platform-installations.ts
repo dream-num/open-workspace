@@ -35,7 +35,7 @@ export interface ChatPlatformServices {
 }
 
 function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
-  if (botUserId !== undefined && connector.identify().kind !== "unsupported") {
+  if (botUserId !== undefined && (connector.bot !== undefined || connector.identify().kind !== "unsupported")) {
     throw new WorkspaceError("invalid_input", "This platform identifies the bot from its credentials.");
   }
 }
@@ -53,7 +53,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
     const connector = entry.connect();
     return { id: row.id, platform: row.platform, installation, appName: row.appName,
-      manifest: connector.manifest({ appName: row.appName, requestUrl }), requestUrl, botUserId: row.botUserId,
+      manifest: connector.manifest({ appName: row.appName, installation, requestUrl }), requestUrl, botUserId: row.botUserId,
       state: row.state, verifiedAt: row.verifiedAt, reason: row.reason, revokedAt: row.revokedAt,
       credentials: shownCredentials(connector, row),
       createdAt: row.createdAt, updatedAt: row.updatedAt, createdBy: row.createdBy };

@@ -191,7 +191,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           await sender.sendNow(row.id, request, { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "http", requestId });
         };
         services.provide(CHAT_PRIVATE_SEND, sendPrivate);
-        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION));
+        serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), transport);
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender }, context.config), ...linkCapabilities(chat)];

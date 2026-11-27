@@ -163,7 +163,7 @@ async function seeded() {
   await models.putArrival({ feature: "minutes.notes", arrivedAt: now, announced: false });
   await models.addUsage({
     id: "u1", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary", connection: "c1",
-    model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0,
+    model: "small", operation: "generate", inputTokens: 10, outputTokens: 20, costMicros: 15, durationMs: 400, outcome: "done", requestId: "r1", attempt: 0, meter: "service",
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -177,7 +177,7 @@ async function seeded() {
   await chat.putStream("default", "checkpoint", now);
   await models.addUsage({
     id: "speech", workspace: "default", at: now, actor: { id: "u-ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.voice", connection: "c1",
-    model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0,
+    model: "whisper", operation: "transcribe", audioSeconds: 12.75, durationMs: 500, outcome: "done", requestId: "r2", attempt: 0, meter: "service",
   });
   // A Site with one version of one page, whose bytes are kept once by their hash.
   const sites = sqliteSites(database);

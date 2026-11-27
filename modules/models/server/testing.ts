@@ -18,7 +18,7 @@ const model = (connectionId: string, id: string, change: Partial<ModelEntry> = {
 const record = (id: string, change: Partial<UsageRecord> = {}): UsageRecord => ({
   id, workspace: "default", at: 100, actor: { id: "ada", name: "Ada", kind: "person" }, module: "minutes", use: "minutes.summary",
   connection: "c1", model: "small", operation: "generate", inputTokens: 12, outputTokens: 30, costMicros: 20, durationMs: 840,
-  outcome: "done", requestId: "r1", attempt: 0, ...change,
+  outcome: "done", requestId: "r1", attempt: 0, meter: "service", ...change,
 });
 
 export function modelsRepositoryContract(name: string, make: () => ModelsRepository | Promise<ModelsRepository>) {
@@ -168,6 +168,25 @@ export function modelsRepositoryContract(name: string, make: () => ModelsReposit
     assert.equal(await store.spent("default", 0, "nobody"), 0);
     assert.equal(await store.spent("other", 0), 8_000);
     assert.equal(await store.spent("nobody", 0), 0);
+  });
+
+  test(`${name}: each call keeps whose cost it is and the app it came through, listed and summed by that line (AGP-073)`, async () => {
+    const store = await make();
+    const app = { id: "client-1", name: "OpenClaw" };
+    const agent = { id: "ada", name: "Ada", kind: "person" as const, agent: { id: "agent-ada", name: "Mochi" } };
+    await store.addUsage(record("m1", { at: 100, costMicros: 1_000, meter: "conversation", use: "copilot.chat", module: "copilot" }));
+    await store.addUsage(record("m2", { at: 200, costMicros: 2_500, meter: "onItsOwn", use: "copilot.autonomous", module: "copilot", actor: agent }));
+    await store.addUsage(record("m3", { at: 300, costMicros: 4_000, app }));
+    await store.addUsage(record("m4", { at: 300, costMicros: undefined, outcome: "failed", meter: "organizationAgent", actor: { id: "svc", name: "Reports", kind: "service" } }));
+    await store.addUsage(record("m5", { at: 300, costMicros: 8_000, meter: "conversation", workspace: "other" }));
+    assert.deepEqual(await store.usage("default", { meter: "service", limit: 10 }), [record("m3", { at: 300, costMicros: 4_000, app })]);
+    assert.deepEqual((await store.usage("default", { meter: "onItsOwn", limit: 10 }))[0]?.actor, agent);
+    assert.deepEqual((await store.usage("default", { meter: "organizationAgent", outcome: "failed", limit: 10 })).map((entry) => entry.id), ["m4"]);
+    assert.deepEqual(await store.spentByMeter("default", 0), { conversation: 1_000, onItsOwn: 2_500, service: 4_000, organizationAgent: 0 });
+    assert.deepEqual(await store.spentByMeter("default", 150), { onItsOwn: 2_500, service: 4_000, organizationAgent: 0 });
+    assert.deepEqual(await store.spentByMeter("other", 0), { conversation: 8_000 });
+    assert.deepEqual(await store.spentByMeter("nobody", 0), {});
+    assert.equal(await store.spent("default", 0), 7_500, "every line counts against the organization's budget");
   });
 
   test(`${name}: what is changed together is kept together, or not at all`, async () => {

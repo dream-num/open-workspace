@@ -79,6 +79,28 @@ test("a use is answered by its model through the connection's queue, with the se
   assert.equal(record.costMicros, Math.round(record.inputTokens! * 2 + record.outputTokens! * 8));
 });
 
+test("each call is metered as whose cost it is: an inside agent's line by its feature, the organization's agent, or a workspace service (AGP-073)", async () => {
+  const lines = new Map(uses);
+  lines.set("copilot.chat", { declaration: { id: "copilot.chat", kind: "chat", label: "Copilot", description: "Answers a person." }, module: "copilot", meter: "conversation" });
+  lines.set("copilot.autonomous", { declaration: { id: "copilot.autonomous", kind: "chat", label: "On its own", description: "Acts for a person.", priority: "batch" }, module: "copilot", meter: "onItsOwn" });
+  const { service, repository } = await setUp(undefined, undefined, { uses: lines });
+  const model = { connection: "c1", model: "gpt-4.1" };
+  for (const use of ["copilot.chat", "copilot.autonomous"]) await repository.putUse({ workspace: "default", use, enabled: true, model, fallbacks: [], version: 1, changedAt: 1, changedBy: "ada" });
+  const agent = { ...context.actor, agent: { id: "agent-ada", name: "Mochi" } };
+  await service.generate({ use: "copilot.chat", messages: [{ role: "user", content: "Hello" }] }, { ...context, requestId: "talk" });
+  await service.generate({ use: "copilot.autonomous", messages: [{ role: "user", content: "Look" }] }, { ...context, actor: agent, requestId: "own" });
+  await service.generate({ use: "copilot.autonomous", messages: [{ role: "user", content: "Report" }] }, { ...context, actor: { id: "svc", name: "Reports", kind: "service" }, requestId: "organization" });
+  // An app's call is the API test's (apps/api/src/model-meters.test.ts): its queued task is checked against a real grant.
+  await service.generate(ask(), { ...context, requestId: "service" });
+  const usage = await repository.usage("default", { limit: 10 });
+  const byRequest = Object.fromEntries(usage.map((entry) => [entry.requestId, [entry.meter, entry.app]]));
+  assert.deepEqual(byRequest, {
+    talk: ["conversation", undefined], own: ["onItsOwn", undefined], organization: ["organizationAgent", undefined], service: ["service", undefined],
+  });
+  const spent = await repository.spentByMeter("default", 0);
+  assert.equal(Object.values(spent).reduce((sum, micros) => sum + micros, 0), await repository.spent("default", 0), "every line counts against the organization's budget");
+});
+
 test("the model of a use fails, then rate-limits: the fallback answers, Retry-After is honored, and usage records both (AI-02)", async () => {
   let frozenAt: number | undefined;
   const { service, repository, calls } = await setUp(undefined, () => frozenAt ?? Date.now());

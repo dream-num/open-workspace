@@ -34,7 +34,7 @@ function setUp(region?: RegionPolicyService) {
   };
   const spend = (micros: number, actor = context.actor, at = NOW) => models.addUsage({
     id: crypto.randomUUID(), workspace: "default", at, actor, module: "minutes", use: "minutes.summary", connection: "c1", model: "big",
-    operation: "generate", costMicros: micros, durationMs: 1, outcome: "done", requestId: "r", attempt: 0,
+    operation: "generate", costMicros: micros, durationMs: 1, outcome: "done", requestId: "r", attempt: 0, meter: "service",
   });
   return { configuration, models, policy, set, spend };
 }

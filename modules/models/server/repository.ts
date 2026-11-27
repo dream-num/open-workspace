@@ -1,5 +1,5 @@
 import type { Actor } from "@open-workspace/core/context";
-import type { ModelKind } from "@open-workspace/server-core/models";
+import type { ModelKind, ModelMeter } from "@open-workspace/server-core/models";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -150,11 +150,19 @@ export interface UsageRecord {
   requestId: string;
   /** Which of the use's models it was: 0 for the first, then its fallbacks. */
   attempt: number;
+  /**
+   * Whose cost it is (AGP-073): a person's conversations with their agent, the agent on its own, the organization's
+   * agent, or a workspace service someone called. Fixed when the call is made, by its feature and its actor.
+   */
+  meter: ModelMeter;
+  /** The outside app the call was made through, by the grant its person gave it: a workspace service it called. */
+  app?: { id: string; name: string };
 }
 
 export interface UsageFilter {
   use?: string;
   outcome?: UsageOutcome;
+  meter?: ModelMeter;
   /** An earlier time, or the row after which the next page starts. */
   before?: number | { at: number; id: string };
   limit: number;
@@ -202,6 +210,8 @@ export interface ModelsRepository {
    * when `actor` names them: what its budgets are held against (A2).
    */
   spent(workspace: string, since: number, actor?: string): Promise<number>;
+  /** The same, by meter: what each line cost since a time. A line with no call is left out. */
+  spentByMeter(workspace: string, since: number): Promise<Partial<Record<ModelMeter, number>>>;
   atomically<T>(change: (store: ModelsRepository) => Promise<T>): Promise<T>;
 }
 

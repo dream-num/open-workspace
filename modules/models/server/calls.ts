@@ -7,8 +7,8 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
-  TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
-  TranscriptStream,
+  AgentMeter, TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
+  TranscriptStream, ModelMeter,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { serves } from "./catalog.ts";
@@ -47,7 +47,17 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutc
  */
 
 /** A use as a module declared it, with the module. */
-export interface DeclaredUse { declaration: ModelUseDeclaration; module: string }
+/** A use a loaded module declares, with the inside agent's line its feature is metered in, where it names one. */
+export interface DeclaredUse { declaration: ModelUseDeclaration; module: string; meter?: AgentMeter }
+
+/**
+ * Whose cost a call is (AGP-073): an inside agent's feature is the person's conversations or the agent on its own,
+ * and the organization's agent when a service account calls it; anything else is a workspace service, whoever asked.
+ */
+export function meterOf(use: Pick<DeclaredUse, "meter">, context: Pick<ExecutionContext, "actor">): ModelMeter {
+  if (!use.meter) return "service";
+  return context.actor.kind === "service" ? "organizationAgent" : use.meter;
+}
 
 export interface CallsOptions {
   repository: ModelsRepository;
@@ -318,7 +328,7 @@ export function createCalls(options: CallsOptions): Calls {
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: CALL_AUDIT, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
       ...(context.delegation ? { delegation: context.delegation } : {}),
-      operation: { service: "models", use: use.declaration.id, ending: why },
+      operation: { service: "models", use: use.declaration.id, ending: why, meter: meterOf(use, context) },
     // The call is refused either way; a record that cannot be written does not let it through.
     }).catch(() => undefined);
   }
@@ -329,6 +339,7 @@ export function createCalls(options: CallsOptions): Calls {
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
       connection: connection.id, model: model.model, operation: call.operation, durationMs: Math.max(0, now() - started), outcome, requestId: call.context.requestId, attempt,
+      meter: meterOf(call.use, call.context), ...(call.context.delegation ? { app: { id: call.context.delegation.client, name: call.context.delegation.name } } : {}),
       ...(tokens.inputTokens !== undefined ? { inputTokens: tokens.inputTokens } : {}), ...(tokens.outputTokens !== undefined ? { outputTokens: tokens.outputTokens } : {}),
       ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" || call.operation === "translate" ? outcome : detail } : {}),
     };

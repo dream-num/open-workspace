@@ -10,7 +10,7 @@ const now = 1_800_000_000_000;
 const byPlatform = Object.fromEntries(chatWebhooks.map(webhook => [webhook.platform, webhook]));
 
 test("each platform takes its own webhook address and refuses every other", () => {
-  assert.deepEqual(Object.keys(byPlatform), ["slack", "teams", "google-chat", "discord", "feishu", "lark"]);
+  assert.deepEqual(Object.keys(byPlatform), ["slack", "teams", "googlechat", "discord", "feishu", "lark"]);
   for (const [platform, address] of Object.entries(webhookAddresses)) {
     assert.equal(byPlatform[platform].check(address), undefined, platform);
     for (const [other, foreign] of Object.entries(webhookAddresses)) {
@@ -35,7 +35,7 @@ test("each platform takes its own webhook address and refuses every other", () =
   assert.equal(teamsWebhook.check("https://default0123abcd.06.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/0123abcd/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers&sv=1.0&sig=s"), undefined);
   assert.ok(discordWebhook.check("https://discord.com/api/webhooks/123/token"));
   // A key given twice is read either way by whoever reads it, so it is refused.
-  assert.ok(googleChatWebhook.check(webhookAddresses["google-chat"] + "&token=other"));
+  assert.ok(googleChatWebhook.check(webhookAddresses["googlechat"] + "&token=other"));
   assert.ok(teamsWebhook.check(webhookAddresses.teams + "&sig=other"));
   // Only Microsoft's commercial cloud: a government cloud's host is refused.
   assert.ok(teamsWebhook.check("https://prod-27.usgovvirginia.logic.azure.us/workflows/0123/triggers/manual/paths/invoke?api-version=1&sig=s"));
@@ -50,9 +50,9 @@ test("each platform posts its own payload, within its length, mentioning nobody"
   assert.equal(teams.type, "message");
   assert.equal(teams.attachments[0].contentType, "application/vnd.microsoft.card.adaptive");
   assert.deepEqual(teams.attachments[0].content.body, [{ type: "TextBlock", text: "Hello", wrap: true }]);
-  assert.deepEqual(JSON.parse(googleChatWebhook.post(webhookAddresses["google-chat"], "Hello", {}, now).body), { text: "Hello", markupSyntax: "MARKUP_SYNTAX_CHAT" });
+  assert.deepEqual(JSON.parse(googleChatWebhook.post(webhookAddresses["googlechat"], "Hello", {}, now).body), { text: "Hello", markupSyntax: "MARKUP_SYNTAX_CHAT" });
   // Google Chat reads <users/all> as everyone in the space: a zero-width space keeps the words and mentions nobody.
-  const everyone = JSON.parse(googleChatWebhook.post(webhookAddresses["google-chat"], "Hi <users/all> and <USERS/123>", {}, now).body);
+  const everyone = JSON.parse(googleChatWebhook.post(webhookAddresses["googlechat"], "Hi <users/all> and <USERS/123>", {}, now).body);
   assert.equal(everyone.text, "Hi <\u200busers/all> and <\u200bUSERS/123>");
   assert.ok(!/<\s*users\//i.test(everyone.text));
   const discord = discordWebhook.post(webhookAddresses.discord, "x".repeat(2_500), {}, now);
@@ -99,7 +99,7 @@ test("a text is cut to what the platform takes, in UTF-8 bytes where it counts b
 });
 
 test("the rate is counted on the platform's own unit: a Google Chat space's webhooks share one", () => {
-  const space = googleChatWebhook.unit!(webhookAddresses["google-chat"]);
+  const space = googleChatWebhook.unit!(webhookAddresses["googlechat"]);
   assert.equal(space, googleChatWebhook.unit!("https://chat.googleapis.com/v1/spaces/AAAATESTSPACE/messages?key=other&token=other"));
   assert.notEqual(space, googleChatWebhook.unit!("https://chat.googleapis.com/v1/spaces/OTHERSPACE/messages?key=k&token=t"));
   assert.equal(slackWebhook.unit, undefined, "a Slack webhook is its own unit");

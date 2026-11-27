@@ -77,7 +77,7 @@ function platforms() {
     if (removed.has(platform)) return platform === "feishu" ? answer(200, { code: 19001, msg: "param invalid: incoming webhook access token invalid" }) : answer(404, "no_service");
     if (platform === "slack") return answer(200, "ok");
     if (platform === "teams") return answer(202);
-    if (platform === "google-chat") return answer(200, { name: "spaces/AAAATESTSPACE/messages/one" });
+    if (platform === "googlechat") return answer(200, { name: "spaces/AAAATESTSPACE/messages/one" });
     if (platform === "discord") return answer(200, { id: "1" });
     if (platform === "feishu") {
       const sent = JSON.parse(body) as { timestamp?: string; sign?: string };
@@ -134,12 +134,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal((await call(ops.list.id, {}, grace)).status, 403);
       assert.equal((await call(ops.webhooks.id, {}, hedy)).status, 403);
       const webhooks = await ok<{ platform: string; name: string; secrets: { id: string }[]; can: object }[]>(ops.webhooks.id, {});
-      assert.deepEqual(webhooks.map(entry => entry.platform), ["slack", "teams", "google-chat", "discord", "feishu", "lark"]);
+      assert.deepEqual(webhooks.map(entry => entry.platform), ["slack", "teams", "googlechat", "discord", "feishu", "lark"]);
       assert.ok(webhooks.every(entry => JSON.stringify(entry.can) === JSON.stringify(webhookAbilities)));
 
       // An address is taken only on its platform's own HTTPS host (BRG-001).
       for (const [platform, address] of [["slack", webhookAddresses.feishu], ["feishu", "http://open.feishu.cn/open-apis/bot/v2/hook/x"],
-        ["discord", "https://discord.com.attacker.example/api/webhooks/123456789012345678/x"], ["google-chat", "https://127.0.0.1/v1/spaces/A/messages?key=k&token=t"]] as const) {
+        ["discord", "https://discord.com.attacker.example/api/webhooks/123456789012345678/x"], ["googlechat", "https://127.0.0.1/v1/spaces/A/messages?key=k&token=t"]] as const) {
         const refused = await call(ops.create.id, { platform, connection: "webhook", address, conversation: "Sales" });
         assert.equal(refused.status, 400, `${platform} took ${address}`);
       }
@@ -148,7 +148,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
       // A webhook of each of the five platforms, named as people will see it.
       const made: Record<string, AdministeredTarget> = {};
-      for (const [platform, name] of [["slack", "Sales"], ["teams", "Sales"], ["google-chat", "Sales"], ["discord", "Sales"]] as const) {
+      for (const [platform, name] of [["slack", "Sales"], ["teams", "Sales"], ["googlechat", "Sales"], ["discord", "Sales"]] as const) {
         made[platform] = await ok<AdministeredTarget>(ops.create.id, { platform, connection: "webhook", address: webhookAddresses[platform], conversation: name });
       }
       made.feishu = await ok<AdministeredTarget>(ops.create.id, { platform: "feishu", connection: "webhook", address: webhookAddresses.feishu, secrets: { signingSecret: SIGNING },
@@ -177,8 +177,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.deepEqual(await ok<TargetSent>(ops.test.id, { id: target.id }), { sent: true }, target.platform);
       }
       // Another webhook of the same Google Chat space is another target, and shares the space's one message a second.
-      const sameSpace = await ok<AdministeredTarget>(ops.create.id, { platform: "google-chat", connection: "webhook", address: webhookAddresses["google-chat"] + "-two", conversation: "Sales two" });
-      await ok<TargetSent>(ops.test.id, { id: made["google-chat"].id });
+      const sameSpace = await ok<AdministeredTarget>(ops.create.id, { platform: "googlechat", connection: "webhook", address: webhookAddresses["googlechat"] + "-two", conversation: "Sales two" });
+      await ok<TargetSent>(ops.test.id, { id: made["googlechat"].id });
       const shared = await ok<TargetSent>(ops.test.id, { id: sameSpace.id });
       assert.equal(shared.sent === false && shared.why, "rate_limited");
       assert.deepEqual(await ok(ops.remove.id, { id: sameSpace.id }), { removed: true });
@@ -320,9 +320,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.ok(result.body.result && !result.body.result.isError, JSON.stringify(result.body));
         return JSON.parse(result.body.result.content[0].text) as T;
       };
-      const overMcp = await tool<AdministeredTarget>(ops.create.id, { platform: "google-chat", connection: "webhook", address: webhookAddresses["google-chat"].replace("AAAATESTSPACE", "AAAASUPPORT"), conversation: "Support" });
+      const overMcp = await tool<AdministeredTarget>(ops.create.id, { platform: "googlechat", connection: "webhook", address: webhookAddresses["googlechat"].replace("AAAATESTSPACE", "AAAASUPPORT"), conversation: "Support" });
       assert.deepEqual(overMcp.can, webhookAbilities);
-      stand.removed.add("google-chat");
+      stand.removed.add("googlechat");
       assert.deepEqual(await tool<TargetSent>(ops.test.id, { id: overMcp.id }), { sent: false, why: "removed", reason: "The webhook or the conversation was removed on the platform." });
       assert.ok((await tool<AdministeredTarget[]>(ops.list.id, {})).some(entry => entry.id === overMcp.id));
       assert.equal((await tool<AdministeredTarget>(ops.get.id, { id: overMcp.id })).display.conversation, "Support");

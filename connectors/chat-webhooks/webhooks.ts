@@ -83,7 +83,7 @@ export const teamsWebhook = webhook("teams", "Microsoft Teams", {
  */
 const googleChatSpace = /^\/v1\/spaces\/([A-Za-z0-9_-]+)\/messages$/;
 export const googleChatText = (text: string) => text.replace(/<(?=\s*users\/)/gi, "<\u200b");
-export const googleChatWebhook = webhook("google-chat", "Google Chat", {
+export const googleChatWebhook = webhook("googlechat", "Google Chat", {
   hosts: ["chat.googleapis.com"], path: googleChatSpace, query: { required: ["key", "token"], others: "refused" },
 }, {
   secrets: [],

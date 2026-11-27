@@ -26,8 +26,20 @@ test("a mail is within given recipients only when every address it names is one 
   assert.equal(namedAddresses("mail.draft.send", { draft: "d1" }), undefined);
 });
 
-test("inside the organization cannot be told from an address yet, and is refused", async () => {
-  assert.equal(await withinAudience("mail.message.send", { to: ["bob@example.com"] }, "organization", roles), false);
+test("a mail is inside the organization when every address it names is an active member's who is not a guest", async () => {
+  // The organization's answer of whose addresses these are: Ada and Bob are members, Gus is a guest.
+  const addressed = async (addresses: string[]) => new Map<string, WorkspaceRole>((([["ada@example.com", "member"], ["bob@example.com", "owner"], ["gus@example.com", "guest"]]) as [string, WorkspaceRole][]).filter(([address]) => addresses.includes(address)));
+  const send = (input: Record<string, unknown>, capability = "mail.message.send", answer: typeof addressed | null = addressed) =>
+    withinAudience(capability, { mailbox: "ada@example.com", ...input }, "organization", roles, answer ?? undefined);
+  assert.equal(await send({ to: ["bob@example.com"] }), true);
+  assert.equal(await send({ to: ["BOB@example.com"], cc: ["ada@example.com"] }), true);
+  assert.equal(await send({ to: ["bob@example.com"], bcc: ["chen@customer.example"] }), false, "one outsider, even hidden, is outside");
+  assert.equal(await send({ to: ["gus@example.com"] }), false, "a guest is not inside");
+  assert.equal(await send({ to: ["Bob <bob@example.com>"] }), false, "an entry that is not one plain address is unknown");
+  assert.equal(await send({ message: "m1", to: ["bob@example.com"] }, "mail.message.reply"), true);
+  assert.equal(await send({ message: "m1" }, "mail.message.reply"), false, "a reply's own recipients are not known here");
+  assert.equal(await send({ draft: "d1" }, "mail.draft.send"), false);
+  assert.equal(await send({ to: ["bob@example.com"] }, "mail.message.send", null), false, "without the organization's answer nothing is inside");
 });
 
 test("a calendar event's guests are within the organization unless one is a guest, or within the people given", async () => {

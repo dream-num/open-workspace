@@ -9,10 +9,13 @@ import { platformTaskCapabilities as ops, type PlatformTaskView } from "@open-wo
 function Task({ id }: { id: string }) {
   const t = useT();
   const [task, setTask] = useState<PlatformTaskView>();
-  const [answer, setAnswer] = useState("");
+  // The approval answered here: the task shows its question until the run, woken, goes on.
+  const [answered, setAnswered] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const ended = task?.state === "done" || task?.state === "failed" || task?.state === "cancelled";
+  // The page decides an approval once; a question without one is only shown.
+  const asking = task?.state === "waiting_for_input" && task.ask !== undefined && task.ask !== answered;
 
   useEffect(() => {
     if (!id) { setError("missing"); return; }
@@ -35,19 +38,20 @@ function Task({ id }: { id: string }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [id, busy, ended]);
 
-  useEffect(() => { setAnswer(""); }, [task?.question]);
-
-  async function act(action: "answer" | "cancel") {
+  async function act(action: "allow" | "decline" | "cancel") {
     if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      const next = await callCapability<PlatformTaskView>(ops[action].id, action === "answer" ? { id, answer } : { id });
+      const ask = task?.ask;
+      const next = await callCapability<PlatformTaskView>(action === "cancel" ? ops.cancel.id : ops.answer.id,
+        action === "cancel" ? { id } : { id, ask, allow: action === "allow" });
       setTask(next);
-      setAnswer("");
+      if (action !== "cancel") setAnswered(ask);
     } catch (cause) {
       if (cause instanceof CapabilityRefusal && cause.code === "not_found") { setTask(undefined); setError("missing"); }
-      else setError(cause instanceof CapabilityRefusal && cause.code === "not_configured" ? "answerUnavailable" : "actionFailed");
+      else setError(cause instanceof CapabilityRefusal && cause.code === "not_configured" ? "answerUnavailable"
+        : cause instanceof CapabilityRefusal && cause.code === "conflict" && action !== "cancel" ? "answerChanged" : "actionFailed");
     } finally { setBusy(false); }
   }
 
@@ -59,14 +63,14 @@ function Task({ id }: { id: string }) {
           <div key={key}><dt>{t(`identity.platformTask.${key}`)}</dt><dd><UserText>{task[key]}</UserText></dd></div>)}</dl></>}
     </div>
     <div className="sign-in-ways">
-      {task ? <><p role="status">{t(`identity.platformTask.${task.state}`)}</p>
-        {task.state === "waiting_for_input" && <label className="sign-in-field">
-          <span><UserText>{task.question}</UserText></span>
-          <input value={answer} disabled={busy} autoComplete="off" onChange={event => setAnswer(event.target.value)}/>
-        </label>}
+      {task ? <><p role="status">{t(asking || task.state !== "waiting_for_input" || !task.ask ? `identity.platformTask.${task.state}` : "identity.platformTask.answered")}</p>
+        {task.state === "waiting_for_input" && task.question && <div className="consent-notice"><p><UserText>{task.question}</UserText></p></div>}
         {!ended && <div className="consent-actions">
           <button type="button" className="secondary" disabled={busy || task.state === "cancelling"} onClick={() => void act("cancel")}>{t("identity.platformTask.cancel")}</button>
-          {task.state === "waiting_for_input" && <button type="button" className="primary" disabled={busy || !answer.trim()} onClick={() => void act("answer")}>{t("identity.platformTask.answer")}</button>}
+          {asking && <>
+            <button type="button" className="secondary" disabled={busy} onClick={() => void act("decline")}>{t("identity.platformTask.decline")}</button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void act("allow")}>{t("identity.platformTask.allow")}</button>
+          </>}
         </div>}</> : !error && <p role="status">{t("identity.platformTask.loading")}</p>}
       {error && <p role="alert">{t(`identity.platformTask.${error}`)}</p>}
     </div>

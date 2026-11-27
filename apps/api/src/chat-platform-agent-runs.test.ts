@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { botUserId, mention, signed, testSecret } from "@open-workspace/connector-slack/testing";
 import { routes } from "@open-workspace/core/api";
@@ -7,11 +8,13 @@ import type { DelegatedPlatformMention } from "@open-workspace/core/chat-platfor
 import { chatPlatformCapabilities, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { platformAgentRunTask, platformTaskCapabilities as taskOps, type PlatformTaskView } from "@open-workspace/core/chat-platform-runs";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { finished, type TaskView } from "@open-workspace/core/task";
-import { privateTaskCapabilities } from "@open-workspace/identity-server/chat-platform-task-page";
+import { answerThroughRuns, privateTaskCapabilities } from "@open-workspace/identity-server/chat-platform-task-page";
 import { CHAT_PLATFORM_REPOSITORY } from "@open-workspace/identity-server/chat-platform-repository";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_RUNS, type AgentRunRequest, type AgentRuns } from "@open-workspace/server-core/agent-runs";
+import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
@@ -33,35 +36,39 @@ function safe(value: unknown) {
 }
 
 async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: AgentRuns["start"], limitFirstPost = false,
-  answer?: Parameters<typeof privateTaskCapabilities>[3]) {
+  answer?: Parameters<typeof privateTaskCapabilities>[3],
+  /** A port that answers approvals, handed the page's decisions through the production path; a slower waiting post. */
+  options: { answer?: AgentRuns["answer"]; slowWaitingMs?: number } = {}) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const logs: string[] = [];
   const calls: { request: AgentRunRequest; context: ExecutionContext }[] = [];
   const messages: { method: string; channel: string; text: string; thread_ts?: string; ts?: string; user?: string }[] = [];
   const invitations = new Map<string, string>();
-  let events!: Events, tasks!: Tasks;
+  let events!: Events, tasks!: Tasks, registry!: CapabilityRegistry;
   const fixtureModule: ServerModule = {
-    manifest: { id: "agentfixture", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, EVENTS], provides: [AGENT_RUNS] },
+    manifest: { id: "agentfixture", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, EVENTS, CAPABILITIES], provides: [AGENT_RUNS] },
     start(_context, services) {
       events = services.get(EVENTS);
       tasks = services.get(TASKS);
+      registry = services.get(CAPABILITIES);
       services.provide(AGENT_RUNS, { start: async (request, as, report, signal) => {
         calls.push({ request, context: as });
         return start(request, as, report, signal);
-      } });
+      }, ...(options.answer && { answer: options.answer }) });
       return {};
     },
   };
   const pages: ServerModule = {
-    manifest: { id: "identityplatformtasks", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, CHAT_PLATFORM_REPOSITORY] },
+    manifest: { id: "identityplatformtasks", platform: 1, version: "0.1.0", testing: true, requires: [TASKS, CHAT_PLATFORM_REPOSITORY], optional: [AGENT_RUNS] },
     start(_context, services) {
+      const runs = () => services.find(AGENT_RUNS);
       return { capabilities: privateTaskCapabilities({ get: id => ws.database.work.tasks.get(id) },
-        services.get(CHAT_PLATFORM_REPOSITORY), services.get(TASKS), answer) };
+        services.get(CHAT_PLATFORM_REPOSITORY), services.get(TASKS), answer ?? (options.answer && answerThroughRuns(runs, services.get(TASKS))), runs) };
     },
   };
   let throttled = false;
   const ws: Awaited<ReturnType<typeof accountsServer>> = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_URL: origin, WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
-    WORKSPACE_MODULES: "identityplatformtasks,agentfixture,slack,authorization,organization,localization,files,drive,models,copilot",
+    WORKSPACE_MODULES: "identityplatformtasks,agentfixture,slack,authorization,organization,localization,admin,files,drive,models,copilot",
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...withoutProviders(AGENT_RUNS)(installed), fixtureModule, pages], {
     log: createLogger({ level: "debug", format: "json", write: line => logs.push(line) }),
     async outsideTransport(request) {
@@ -75,6 +82,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
         invitations.set(body.user, address[1]);
         return { status: 200, body: JSON.stringify({ ok: true, message_ts: "100.1" }) };
       }
+      if (options.slowWaitingMs && body.text?.includes("#/platform-task/")) await delay(options.slowWaitingMs);
       if (limitFirstPost && !throttled) {
         throttled = true;
         return { status: 429, body: "", retryAfterMs: 10 };
@@ -148,8 +156,42 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", start: Age
     const records = await ws.database.work.tasks.list({ workspace, limit: 150 });
     safe([logs, records, await ws.database.work.audit.list({ workspace, limit: 150 }), await events.list({ workspace, limit: 150 }), messages]);
   }
-  return { ...ws, member, post, handOver, dispatch, done, calls, messages, client, botName, installation, events, tasks,
+  return { ...ws, member, post, handOver, dispatch, done, calls, messages, client, botName, installation, events, tasks, registry: () => registry,
     throttled: () => throttled };
+}
+
+
+/**
+ * A stand-in of AP6's provider that behaves as Copilot's does: a run that asks before a write reports the question and
+ * returns, giving the task's worker back; a later start with the same task id follows that run from where it is; an
+ * aborted start stops it. `answer` settles the approval as AGENT_RUNS.answer does.
+ */
+function followingRuns(question: string, answer: string) {
+  const runs = new Map<string, { ask: string; allowed?: boolean; ended?: "completed" | "cancelled" }>();
+  const start: AgentRuns["start"] = async (request, _as, report, signal) => {
+    let run = runs.get(request.task);
+    if (signal?.aborted && (signal.reason as Error | undefined)?.message === "cancelled") {
+      if (run && !run.ended) run.ended = "cancelled";
+      return report({ state: "cancelled" });
+    }
+    if (!run) {
+      runs.set(request.task, run = { ask: "approval-" + runs.size });
+      await report({ state: "running" });
+      return report({ state: "waiting_for_input", question, ask: run.ask });
+    }
+    if (run.ended === "cancelled") return report({ state: "cancelled" });
+    if (run.ended === "completed") return report({ state: "completed", answer });
+    if (run.allowed === undefined) return report({ state: "waiting_for_input", question, ask: run.ask });
+    run.ended = "completed";
+    await report({ state: "running" });
+    return report({ state: "completed", answer });
+  };
+  const settle: NonNullable<AgentRuns["answer"]> = async ({ task, ask, allow }) => {
+    const run = runs.get(task);
+    if (!run || run.ended || run.allowed !== undefined || run.ask !== ask) throw new WorkspaceError("conflict", "That question is no longer waiting for an answer.");
+    run.allowed = allow;
+  };
+  return { runs, start, answer: settle };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -180,8 +222,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(call.context.actor.kind, "person");
       const grant = await ws.database.apps.grantOf(workspace, account, ws.client);
       assert.ok(grant);
-      assert.deepEqual(call.context.delegation, { grant: grant.id, client: ws.client, name: ws.botName });
+      // The bot's delegation admits the task and its replies; the agent runs as its person, on that person's own asking.
+      assert.equal(call.context.delegation, undefined);
       const stored = await ws.database.work.tasks.get(task.id);
+      assert.equal(stored?.grantId, grant.id);
       assert.deepEqual(stored?.input, { installationId: ws.installation.id, deliveryId: delivery });
       const items = await ws.database.apps.grantItems(grant.id);
       assert.equal(items.length, 1);
@@ -360,7 +404,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     let finish!: () => void;
     const release = new Promise<void>(resolve => { finish = resolve; });
     const ws = await fixture(t, engine, async (_request, _as, report) => {
-      await report({ state: "waiting_for_input", question: privateQuestion });
+      await report({ state: "waiting_for_input", question: privateQuestion, ask: "fixture-ask" });
       await release;
       await report({ state: "completed", answer: "Finished." });
     });
@@ -373,7 +417,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         assert.ok(ws.messages.some(message => message.text.includes("#/platform-task/")));
       }, { timeout: 10_000, interval: 20 });
       const id = ws.calls[0].request.task;
-      const result = await ws.capability(taskOps.answer.id, { id, answer: "Private answer" }, ada);
+      const result = await ws.capability(taskOps.answer.id, { id, ask: "fixture-ask", allow: true }, ada);
       assert.equal(result.body.code, "not_configured");
       safe(result.body);
       const view = await ws.capability(taskOps.get.id, { id }, ada);
@@ -385,34 +429,167 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
   });
 
+
+  /** Hands a mention over and waits until its task asks and has given its worker back, answering the task's view. */
+  async function released(t: TestContext, ws: Awaited<ReturnType<typeof fixture>>, who: Headers, delivery: string) {
+    await ws.handOver("ada", delivery);
+    await ws.dispatch();
+    let view!: PlatformTaskView;
+    await t.waitFor(async () => {
+      await ws.tasks.tick();
+      const task = (await ws.tasks.list({ workspace, actor: "ada", limit: 100 })).find(entry => entry.kind === platformAgentRunTask
+        && ws.calls.some(call => call.request.task === entry.id && call.request.prompt === "Prompt for " + delivery));
+      assert.ok(task && task.state === "waiting", task?.state);
+      view = (await ws.capability(taskOps.get.id, { id: task.id }, who)).body;
+      assert.ok(view.ask);
+    }, { timeout: 10_000, interval: 20 });
+    return view;
+  }
+  const approvalQuestion = "May the agent rename the quarterly folder?";
+
+  test(`${engine}: an answer given while the waiting state is still being posted is not lost`, async t => {
+    const agent = followingRuns(approvalQuestion, "Renamed after approval.");
+    // The waiting post takes longer than the page keeps trying to wake the task: only the look before releasing finds the answer.
+    const ws = await fixture(t, engine, agent.start, false, undefined, { answer: agent.answer, slowWaitingMs: 6_000 });
+    const ada = await ws.member("ada");
+    await ws.handOver("ada", "early-answer");
+    await ws.dispatch();
+    let view!: PlatformTaskView;
+    await t.waitFor(async () => {
+      await ws.tasks.tick();
+      const task = (await ws.tasks.list({ workspace, actor: "ada", limit: 100 })).find(entry => entry.kind === platformAgentRunTask);
+      assert.ok(task);
+      view = (await ws.capability(taskOps.get.id, { id: task.id }, ada)).body;
+      assert.ok(view.ask);
+    }, { timeout: 10_000, interval: 10 });
+    assert.equal((await ws.tasks.get(view.id))?.state, "running", "the attempt is still posting the waiting state");
+    const answered = await ws.capability(taskOps.answer.id, { id: view.id, ask: view.ask, allow: true }, ada);
+    assert.equal(answered.status, 200, JSON.stringify(answered.body));
+    const [task] = await ws.done(1);
+    assert.equal(task.state, "done");
+    assert.equal(agent.runs.get(view.id)?.ended, "completed");
+    assert.deepEqual(ws.messages.filter(message => message.method === "/api/chat.postMessage").map(message => message.text).slice(-1), ["Renamed after approval."]);
+    assert.ok(ws.messages.every(message => !message.text.includes("cancelled")));
+  });
+
+  test(`${engine}: a run nobody answers within identity.platform.taskInputHours is stopped and the thread says so`, async t => {
+    // The server keeps the clock it starts with, so the clock is moved from before it starts.
+    const real = Date.now.bind(Date);
+    let offset = 0;
+    t.mock.method(Date, "now", () => real() + offset);
+    const agent = followingRuns(approvalQuestion, "Never posted.");
+    const ws = await fixture(t, engine, agent.start, false, undefined, { answer: agent.answer });
+    const owner = await ws.person("fixture-admin", "owner");
+    assert.equal((await ws.capability("admin.setting.change", { key: "identity.platform.taskInputHours", value: 1, expectedVersion: 0 }, owner)).status, 200);
+    const ada = await ws.member("ada");
+    const view = await released(t, ws, ada, "unanswered");
+    // Just short of the hour the task stays where it is; past it, the next look stops the run.
+    offset = 3_500_000;
+    await ws.tasks.tick();
+    await ws.tasks.idle();
+    assert.equal((await ws.tasks.get(view.id))?.state, "waiting");
+    offset = 3_700_000;
+    const [task] = await ws.done(1);
+    assert.equal(task.state, "cancelled");
+    assert.equal(agent.runs.get(view.id)?.ended, "cancelled");
+    assert.equal(ws.messages.at(-1)?.text, "Your Workspace Agent task was cancelled.");
+    assert.equal(ws.messages.at(-1)?.method, "/api/chat.update");
+  });
+
+  test(`${engine}: cancelling a task that waits on its person stops its run, from the task page and from the task list`, async t => {
+    const agent = followingRuns(approvalQuestion, "Never posted.");
+    const ws = await fixture(t, engine, agent.start, false, undefined, { answer: agent.answer });
+    const ada = await ws.member("ada");
+    const page = await released(t, ws, ada, "cancel-from-page");
+    const stopping = await ws.capability(taskOps.cancel.id, { id: page.id }, ada);
+    assert.equal(stopping.status, 200);
+    assert.ok(["cancelling", "cancelled"].includes(stopping.body.state));
+    assert.equal(stopping.body.ask, undefined);
+    await t.waitFor(async () => {
+      await ws.tasks.tick();
+      assert.equal((await ws.tasks.get(page.id))?.state, "cancelled");
+    }, { timeout: 10_000, interval: 20 });
+    assert.equal(agent.runs.get(page.id)?.ended, "cancelled");
+    // The bot's task, woken, shows the cancellation in the thread under its reply grant.
+    assert.equal(ws.messages.at(-1)?.text, "Your Workspace Agent task was cancelled.");
+    const listed = await released(t, ws, ada, "cancel-from-list");
+    const before = ws.messages.length;
+    const reply = await ws.mcp("tools/call", { name: toolName("workspace.task.cancel"), arguments: { id: listed.id } }, ada);
+    assert.ok(!reply.body.result.isError, JSON.stringify(reply.body.result));
+    assert.equal((await ws.tasks.get(listed.id))?.state, "cancelled");
+    await t.waitFor(async () => {
+      await ws.events.dispatch();
+      await ws.tasks.tick();
+      assert.equal(agent.runs.get(listed.id)?.ended, "cancelled");
+    }, { timeout: 10_000, interval: 20 });
+    assert.equal(ws.messages.length, before);
+  });
+
+  test(`${engine}: a bot's or an app's delegation and an agent see no platform task, over HTTP, MCP and in the server`, async t => {
+    const agent = followingRuns(approvalQuestion, "Never posted.");
+    const ws = await fixture(t, engine, agent.start, false, undefined, { answer: agent.answer });
+    const ada = await ws.member("ada");
+    const view = await released(t, ws, ada, "others");
+    const app = await ws.app("Outside assistant", ada);
+    const inputs = { get: { id: view.id }, answer: { id: view.id, ask: view.ask, allow: true } } as const;
+    for (const op of ["get", "answer"] as const) {
+      const http = await ws.capability(taskOps[op].id, inputs[op], app.headers);
+      assert.equal(http.body.code, "not_found", JSON.stringify(http.body));
+      const mcp = await ws.mcp("tools/call", { name: toolName(taskOps[op].id), arguments: inputs[op] }, app.headers);
+      assert.equal(mcp.body.result.isError, true);
+      assert.equal(mcp.body.result.structuredContent.code, "not_found", JSON.stringify(mcp.body.result));
+      safe([http.body, mcp.body]);
+    }
+    const grant = await ws.database.apps.grantOf(workspace, "ada", ws.client);
+    assert.ok(grant);
+    const person: ExecutionContext = { workspace, actor: { id: "ada", name: "ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "fixture" };
+    // The bot's grant holds only its reply item, so the pipeline refuses it before the task is looked at; an agent
+    // acting for Ada is answered as if the task did not exist. Neither learns anything of it.
+    for (const [as, code] of [[{ ...person, delegation: { grant: grant.id, client: ws.client, name: ws.botName } }, "forbidden"],
+      [{ ...person, actor: { ...person.actor, agent: { id: "fixture-agent", name: "Mochi" } } }, "not_found"]] as [ExecutionContext, string][]) {
+      for (const op of ["get", "answer"] as const) {
+        await assert.rejects(ws.registry().execute(taskOps[op].id, inputs[op], as), (error: WorkspaceError) => {
+          const body = JSON.stringify(error.toBody());
+          safe(body);
+          assert.ok(!body.includes(approvalQuestion) && !body.includes(view.ask!));
+          return error.code === code;
+        });
+      }
+    }
+    assert.equal(agent.runs.get(view.id)?.allowed, undefined, "nobody but the person decided the approval");
+    assert.equal((await ws.capability(taskOps.answer.id, inputs.answer, ada)).status, 200);
+  });
+
   for (const protocol of ["http", "mcp"] as const) {
     test(`${engine}: the signed-in platform task owner reads, answers and cancels over ${protocol}`, async t => {
-      const question = "Which quarter should I use?", text = "Use the second quarter.";
-      const answers = new Map<string, (text: string) => void>();
-      let continued = "", aborted = false;
+      const question = "May the agent share the quarterly summary?", ask = "fixture-quarter-ask";
+      const answers = new Map<string, (allow: boolean) => void>();
+      let continued: boolean | undefined, aborted = false, failOnce = true;
       const ws = await fixture(t, engine, async (request, _as, report, signal) => {
-        await report({ state: "waiting_for_input", question });
-        const value = await new Promise<string>(resolve => {
+        await report({ state: "waiting_for_input", question, ask });
+        const value = await new Promise<boolean>(resolve => {
           answers.set(request.task, resolve);
-          signal!.addEventListener("abort", () => { aborted = true; resolve(""); }, { once: true });
+          signal!.addEventListener("abort", () => { aborted = true; resolve(false); }, { once: true });
         });
         if (signal?.aborted) return;
         continued = value;
         await report({ state: "completed", answer: "The summary is ready." });
-      }, false, async (task, value, owner) => {
+      }, false, async (task, decision, owner) => {
         assert.equal(owner.actor.id, "ada");
-        if (value === "Try again") throw new Error(modelKey);
+        assert.equal(owner.delegation, undefined);
+        assert.deepEqual(decision, { id: task.id, ask, allow: true });
+        if (failOnce) { failOnce = false; throw new Error(modelKey); }
         const resume = answers.get(task.id);
         assert.ok(resume);
         answers.delete(task.id);
-        resume(value);
+        resume(decision.allow);
       });
       const ada = await ws.member("ada");
       const member = await ws.person("same-team", "member"), admin = await ws.person("administrator", "admin");
       await ws.organization("another", "Second organization");
       const outside = await ws.person("other-member", "member", "another");
-      async function call(action: keyof typeof taskOps, id: string, who: Headers, value = text) {
-        const op = taskOps[action].id, input = action === "answer" ? { id, answer: value } : { id };
+      async function call(action: keyof typeof taskOps, id: string, who: Headers, approval = ask) {
+        const op = taskOps[action].id, input = action === "answer" ? { id, ask: approval, allow: true } : { id };
         if (protocol === "http") {
           const result = await ws.capability(op, input, who);
           return result.status === 200 ? { value: result.body } : { error: result.body, status: result.status };
@@ -438,7 +615,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }
       const run = await waiting("owner-answer");
       assert.deepEqual(run, { id: run.id, state: "waiting_for_input", mention: "Prompt for owner-answer",
-        platform: "slack", installation: ws.botName, conversation: mention.event.channel, question });
+        platform: "slack", installation: ws.botName, conversation: mention.event.channel, question, ask });
       safe(run);
       await ws.post("ada", "unrelated-thread-content", "message");
       for (const op of ["get", "answer", "cancel"] as const) {
@@ -450,13 +627,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const publicOutput = [await ws.capability("workspace.task.get", { id: run.id }, admin),
         await ws.events.list({ workspace, limit: 100 }), ws.messages].map(entry => JSON.stringify(entry)).join(" ");
       assert.ok(!publicOutput.includes(question) && !publicOutput.includes("unrelated-thread-content"));
-      const refused = await call("answer", run.id, ada, "Try again");
+      assert.equal((await call("answer", run.id, ada, "an-earlier-ask")).error.code, "conflict");
+      const refused = await call("answer", run.id, ada);
       assert.equal(refused.error.code, "unavailable");
       safe(refused);
       assert.equal((await call("get", run.id, ada)).value.state, "waiting_for_input");
       assert.ok((await call("answer", run.id, ada)).value);
       await ws.done(1);
-      assert.equal(continued, text);
+      assert.equal(continued, true);
       const completed = (await call("get", run.id, ada)).value;
       assert.equal(completed.state, "done");
       assert.equal("question" in completed, false);
@@ -470,7 +648,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       }, { timeout: 20_000, interval: 50 });
       assert.ok(aborted);
       assert.equal((await call("answer", second.id, ada)).error.code, "conflict");
-      assert.ok(ws.messages.every(message => !message.text.includes(text) && !message.text.includes(question)));
+      assert.ok(ws.messages.every(message => !message.text.includes(question) && !message.text.includes(ask)));
       const visible = JSON.stringify([run, completed, stopped, ws.messages]);
       for (const who of [ada, member, admin, outside]) assert.ok(!visible.includes(who.cookie.split("=")[1]));
       assert.ok(!visible.includes("Prompt for unrelated-thread-content"));

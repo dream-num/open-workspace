@@ -69,6 +69,8 @@ export interface AgentView extends AgentRef {
   signIn?: boolean;
   grantedAt?: number;
   usedAt?: number;
+  /** For a terminal its person trusts (a device sign-in): until when "ask first" is the person's own asking. */
+  trustedUntil?: number;
   /** `paused` by its person; `suspended` while its person is not an active member. */
   state: AgentState;
   pausedAt?: number;
@@ -121,6 +123,8 @@ export interface ActivityStep {
   reason?: string;
   /** The rule that asked first or refused, with the level that set it. */
   rule?: { key: string; level: string };
+  /** It ran without asking although a rule says "ask first", because its person trusted the terminal it came from. */
+  trusted?: boolean;
   /** The request or proposal it waits for; deciding it is done where requests are decided. */
   request?: string;
   /** What it acted on or made. `name` is present only where the reader may see the resource now. */
@@ -177,7 +181,7 @@ export const agentViewSchema: JsonSchema = {
   properties: {
     kind: { enum: [...agentKinds], description: "inside: the person's Workspace Agent; app: an outside agent or app they connected; service: a service account." },
     id: text, name: text, workspace: text, workspaceName: text, uri: text, grant: text, scopes: { type: "array", items: text }, signIn: { type: "boolean" },
-    grantedAt: time, usedAt: time, state: { enum: [...agentStates] }, pausedAt: time, pausable: { type: "boolean" },
+    grantedAt: time, usedAt: time, trustedUntil: { ...time, description: "Until when its person trusts this terminal: a rule that says ask first does not ask meanwhile." }, state: { enum: [...agentStates] }, pausedAt: time, pausable: { type: "boolean" },
     items: { type: "array", items: { ...grantItemSchema, additionalProperties: true, properties: { ...grantItemSchema.properties, resourceName: text, grantedByName: text } } },
     work: { type: "object", required: ["state", "reason"], properties: { state: text, reason: text } },
   },
@@ -199,6 +203,7 @@ export const activityStepSchema: JsonSchema = {
     reaches: { type: "array", items: { enum: ["people", "outside"] } },
     outcome: { enum: [...stepOutcomes] }, code: { enum: [...errorCodes] }, resolution: { enum: [...resolutions] }, reason: text,
     rule: { type: "object", required: ["key", "level"], properties: { key: text, level: text } },
+    trusted: { type: "boolean", description: "It ran without asking under a rule that says ask first, because its person trusted the terminal it came from." },
     request: { ...text, description: "The request or proposal it waits for." },
     resource: { ...named, description: "What it acted on or made; name is given only where the reader may see it now." }, revision: time,
     sources: { type: "array", items: named, description: "What the agent read to decide." },

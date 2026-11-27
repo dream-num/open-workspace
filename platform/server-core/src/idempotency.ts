@@ -28,6 +28,11 @@ export const resultQuota = { count: 1024, bytes: 32 * 1024 * 1024 };
 export interface IdempotencyRepository {
   /** Claims a key for a call. Answers what is kept under it already, or `undefined` when this call has it now. */
   claim(entry: Omit<IdempotencyEntry, "state" | "output">): Promise<IdempotencyEntry | undefined>;
+  /**
+   * What a key holds now, without claiming it: `undefined` when it holds nothing or ran out. For a look before deciding
+   * what to do, where claiming and releasing would make a call that comes meanwhile see a key still running.
+   */
+  get(workspace: string, actor: string, key: string, now: number): Promise<IdempotencyEntry | undefined>;
   /** Tests an older unscoped key without reading or returning the stored response. */
   active(workspace: string, actor: string, key: string, now: number): Promise<boolean>;
   putResult(row: TemporaryResult): Promise<boolean>;
@@ -62,6 +67,10 @@ export function memoryIdempotency(): IdempotencyRepository {
     async readResult(workspace, actor, key, now) {
       const row = entries.get(id(workspace, actor, key));
       return row?.capability === temporaryResultKind && row.expiresAt > now ? row.output as string : undefined;
+    },
+    async get(workspace, actor, key, now) {
+      const there = entries.get(id(workspace, actor, key));
+      return there && there.expiresAt > now ? structuredClone(there) : undefined;
     },
     async active(workspace, actor, key, now) { return (entries.get(id(workspace, actor, key))?.expiresAt ?? 0) > now; },
     async claim(entry) {

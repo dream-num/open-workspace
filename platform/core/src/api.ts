@@ -192,6 +192,17 @@ export interface Delegation {
    * stands as an administrator, whatever its person's role.
    */
   administer?: true;
+  /**
+   * The terminal trust the call's token was issued under (a device sign-in, section 11, item 23 of
+   * requirements-agent-permissions.md): the tokens of that one approval and their refreshes carry it, no other token
+   * of the grant does. Present only while it holds; work queued by the call keeps it, to read it again when it runs.
+   */
+  trust?: string;
+  /**
+   * Until when that trust holds: before then a rule that says "ask first" counts as the person's own asking for the
+   * call. The person's choice, cut to the organization's longest from when it started, read afresh at each call.
+   */
+  trustedUntil?: number;
 }
 
 /**

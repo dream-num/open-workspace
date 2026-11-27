@@ -25,7 +25,7 @@ const room = "team-room";
 const recordingUrl = "https://chat-platform.invalid/record-weekly-post";
 const note = "This report lists files still here that were added or changed during the week.";
 
-async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "2026-10-30T00:00:00Z") {
+async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "2026-10-30T00:00:00Z", platform: "test-chat" | "slack" = "test-chat") {
   const clock = fixedClock(now);
   // The platform task queue and session expiry use Date.now; keep them on the injected scheduler clock.
   t.mock.method(Date, "now", () => Date.parse(clock.now()));
@@ -41,6 +41,8 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
   t.after(() => noSecrets(lines));
   let tasks!: Tasks;
   const posted: PlatformAnswer[] = [];
+  // What Slack's Web API received, for the Slack installation: the stand-in answers as Slack documents.
+  const slack: { method: string; body: Record<string, unknown> }[] = [];
   const probe: ServerModule = {
     manifest: { id: "schedulefixture", version: "0.1.0", platform: 1, testing: true, requires: [TASKS, CHAT_PLATFORMS], provides: [TIME] },
     start(_context, services) {
@@ -66,6 +68,14 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
       ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }) }, [...installed, probe], {
       log: createLogger({ level: "debug", format: "json", write: line => lines.push(line) }),
       outsideTransport: async request => {
+        if (platform === "slack") {
+          assert.ok(request.headers.authorization === `Bearer ${botToken}`);
+          noSecrets(request.body);
+          const method = new URL(request.url).pathname;
+          if (method === "/api/auth.test") return { status: 200, body: JSON.stringify({ ok: true, user_id: "U0SCHEDULEBOT", bot_id: "B0SCHEDULE" }) };
+          slack.push({ method, body: JSON.parse(request.body) });
+          return { status: 200, body: JSON.stringify({ ok: true, ts: "1800000000.0001" }) };
+        }
         assert.equal(request.url, recordingUrl);
         assert.ok(request.headers.authorization === `Bearer ${botToken}`);
         noSecrets(request.body);
@@ -90,7 +100,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
     secrets.push(result.body.credential.secret);
     return result.body.account.id as string;
   }
-  const made = await http(installations.create.id, { platform: "test-chat", installation: "team" });
+  const made = await http(installations.create.id, { platform, installation: platform === "slack" ? "T0SCHEDULE" : "team" });
   assert.equal(made.status, 200);
   const installationId: string = made.body.installation.id;
   assert.equal((await http(installations.update.id, { id: installationId, credentials: { botToken, signingSecret } })).body.state, "active");
@@ -131,6 +141,7 @@ async function fixture(t: TestContext, engine: "sqlite" | "postgres", now = "202
     const send = rows.find(row => row.kind === platformSendTask);
     assert.equal(send?.actor.id, id);
     assert.equal(send.state, "done");
+    if (platform === "slack") return slack;
     assert.equal(posted.length, 1);
     assert.equal(posted[0].conversation, room);
     assert.ok(!("files" in posted[0]) && !("attachments" in posted[0]));
@@ -255,6 +266,25 @@ for (const engine of ["sqlite", "postgres"] as const) {
       text: "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 1. Files changed: 1.\n" + note,
       links: [{ text: "Revised", url: "https://workspace.example.test/d/" + changed }, { text: "Added", url: "https://workspace.example.test/d/" + added }],
     });
+  });
+
+  test(`${engine}: AGP-061 on Slack posts the weekly report in the channel with each file as a labeled link`, async t => {
+    const ws = await fixture(t, engine, "2026-10-17T12:00:00Z", "slack");
+    const id = await ws.service(["read"]);
+    await ws.grant(id);
+    ws.clock.set("2026-10-20T15:00:00Z");
+    const added = await ws.file("Budget <draft> & notes");
+    const sent = await ws.report(id) as { method: string; body: Record<string, unknown> }[];
+    const url = "https://workspace.example.test/d/" + added;
+    const text = "Weekly report, Oct 18, 2026–Oct 24, 2026. Files added: 1. Files changed: 0.\n" + note;
+    // The service account's post goes to the scheduled channel itself, not a thread, as one message Slack shows literally.
+    assert.deepEqual(sent, [{ method: "/api/chat.postMessage", body: {
+      channel: room, text: (text + "\nBudget <draft> & notes").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+      blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text }, { type: "text", text: "\n" },
+        { type: "link", text: "Budget <draft> & notes", url }] }] }],
+      parse: "none", link_names: false, unfurl_links: false, unfurl_media: false,
+    } }]);
+    assert.deepEqual(ws.posted, []);
   });
 
   test(`${engine}: an empty local week posts one localized line`, async t => {

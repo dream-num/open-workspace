@@ -54,6 +54,8 @@ test("A request for scopes alone shows the one wide item it would be given as a 
     await grace.setViewportSize(viewport);
     await expect(grace.getByRole("list").first().getByRole("listitem")).toHaveText(["See your files and what is in them, and your organization's directory", "Make, change and organize files, as you can"]);
     await expect(grace.getByRole("checkbox")).toHaveCount(1);
+    // An app that signs in in a browser is never offered to be trusted as a terminal is (section 11, item 23).
+    await expect(grace.getByRole("checkbox", { name: "Trust this terminal" })).toHaveCount(0);
     await expect(box).toBeChecked();
     await expect(warning).toBeVisible();
     await expect(warning).toContainText("Untick it to connect Sales assistant with no access; it then has to ask you for each thing it needs.");

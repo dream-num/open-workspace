@@ -450,7 +450,7 @@ test("an administrator's agent is offered the runbooks for administration and re
 
   await finish(await runs.start({ prompt: "Help me set up Slack for the company" }, owner), owner);
   const administering = systems.pop()!;
-  assert.match(administering, /<server-skills>\n- admin-models: [^\n]+\n- admin-slack: Setting up Slack[^\n]+\n- core: [\s\S]*<\/server-skills>/);
+  assert.match(administering, /<server-skills>\n- admin-models: [^\n]+\n- admin-slack: Setting up Slack[^\n]+\n- admin-voice: [^\n]+\n- core: [\s\S]*<\/server-skills>/);
   // Its line fits what was asked, so it is given in full, with the capabilities named as the run's tools.
   assert.match(administering, /<server-skill name="admin-slack">[\s\S]*Never ask for a secret[\s\S]*`identity_platform_installation_create`[\s\S]*<\/server-skill>/);
   assert.doesNotMatch(administering, /<server-skill name="admin-models">/);

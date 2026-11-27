@@ -16,7 +16,7 @@ import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { chatPlatformSender } from "./chat-platform-sender.ts";
 import { TIME } from "@open-workspace/server-core/time";
-import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime } from "./chat-platform-repository.ts";
+import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
 import { CHAT_PRIVATE_SEND, linkCapabilities, type SendPrivate } from "./chat-platform-links.ts";
 import { servePlatformLinkPage } from "./chat-platform-link-routes.ts";
@@ -35,11 +35,12 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { Config } from "@open-workspace/server-core/config";
 import { cookie, readCookie } from "@open-workspace/server-core/cookies";
 import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core/identity";
-import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
+import { ACCOUNT_ADDRESSES, chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { endTrustsWhenOff, trustCapabilities, trustEvents, trustSettings } from "./trust.ts";
 import { join } from "node:path";
 import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
 import { MENTIONABLE, type Mentionable } from "@open-workspace/server-core/mentionable";
@@ -125,9 +126,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
   return {
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER],
-      configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
+      configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -136,6 +137,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const apps = services.find(APPS_REPOSITORY);
       const repository = services.find(CHAT_PLATFORM_REPOSITORY);
       if (apps && catalog) catalog.registerGrantStore(platformReplyGrants(grantStore(apps), repository));
+      // An organization that turns trusting terminals off ends every trust it had (trust.ts).
+      const settings = services.find(CONFIGURATION);
+      if (apps && settings) endTrustsWhenOff(settings, apps, { events: services.find(EVENTS), audit: services.find(AUDIT_LOG) });
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
@@ -146,6 +150,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       services.provide(TASK_CREDENTIALS, signIn.taskCredentials);
       services.provide(TASK_BEARER, signIn.authenticateTask);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
+      // Whose verified address an address is: the organization module asks it to say which addresses are members' (AGP-020).
+      const accountsStore = services.get(ACCOUNTS_REPOSITORY);
+      services.provide(ACCOUNT_ADDRESSES, { accountsOf: (addresses: string[]) => accountsStore.verifiedAccounts(addresses) });
       // Those who answer for a service account decide what a rule asks first of it (decision 0056, AGP-033).
       if (apps) services.find(REQUESTS)?.registerManagers({
         type: SERVICE_ACCOUNT_RESOURCE,
@@ -166,7 +173,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       if (catalog) {
         running.capabilities = [...running.capabilities ?? [], ...myAgents({
           registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
-          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED),
+          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED), configuration: services.find(CONFIGURATION),
         }).capabilities];
       }
       const platforms = services.find(CHAT_PLATFORMS);
@@ -448,7 +455,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const { principal, workspaces } = await principalOf(holder);
       return { principal, methods: methods(), workspaces, invitations: await memberships.invitations(holder, Date.now()) };
     },
-    ...(apps ? { delegation: (grant: string, user: User) => apps.delegation(grant, user) } : {}),
+    ...(apps ? { delegation: (grant: string, user: User, trust?: string) => apps.delegation(grant, user, trust) } : {}),
   };
 
   const signIn = {
@@ -594,7 +601,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       browserSide?.serve(app);
       return {
         capabilities: [
-          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
         ],
         notes: () => installation ? [] : [

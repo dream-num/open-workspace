@@ -32,6 +32,8 @@ export interface TaskReach {
   confirmedAct?: string;
   /** The rule that forbade the call and was excepted for it by an administrator's approved request (AGP-011). */
   exceptedRule?: string;
+  /** The terminal trust the call came with (`Delegation.trust`): the task's steps are trusted only while it still holds. */
+  trust?: string;
   /** Private operation identity for idempotent reuse of a single-use item by the same task. */
   operation?: { key: string; fingerprint: string; idempotencyKey?: string };
   /** Which conditions applied when the capability was called. */
@@ -47,7 +49,7 @@ const id = { type: "string", minLength: 1 };
 export const taskReachSchema = {
   type: "object", additionalProperties: false, required: ["capability", "channel", "items", "uses", "targets"],
   properties: {
-    capability: id, confirmedInput: { type: "string" }, confirmedAct: { type: "string" }, exceptedRule: { type: "string" }, channel: { enum: ["page", "http", "mcp", "cli", "automation"] },
+    capability: id, confirmedInput: { type: "string" }, confirmedAct: { type: "string" }, exceptedRule: { type: "string" }, trust: { type: "string" }, channel: { enum: ["page", "http", "mcp", "cli", "automation"] },
     operation: { type: "object", additionalProperties: false, required: ["key", "fingerprint"],
       properties: { key: { type: "string" }, fingerprint: { type: "string" }, idempotencyKey: { type: "string" } } },
     conditions: { type: "object", additionalProperties: { type: "boolean" } },

@@ -112,6 +112,7 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(actsOf("drive.file.update"), [
     { act: "edit", resource: "drive.file", target: "id" },
     { act: "move", resource: "drive.file", target: "id", when: "folder" },
+    { act: "share", resource: "drive.file", target: "id", reaches: ["people"], when: "folder" },
   ]);
   assert.deepEqual(actsOf("drive.folder.create"), [
     { act: "create", resource: "drive.folder", target: "folder", undo: "drive.file.trash" },

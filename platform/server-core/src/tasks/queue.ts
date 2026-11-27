@@ -165,9 +165,10 @@ export interface TaskOptions {
   localize?: LocalizationResolver;
   /**
    * The context a task runs in now, or `undefined` when its actor no longer belongs to the organization (or is
-   * suspended there). Default: the context the task was asked for in.
+   * suspended there). Default: the context the task was asked for in. `reach` is what the task was admitted with, such
+   * as the terminal trust it came with, which is read again rather than restored.
    */
-  contextOf?(task: TaskRecord): Promise<ExecutionContext | undefined>;
+  contextOf?(task: TaskRecord, reach?: TaskReach): Promise<ExecutionContext | undefined>;
   /**
    * The modules the organization turned off. A task of one, by its kind's first part, stops at its next attempt
    * (EXT-11, AT-29).
@@ -239,7 +240,7 @@ export function createTasks(options: TaskOptions): Tasks {
 
   async function contextOf(task: TaskRecord, recheck = true): Promise<GrantContext | undefined> {
     const { reach, rootTask, bindings, ...actor } = task.actor;
-    const current = await resolveContext({ ...task, actor });
+    const current = await resolveContext({ ...task, actor }, reach);
     if (!current) return undefined;
     if (current.actor.id !== actor.id || current.actor.kind !== actor.kind || current.actor.agent?.id !== actor.agent?.id
       || current.workspace !== task.workspace || current.delegation?.grant !== task.grantId) throw taskAuthorityLost(actor.kind);

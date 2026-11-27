@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeTestDirectory } from "../platform/database/src/testing/directory.ts";
-import { checkSkills, serviceVariables } from "./skills.mjs";
+import { checkSkills, EXEMPTIONS, serviceVariables } from "./skills.mjs";
 
 /** The ways in a capability is served on, or names why not. */
 export const CHANNELS = ["http", "mcp", "cli", "automation"];
@@ -212,14 +212,12 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Every capability and event is described for programs: ${catalog.capabilities.length} capabilities, ${catalog.events.length} events.`);
-  const { problems: broken, report } = checkSkills(catalog);
+  const { problems: broken } = checkSkills(catalog);
   if (broken.length) {
     console.error(`${broken.length} rule${broken.length === 1 ? " is" : "s are"} broken by the skills the server gives agents (scripts/skills.mjs, AGF-018):\n  ${broken.join("\n  ")}`);
     return 1;
   }
-  console.log(`Every skill names capabilities and settings there are: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
-  // Reported and not refused, until every part that has something to configure ships its skill.
-  if (report.length) console.log(`${report.length} part${report.length === 1 ? " declares" : "s declare"} settings or administration and ship${report.length === 1 ? "s" : ""} no skill for it (a report, not a failure yet):\n  ${report.join("\n  ")}`);
+  console.log(`Every skill names capabilities and settings there are, and a runbook for administrators names every setting and administrative capability but ${Object.values(EXEMPTIONS).reduce((count, items) => count + Object.keys(items).length, 0)} exempted with their reasons: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
   return exitCode;
 }
 

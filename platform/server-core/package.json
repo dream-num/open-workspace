@@ -69,6 +69,7 @@
     "./outbound-mail": "./src/outbound-mail.ts",
     "./models": "./src/models.ts",
     "./module": "./src/module.ts",
+    "./setup": "./src/setup.ts",
     "./notifications": "./src/notifications.ts",
     "./operations/backup": "./src/operations/backup.ts",
     "./operations/journal": "./src/operations/journal.ts",

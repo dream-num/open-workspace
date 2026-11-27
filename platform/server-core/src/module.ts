@@ -7,6 +7,7 @@ import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspac
 import type { EventDefinition } from "@open-workspace/core/event";
 import type { LocalizationContext } from "@open-workspace/core/localization";
 import type { KnowledgeDeclaration } from "@open-workspace/core/ontology";
+import type { SetupStepDeclaration } from "@open-workspace/core/setup";
 import type { Config } from "./config.ts";
 import type { ServerConfigDefinition } from "./config/values.ts";
 import type { Identity } from "./identity.ts";
@@ -169,6 +170,12 @@ export interface ModuleManifest {
    * the knowledge module reads them from the manifests, lists the types and builds the graph from the events.
    */
   knowledge?: KnowledgeDeclaration;
+  /**
+   * Its steps of the first set-up (FR1, SET-002), each under an id that starts with its id: the set-up pages and the
+   * list of what is left in Admin show the steps of the loaded modules and no others. Checked when the server starts;
+   * their states are kept by the admin module (setup.ts).
+   */
+  setup?: SetupStepDeclaration[];
   /**
    * `planned`: the module's place is made and its plan written (its README), and it does nothing yet. The server
    * lists it and never starts it, and a deployment cannot load it.

@@ -1,6 +1,6 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { chatTaskStates, type ChatTaskState } from "@open-workspace/core/mention-task";
+import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import type { Mention } from "./text.ts";
 
 /*
@@ -65,14 +65,19 @@ export const chatConnectorSchema: JsonSchema = {
     description: { type: "string", description: "One line approved for the picker." } },
 };
 
-export { chatTaskStates, type ChatTaskState };
+export { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState };
 
 /** The task id opens its view. Only the requester may cancel, while the task can still be cancelled. */
-export interface ThreadTask { task: string; state: ChatTaskState; requester: string; canCancel: boolean }
+export interface ThreadTask {
+  task: string; state: ChatTaskState; requester: string; canCancel: boolean;
+  /** Why the answer is in the task's page rather than in the thread (CHAT-103). */
+  kept?: AnswerKept;
+}
 export const threadTaskSchema: JsonSchema = {
   type: "object", required: ["task", "state", "requester", "canCancel"], additionalProperties: false,
   properties: { task: { type: "string" }, state: { enum: [...chatTaskStates] }, requester: { type: "string" },
-    canCancel: { type: "boolean", description: "Whether this reader can cancel the task now." } },
+    canCancel: { type: "boolean", description: "Whether this reader can cancel the task now." },
+    kept: { enum: [...answerKeptReasons], description: "Why the answer is in the task's page and not in the thread: audience, someone here is outside the people the app may reply to; files, someone here cannot open what it was made from." } },
 };
 
 /** A Drive file in a message, as Drive resolves it for the reader (CHAT-040). A restricted card says nothing of the file. */

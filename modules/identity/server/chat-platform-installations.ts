@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { chatEventsPath, chatPlatformCapabilities as ops, chatPlatformEvents, type ChatInstallation } from "@open-workspace/core/chat-platform-installations";
+import { chatEventsPath, chatPlatformCapabilities as ops, chatPlatformEvents, validInstallationId, type ChatInstallation } from "@open-workspace/core/chat-platform-installations";
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -13,12 +13,13 @@ import type { ServerContext } from "@open-workspace/server-core/module";
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { Identity } from "@open-workspace/server-core/identity";
+import { forgetCredential, readCredentials, sendable, sendingMark, shownCredentials } from "./chat-platform-credentials.ts";
 import { provisionPlatformInstallationGrant } from "./chat-platform-grants.ts";
 import type { PlatformGrantRepository } from "./chat-platform-grants-repository.ts";
 import type { AccountsRepository } from "./repository.ts";
 import type { AppsRepository } from "./apps-repository.ts";
 import type { ChatPlatformSender } from "./chat-platform-sender.ts";
-import { enabledState, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
+import { enabledState, installationPlaceholder, knownInstallation, type ChatPlatformRepository, type StoredInstallation } from "./chat-platform-repository.ts";
 
 export interface ChatPlatformServices {
   repository: ChatPlatformRepository;
@@ -35,7 +36,7 @@ export interface ChatPlatformServices {
 
 function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
   if (botUserId !== undefined && connector.identify().kind !== "unsupported") {
-    throw new WorkspaceError("invalid_input", "This platform identifies the bot from its token.");
+    throw new WorkspaceError("invalid_input", "This platform identifies the bot from its credentials.");
   }
 }
 
@@ -45,13 +46,16 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     const origin = config.url && new URL(config.url);
     const fixture = config.testing && row.platform === "test-chat" && origin && origin.protocol === "http:" && origin.hostname === "127.0.0.1";
     if (!origin || (origin.protocol !== "https:" && !fixture)) throw new WorkspaceError("not_configured", "Set WORKSPACE_URL to the public HTTPS address for platform events.");
-    const requestUrl = new URL(chatEventsPath(row.platform, row.installation), origin).href;
+    // An address is shown only once the installation's id is known, so that nobody copies one that will change.
+    const installation = knownInstallation(row);
+    const requestUrl = installation === undefined ? undefined : new URL(chatEventsPath(row.platform, installation), origin).href;
     const entry = platforms.get(row.platform);
     if (!entry) throw new WorkspaceError("not_configured", "The chat platform is not installed.");
-    return { id: row.id, platform: row.platform, installation: row.installation, appName: row.appName,
-      manifest: entry.connect().manifest({ appName: row.appName, requestUrl }), requestUrl, botUserId: row.botUserId,
+    const connector = entry.connect();
+    return { id: row.id, platform: row.platform, installation, appName: row.appName,
+      manifest: connector.manifest({ appName: row.appName, requestUrl }), requestUrl, botUserId: row.botUserId,
       state: row.state, verifiedAt: row.verifiedAt, reason: row.reason, revokedAt: row.revokedAt,
-      signingSecretSet: Boolean(row.signingRef), botTokenSet: Boolean(row.tokenRef),
+      credentials: shownCredentials(connector, row),
       createdAt: row.createdAt, updatedAt: row.updatedAt, createdBy: row.createdBy };
   }
   function admin<Input>(definition: CapabilityDefinition, change: (input: Input, as: ExecutionContext) => unknown): Capability {
@@ -61,7 +65,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
     } };
   }
   const changed = (as: ExecutionContext, row: StoredInstallation, change: string) => events.publish(as, chatPlatformEvents.changed.type,
-    { id: row.id, platform: row.platform, installation: row.installation, change }, { subject: row.id });
+    { id: row.id, platform: row.platform, installation: knownInstallation(row), change }, { subject: row.id });
   async function existing(store: ChatPlatformRepository, as: ExecutionContext, id: string) {
     const row = await store.installation(as.workspace, id);
     if (!row) throw new WorkspaceError("not_found", "There is no such chat installation in this organization.");
@@ -70,13 +74,21 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
   return [
     admin(ops.platforms, () => platforms.list()),
     admin(ops.list, async (_input, as) => (await repository.installations(as.workspace)).map(view)),
-    admin<{ platform: string; installation: string; botUserId?: string; appName?: string }>(ops.create, async (input, as) => {
+    admin<{ platform: string; installation?: string; botUserId?: string; appName?: string }>(ops.create, async (input, as) => {
       const entry = platforms.get(input.platform);
       if (!entry) throw new WorkspaceError("not_found", "This chat platform is not registered.");
-      checkManualId(entry.connect(), input.botUserId);
-      const at = now();
-      const row: StoredInstallation = { id: randomUUID(), workspace: as.workspace, platform: input.platform, installation: input.installation,
-        appName: input.appName ?? "Open Workspace", botUserId: input.botUserId, state: "pending", createdAt: at, updatedAt: at, createdBy: as.actor.id };
+      const connector = entry.connect();
+      checkManualId(connector, input.botUserId);
+      // An id the platform takes from a credential is entered once, as that credential.
+      if (connector.installationFrom !== undefined && input.installation !== undefined) {
+        throw new WorkspaceError("invalid_input", `This platform takes the installation id from the credential ${connector.installationFrom}. Enter it with the credentials.`);
+      }
+      if (connector.installationFrom === undefined && input.installation === undefined) {
+        throw new WorkspaceError("invalid_input", "Name the platform's installation id.");
+      }
+      const at = now(), local = randomUUID();
+      const row: StoredInstallation = { id: local, workspace: as.workspace, platform: input.platform, installation: input.installation ?? installationPlaceholder(local),
+        appName: input.appName ?? "Open Workspace", botUserId: input.botUserId, state: "pending", credentials: {}, createdAt: at, updatedAt: at, createdBy: as.actor.id };
       const installation = view(row);
       return repository.atomically(async store => {
         if (!await store.create(row)) throw new WorkspaceError("conflict", "This platform installation is already registered.");
@@ -85,62 +97,84 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
         return { installation, requestUrl: installation.requestUrl, manifest: installation.manifest };
       });
     }),
-    admin<{ id: string; state?: "on" | "off"; signingSecret?: string; botToken?: string; botUserId?: string }>(ops.update, async (input, as) => {
+    admin<{ id: string; state?: "on" | "off"; credentials?: Record<string, string>; botUserId?: string }>(ops.update, async (input, as) => {
       const before = await existing(repository, as, input.id);
-      if (input.botUserId !== undefined) checkManualId(sender.connector(before), input.botUserId);
+      const connector = sender.connector(before);
+      if (input.botUserId !== undefined) checkManualId(connector, input.botUserId);
+      const entered = input.credentials ?? {};
+      const fields = new Map(connector.credentials.map(field => [field.id, field]));
+      for (const id of Object.keys(entered)) {
+        if (!fields.has(id)) throw new WorkspaceError("invalid_input", "This platform declares no credential with that id.");
+      }
+      // The bot is whoever the platform says these credentials send as, so it is asked again whenever one of them is entered.
+      const sending = connector.sendsWith.some(id => Object.hasOwn(entered, id));
       let botUserId = input.botUserId;
       let revoked = false;
       let retry: RetryLater | WorkspaceError | undefined;
-      // Identify the incoming token before opening the installation's database write transaction.
-      if (input.botToken !== undefined) {
-        try {
-          const result = await sender.identify(before, input.botToken);
-          if ("botUserId" in result) botUserId = result.botUserId;
-          else if ("failed" in result) {
-            if (result.failed !== "revoked") throw new WorkspaceError("invalid_input", "The platform could not identify a bot for this token.");
-            revoked = true;
+      // Identify with the incoming credentials before opening the installation's database write transaction.
+      if (sending) {
+        const merged = { ...await readCredentials(secrets, connector, before), ...entered };
+        // Until everything requests are sent with is there, nobody can be asked.
+        if (connector.sendsWith.every(id => merged[id] !== undefined)) {
+          try {
+            const result = await sender.identify(before, merged);
+            if ("botUserId" in result) botUserId = result.botUserId;
+            else if ("failed" in result) {
+              if (result.failed !== "revoked") throw new WorkspaceError("invalid_input", "The platform could not identify a bot for these credentials.");
+              revoked = true;
+            }
+          } catch (error) {
+            if (!(error instanceof RetryLater || (error instanceof WorkspaceError && error.code === "rate_limited"))) throw error;
+            retry = error;
           }
-        } catch (error) {
-          if (!(error instanceof RetryLater || (error instanceof WorkspaceError && error.code === "rate_limited"))) throw error;
-          retry = error;
         }
       }
       return repository.atomically(async store => {
         const row = await existing(store, as, input.id);
-        if (input.botToken !== undefined && row.tokenRef !== before.tokenRef) {
-          throw new WorkspaceError("conflict", "The bot token changed while the platform was identifying it. Try again.");
+        if (sending && sendingMark(connector, row) !== sendingMark(connector, before)) {
+          throw new WorkspaceError("conflict", "The credentials changed while the platform was identifying the bot. Try again.");
+        }
+        const from = connector.installationFrom;
+        if (from !== undefined && Object.hasOwn(entered, from) && entered[from] !== row.installation) {
+          const named = entered[from];
+          if (!validInstallationId(named)) throw new WorkspaceError("invalid_input", `The ${from} cannot be an installation id.`);
+          const other = await store.destination(row.platform, named);
+          if (other) throw new WorkspaceError("conflict", `Another installation already has this ${from}.`);
+          // Another app is another destination: its first verified request is still to come.
+          row.installation = named;
+          row.verifiedAt = undefined;
         }
         row.botUserId = revoked || retry ? undefined : botUserId ?? row.botUserId;
-        if (input.signingSecret !== undefined) row.signingRef = await secrets.write(input.signingSecret, row.signingRef);
-        if (input.botToken !== undefined) {
-          if (row.tokenRef) await secrets.write("", row.tokenRef);
-          row.tokenRef = revoked ? undefined : await secrets.write(input.botToken);
+        for (const [id, value] of Object.entries(entered)) {
+          // A replaced secret gets a reference of its own, so that work in flight can tell it was replaced.
+          await forgetCredential(secrets, row, id);
+          const { secret } = fields.get(id)!;
+          // What the platform has just refused is not kept.
+          if (revoked && secret && connector.sendsWith.includes(id)) continue;
+          row.credentials[id] = secret ? { ref: await secrets.write(value) } : { value };
         }
         if (revoked) {
           await sender.revoke(store, row, as);
           return view(row);
         }
         if (input.state === "on" && row.reason === "revoked") {
-          if (!row.tokenRef) throw new WorkspaceError("invalid_input", "Replace the revoked token before turning the installation on.");
+          if (!sendable(connector, row)) throw new WorkspaceError("invalid_input", "Replace the refused credentials before turning the installation on.");
           row.reason = undefined;
           row.revokedAt = undefined;
         }
         if (input.state === "off") row.state = "off";
-        else if (input.state === "on" || row.state !== "off") row.state = enabledState(row);
+        else if (input.state === "on" || row.state !== "off") row.state = enabledState(row, connector);
         row.updatedAt = Math.max(now(), row.updatedAt + 1);
         await store.update(row);
         await changed(as, row, "updated");
-        if (retry && row.tokenRef) await sender.retryIdentification(as, {
-          id: row.id, tokenRef: row.tokenRef,
-        }, retry);
+        if (retry && sendable(connector, row)) await sender.retryIdentification(as, { id: row.id, sending: sendingMark(connector, row) }, retry);
         return view(row);
       });
     }),
     admin<{ id: string }>(ops.remove, (input, as) => repository.atomically(async store => {
       const row = await existing(store, as, input.id);
       await store.remove(as.workspace, row.id);
-      if (row.signingRef) await secrets.write("", row.signingRef);
-      if (row.tokenRef) await secrets.write("", row.tokenRef);
+      for (const id of Object.keys(row.credentials)) await forgetCredential(secrets, row, id);
       await changed(as, row, "removed");
       return { removed: true };
     })),

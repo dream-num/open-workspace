@@ -1,3 +1,4 @@
+import { activityTaskOf } from "@open-workspace/core/agent-activity";
 import type { Delegation } from "@open-workspace/core/api";
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -24,8 +25,17 @@ export interface AuditRecord {
   requestId: string;
   correlationId?: string;
   taskId?: string;
+  /**
+   * The task the call belongs to, as a person's activity groups it (AGP-044): `activityTaskOf`. The pipeline writes it
+   * on every record; `taskId` stays the queued task a step ran in.
+   */
+  task?: string;
+  /** The one act the call is (AGP-044): a retry of the same act carries the same id, a second act another. */
+  operationId?: string;
   /** The app the call came through, when an app acted for the actor (AG-03). */
   delegation?: Delegation;
+  /** The items of `delegation.grant` that allowed the call (AGP-020). */
+  grantItems?: string[];
   /** Service and resource identifiers for this operation. Content and credentials stay out of the audit. */
   operation?: {
     service?: string;
@@ -57,6 +67,18 @@ export interface AuditRecord {
      * hardware, the address the request came from, and why it was refused. Never key material or a proof.
      */
     browser?: { key?: string; hardware?: boolean; address?: string; reason?: string; use?: string };
+    /** For a call an agent or app made: the acts it was, on which kinds of resource, as the capability declared them then. */
+    acts?: { act: string; resource: string }[];
+    /** Whom else those acts reach, as declared: people, systems outside the workspace. */
+    reaches?: ("people" | "outside")[];
+    /** Whom it was sent to, by their ids or addresses, when the capability's module notes them (`noteAudit`). */
+    recipients?: string[];
+    /** For a call refused: the way out the refusal named (AGP-034), and the request that now waits to be decided, if one was made. */
+    refusal?: { resolution?: string; request?: string };
+    /** For a call answered with a task to follow: that task. */
+    queued?: string;
+    /** For an undo: the operation it undid. */
+    undoes?: string;
   };
 }
 
@@ -91,6 +113,35 @@ export class Unrecorded extends WorkspaceError {
   }
 }
 
+/**
+ * The agent or app a record was made through, by its id: the app's client, which is also a service account's own, or
+ * the account of the person's Workspace Agent. Absent for what a person did themselves.
+ */
+export function auditAgentOf(record: Pick<AuditRecord, "actor" | "delegation">): string | undefined {
+  return record.delegation?.client ?? record.actor.agent?.id ?? (record.actor.kind === "service" || record.actor.kind === "agent" ? record.actor.id : undefined);
+}
+
+const notes = Symbol("what a capability adds to its own audit record");
+type Noted = { [notes]?: NonNullable<AuditRecord["operation"]> };
+
+/**
+ * The pipeline's: the context a capability runs in, carrying the record's operation for `noteAudit` to add to. It is
+ * not copied with the context: a call a capability makes in turn has a record of its own.
+ */
+export function withAuditNotes<Context extends ExecutionContext>(context: Context, operation: NonNullable<AuditRecord["operation"]>): Context {
+  return Object.defineProperty({ ...context }, notes, { value: operation, enumerable: false });
+}
+
+/**
+ * Adds identifiers to the audit record of the call a capability is running: the resource it acted on or made, its
+ * revision, whom it was sent to, the operation it undid. Identifiers only: content and credentials stay out. Outside
+ * a call of the pipeline it does nothing.
+ */
+export function noteAudit(context: ExecutionContext, note: Partial<NonNullable<AuditRecord["operation"]>>): void {
+  const operation = (context as Noted)[notes];
+  if (operation) Object.assign(operation, note);
+}
+
 export interface AuditFilter {
   workspace: string;
   actor?: string;
@@ -104,6 +155,14 @@ export interface AuditFilter {
   from?: number;
   /** Records before this time, in milliseconds since 1970 (ENT-015). */
   to?: number;
+  /** Records of this task, as `AuditRecord.task` names it (AGP-044). */
+  task?: string;
+  /** Records of this operation: one act and its retries. */
+  operation?: string;
+  /** Records made under this grant. */
+  grant?: string;
+  /** Records made through this agent or app (`auditAgentOf`); `true` for any agent or app, leaving out what people did themselves. */
+  agent?: string | true;
   /** Only records before this one, for the next page. */
   before?: string;
   limit: number;
@@ -124,11 +183,14 @@ export function memoryAudit(): AuditRepository {
     async add(record, options) {
       if (!options?.ifAbsent || !records.some(row => row.id === record.id)) records.push(structuredClone(record));
     },
-    async list({ workspace, actor, capability, outcome, kind, resource, from, to, before, limit }) {
+    async list({ workspace, actor, capability, outcome, kind, resource, from, to, task, operation, grant, agent, before, limit }) {
       const mine = records.filter((record) => record.workspace === workspace && (!actor || record.actor.id === actor)
         && (!capability || record.capability === capability) && (!outcome || record.outcome === outcome)
         && (!kind || record.capability.startsWith(kind)) && (!resource || record.operation?.resource?.id === resource)
-        && (from === undefined || record.at >= from) && (to === undefined || record.at < to));
+        && (from === undefined || record.at >= from) && (to === undefined || record.at < to)
+        && (!task || (record.task ?? activityTaskOf(record)) === task) && (!operation || record.operationId === operation)
+        && (!grant || record.delegation?.grant === grant)
+        && (agent === undefined || (agent === true ? auditAgentOf(record) !== undefined : auditAgentOf(record) === agent)));
       const end = before === undefined ? mine.length : mine.findIndex((record) => record.id === before);
       return mine.slice(0, end < 0 ? mine.length : end).reverse().slice(0, limit).map((record) => structuredClone(record));
     },

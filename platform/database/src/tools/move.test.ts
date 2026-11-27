@@ -29,6 +29,7 @@ import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { sqliteAccess } from "../sqlite/access.ts";
 import { sqliteAccounts } from "../sqlite/accounts.ts";
 import { sqliteApps } from "../sqlite/apps.ts";
+import { sqliteAutomation } from "../sqlite/automation.ts";
 import { sqliteChat } from "../sqlite/chat.ts";
 import { postgresPlatformGrants } from "../postgres/chat-platform-grants.ts";
 import { sqlitePlatformGrants } from "../sqlite/chat-platform-grants.ts";
@@ -106,6 +107,10 @@ async function seeded() {
     confirm: false, source: "consent", grantedBy: "u-ada", createdAt: now }, true);
   await apps.putCode({ id: "code", kind: "code", clientId: "app", scopes: ["read"], state: "approved", grantId: "grant", createdAt: now, expiresAt: now + 1000 });
   await apps.putToken("token", "grant", "access", now, now + 1000);
+  assert.equal(await apps.approveTaskOnce("default", "mention-task"), true);
+  await sqliteAutomation(database).addMentionTask({ id: "mention-task", workspace: "default", conversation: "room", thread: "root", message: "root",
+    author: "u-ada", connector: "agent", files: [], state: "queued", sequence: 0, createdAt: now, grantExpiresAt: now + 1000,
+    reach: { capability: "automation.mentiontask.dispatch", channel: "automation", items: [], targets: [], uses: [] } });
   // The organization has a service account, with a credential kept as a hash and a token made with it (K6).
   await apps.atomically(async (store) => {
     await store.createServiceAccount({
@@ -126,13 +131,13 @@ async function seeded() {
   await platforms.useLink("default", speaker, now + 1);
   await platforms.issueLinkAddress("a".repeat(64), { organization: "default", speaker, expiresAt: now + 600_000 });
   const disabled = { id: "disabled", appName: "Example app", workspace: "default", platform: "slack", installation: "new-team", state: "off" as const, reason: "revoked" as const, revokedAt: now,
-    createdBy: "u-ada", createdAt: now, updatedAt: now };
+    credentials: {}, createdBy: "u-ada", createdAt: now, updatedAt: now };
   await platforms.create(disabled);
   const signingId = "00000000-0000-4000-8000-000000000002", tokenId = "00000000-0000-4000-8000-000000000003";
   await config.putSecret(signingId, "sealed-signing-fixture", 1, now);
   await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
   await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
-    signingRef: "secret:" + signingId, tokenRef: "secret:" + tokenId });
+    credentials: { signingSecret: { ref: "secret:" + signingId }, botToken: { ref: "secret:" + tokenId } } });
   await sqlitePlatformSchedules(database).add("default", weeklySchedule, "2026-11-01T00:00:00Z");
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
@@ -235,13 +240,14 @@ function expectedTables() {
     { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 },
     { table: "workspace_groups", rows: 1 }, { table: "workspace_group_members", rows: 0 }, { table: "workspace_group_administrators", rows: 1 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "secrets", rows: 3 },
-    { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 },
+    { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 0 }, { table: "automation_connector_links", rows: 0 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
-    { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
-    { table: "oauth_tokens", rows: 2 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
+    // A mention's task, and the decision on its consent, move with their organization (AP6).
+    { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
+    { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
     { table: "sso_apps", rows: 0 }, { table: "signing_keys", rows: 0 },
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
@@ -267,6 +273,7 @@ function expectedTables() {
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
+    { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 },
     { table: "todo_lists", rows: 0 }, { table: "todos", rows: 0 }, { table: "todo_people", rows: 0 },
     { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },

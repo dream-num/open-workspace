@@ -103,7 +103,9 @@ if (process.platform === "win32" && !data) {
     "models.feature.enable", "copilot.skill.turnon", "copilot.skill.turnoff", "copilot.skill.publish",
   ]) assert.ok(actsOf(id).every(act => act.undo === undefined), id);
   assert.equal(actsOf("drive.file.read")[0].act, "read");
-  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file", target: "id" }]);
+  // An Office tool that edits declares writing to the document's worktree beside editing it, and asks the one that
+  // applies (AP5): an app is granted the one or the other.
+  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file", target: "id" }, { act: "write_worktree", resource: "drive.file", target: "id" }]);
   assert.deepEqual(actsOf("office.tool.submit"), [{ act: "edit", resource: "drive.file" }]);
   assert.deepEqual(actsOf("office.page.render"), [{ act: "preview", resource: "office.input", reaches: ["outside"] }]);
   assert.deepEqual(actsOf("office.sheet.import.preview"), [{ act: "preview", resource: "office.input" }]);
@@ -122,6 +124,9 @@ if (process.platform === "win32" && !data) {
   const conditions = (id: string) => actsOf(id)
     .filter(entry => entry.when !== undefined).map(({ act, when }) => [act, when]);
   assert.deepEqual(conditions("chat.message.send"), [["reply", "thread"]]);
+  assert.deepEqual(conditions("chat.message.list"), [["read", "thread"]]);
+  assert.deepEqual(actsOf("chat.message.list").filter(entry => entry.unless !== undefined).map(({ act, resource, unless }) => [act, resource, unless]),
+    [["read", "chat.conversation", "thread"]]);
   assert.deepEqual(conditions("chat.voice.send"), [["reply", "thread"]]);
   assert.deepEqual(conditions("chat.conversation.create"), [["add_member", "people"]]);
   assert.deepEqual(conditions("calendar.event.create"), [["change_guests", "attendees"], ["send_invitation", "attendees"]]);
@@ -135,7 +140,7 @@ if (process.platform === "win32" && !data) {
   // Drive and Office: reach, read, edit, export, share and changing members are each their own act.
   assert.deepEqual(grain("drive.file.list"), ["reach drive.file"]);
   assert.deepEqual(grain("drive.file.read"), ["read drive.file id"]);
-  assert.deepEqual(grain("office.sheet.write"), ["edit drive.file id"]);
+  assert.deepEqual(grain("office.sheet.write"), ["edit drive.file id", "write_worktree drive.file id"]);
   assert.deepEqual(grain("office.document.export"), ["export drive.file id"]);
   assert.deepEqual(grain("drive.access.grant"), ["share drive.file id"]);
   assert.deepEqual(grain("drive.drive.member.add"), ["add_member drive.drive id"]);
@@ -159,7 +164,10 @@ if (process.platform === "win32" && !data) {
   assert.deepEqual(grain("calendar.event.update", { event: "e1", attendees: [] }), ["edit calendar.event event", "change_guests calendar.event event", "send_invitation calendar.invitation"]);
   // Chat: reading a conversation, replying in a thread, making a room and adding members.
   assert.deepEqual(grain("chat.message.list"), ["read chat.conversation conversation"]);
-  assert.deepEqual(grain("chat.message.send", { thread: "t1" }), ["post chat.conversation conversation", "reply chat.thread thread"]);
+  // A thread is a resource of its own: reading or replying in one asks for that thread alone (AGP-085).
+  assert.deepEqual(grain("chat.message.list", { thread: "t1" }), ["read chat.thread thread"]);
+  assert.deepEqual(grain("chat.message.send"), ["post chat.conversation conversation"]);
+  assert.deepEqual(grain("chat.message.send", { thread: "t1" }), ["reply chat.thread thread"]);
   assert.deepEqual(grain("chat.conversation.create", { kind: "space" }), ["create chat.conversation"]);
   assert.deepEqual(grain("chat.member.add"), ["add_member chat.conversation conversation"]);
   // Posting a file's link and giving the chat access to the file are two capabilities with two acts (AGP-024).

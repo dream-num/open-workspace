@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, type TestContext } from "node:test";
 import { flowDslVersion, type FlowDocument, type FlowRunView, type FlowView } from "@open-workspace/automation-server/flows";
+import type { ActivityTask } from "@open-workspace/core/agent-activity";
 import { routes } from "@open-workspace/core/api";
 import { noteRepeat, repeatKey } from "@open-workspace/copilot-server/flows";
 import { copilotScenario } from "./copilot-testing.ts";
@@ -48,7 +49,6 @@ const answer = (value: object, closing = "Done.") => [{ toolCalls: [{ name: "giv
 const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,models,modelsfixture,chat,automation,copilot";
 interface Judgment { id: string; decision: string; reasons: string; sources: { type: string; id: string }[]; changes: number; proposal?: string; run?: string; agent?: { id: string; name: string } }
 interface Proposal { id: string; state: string; capability: string; input: Record<string, any>; why: string }
-interface Activity { id: string; capability: string; outcome: string; reason?: string; sources?: { type: string; id: string }[] }
 
 const CHAT_KEY = "agent-flows-test-chat-key";
 /** Chat's message server: the Matrix stand-in of tests/support. */
@@ -158,16 +158,18 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
 
   // The same over MCP, with her assistant's token: the judgments, the proposal and the activity with reasons and sources.
   const assistant = await server.app("Ada's assistant", ada, { items: [
-    kindGrant("automation.decision", "read"), kindGrant("copilot.proposal", "read", "approve"), kindGrant("copilot.activity", "read"),
+    kindGrant("automation.decision", "read"), kindGrant("copilot.proposal", "read", "approve"), kindGrant("identity.activity", "read"),
     kindGrant("automation.flow", "run_once"), { ...kindGrant("chat.conversation", "post"), audience: "organization" },
   ] });
   assert.deepEqual((await tool<Judgment[]>("automation_judgment_list", { flow: flow.id }, assistant.headers)).value, await judgments());
   const [proposal] = (await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers)).value;
   assert.deepEqual([proposal.id, proposal.capability, proposal.input.id], [latest.proposal, "automation.flow.run", flow.id]);
   assert.match(proposal.why, /legal approved/);
-  const activity = await ok<Activity[]>("copilot.activity.list", {}, ada);
-  const decided = activity.filter((entry) => entry.capability === "automation.flow.run");
-  assert.deepEqual(decided.map((entry) => entry.outcome), ["proposed", "decided"]);
+  // What the agent decided without calling anything is in Ada's activity in My agents, from Copilot's notes: the
+  // proposal that waits for her, and the earlier "not yet", each with its reasons and what it read.
+  const activity = (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks.flatMap((task) => task.steps);
+  const decided = activity.filter((entry) => entry.capability === "automation.flow.run").sort((left, right) => right.at - left.at);
+  assert.deepEqual(decided.map((entry) => [entry.outcome, entry.request]), [["waiting", latest.proposal], ["decided", undefined]]);
   assert.match(decided[1].reason!, /^Not yet: /);
   assert.deepEqual(decided[0].sources?.map((source) => source.id), [deal, contract]);
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { type: "automation.flow.judged" }, ada)).map((event) => event.data.decision);
@@ -291,7 +293,8 @@ copilotScenario("WSA-029: an approval Grace's flow asks of Ada is approved by Ad
   const [decision] = await ok<{ state: string; answeredBy?: { id: string; agent?: { id: string } }; note?: string }[]>("automation.decision.list", { state: "approved" }, ada);
   assert.deepEqual([decision.state, decision.answeredBy?.id, decision.answeredBy?.agent?.id], ["approved", "ada", agent.id]);
   assert.match(decision.note!, /agent/);
-  const activity = await ok<Activity[]>("copilot.activity.list", {}, ada);
-  assert.deepEqual(activity.filter((entry) => entry.capability === "automation.decision.answer").map((entry) => entry.outcome), ["done"]);
+  // The answer its rule let the agent give is one step: the audit's record of the call, with Copilot's note of why.
+  const activity = (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks.flatMap((task) => task.steps);
+  assert.deepEqual(activity.filter((entry) => entry.capability === "automation.decision.answer").map((entry) => [entry.outcome, entry.records.length, /rule names this flow/.test(entry.reason ?? "")]), [["done", 1, true]]);
 });
 

@@ -1,0 +1,67 @@
+/*
+ * My agents (AgentsPage.tsx, AgentActivity.tsx): the account pages' column of cards (connect.css) with two tabs, a
+ * state chip, and rows that wrap on a phone. The measures are those of the account pages, recorded in the "My agents"
+ * section of docs/ui/sign-in.md; nothing here was measured anew.
+ */
+.ma-tabs { display: flex; margin: 0 0 1.5rem; border-bottom: 1px solid var(--ow-color-outline-variant, #c4c7c5); }
+.ph a.ma-tab, .ma-tab { display: inline-flex; align-items: center; justify-content: center; flex: 0 1 auto; min-height: 3rem; padding: 0 1rem; margin-bottom: -1px; border-bottom: 3px solid transparent;
+  color: var(--ow-color-on-surface-variant, #444746); text-decoration: none; font: 500 .875rem/1.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); }
+.ph a.ma-tab:hover { background: var(--ow-color-surface-container, #f0f4f9); }
+.ph a.ma-tab[aria-selected="true"] { color: var(--ow-color-primary, #0b57d0); border-bottom-color: var(--ow-color-primary, #0b57d0); }
+
+.ma-local { margin: 0 0 1.5rem; text-align: center; }
+.ma-agent > header { flex-wrap: wrap; }
+.ma-agent > header > div { flex: 1 1 12rem; min-width: 0; }
+.ma-chip { flex: none; align-self: center; padding: .125rem .5rem; border-radius: .5rem; background: var(--ow-color-surface-container, #f0f4f9); color: var(--ow-color-on-surface-variant, #444746); font-size: .75rem; line-height: 1rem; white-space: nowrap; }
+.ma-chip[data-state="active"], .ma-chip[data-state="done"] { background: #c4eed0; color: #0d652d; }
+.ma-chip[data-state="waiting"], .ma-chip[data-state="paused"], .ma-chip[data-state="running"] { background: #ffdf99; color: #5c4300; }
+.ma-chip[data-state="refused"], .ma-chip[data-state="failed"], .ma-chip[data-state="suspended"] { background: #f9dedc; color: #8c1d18; }
+
+.ma-items { margin: 0; padding: 0; list-style: none; }
+.ma-item { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; padding: 1rem 1.5rem; border-top: 1px solid var(--ow-color-outline-variant, #c4c7c5); font-size: .875rem; line-height: 1.25rem; }
+.ma-item > div:first-child { display: grid; gap: .125rem; flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.ma-item strong { font-weight: 500; }
+.ma-item span { color: var(--ow-color-on-surface-variant, #444746); }
+.ma-item-actions, .ma-actions, .ma-step-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.ma-actions { justify-content: flex-end; }
+.ma-item-actions .text-button, .ma-actions .text-button { margin: 0; }
+.ma-ended summary { cursor: pointer; font-size: .875rem; line-height: 1.5rem; }
+.ma-ended .ma-item { padding-inline: 0; }
+.ma-item .ma-code { font: .75rem/1rem "Roboto Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+.ma-locked { display: inline-flex; gap: .375rem; align-items: center; }
+.ma-note { margin: 0; color: var(--ow-color-on-surface-variant, #444746); font-size: .875rem; line-height: 1.25rem; }
+.ph a.ma-link, .ma-link { display: inline-flex; gap: .375rem; align-items: center; min-height: 2.5rem; color: var(--ow-color-primary, #0b57d0); font: 500 .875rem/1.25rem var(--ow-font-family-display, "Google Sans", Roboto, sans-serif); text-decoration: none; }
+.ma-filter { display: grid; gap: .25rem; flex: 0 1 14rem; font-size: .75rem; line-height: 1rem; color: var(--ow-color-on-surface-variant, #444746); }
+.ma-filter select { min-height: 2.5rem; max-width: 100%; padding: 0 .5rem; border: 1px solid var(--ow-color-outline, #747775); border-radius: .25rem; background: var(--ow-color-surface, #fff); color: inherit; font-size: .875rem; }
+
+.ma-tasks, .ma-steps { margin: 0; padding: 0; list-style: none; }
+.ma-task { border-top: 1px solid var(--ow-color-outline-variant, #c4c7c5); }
+.ma-task summary { display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between; padding: 1rem 1.5rem; cursor: pointer; font-size: .875rem; line-height: 1.25rem; }
+.ma-task summary:hover { background: var(--ow-color-surface-container, #f0f4f9); }
+.ma-sentence { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ma-facts, .ma-ids { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; padding: 0 1.5rem 1rem; font-size: .875rem; line-height: 1.25rem; }
+.ma-facts dt, .ma-ids dt { color: var(--ow-color-on-surface-variant, #444746); }
+.ma-facts dd, .ma-ids dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ma-facts code, .ma-ids code { font: .8125rem/1.25rem "Roboto Mono", ui-monospace, monospace; }
+.ma-step { display: grid; gap: .375rem; padding: 1rem 1.5rem; border-top: 1px solid var(--ow-color-outline-variant, #c4c7c5); background: var(--ow-color-surface-container-low, #f8fafd); font-size: .875rem; line-height: 1.25rem; }
+.ma-step p { margin: 0; }
+.ma-step-head { display: flex; gap: 1rem; align-items: flex-start; justify-content: space-between; }
+.ma-step-head strong { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.ma-step .ma-ids { padding: 0; }
+
+.ma-dialog { display: grid; gap: .75rem; }
+.ma-fieldset { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; }
+.ma-fieldset legend { padding: 0; margin-bottom: .25rem; font-weight: 500; }
+.ma-check { display: inline-flex; gap: .5rem; align-items: center; min-height: 2.5rem; font-size: .875rem; }
+.ma-field { display: grid; gap: .25rem; font-size: .875rem; }
+.ma-field input { min-height: 2.5rem; padding: 0 .5rem; border: 1px solid var(--ow-color-outline, #747775); border-radius: .25rem; }
+
+/* On a phone the cards reach the edges' padding, the tabs share the width, and every row stacks. */
+@media (max-width: 600px) {
+  .ma-tab { flex: 1 1 0; }
+  .ma-item, .ma-task summary, .ma-step, .ma-facts { padding-inline: 1rem; }
+  .ma-item-actions, .ma-actions { justify-content: flex-start; width: 100%; }
+  .ma-facts, .ma-ids { grid-template-columns: 1fr; gap: 0; }
+  .ma-facts dd, .ma-ids dd { margin-bottom: .375rem; }
+  .ma-filter { flex-basis: 100%; }
+}

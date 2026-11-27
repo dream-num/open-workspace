@@ -176,6 +176,12 @@ export interface AppManifest {
   brand?: BrandSource;
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
+  /**
+   * What the app adds where a file's address opens nothing for this person, because the file is gone or was not shared
+   * with them: Drive offers to ask for access there (AGP-033). Shown on a workspace server only; the first app in the
+   * launcher's order that has one is shown. It loads what it needs itself.
+   */
+  unavailableFile?: ComponentType<{ id: string }>;
   /** What an address of the app shows, for the browser tab: "Recent" in "Recent - Open Drive". */
   title?: (route: string, files: WorkspaceFile[], t: (id: string) => string) => string | undefined;
   /** The kinds of file this app makes and opens. */
@@ -222,6 +228,7 @@ export const apps = () => installed;
 export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) => Boolean(off?.includes(app.service ?? app.id));
 export const appById = (id: string) => installed.find((app) => app.id === id);
 export const homeApp = () => installed.find((app) => app.home)!;
+export const unavailableFileOf = () => installed.find((app) => app.unavailableFile && app.state !== "planned")?.unavailableFile;
 
 /** How long the page waits for an app to say where a person starts, before it shows where they start otherwise. */
 const LANDING_WAIT = 3000;

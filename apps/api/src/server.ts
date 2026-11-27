@@ -16,9 +16,10 @@ import swagger from "@fastify/swagger";
 import fastify, { type FastifyBaseLogger } from "fastify";
 import { API, routes, type Principal, type ServerStatus, type Session } from "@open-workspace/core/api";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
-import { openBlobStores, s3BlobStores, s3Client } from "@open-workspace/connector-storage";
+import { openBlobStores, s3BlobStores, s3Client, storageSkills } from "@open-workspace/connector-storage";
 import { operationsEvents } from "@open-workspace/core/operations";
 import { ACCESS_REASONS, accessReasons } from "@open-workspace/server-core/access-reasons";
+import { SERVER_SKILLS, platformSkills, serverSkills } from "@open-workspace/server-core/server-skills";
 import { createJournal, journalKey, journalTarget, type Journal } from "@open-workspace/server-core/operations/journal";
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
@@ -39,7 +40,7 @@ import { TRANSLATION_REPOSITORY } from "@open-workspace/translation-server/repos
 import { RECORDING_REPOSITORY } from "@open-workspace/recording-server/repository";
 import { OFFICE_REPOSITORY } from "@open-workspace/office-server/repository";
 import { NOTIFICATIONS_REPOSITORY } from "@open-workspace/notifications-server/repository";
-import { accountModules } from "@open-workspace/identity-server";
+import { accountModules, localAgents } from "@open-workspace/identity-server";
 import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository";
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-platform-grants-repository";
@@ -51,7 +52,7 @@ import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities } from "@open-workspace/protocol-http";
-import { createResultStore, loadSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
+import { createResultStore, loadInstructions, mcpSkills, resultCapabilities, serveTools, skillCapabilities } from "@open-workspace/protocol-mcp";
 import { RTC_REPOSITORY } from "@open-workspace/rtc-server/repository";
 import { JOIN_GRANT_USES } from "@open-workspace/server-core/call-permissions";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -73,6 +74,9 @@ import { enableCapability } from "./enable.ts";
 import { keepToRoles } from "./roles.ts";
 import { announceEndings } from "@open-workspace/server-core/tasks/events";
 import { createTasks, TASKS } from "@open-workspace/server-core/tasks";
+import { createRequests, REQUESTS, type Requests } from "@open-workspace/server-core/requests";
+import { requestCapabilities, requestResourceResolver } from "@open-workspace/server-core/requests/capabilities";
+import { DAY_MS, REQUEST_LIFE_DAYS, REQUEST_LIFE_SETTING, requestEvents } from "@open-workspace/core/request";
 import { startWorker, type Worker } from "@open-workspace/server-core/worker";
 import type { Config } from "@open-workspace/server-core/config";
 import { DeploymentError, loadDeployment } from "@open-workspace/server-core/config/loader";
@@ -86,10 +90,10 @@ import { IDENTITY, LOCAL_USER, localIdentity, type Identity } from "@open-worksp
 import { LOCALIZATION, productLocalization, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
-import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
+import { DEFAULT_WORKSPACE, SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { taskEvents } from "@open-workspace/core/task";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
+import { administers, type Member } from "@open-workspace/core/organization";
 import { createContext, SettingError, type ServerModule } from "@open-workspace/server-core/module";
 import { installationSignIn } from "./installation.ts";
 import { serveLive } from "./live.ts";
@@ -144,8 +148,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * The bus between machines (N3): one of the process's own unless given, as the tests give machines one they share.
    * The release this machine runs, `version` unless given, as the tests of upgrades give one (N7); the log, which
    * main.ts makes as WORKSPACE_LOG describes: none unless given, so that a server the tests put together is quiet (N7).
+   * `accounts` lets a test that stands in for a port of Identity's take it from Identity's own modules.
    */
-  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport } = {}): Promise<WorkspaceServer> {
+  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[] } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -213,7 +218,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The private page of a chat platform task reads the task store itself, so it is put together here (AGP-090).
   // A test that answers the task with an agent of its own passes a module of the same id, which stands in for it.
   const taskPages = platformTaskPages(database);
-  const accounts = [...accountModules(setup?.sessions), ...(available.some(module => module.manifest.id === taskPages.manifest.id) ? [] : [taskPages])];
+  const accounts = (machine.accounts ?? (modules => modules))([...accountModules(setup?.sessions), ...(available.some(module => module.manifest.id === taskPages.manifest.id) ? [] : [taskPages])]);
   const hasAccounts = config.auth !== "local" || Boolean(setup);
   const all = [...available, ...accounts];
   const wrong = manifestProblems(all);
@@ -290,8 +295,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // runs only while the app's grant stands, with what the grant allows now (AG-04, AT-13).
   // A task someone asked for tells of its end with an event, kept with the end (AGF-005).
   let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
+  // A task whose step waits for a request asks where the request stands, as it starts waiting and before it runs again (AP3).
+  let requests: Requests | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff, localize,
+    repository: database.work.tasks, modulesOff, localize, asked: async (id) => requests?.standing(id),
     // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
     ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),
     // Counted once the end is committed (N7).
@@ -318,8 +325,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
-  for (const module of [...loaded, ...(hasAccounts ? accounts : [])]) events.declare(module.manifest.id, module.manifest.events ?? []);
-  events.declare("workspace", [...taskEvents, ...Object.values(operationsEvents), ...clusterEvents]);
+  for (const module of [...loaded, ...(hasAccounts ? accounts : [localAgents])]) events.declare(module.manifest.id, module.manifest.events ?? []);
+  events.declare("workspace", [...taskEvents, ...requestEvents, ...Object.values(operationsEvents), ...clusterEvents]);
   if (journal) events.listen((event) => journal!.observe(event));
   // The cluster this server belongs to (N2): every installation is a cluster of one at first; machines join by token.
   const cluster = createClusterService({
@@ -343,7 +350,31 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   // The catalog of capabilities. In the tests every output is checked against its schema as well.
   let started: Awaited<ReturnType<typeof startModules>> | undefined;
+  // Requests and their decisions (AP3): one service for confirmations, access, grants and exceptions. Its deciders
+  // are told by the notifications module, which listens to it; the administrators are read from the directory.
+  requests = createRequests({
+    repository: database.work.requests, events, tasks, log: (error) => log.error("A request's people could not be told.", errorFields(error)),
+    lifeMs: async (workspace) => (await configuration.value<number>(REQUEST_LIFE_SETTING, { organization: workspace }) ?? REQUEST_LIFE_DAYS) * DAY_MS,
+    async administrators(workspace) {
+      return (await activeMembers(workspace)).filter((member) => administers(member.role)).map((member) => member.userId);
+    },
+    // A deployment of one person: they hold the administrators' level and the member's, and decide what they asked (AGP-010).
+    // Without the organization module there are no members: the workspace's one person is all there is.
+    async alone(workspace) {
+      try {
+        return (await activeMembers(workspace)).length <= 1;
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "not_found") return true;
+        throw error;
+      }
+    },
+  });
+  async function activeMembers(workspace: string) {
+    const members = await registry.execute("organization.member.list", {}, { workspace, role: "admin", actor: SYSTEM_ACTOR, scopes: ["read"], channel: "automation", requestId: randomUUID() }) as Member[];
+    return members.filter((member) => member.state === "active");
+  }
   const registry = createRegistry({
+    requests,
     mentionTask: async (workspace, id) => started?.find(MENTION_TASK_RECORD)?.(workspace, id),
     checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
     // Each call counted, and written to the log with its request id, which its audit record keeps too (N7).
@@ -393,6 +424,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
       registry.execute(input.capability, input.input, { ...context, channel: input.channel }, signal),
   });
   const platforms = chatPlatforms();
+  // The skills agents are given (AGF-018, X9): each module and connector adds its own as it starts; added here are
+  // those of what is not a module, the MCP adapter's, the platform's and the storage connector's.
+  const skills = serverSkills(version);
+  skills.add("mcp", mcpSkills);
+  skills.add("workspace", platformSkills);
+  skills.add("storage", storageSkills);
   let outside = machine.outsideTransport ?? sendPublic;
   if (config.testing) {
     const { browserChatPlatform, chatFixtureTransport } = await import("./chat-platform-fixture.ts");
@@ -401,6 +438,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
   const bindings = new Bindings()
     .bind(TASKS, tasks)
+    .bind(REQUESTS, requests)
     .bind(EVENTS, events)
     .bind(BUS, machines)
     .bind(AUDIT_LOG, database.work.audit)
@@ -438,7 +476,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CONFIG_REPOSITORY, database.config)
     .bind(SECRETS, secrets)
     .bind(CONFIGURATION, configuration)
-    .bind(ACCESS_REASONS, accessReasons());
+    .bind(ACCESS_REASONS, accessReasons())
+    .bind(SERVER_SKILLS, skills);
   // The Univer Server SDK's storage, in the same database, for the modules that use it.
   const uses = (module: ServerModule) => [...module.manifest.requires ?? [], ...module.manifest.optional ?? []].some((token) => token.key === COLLABORATION_STORAGE.key);
   if (loaded.some(uses)) {
@@ -458,6 +497,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     // deployment turns accounts on, the first person to sign in becomes them, files and ownership alike.
     const now = Date.now();
     if (config.worker !== "only" && !await database.organization.member(DEFAULT_WORKSPACE, LOCAL_USER)) await database.organization.putMember(DEFAULT_WORKSPACE, LOCAL_USER, "owner", "active", "local", now);
+    // That one person still sees what their own agent did, and undoes it, in My agents (AGP-040).
+    loaded.push(localAgents);
   } else loaded.push(...accounts);
 
   const app = fastify({
@@ -549,6 +590,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
+  // A request and its events reach whoever asked it and whoever may decide it now, and nobody else.
+  host.find(AUTHORIZATION)?.register(requestResourceResolver(requests));
 
   async function status() {
     const report: ServerStatus = { ok: true, modules: {} };
@@ -559,7 +602,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   }
 
   // How agents are to work with the workspace, versioned with this server: MCP's instructions and the skills (AGF-018).
-  const guidance = loadSkills(version);
+  const guidance = { instructions: loadInstructions(version), skills };
   const results = createResultStore(database.work.idempotency);
 
   // The host's own capabilities: what the server can do, and which modules it has.
@@ -599,7 +642,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
     run: async (_input, context) => {
       const off = await modulesOff(context.workspace);
-      return [...available, ...(hasAccounts ? accounts : [])].map(({ manifest }) => ({
+      return [...available, ...(hasAccounts ? accounts : [localAgents])].map(({ manifest }) => ({
         id: manifest.id, version: manifest.version, ...serviceLabels[manifest.id],
         state: manifest.state === "planned" ? "planned" : host.started.some(({ module }) => module.manifest.id === manifest.id) ? "running" : "not_loaded",
         requires: (manifest.requires ?? []).map((entry) => entry.key), provides: (manifest.provides ?? []).map((entry) => entry.key),
@@ -656,7 +699,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
       delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null, modulesOff, apps: Boolean(identity?.delegation),
       enabledOrigins: async organization => await configuration.value<string[]>("workspace.embedOrigins", { organization }) ?? [],
     });
-    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...skillCapabilities(guidance.skills, version), ...resultCapabilities(() => registry, results)]);
+    registry.register([...own, ...embed, ...taskCapabilities(tasks), ...requestCapabilities(requests), ...subscriptionCapabilities(subscriptions), ...operationsCapabilityList(hold, journal), ...clusterCapabilities(cluster), enableCapability(config, keys, () => events), ...skillCapabilities(skills, version), ...resultCapabilities(() => registry, results)]);
     // A capability that breaks the catalog's rules stops the server here, with the reasons.
     for (const { running } of host.started) registry.register(running.capabilities ?? []);
   } catch (error) {
@@ -753,6 +796,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const runWorker = () => startWorker({
       tasks, events, idempotency: database.work.idempotency, intervalMs: config.workerInterval, keepAlive: config.worker === "only", onError: (error) => log.error("The worker failed at a task.", errorFields(error)),
       async purge(now) {
+        // Requests nobody decided within their life pass to their next deciders or lapse; decided ones are kept a quarter.
+        await requests!.sweep(now);
+        await database.work.requests.purge(now - 90 * DAY);
         await database.work.tasks.purge(now - 7 * DAY);
         await database.work.outbox.purge(now - 30 * DAY);
         await database.work.subscriptions.purge(now - 30 * DAY);

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit } from "./support/accounts";
+import { organizationDetails, api, call, closeAccounts, make, PAGE, prepareAccounts, remove, visit, organizationName } from "./support/accounts";
 
 /*
  * Apps and programs signing in (K1; modules/identity/server/apps.ts), on the server with accounts. Grace gives an
@@ -245,14 +245,15 @@ test("Grace selects the acts and their durations (AGP-030, AGP-032), allows an a
   expect((await listing.json()).detail.resolution).toBe("approve_yourself");
 
   await grace.setViewportSize({ width: 1440, height: 900 });
-  // In her account menu she finds the app and removes its access; its next call is refused.
+  // In her account menu she opens My agents, finds the app and disconnects it; its next call is refused.
   await visit(grace, "#/files");
   await grace.getByRole("button", { name: /^Account: Grace Hopper/ }).click();
-  await grace.getByRole("button", { name: "Apps with access to your account" }).click();
-  const dialog = grace.getByRole("dialog", { name: "Apps with access to your account" });
-  await expect(dialog.getByText(name, { exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: `Remove the access of ${name}` }).click();
-  await expect(dialog.getByText(name, { exact: true })).toHaveCount(0);
+  await grace.getByRole("link", { name: "My agents", exact: true }).click();
+  await expect(grace.getByRole("heading", { name: "My agents", level: 1 })).toBeVisible();
+  const connected = grace.getByRole("region", { name, exact: true });
+  await expect(connected).toBeVisible();
+  await connected.getByRole("button", { name: `Disconnect ${name} in ${await organizationName(grace)}`, exact: true }).click();
+  await expect(connected).toHaveCount(0);
   expect((await app.get(api("files"))).status()).toBe(401);
 
   // A program without a browser shows a code; Grace confirms it on the page, and the program gets its tokens.

@@ -1,15 +1,14 @@
 import { A2A_VERSION, AGENT_TEXT_LIMIT, type AgentState } from "@open-workspace/automation-contracts/agents";
 
 /*
- * The workspace as a client of an outside agent, over the Agent2Agent protocol (A2A) 1.0, JSON-RPC binding (F4). Only
- * what the step "Send to an agent" needs: `SendMessage` with a text part and a data part, and `GetTask` to follow a
- * task that had not finished. Followed from the A2A 1.0 specification as it was read for this package (method names,
+ * The workspace as a client of an outside agent, over the Agent2Agent protocol (A2A) 1.0, JSON-RPC binding.
+ * Flows and Chat send a message and follow a task that has not finished. Chat can also cancel a task.
+ * Followed from the A2A 1.0 specification as it was read for this package (method names,
  * the `A2A-Version` header, `ROLE_USER`, parts as `{ text }` and `{ data }`, `TASK_STATE_*`, the result as `{ task }`
  * or `{ message }`, and the A2A error codes); it was not checked against another implementation of A2A.
  *
  * What an agent answers is data: it is checked for the shapes below and nothing else is taken from it. Its text and
- * values become the step's output; nothing it says is followed, and none of it is put into a message of the
- * workspace's own (an error names the JSON-RPC code, never the agent's words).
+ * values become the step's output. Chat can show its text as an app's reply. An error names the JSON-RPC code.
  */
 
 export const A2A_HEADER = "a2a-version";
@@ -18,12 +17,12 @@ export const A2A_HEADER = "a2a-version";
 export type Part = { text: string; mediaType?: string } | { data: unknown; mediaType?: string } | { url: string; mediaType?: string; filename?: string } | { raw: string; mediaType?: string; filename?: string };
 
 /** The JSON-RPC request that sends a message. */
-export function sendMessage(request: { id: string; messageId: string; text: string; data?: Record<string, unknown>; contextId?: string }) {
+export function sendMessage(request: { id: string; messageId: string; text: string; data?: Record<string, unknown>; contextId?: string; taskId?: string }) {
   const parts: Part[] = [{ text: request.text, mediaType: "text/plain" }, ...(request.data ? [{ data: request.data, mediaType: "application/json" }] : [])];
   return {
     jsonrpc: "2.0", id: request.id, method: "SendMessage",
     params: {
-      message: { messageId: request.messageId, role: "ROLE_USER", parts, ...(request.contextId ? { contextId: request.contextId } : {}) },
+      message: { messageId: request.messageId, role: "ROLE_USER", parts, ...(request.contextId ? { contextId: request.contextId } : {}), ...(request.taskId ? { taskId: request.taskId } : {}) },
       configuration: { acceptedOutputModes: ["text/plain", "application/json"] },
     },
   };
@@ -31,6 +30,13 @@ export function sendMessage(request: { id: string; messageId: string; text: stri
 
 /** The JSON-RPC request that reads a task again. */
 export const getTask = (id: string, task: string) => ({ jsonrpc: "2.0", id, method: "GetTask", params: { id: task } });
+
+/** The requester stopped the workspace task that owns this A2A task. */
+export const cancelTask = (id: string, task: string) => ({ jsonrpc: "2.0", id, method: "CancelTask", params: { id: task } });
+
+/** Find an accepted initial message whose response was lost, without starting work again. */
+export const listContextTasks = (id: string, contextId: string) => ({ jsonrpc: "2.0", id, method: "ListTasks",
+  params: { contextId, pageSize: 2, historyLength: 0, includeArtifacts: false } });
 
 /** What an agent answered, as the step reads it. */
 export type AgentAnswer =
@@ -50,6 +56,20 @@ const STATES: Record<string, AgentState> = {
 export class NotA2a extends Error {}
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export function readContextTask(body: unknown, id: string, contextId: string): AgentAnswer | undefined {
+  if (!isObject(body) || body.jsonrpc !== "2.0" || body.id !== id) throw new NotA2a("The agent did not answer this task lookup.");
+  if (body.error) return readAnswer(body, id);
+  const list = body.result;
+  if (!isObject(list) || !Array.isArray(list.tasks) || (list.nextPageToken !== undefined && list.nextPageToken !== "")
+    || (list.totalSize !== undefined && list.totalSize !== list.tasks.length) || list.tasks.length > 1) {
+    throw new NotA2a("The agent did not identify a single task for this mention.");
+  }
+  if (!list.tasks.length) return;
+  const task: unknown = list.tasks[0];
+  if (!isObject(task) || task.contextId !== contextId) throw new NotA2a("The agent returned a task from another context.");
+  return readAnswer({ ...body, result: { id: task.id, contextId, status: { state: isObject(task.status) ? task.status.state : undefined } } }, id);
+}
+
 const optionalText = (value: unknown, what: string) => {
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new NotA2a(`${what} is not text.`);
@@ -96,7 +116,7 @@ export function readAnswer(body: unknown, id: string): AgentAnswer {
     return { kind: "result", state: "completed", ...(typeof message.taskId === "string" ? { task: message.taskId } : {}), ...(optionalText(message.contextId, "contextId") ? { contextId: message.contextId as string } : {}), text: joined(text), data };
   }
   if (!task || typeof task.id !== "string" || !task.id) throw new NotA2a("The answer is neither a task nor a message.");
-  if (!isObject(task.status) || typeof task.status.state !== "string" || !(task.status.state in STATES)) throw new NotA2a("The task has no state A2A 1.0 names.");
+  if (!isObject(task.status) || typeof task.status.state !== "string" || !Object.hasOwn(STATES, task.status.state)) throw new NotA2a("The task has no state A2A 1.0 names.");
   const state = STATES[task.status.state];
   const text: string[] = [];
   const data: unknown[] = [];

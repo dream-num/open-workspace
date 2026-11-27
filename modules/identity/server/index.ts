@@ -5,6 +5,8 @@ import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
 import { AUDIT_LOG, type AuditRepository } from "@open-workspace/server-core/audit";
 import { SERVICE_ACCOUNTS, type ServiceAccounts } from "@open-workspace/server-core/service-accounts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
+import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
@@ -36,7 +38,12 @@ import { IDENTITY, LOCAL_USER, type Identity } from "@open-workspace/server-core
 import { chosen, MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { SettingError, type RunningModule, type ServerContext, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { appCapabilities, appSettings, appsServer } from "./apps.ts";
+import { join } from "node:path";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
+import { MENTIONABLE, type Mentionable } from "@open-workspace/server-core/mentionable";
+import { MENTION_TASK_RECORD, TASK_BEARER, TASK_CREDENTIALS, type AuthenticateTaskBearer, type ReadMentionTask, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import { grantStore } from "./grant-store.ts";
 import { APPS_REPOSITORY, type AppsRepository } from "./apps-repository.ts";
 import { oidcProvider } from "./oidc.ts";
@@ -45,9 +52,11 @@ import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, ty
 import { serviceAccountSettings } from "./service-accounts.ts";
 import { ownAccounts, ownAccountSettings } from "./own-accounts.ts";
 import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
-import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
+import { secretKey, SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { agentAccounts } from "./agents.ts";
+import { myAgentEvents, myAgents } from "./my-agents.ts";
+import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { signInServiceSettings } from "./openid.ts";
 import { signInServiceEvents } from "@open-workspace/core/sign-in-service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
@@ -115,12 +124,14 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER],
       configuration: [chatDeliveryRetention, platformLinkLifetime, ...grantSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
+      // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+      services.find(SERVER_SKILLS)?.add("identity", new URL("../skills/", import.meta.url));
       const catalog = services.find(CAPABILITIES);
       const apps = services.find(APPS_REPOSITORY);
       const repository = services.find(CHAT_PLATFORM_REPOSITORY);
@@ -128,14 +139,36 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       const signIn = accounts(context.config, services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS), {
         catalog, apps, configuration: services.find(CONFIGURATION), events: services.find(EVENTS), audit: services.find(AUDIT_LOG), installation,
         secrets: services.find(SECRETS), mail: services.find(OUTBOUND_MAIL),
+        readTask: async (workspace, task, purpose) => services.find(MENTION_TASK_RECORD)?.(workspace, task, purpose),
+        mentionable: () => services.find(MENTIONABLE), authorization: () => services.find(AUTHORIZATION),
       });
       services.provide(IDENTITY, signIn.identity);
+      services.provide(TASK_CREDENTIALS, signIn.taskCredentials);
+      services.provide(TASK_BEARER, signIn.authenticateTask);
       services.provide(SERVICE_ACCOUNTS, signIn.serviceAccounts);
+      // Those who answer for a service account decide what a rule asks first of it (decision 0056, AGP-033).
+      if (apps) services.find(REQUESTS)?.registerManagers({
+        type: SERVICE_ACCOUNT_RESOURCE,
+        managedBy: async (caller) => (await apps.serviceAccountsIn(caller.workspace)).filter((account) => account.responsible === caller.actor.id && account.state === "active").map((account) => account.id),
+        async people(workspace, id) {
+          const account = await apps.serviceAccount(id);
+          return account && account.workspace === workspace ? [account.responsible] : [];
+        },
+      });
       // People's approved browsers (EN2): without a store of them, no browser stands and none is approved.
       services.provide(BROWSER_KEYS, signIn.browsers ?? noBrowsers);
       // People's Workspace Agents: accounts bound to their person, which sign in nowhere (decision 0032).
-      services.provide(AGENT_ACCOUNTS, agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS)));
+      const agents = agentAccounts(services.get(ACCOUNTS_REPOSITORY), services.find(MEMBERSHIPS));
+      services.provide(AGENT_ACCOUNTS, agents);
       const running = signIn.serve(context);
+      // My agents (AGP-040): each person's agents, what each may do and what each did, from the grants and the audit
+      // record kept here. Whoever runs the inside agent adds to it when asked, and is looked up only then.
+      if (catalog) {
+        running.capabilities = [...running.capabilities ?? [], ...myAgents({
+          registry: catalog, audit: services.find(AUDIT_LOG), apps, agents, memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, serviceAccounts: signIn.serviceAccounts,
+          tasks: services.find(TASKS), events: services.find(EVENTS), feed: () => services.find(INSIDE_AGENT_FEED),
+        }).capabilities];
+      }
       const platforms = services.find(CHAT_PLATFORMS);
       const secrets = services.find(SECRETS);
       const events = services.find(EVENTS);
@@ -181,6 +214,25 @@ const platformWork: ServerModule = {
   },
 };
 
+/**
+ * My agents where the workspace has no accounts (AGP-040: "in a deployment of one person"). The accounts module is
+ * not loaded there, so nothing signs in and no app holds a grant; the one person still has an agent of their own
+ * when a module runs one, and reads and undoes what it did. The server entry loads this in its place.
+ */
+export const localAgents: ServerModule = {
+  manifest: { id: "identity", version: "0.1.0", platform: 1, essential: true, optional: [CAPABILITIES, MEMBERSHIPS, EVENTS, AUDIT_LOG, TASKS, INSIDE_AGENT_FEED], events: myAgentEvents },
+  start(_context, services) {
+    const catalog = services.find(CAPABILITIES);
+    if (!catalog) return {};
+    return { capabilities: myAgents({
+      registry: catalog, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS) ?? everyoneInFirst, tasks: services.find(TASKS), events: services.find(EVENTS),
+      // No account is kept of anyone here: no agent's, to pause, and no service's.
+      agents: { forPerson: async () => undefined, pause: async () => undefined }, serviceAccounts: { of: async () => undefined, people: async () => [] },
+      feed: () => services.find(INSIDE_AGENT_FEED),
+    }).capabilities };
+  },
+};
+
 export function accountModules(installation?: InstallationSessions): ServerModule[] {
   return [installation ? accountModule(installation) : identity, chatPlatformNotices, platformWork];
 }
@@ -213,8 +265,8 @@ const everyoneInFirst: Memberships = {
  * started the server, when the settings do not add up to a way of signing in.
  */
 export function accounts(config: Config, repository: AccountsRepository, memberships: Memberships = everyoneInFirst,
-  extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail } = {}):
-  { identity: Identity; sessionCookie: string; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
+  extra: { catalog?: CapabilityRegistry; apps?: AppsRepository; configuration?: ConfigurationService; events?: Events; audit?: AuditRepository; installation?: InstallationSessions; secrets?: SecretStore; mail?: OutboundMail; readTask?: ReadMentionTask; mentionable?: () => Mentionable | undefined; authorization?: () => Authorization | undefined } = {}):
+  { identity: Identity; sessionCookie: string; taskCredentials: TaskCredentials; authenticateTask: AuthenticateTaskBearer; serviceAccounts: ServiceAccounts; browsers?: BrowserKeys; serve(context: ServerContext): RunningModule } {
   const installation = extra.installation;
   if (!installation && !WITH_ACCOUNTS.includes(config.auth)) {
     throw new SettingError(planned.includes(config.auth)
@@ -328,7 +380,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
   const apps = extra.apps && appsServer({
     page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf,
-    secrets: extra.secrets,
+    secrets: extra.secrets, readTask: extra.readTask, mentionable: extra.mentionable, authorization: extra.authorization,
+    taskKey: () => secretKey(config.secretKey, join(config.data, "secret.key")),
     // A tool signing the person out ends this browser's session, as signing out on the page does (K8).
     async endSession(request) {
       const token = readCookie(request.headers.cookie, sessionCookie);
@@ -541,7 +594,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       browserSide?.serve(app);
       return {
         capabilities: [
-          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
+          ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
         ],
         notes: () => installation ? [] : [
@@ -552,5 +605,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
       };
     },
   };
-  return { identity, sessionCookie, serviceAccounts, ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
+  const taskCredentials = apps?.taskCredentials ?? {
+    async end() {}, async grantItems() { return []; }, async consentUrl() { return undefined; },
+    async reference() { throw new SettingError("Task credentials require the store of apps."); },
+  };
+  return { identity, sessionCookie, serviceAccounts, taskCredentials, authenticateTask: apps?.authenticateTask ?? (async () => undefined),
+    ...(browserSide ? { browsers: browserSide.keys } : {}), serve: signIn.serve };
 }

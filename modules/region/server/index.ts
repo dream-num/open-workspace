@@ -12,6 +12,7 @@ import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY, residencyActions, type ResidencyAction } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
@@ -450,10 +451,12 @@ export function tellPolicyChanges(configuration: ConfigurationService, events: E
 export const region: ServerModule = {
   manifest: {
     id: "region", version: "0.1.0", platform: PLATFORM_API, essential: true,
-    requires: [REGION_REPOSITORY, CONFIGURATION, EVENTS, TASKS], optional: [AUDIT_LOG, REGION_TRANSPORT, TIME], provides: [REGION_POLICY],
+    requires: [REGION_REPOSITORY, CONFIGURATION, EVENTS, TASKS], optional: [AUDIT_LOG, REGION_TRANSPORT, TIME, SERVER_SKILLS], provides: [REGION_POLICY],
     configuration: regionSettings, events: regionEvents,
   },
   async start(_context, services) {
+    // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
+    services.find(SERVER_SKILLS)?.add("region", new URL("../skills/", import.meta.url));
     const repository = services.get(REGION_REPOSITORY);
     const configuration = services.get(CONFIGURATION);
     const events = services.get(EVENTS);

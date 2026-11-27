@@ -64,3 +64,24 @@ export const chatPlatformLinksMigration: Migration = {
   sqlite: linkTables("INTEGER", "length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*'"),
   postgres: linkTables("BIGINT", "token_hash ~ '^[0-9a-f]{64}$'"),
 };
+
+// A connector declares the credentials an installation keeps (AP9), so the two fixed references give way to one
+// JSON object by credential id: `{"ref": …}` for a secret in the secret store, `{"value": …}` for what is no secret.
+// Nothing was released with the two columns, so what they held is not carried over: the secrets they named, a
+// signing secret and a bot token each a reference `secret:<id>` into the secret store, are removed with them, so that
+// no credential outlives the only reference to it.
+const credentials = `
+  ALTER TABLE chat_platform_installations ADD COLUMN credentials TEXT NOT NULL DEFAULT '{}';
+  DELETE FROM secrets WHERE id IN (
+    SELECT substr(signing_ref, 8) FROM chat_platform_installations WHERE signing_ref LIKE 'secret:%'
+    UNION SELECT substr(token_ref, 8) FROM chat_platform_installations WHERE token_ref LIKE 'secret:%'
+  );
+  ALTER TABLE chat_platform_installations DROP COLUMN signing_ref;
+  ALTER TABLE chat_platform_installations DROP COLUMN token_ref;
+`;
+
+export const chatPlatformCredentialsMigration: Migration = {
+  id: 257, name: "identity: a chat installation's credentials by the ids its connector declares", sqlite: credentials, postgres: credentials,
+  // It drops the two columns, which this release no longer reads.
+  removes: { since: "0.1.0" },
+};

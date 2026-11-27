@@ -1,4 +1,4 @@
-import type { DocumentLocaleRecord, ExportRecord } from "@open-workspace/office-server/repository";
+import type { DocumentLocaleRecord, DocumentReviewRecord, ExportRecord, WorktreeRecord } from "@open-workspace/office-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -40,7 +40,48 @@ export const officeMigration: Migration = {
   id: 176, name: "office: a document's own locale and the context of each export",
   sqlite: tables("INTEGER"), postgres: tables("BIGINT"),
 };
-export const officeTables = ["office_document_locales", "office_exports"] as const;
+
+/*
+ * "Agent changes need review" (AP5; AGP-050 to AGP-053). A document's setting, one row per document that ever had it
+ * changed, with the people who may merge as JSON text. The record of each worktree: the columns it is found by, the
+ * document, its author and the task it belongs to, and who wrote, submitted, reviewed, merged or discarded it as JSON
+ * text. A worktree's content is the Univer SDK's Worktree service's, not here.
+ */
+const reviewTable = (big: string) => `
+  CREATE TABLE office_document_reviews (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    reviewers TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    disabled_at ${big},
+    updated_at ${big} NOT NULL,
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, file_id)
+  );
+`;
+const worktreeTable = (big: string) => `
+  CREATE TABLE office_worktrees (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    author TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    base_revision ${big} NOT NULL,
+    record TEXT NOT NULL,
+    created_at ${big} NOT NULL,
+    updated_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX office_worktrees_file ON office_worktrees (workspace_id, file_id, created_at);
+`;
+/** AP5's two steps, both additions: a document without a row has the setting off, and no worktree. */
+export const officeReviewMigrations: Migration[] = [
+  { id: 255, name: "office: a document's \"Agent changes need review\" setting", sqlite: reviewTable("INTEGER"), postgres: reviewTable("BIGINT") },
+  { id: 256, name: "office: the record of a document's worktrees", sqlite: worktreeTable("INTEGER"), postgres: worktreeTable("BIGINT") },
+];
+export const officeTables = ["office_document_locales", "office_exports", "office_document_reviews", "office_worktrees"] as const;
 
 export interface LocaleRow {
   workspace_id: string; file_id: string; content_language: string; calculation_locale: string; calculation_time_zone: string; origin: string;
@@ -63,3 +104,31 @@ export const exportValues = (record: ExportRecord) => {
   return [workspace, id, record.source, record.file, JSON.stringify(kept), record.askedAt];
 };
 export const exportRow = (row: ExportRow): ExportRecord => ({ ...JSON.parse(row.record), workspace: row.workspace_id, id: row.id, file: row.file_id });
+
+export interface ReviewRow {
+  workspace_id: string; file_id: string; enabled: number | string; reviewers: string; version: number | string;
+  disabled_at: number | string | null; updated_at: number | string; updated_by: string;
+}
+export const reviewValues = (record: DocumentReviewRecord) => [
+  record.workspace, record.file, record.enabled ? 1 : 0, JSON.stringify(record.reviewers), record.version, record.disabledAt ?? null, record.updatedAt, record.updatedBy,
+];
+export const reviewRow = (row: ReviewRow): DocumentReviewRecord => ({
+  workspace: row.workspace_id, file: row.file_id, enabled: Number(row.enabled) === 1, reviewers: JSON.parse(row.reviewers), version: Number(row.version),
+  ...(row.disabled_at !== null ? { disabledAt: Number(row.disabled_at) } : {}), updatedAt: Number(row.updated_at), updatedBy: row.updated_by,
+});
+
+export interface WorktreeRow {
+  workspace_id: string; id: string; file_id: string; state: string; author: string; scope: string; base_revision: number | string; record: string;
+  created_at: number | string; updated_at: number | string;
+}
+/** The steps of a worktree, which are read whole and never searched, as JSON text. */
+const stepsOf = ({ task, written, submitted, reviewed, merged, discarded }: WorktreeRecord) => JSON.stringify({ task, written, submitted, reviewed, merged, discarded });
+export const worktreeValues = (record: WorktreeRecord) => [
+  record.workspace, record.id, record.file, record.state, record.author, record.scope, record.baseRevision, stepsOf(record), record.written.at, record.updatedAt,
+];
+/** What a change of state writes, before the keys it is found by. */
+export const worktreeChange = (record: WorktreeRecord) => [record.state, stepsOf(record), record.updatedAt];
+export const worktreeRow = (row: WorktreeRow): WorktreeRecord => ({
+  ...JSON.parse(row.record), workspace: row.workspace_id, id: row.id, file: row.file_id, state: row.state as WorktreeRecord["state"],
+  author: row.author, scope: row.scope, baseRevision: Number(row.base_revision), updatedAt: Number(row.updated_at),
+});

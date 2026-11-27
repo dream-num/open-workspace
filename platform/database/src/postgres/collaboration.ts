@@ -3,6 +3,7 @@ import { migratePostgresCore, PostgresDatabaseAdapter } from "@univerjs-pro/coll
 import { PostgresS3DatabaseAdapter } from "@univerjs-pro/collaboration-database-postgres-s3";
 import { PostgresFileDatabaseAdapter } from "@univerjs-pro/collaboration-file-database-postgres";
 import { PostgresHistoryDatabaseAdapter } from "@univerjs-pro/collaboration-history-database-postgres";
+import { PostgresWorktreeDatabaseAdapter } from "@univerjs-pro/collaboration-worktree-database-postgres";
 import type { CollaborationStorage } from "@open-workspace/office-server/storage";
 import { univerFileBlobs, univerPrefix, type CollaborationObjects } from "../objects.ts";
 import type { PostgresDatabase } from "./database.ts";
@@ -33,10 +34,12 @@ export async function postgresCollaboration(database: PostgresDatabase, objects?
   const files = await PostgresFileDatabaseAdapter.create({ pool });
   const history = await PostgresHistoryDatabaseAdapter.create({ pool });
   const comments = await PostgresCommentDatabaseAdapter.create({ pool });
+  // Worktrees (AP5) on the same pool; the adapter makes and checks its own tables.
+  const worktrees = await PostgresWorktreeDatabaseAdapter.create({ pool });
   const notes = objects && coreInPostgres
     ? ["The blocks of sheets stay in PostgreSQL: its collaboration tables were made before the deployment had an object store. Files and conversions are kept in the object store."]
     : [];
   // The adapters hold nothing of their own: the pool is the workspace's, and ends with it; the object store's client
   // is the workspace's too.
-  return { database: documents, files, history, comments, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
+  return { database: documents, files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}), notes, close: async () => {} };
 }

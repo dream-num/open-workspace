@@ -38,6 +38,21 @@ export function taskRepositoryContract(name: string, make: () => TaskRepository 
     assert.equal(await store.get("t2"), undefined);
   });
 
+  test(`${name}: a waiting task is woken, and a task in any other state is left as it is (AP3)`, async () => {
+    const store = await make();
+    await store.add(base("waits"));
+    await store.add(base("queued", { createdAt: 200, runAfter: 9000 }));
+    await store.take("waits", "w:1", 1000, 10_000);
+    assert.equal(await store.wake("waits", 1100), false, "a running task is not waiting");
+    await store.reschedule("waits", "w:1", { state: "waiting", runAfter: 50_000, waitingFor: "A decision on request r1." });
+    assert.deepEqual((await store.due("test", 2000, 10)).map((task) => task.id), []);
+    assert.equal(await store.wake("waits", 2000), true);
+    assert.equal(await store.wake("queued", 2000), false);
+    assert.equal(await store.wake("nobody", 2000), false);
+    assert.deepEqual((await store.due("test", 2000, 10)).map((task) => task.id), ["waits"]);
+    assert.equal((await store.get("waits"))?.waitingFor, "A decision on request r1.");
+  });
+
   test(`${name}: the tasks a removed machine held go back at once, and it can neither renew nor finish them (N2)`, async () => {
     const store = await make();
     await store.add(base("held", { createdAt: 100 }));

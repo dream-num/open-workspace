@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import type { ActivityView, AgentStatus, ProposalView } from "@open-workspace/copilot-contracts";
+import type { AgentStatus, ProposalView } from "@open-workspace/copilot-contracts";
 
 /*
- * The agent's work on its own as the page shows it (WA2): its status, the proposals waiting and the activity, read by
+ * The agent's work on its own as the page shows it (WA2): its status and the proposals waiting, read by
  * their capabilities and read again when the live channel brings an event about the agent, or every half minute while
  * it works, so the Agent page and the panel's line about background work follow it.
  */
 
 /**
  * The events that change what the page shows: Copilot's, which the live channel brings only to the person whose agent
- * or conversation they are about (the agent's acts, proposals, undoing, stop and failures, and the end of its runs).
+ * or conversation they are about (the agent's acts, proposals, stop and failures, and the end of its runs).
  */
 export const workEvents = ["copilot.*"];
 
@@ -40,14 +40,6 @@ export function useProposals() {
   useEffect(() => { void load(); }, [load]);
   useLiveEvents(workEvents, () => void load(), () => void load());
   return { proposals, load };
-}
-
-export function useActivity() {
-  const [activity, setActivity] = useState<ActivityView[]>();
-  const load = useCallback(() => callCapability<ActivityView[]>("copilot.activity.list", { limit: 50 }).then(setActivity, () => setActivity([])), []);
-  useEffect(() => { void load(); }, [load]);
-  useLiveEvents(workEvents, () => void load(), () => void load());
-  return { activity, load };
 }
 
 /** The person's agent's name and whether proactive mode is on, kept for the launcher's entry (WAT-19). */

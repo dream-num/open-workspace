@@ -7,15 +7,16 @@ import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { appPath, errorText } from "./shell";
 import { filesPlace } from "./storage";
-import { Building, Check, KeyRound, LogOut, MailPlus, Monitor, Smartphone, X } from "./ui/icons";
+import { Building, Check, LogOut, MailPlus, Monitor, Smartphone, X } from "./ui/icons";
 
 /**
  * What the account menu shows once it is opened (AccountMenu.tsx): with accounts, the person who signed in, the
- * organization they work in and the others they belong to, the invitations waiting for them, the apps with access to
- * their account, and where they sign out. A workspace of one's own has one person and no accounts; it says so instead.
+ * organization they work in and the others they belong to, the invitations waiting for them, the pages modules add
+ * for the person's own settings (My agents, with the apps that have access to their account, among them), and where
+ * they sign out. A workspace of one's own has one person and no accounts; it says so instead.
  * It loads with the first opening, so that the script every visit starts with stays small.
  */
-export default function AccountPanel({ onApps }: { onApps: () => void }) {
+export default function AccountPanel() {
   const t = useT();
   const who = useSession();
   const [failure, setFailure] = useState("");
@@ -61,7 +62,6 @@ export default function AccountPanel({ onApps }: { onApps: () => void }) {
       {failure && <p className="account-note" role="alert">{failure}</p>}
       {current && apps().filter((app) => app.account?.() && !turnedOff(app, who?.servicesOff)).map((app) =>
         <a className="account-row" key={app.id} href={appPath(app)}><app.icon size={24}/>{appName(app)}</a>)}
-      {withAccounts && <button type="button" className="account-row" onClick={onApps}><KeyRound size={24}/>{t("workspace.appsWithAccess")}</button>}
       {withAccounts
         ? <button type="button" className="account-row" onClick={() => void signOut()}><LogOut size={24}/>{t("workspace.signOut")}</button>
         : <p className="account-note">{t("workspace.thisWorkspaceHasNoAccountsEveryone")}</p>}

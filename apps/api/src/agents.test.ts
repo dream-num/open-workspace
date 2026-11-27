@@ -108,6 +108,65 @@ scenario("the skills come with the server's version, by the skills extension, as
   assert.equal(JSON.parse(tool.content[0].text).text, read);
 });
 
+scenario("a skill for administrators is listed and read by an administrator, over HTTP and MCP, and does not exist for a member (X9, AGF-018)", async (context, variables) => {
+  const { mcp, person, app, capability } = await accountsServer(context, variables);
+  const ada = await person("ada", "member");
+  const grace = await person("grace", "admin");
+  type Listed = { name: string; audience: string; version: string }[];
+  const names = (listed: Listed) => listed.map((skill) => skill.name);
+  const administration = ["admin-agent-rules", "admin-apps", "admin-models", "admin-sign-in", "admin-slack", "admin-workspace-mail"];
+
+  // Over HTTP: added by the parts that own them, with no list edited, and only for whoever administers.
+  const forGrace = (await capability("workspace.skills.list", {}, grace)).body as Listed;
+  for (const name of [...administration, "core", "documents", "sheets"]) assert.ok(names(forGrace).includes(name), name);
+  assert.ok(forGrace.every((skill) => skill.version === version));
+  assert.equal(forGrace.find((skill) => skill.name === "admin-slack")?.audience, "administrators");
+  const forAda = (await capability("workspace.skills.list", {}, ada)).body as Listed;
+  assert.deepEqual(names(forAda), ["core", "documents", "sheets"]);
+  const read = await capability("workspace.skills.get", { name: "admin-slack" }, grace);
+  assert.equal(read.status, 200);
+  assert.match(read.body.text, /`identity\.platform\.installation\.create`/);
+  assert.match(read.body.text, /Never ask for a secret/);
+  // For a member it is a name nobody has, answered as one, and the names it offers instead are the member's.
+  const refused = await capability("workspace.skills.get", { name: "admin-slack" }, ada);
+  assert.equal(refused.status, 404);
+  assert.equal(refused.body.message, "There is no skill admin-slack.");
+  assert.deepEqual(refused.body.detail.allowed.name, ["core", "documents", "sheets"]);
+
+  // Over MCP: the skills extension, the resources and the tool, by the app's grant.
+  const as = async (headers: Headers) => {
+    const ask = async (method: string, params: object = {}) => (await mcp(method, params, headers, ADDRESS)).body;
+    return {
+      ask,
+      extension: ((await ask("skills/list")).result.skills as { frontmatter: { name: string } }[]).map((skill) => skill.frontmatter.name),
+      resources: ((await ask("resources/list")).result.resources as { name: string }[]).map((resource) => resource.name),
+    };
+  };
+  const administering = await as((await app("Grace's agent", grace, "read write administer")).headers);
+  for (const name of administration) {
+    assert.ok(administering.extension.includes(name), name);
+    assert.ok(administering.resources.includes(name), name);
+  }
+  const uri = "skill://open-workspace/admin-slack/SKILL.md";
+  assert.equal((await administering.ask("skills/get", { uri })).result.skill.uri, uri);
+  const text = (await administering.ask("resources/read", { uri })).result.contents[0].text as string;
+  assert.match(text, /`identity_platform_installation_create`/);
+  const tool = (await administering.ask("tools/call", { name: "workspace_skills_get", arguments: { name: "admin-slack" } })).result as Result;
+  assert.equal(JSON.parse(tool.content[0].text).text, text);
+
+  // An administrator's app that was not given administration is told no more than a member's.
+  for (const headers of [(await app("Grace's reader", grace, "read")).headers, (await app("Ada's agent", ada, "read")).headers]) {
+    const member = await as(headers);
+    assert.deepEqual(member.extension, ["core", "documents", "sheets"]);
+    assert.deepEqual(member.resources, ["core", "documents", "sheets"]);
+    assert.equal((await member.ask("skills/get", { uri })).error.code, -32602);
+    assert.match((await member.ask("resources/read", { uri })).error.message, /There is no resource/);
+    const hidden = (await member.ask("tools/call", { name: "workspace_skills_get", arguments: { name: "admin-slack" } })).result as Result;
+    assert.equal(hidden.isError, true);
+    assert.equal(hidden.structuredContent?.code, "not_found");
+  }
+});
+
 scenario("a range on a sheet that is not there names the field, lists the sheets there are and hints at the lookup; the next call succeeds (AGT-14)", async (context, variables) => {
   const { mcp, person, app } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const ada = await person("ada", "member");
@@ -229,25 +288,33 @@ scenario("separate grants can repeat their own writes while a one-time subscript
   assert.equal(await folder(a.headers, "First plans"), first);
   assert.equal(await folder(b.headers, "Second plans"), second);
   const input = { address: "http://127.0.0.1:12345/events", types: ["files.file.created"], resource: { type: "drive.file", id: first } };
-  const noKey = await invoke(a.headers, "workspace_subscription_create", input);
+  // Sending events to an outside address is asked about first: Ada confirms each operation, and the same call then runs.
+  const confirmed = async (given: object) => {
+    const asked = await invoke(a.headers, "workspace_subscription_create", given);
+    assert.deepEqual([asked.isError, asked.structuredContent.detail.resolution, asked.structuredContent.detail.request.state], [true, "approve_yourself", "waiting"]);
+    assert.equal((await capability("workspace.request.decide", { id: asked.structuredContent.detail.request.id, decision: "approve" }, ada)).status, 200);
+    return invoke(a.headers, "workspace_subscription_create", given);
+  };
+  const noKey = await confirmed(input);
   assert.ok(!noKey.isError);
-  const initial = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
+  const initial = await confirmed({ ...input, idempotencyKey: "notify" });
   assert.ok(!initial.isError);
   const subscription = JSON.parse(initial.content[0].text);
   assert.ok(typeof subscription.secret === "string" && subscription.secret.length > 20);
   const again = await invoke(a.headers, "workspace_subscription_create", { ...input, idempotencyKey: "notify" });
   assert.equal(again.structuredContent.code, "conflict");
+  // Each confirmed creation ran under its confirmation's own key, and neither receipt keeps the one-time secret.
   const sql = "SELECT output FROM idempotency_keys WHERE capability = 'workspace.subscription.create'";
   if (variables.WORKSPACE_DATABASE === "postgres") {
     const { Client } = await import("pg");
     const client = new Client({ connectionString: variables.WORKSPACE_DATABASE_URL });
     await client.connect();
-    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null"]); }
+    try { assert.deepEqual((await client.query(sql)).rows.map(row => row.output), ["null", "null"]); }
     finally { await client.end(); }
   } else {
     const { default: Database } = await import("libsql");
     const db = new Database(join(variables.WORKSPACE_DATA, "workspace.sqlite"), { readonly: true });
-    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null"]); }
+    try { assert.deepEqual((db.prepare(sql).all() as { output: string }[]).map(row => row.output), ["null", "null"]); }
     finally { db.close(); }
   }
   const bob = await person("bob", "member");

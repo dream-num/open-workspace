@@ -3,6 +3,7 @@ name: core
 description: How to work in an Open Workspace server as the person who connected you - find before writing, read back, keep drafts, never act unasked, and what to do when a call is refused, times out or answers too much. Read it before the first change.
 metadata:
   version: "{{version}}"
+  audience: everyone
 ---
 
 # Working in Open Workspace

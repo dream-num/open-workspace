@@ -187,6 +187,11 @@ export interface Delegation {
   grant: string;
   /** Present when the verified credential is bound to this mention task and its recorded reach. */
   task?: string;
+  /**
+   * Present when the grant gives the app what its person may administer (`administer`). Without it an app never
+   * stands as an administrator, whatever its person's role.
+   */
+  administer?: true;
 }
 
 /**

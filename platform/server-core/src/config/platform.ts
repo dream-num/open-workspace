@@ -1,3 +1,4 @@
+import { REQUEST_LIFE_DAYS, REQUEST_LIFE_SETTING } from "@open-workspace/core/request";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { isEmbedOrigin } from "@open-workspace/core/embedding";
 import { brandSettings } from "./brand.ts";
@@ -80,6 +81,10 @@ export const organizationSettings: ServerConfigDefinition[] = [{
   key: "workspace.mcpAdministration", version: 1, type: "boolean", label: "Administration over MCP",
   description: "Whether apps given administration over MCP may administer the organization: change its settings, its members and what apps may do. Off, administrative capabilities are not offered to MCP clients at all.",
   default: false, scopes: ["organization"], effect: "live",
+}, {
+  key: REQUEST_LIFE_SETTING, version: 1, type: "integer", label: "Life of a request",
+  description: "How many days a request for a grant, a confirmation, access or an exception waits for its deciders before it passes to the next ones or lapses. It is the request's own, independent of how long what it asks for would last (AGP-032).",
+  default: REQUEST_LIFE_DAYS, minimum: 1, maximum: 90, scopes: ["organization"], effect: "live",
 }, ...brandSettings];
 
 /** Variables the workspace's tools read, which are not settings of the server. */

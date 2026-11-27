@@ -76,7 +76,7 @@ export interface StoredLink {
  * A person's Workspace Agent as an account (decision 0032): bound to one member of one organization, named, and
  * holding no credential. `personName` is read with it, for "Mochi · Ada's agent".
  */
-export interface StoredAgentAccount { workspace: string; id: string; person: string; name: string; personName?: string; createdAt: number; updatedAt: number }
+export interface StoredAgentAccount { workspace: string; id: string; person: string; name: string; personName?: string; createdAt: number; updatedAt: number; pausedAt?: number }
 
 export interface AccountsRepository {
   /**
@@ -176,6 +176,11 @@ export interface AccountsRepository {
    * has another agent or the id is another person's.
    */
   putAgentAccount(account: StoredAgentAccount): Promise<boolean>;
+  /**
+   * Pauses the person's agent at `pausedAt`, or resumes it when none is given (AGP-041). Answers false when it has
+   * none, or it stands that way already.
+   */
+  pauseAgentAccount(workspace: string, person: string, pausedAt: number | undefined, now: number): Promise<boolean>;
   /** Whether an active member of the organization goes by this name, or by it as their first word, in any case. */
   memberNamed(workspace: string, name: string): Promise<boolean>;
 

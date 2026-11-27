@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import {
-  chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
+  CONVERSATION, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -9,6 +10,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { Role } from "@open-workspace/core/access";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ChatCalls } from "./calls.ts";
 import type { ChatProvider } from "./provider.ts";
@@ -27,6 +29,8 @@ import type { ChatSettings } from "./settings.ts";
 // Schemas.
 
 const string = (description: string): JsonSchema => ({ type: "string", description });
+/** A thread's root, by id. Never empty: an empty one would count as given for the acts and as absent for Chat. */
+const threadRoot = (description: string): JsonSchema => ({ type: "string", minLength: 1, description });
 const conversationId = string("The conversation, as chat.conversation.list or chat.conversation.create gives it.");
 const messageId = string("The message, as chat.message.list gives it.");
 const permission: JsonSchema = { type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } } };
@@ -106,8 +110,43 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
   const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
   });
+  /**
+   * A post, a voice message or an edit with what it reaches resolved for its confirmation (AGP-031): the
+   * conversation's members as they are now, who read it, and the files it carries; bound, the message edited, a
+   * digest of the text and of the recording, and whom it mentions. A conversation that gains a member after approval
+   * is another audience, and asks again.
+   */
+  const posting = (made: Capability<Input>): Capability<Input> => ({
+    ...made,
+    async confirmation(input, context) {
+      const members = (await chat.members(context, String(input.conversation))) as { id: string }[];
+      const files = Array.isArray(input.files) ? (input.files as string[]) : [];
+      return {
+        shown: { audience: members.map((member) => member.id).sort().join(", "), ...(files.length ? { attachments: files.map((id) => ({ id })) } : {}) },
+        bound: {
+          conversation: input.conversation, thread: input.thread ?? null, message: input.message ?? null, everyone: input.everyone ?? false, mentions: input.mentions ?? [], meeting: input.meeting ?? null,
+          text: createHash("sha256").update(String(input.text ?? "")).digest("hex"),
+          ...(typeof input.audio === "string" ? { audio: createHash("sha256").update(input.audio).digest("hex") } : {}),
+        },
+      };
+    },
+  });
   const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
+  });
+  /**
+   * What an app's file check reaches: the files it names, so that an item on each covers it (AGP-021), and the
+   * conversation whose members and guests it answers about, which the caller must be able to read and a task's reach
+   * must hold (AGP-084). A person's own call is decided as before.
+   */
+  const namingFiles = (capability: Capability<Input>): Capability<Input> => ({
+    ...capability,
+    resources(input, context) {
+      if (!agentCall(context) || typeof input.conversation !== "string" || !Array.isArray(input.files)) return [];
+      const conversation = { workspace: context.workspace, type: CONVERSATION, id: input.conversation };
+      const files = input.files.filter((id): id is string => typeof id === "string");
+      return { targets: [conversation, ...files.map(id => ({ workspace: context.workspace, type: "drive.file", id }))], uses: [{ resource: conversation, action: "read" }] };
+    },
   });
   /** A capability that needs calls: Chat's own availability first, then whether the organization has calls on. */
   const withCalls = (capability: Capability<Input>): Capability<Input> => ({
@@ -242,9 +281,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
-      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
+      // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
+      acts: [
+        { act: "read", resource: "chat.conversation", target: "conversation", unless: "thread" },
+        { act: "read", resource: "chat.thread", target: "thread", when: "thread" },
+      ],
       input: object({
-        conversation: conversationId, thread: string("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
+        conversation: conversationId, thread: threadRoot("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
       }, ["conversation"]),
       output: { type: "object", required: ["messages", "older", "newer", "firstPosition"], properties: { messages: { type: "array", items: message }, older: { type: "boolean" }, newer: { type: "boolean" }, root: message, firstPosition: { type: "integer" } } },
@@ -259,7 +302,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.message.locate",
       acts: [{ act: "read", resource: "chat.message", target: "message" }],
       description: "Says where a link to a conversation, thread or message leads now: whether the caller still reads the conversation, and whether the thread and message are there, removed or gone, with the reason. Used to return from a file to its thread.",
-      input: object({ conversation: conversationId, thread: string("The thread's root."), message: messageId }, ["conversation"]),
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root."), message: messageId }, ["conversation"]),
       output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
     }, (input, context) => chat.locate(context, input as { conversation: string; thread?: string; message?: string })),
     query({
@@ -272,15 +315,16 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["query"]),
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
-    command({
+    posting(command({
       id: "chat.message.send", version: 2, idempotent: true,
       acts: [
-        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove" },
+        // A reply in a thread asks for the thread, not for posting in the whole conversation.
+        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people"], undo: "chat.message.remove", unless: "thread" },
         { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
       ],
       description: "Posts a message in a conversation the caller is in, in the main timeline or as a reply in a thread, with structured mention references, everyone where allowed, Drive files as cards and a meeting card. A fresh picked reference in a person's message publishes chat.mention.created once. Copied references are plain text. The same `id` posts once, however often it is sent.",
       input: object({
-        conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: string("The root of the thread to reply in."),
+        conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: threadRoot("The root of the thread to reply in."),
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
@@ -294,11 +338,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         throw new WorkspaceError("precondition_failed", "The account or organization for this message changed.");
       }
       return chat.send(context, input as { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string });
-    }),
-    command({
+    })),
+    posting(command({
       id: "chat.voice.send", version: 2, idempotent: true,
       acts: [
-        { act: "post", resource: "chat.voice", reaches: ["people", "outside"], undo: "chat.message.remove" },
+        { act: "post", resource: "chat.conversation", target: "conversation", reaches: ["people", "outside"], undo: "chat.message.remove" },
         // A voice message sent into a thread is a reply there, as a written one is (AGP-025).
         { act: "reply", resource: "chat.thread", target: "thread", reaches: ["people"], undo: "chat.message.remove", when: "thread" },
         { act: "spend", resource: "models.use" },
@@ -309,11 +353,11 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         mediaType: { type: "string", description: `The recording's container: ${voiceMediaTypes.join(", ")}; parameters such as codecs are ignored. A WAV file of 16-bit PCM is what every speech model reads.` },
         seconds: { type: "number", exclusiveMinimum: 0, description: "How long it lasts. A WAV file says so itself; for any other container this is believed." },
         waveform, language: { type: "string", maxLength: 35, description: "The language spoken, as a tag such as en-US, for the transcript." },
-        thread: string("The root of the thread to reply in."),
+        thread: threadRoot("The root of the thread to reply in."),
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
       }, ["conversation", "audio", "mediaType"]),
       output: message,
-    }, (input, context) => chat.sendVoice(context, input as never)),
+    }, (input, context) => chat.sendVoice(context, input as never))),
     query({
       id: "chat.voice.get",
       acts: [{ act: "read", resource: "chat.voice", target: "message" }],
@@ -324,13 +368,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         properties: { conversation: { type: "string" }, message: { type: "string" }, mediaType: { type: "string" }, size: { type: "integer" }, seconds: { type: "number" }, audio: { type: "string", description: "The recording, in base64." } },
       },
     }, (input, context) => chat.voice(context, input as { conversation: string; message: string })),
-    command({
+    posting(command({
       id: "chat.message.edit", version: 2, idempotent: true,
       acts: [{ act: "edit", resource: "chat.message", target: "message", reaches: ["people"] }],
       description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by reference and range in the new text.",
       input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
       output: message,
-    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean })),
+    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }))),
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],
@@ -352,7 +396,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.read.mark", idempotent: true,
       acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
       description: "Marks the caller's main timeline of a conversation, or one thread, read up to a message or to its latest. Reading the main timeline leaves threads' replies unread; the caller's other devices follow.",
-      input: object({ conversation: conversationId, thread: string("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
       output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
     }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string })),
     query({
@@ -365,7 +409,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.thread.follow", idempotent: true,
       acts: [{ act: "follow", resource: "chat.thread", target: "thread" }],
       description: "Follows or unfollows a thread by its root message: its new replies notify a follower and mark the conversation with a thread badge.",
-      input: object({ conversation: conversationId, thread: string("The thread's root message."), following: { type: "boolean" } }, ["conversation", "thread", "following"]),
+      input: object({ conversation: conversationId, thread: threadRoot("The thread's root message."), following: { type: "boolean" } }, ["conversation", "thread", "following"]),
       output: { type: "object", required: ["conversation", "thread", "following"], properties: { conversation: { type: "string" }, thread: { type: "string" }, following: { type: "boolean" } } },
     }, (input, context) => chat.follow(context, input as { conversation: string; thread: string; following: boolean })),
     query({
@@ -398,13 +442,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId, before: { type: "integer" }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["conversation"]),
       output: { type: "array", items: { type: "object", required: ["file", "message"], properties: { file: fileCard, message: { type: "string" }, thread: { type: "string" }, sender: person, sentAt: { type: "integer" }, position: { type: "integer" } } } },
     }, (input, context) => chat.files(context, input as { conversation: string; before?: number; limit?: number })),
-    query({
+    namingFiles(query({
       id: "chat.file.check",
       acts: [{ act: "read", resource: "drive.file" }],
       description: "Before sending Drive files to a conversation: says which of its members cannot open each, whether the caller may share each, and whether guests are in it, so access can be granted with chat.file.grant.",
       input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 } }, ["conversation", "files"]),
       output: { type: "object", required: ["conversation", "external", "files"], properties: { conversation: { type: "string" }, external: { type: "boolean" }, files: { type: "array", items: { type: "object", properties: { file: fileCard, cannotOpen: { type: "array", items: person }, canShare: { type: "boolean" } } } } } },
-    }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] })),
+    }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] }))),
     command({
       id: "chat.file.grant", idempotent: true,
       acts: [{ act: "share", resource: "drive.file", reaches: ["people"] }],

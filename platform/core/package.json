@@ -6,6 +6,7 @@
   "description": "What page and server both need: routes, wire types, the contracts of capabilities, events, settings and localization, the file catalog's rules",
   "exports": {
     "./access": "./src/access.ts",
+    "./agent-activity": "./src/agent-activity.ts",
     "./grant": "./src/grant.ts",
     "./accounts": "./src/accounts.ts",
     "./api": "./src/api.ts",
@@ -47,6 +48,7 @@
     "./organization": "./src/organization.ts",
     "./people": "./src/people.ts",
     "./protection": "./src/protection.ts",
+    "./request": "./src/request.ts",
     "./resource": "./src/resource.ts",
     "./service-account": "./src/service-account.ts",
     "./skills": "./src/skills.ts",
@@ -57,6 +59,7 @@
     "./task": "./src/task.ts",
     "./office-jobs": "./src/office-jobs.ts",
     "./office-locale": "./src/office-locale.ts",
+    "./office-review": "./src/office-review.ts",
     "./ontology": "./src/ontology.ts",
     "./translation": "./src/translation.ts",
     "./team-drives": "./src/team-drives.ts",

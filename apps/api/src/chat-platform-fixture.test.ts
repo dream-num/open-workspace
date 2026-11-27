@@ -21,7 +21,7 @@ test("sqlite: the browser chat platform and link seed are available only on the 
     assert.equal(made.status, testing ? 200 : 404);
     if (testing) {
       assert.equal(platforms.body.find((entry: { platform: string }) => entry.platform === "test-chat").supports.links, true);
-      const saved = await ws.capability(ops.update.id, { id: made.body.installation.id, botToken: "fixture-token", signingSecret: "fixture-signing" }, who);
+      const saved = await ws.capability(ops.update.id, { id: made.body.installation.id, credentials: { botToken: "fixture-token", signingSecret: "fixture-signing" } }, who);
       assert.equal(saved.body.botUserId, "test-bot");
       assert.equal(saved.body.state, "active");
       assert.equal((await ws.capability(ops.create.id, { platform: "slack", installation: "test-team" }, who)).status, 503);
@@ -43,7 +43,7 @@ for (const testing of [false, true]) test(`sqlite: the private task page module 
     if (!testing) return;
     const made = await ws.capability(ops.create.id, { platform: "test-chat", installation: "test-task-team", appName: "Monthly reports" }, owner);
     const installation = made.body.installation.id;
-    assert.equal((await ws.capability(ops.update.id, { id: installation, signingSecret: "fixture-signing", botToken: "fixture-token" }, owner)).status, 200);
+    assert.equal((await ws.capability(ops.update.id, { id: installation, credentials: { signingSecret: "fixture-signing", botToken: "fixture-token" } }, owner)).status, 200);
     const first = await seed(installation);
     assert.equal(first.status, 200);
     const view = await ws.capability(taskOps.get.id, first.body, owner);

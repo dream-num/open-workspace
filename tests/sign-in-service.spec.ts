@@ -102,13 +102,12 @@ test.describe.serial("the workspace as a sign-in service for other tools", () =>
     await page.goto(`${tool.url}/login`);
     await expect(page.getByRole("heading", { name: "Signed in as Ada Lovelace" })).toBeVisible();
 
-    // Her account lists the tool among the apps with access, with what it was shared.
-    await visit(page, "#/files");
-    await page.getByRole("button", { name: /^Account: Ada Lovelace/ }).click();
-    await page.getByRole("button", { name: "Apps with access to your account" }).click();
-    const dialog = page.getByRole("dialog", { name: "Apps with access to your account" });
-    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Signs you in · Sees your name and picture · Sees your email address")).toBeVisible();
+    // My agents lists the tool among what she connected, with what it was shared and that it can do nothing else.
+    await visit(page, "#/agents");
+    const listed = page.getByRole("region", { name, exact: true });
+    await expect(listed).toBeVisible();
+    await expect(listed.getByText("Signs you in · Sees your name and picture · Sees your email address", { exact: false })).toBeVisible();
+    await expect(listed.getByText("It can do nothing in the workspace.", { exact: false })).toBeVisible();
     await page.close();
   });
 

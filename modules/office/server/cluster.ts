@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { UniverCollabEndpoint, type IPubSubAdapter, type ISessionTicketStore, type SessionTicketRecord } from "@univerjs-pro/collaboration-endpoint";
+import { MemorySessionTicketStore, UniverCollabEndpoint, type IPubSubAdapter, type ISessionTicketStore, type SessionTicketRecord } from "@univerjs-pro/collaboration-endpoint";
 import type { UniverCollabService } from "@univerjs-pro/collaboration-service";
 import { administrationLeftOut, type CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
@@ -81,7 +81,8 @@ export interface CollaborationNodes {
 }
 
 /** The SDK's own routes that begin a session: the ticket, and the WebSocket it opens. */
-const sessionRoute = /\/universer-api\/(?:user\/session-ticket|comb\/connect)(?:[/?]|$)/;
+// A worktree's sessions begin under its own prefix (AP5), with the same two routes.
+const sessionRoute = /\/universer-api\/(?:worktrees\/[^/?]+\/)?(?:user\/session-ticket|comb\/connect)(?:[/?]|$)/;
 
 /**
  * The collaboration endpoint of this process: on several machines, given the bus's pub/sub and tickets. With a Univer
@@ -91,11 +92,13 @@ const sessionRoute = /\/universer-api\/(?:user\/session-ticket|comb\/connect)(?:
 export function collaborationNodes(service: UniverCollabService, bus: Bus | undefined, options: { log(message: string): void }) {
   const shared = Boolean(bus?.shared);
   const pubSub = shared ? busPubSub(bus!) : undefined;
-  const ticketStore = shared ? busTickets(bus!) : undefined;
+  // The Worktree endpoint takes its sessions' tickets from the same store as this one (AP5), so on one machine the
+  // store is made here instead of inside the endpoint.
+  const ticketStore: ISessionTicketStore = shared ? busTickets(bus!) : new MemorySessionTicketStore();
   let endpoint: UniverCollabEndpoint;
   let mode: CollaborationNodes["mode"] = shared ? "several" : "one";
   let refusedBecause: string | undefined;
-  if (pubSub && ticketStore) {
+  if (pubSub) {
     try {
       endpoint = new UniverCollabEndpoint(service, { pubSub, ticketStore });
     } catch (error) {
@@ -105,10 +108,12 @@ export function collaborationNodes(service: UniverCollabService, bus: Bus | unde
       endpoint = new UniverCollabEndpoint(service, { ticketStore });
       options.log(`Collaboration runs without the bus between machines: the Univer license is for one node (${refusedBecause}).`);
     }
-  } else endpoint = new UniverCollabEndpoint(service);
+  } else endpoint = new UniverCollabEndpoint(service, { ticketStore });
 
   return {
-    endpoint,
+    endpoint, ticketStore,
+    /** The bus between machines, where the license lets the endpoints use it. */
+    get pubSub() { return mode === "several" ? pubSub : undefined; },
     /** Where collaboration stands on this machine. */
     state(): CollaborationNodes {
       return { mode, nodesLimit: service.license.nodesLimit, nodesStatus: mode === "several" ? endpoint.license.nodes.status : "normal" };

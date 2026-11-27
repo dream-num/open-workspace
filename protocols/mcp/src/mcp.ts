@@ -5,11 +5,12 @@ import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-cr
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { continuation, createResultStore, textOf } from "./results.ts";
-import { skillEntry, skillText, type Skill } from "./skills.ts";
+import { skillText, type ServerSkills, type SkillReader } from "@open-workspace/server-core/server-skills";
+import { skillEntry } from "./skills.ts";
 import { chosenToolsets, listedIn, UnknownToolset } from "./toolsets.ts";
 import { BadCursor, IDEMPOTENCY_ARGUMENT, PICTURE_LIMIT, contentOf, pageOf, refusalOf, toolsOf } from "./tools.ts";
 
-export { loadSkills, skillCapabilities, skillUri, type Skill } from "./skills.ts";
+export { loadInstructions, mcpSkills, skillCapabilities, skillUri } from "./skills.ts";
 export { createResultStore, resultCapabilities, RESULT_LIMIT } from "./results.ts";
 export { coreCapabilities, toolsetsOf } from "./toolsets.ts";
 
@@ -27,7 +28,8 @@ export { coreCapabilities, toolsetsOf } from "./toolsets.ts";
  * the tools that went, with the reason (MCP-04, AT-29).
  *
  * The server gives agents the way to work with it (AGF-018): its instructions, and skills by the skills extension
- * (SEP-2640) and as resources, versioned with the server (skills.ts). A refusal is a tool result with `isError` and
+ * (SEP-2640) and as resources, versioned with the server (skills.ts), each listed and read only by a caller it is
+ * for: a skill for administrators does not exist for anyone else (X9). A refusal is a tool result with `isError` and
  * the error as its structured content, its hint naming tools (AGF-019); a missing or expired sign-in is HTTP 401 with
  * WWW-Authenticate, so the client signs in again. A command's tool takes an `idempotencyKey`, and an answer longer
  * than 100,000 characters is cut with a cursor (AGF-020, results.ts).
@@ -62,7 +64,8 @@ export interface McpOptions {
   version: string;
   /** What every client is told first: the server's instructions, capabilities named by their ids. */
   instructions: string;
-  skills: Skill[];
+  /** The server's skills, which each part adds its own to; asked with the caller for every request. */
+  skills: ServerSkills;
   results: ReturnType<typeof createResultStore>;
 }
 
@@ -73,7 +76,8 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
   if (page) hosts.push(page.host);
   const challenge = page ? `Bearer resource_metadata="${page.origin}${routes.resourceMetadata}${routes.mcp}"` : undefined;
   const instructions = skillText(options.instructions, "mcp");
-  const skills = options.skills.map((skill) => ({ skill, entry: skillEntry(skill), text: skillText(skill.text, "mcp") }));
+  /** The skills the caller is told of, as MCP serves them. Read for each request: parts add theirs as they start. */
+  const skillsFor = (reader: SkillReader) => options.skills.for(reader).map((skill) => ({ skill, entry: skillEntry(skill), text: skillText(skill.text, "mcp") }));
   // The toolsets there are: one per module that has capabilities, and the ones made across them.
   const modules = () => new Set(registry.definitions().map((definition) => definition.module));
 
@@ -118,6 +122,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         if (error instanceof UnknownToolset) return reply.code(400).send(failure(error.message, message.id ?? null, -32602));
         throw error;
       }
+      const skills = skillsFor({ scopes: principal.scopes, role: principal.workspace.role, ...(principal.via ? { delegation: principal.via } : {}) });
       // The skills extension's methods, which the SDK does not know: answered here, as the extension defines them.
       if (message.method === "skills/list") {
         return reply.send({ jsonrpc: "2.0", id: message.id ?? null, result: { skills: skills.map(({ entry }) => entry) } });

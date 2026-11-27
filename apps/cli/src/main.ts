@@ -19,4 +19,6 @@ process.exitCode = await main(process.argv.slice(2), {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: Date.now,
   cwd: process.cwd(),
+  // Someone reads standard error and can type: a command that needs their approval waits for it.
+  interactive: Boolean(process.stdin.isTTY && process.stderr.isTTY),
 }, process.env);

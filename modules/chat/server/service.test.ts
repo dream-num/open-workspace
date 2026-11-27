@@ -6,6 +6,8 @@ import { after, before, test } from "node:test";
 import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
 import { peopleCapabilities } from "@open-workspace/core/people";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ResourceResolver } from "@open-workspace/server-core/authorization";
+import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
 
 /*
@@ -28,6 +30,29 @@ const personRef = (id: string, conversation: string) => ({ kind: "person" as con
 async function space(setup: ReturnType<typeof chatFor>, people: string[], extra: Record<string, unknown> = {}) {
   return setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Budget", people, ...extra }, as("ada"));
 }
+
+test("thread placement follows the root's conversation, membership and visible history", async () => {
+  const setup = chatFor(homeserver.url);
+  let threads: ResourceResolver | undefined;
+  registerChatAccess({ ...setup.drive.authorization, register(resolver) {
+    if (resolver.type === "chat.thread") threads = resolver;
+  } }, setup.repository, setup.settings, setup.chat.rolesOf);
+  assert.ok(threads);
+  const conversation = (await space(setup, ["grace"])).id;
+  const send = (text: string, thread?: string) => setup.call<ChatMessage>("chat.message.send", { conversation, text, thread }, as("ada"));
+  const root = await send("Review the plan");
+  const reply = await send("Ready", root.id);
+  const resolve = (user: string) => threads!.resolve("acme", [root.id, reply.id], as(user));
+  const placed = await resolve("grace");
+  assert.deepEqual([...placed.keys()], [root.id]);
+  assert.deepEqual(placed.get(root.id), { owner: "", parents: [conversation], boundary: { id: conversation, role: "commenter" } });
+  assert.equal((await resolve("bob")).size, 0);
+  const member = (await setup.repository.member("acme", conversation, "grace"))!;
+  await setup.repository.putMember({ ...member, firstPosition: reply.position });
+  assert.equal((await resolve("grace")).size, 0);
+  await setup.call("chat.message.remove", { conversation, message: root.id }, as("ada"));
+  assert.equal((await resolve("ada")).size, 0);
+});
 
 test("conversation previews fetch the first 50 profiles and the active last sender while checking every role", async () => {
   const setup = chatFor(homeserver.url);

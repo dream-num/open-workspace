@@ -6,4 +6,4 @@ This applies together with the [repository guide](../AGENTS.md).
 - It runs the contract tests of that interface.
 - Nothing the outside system says about who the user is or what they may do is trusted: identity comes from the workspace's session, and the source's own answer can only narrow access.
 - Its credentials are secrets, referred to and never written into configuration, logs or events.
-- The plans: [storage](storage/README.md), [nextcloud](nextcloud/README.md), [Slack](slack/README.md).
+- The plans: [storage](storage/README.md), [nextcloud](nextcloud/README.md), [Slack](slack/README.md), [Feishu and Lark](feishu/README.md).

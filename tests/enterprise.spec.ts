@@ -40,7 +40,7 @@ test("the audit shows who downloaded a file, filtered by kind and file, and expo
   const [csv] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV", exact: true }).click()]);
   expect(csv.suggestedFilename()).toMatch(/^audit-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/);
   const content = await readFile(await csv.path(), "utf8");
-  expect(content.split("\r\n")[0]).toBe("time,actor_id,actor_name,actor_kind,app,channel,capability,outcome,resource_type,resource_id,request_id,correlation_id,task_id");
+  expect(content.split("\r\n")[0]).toBe("time,actor_id,actor_name,actor_kind,app,channel,capability,outcome,resource_type,resource_id,request_id,correlation_id,task_id,task,operation_id,grant_id");
   expect(content).toContain(`,drive.file.download,done,drive.file,${file.id},`);
   const [json] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export JSON", exact: true }).click()]);
   expect(json.suggestedFilename()).toMatch(/\.json$/);

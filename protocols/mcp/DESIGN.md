@@ -26,3 +26,6 @@ function listTools(context: ExecutionContext, cursor?: string): Promise<Page<Too
 
 - The first clients to test against, and the protocol revision
 - Whether changes that cannot be undone, such as deleting a sheet with `office.sheet.reshape` or replacing a whole document with `office.doc.write`, are `destructive` for MCP clients, which would then ask before each; today only removals for good are (X4 kept every effect as it was)
+- X9: the report in `pnpm check` of parts that declare settings or administrative capabilities and ship no skill (13 parts at first: automation, calendar, chat, drive, exchange, files, knowledge, localization, nextcloud, notifications, sites, todos, translation) is not a failure. When it becomes one, and whether a part with a single setting needs a runbook of its own, is the owner's to say.
+- X9: a skill for administrators is told to anyone who may administer the organization, an app given `administer` included, whether or not the organization opened administration to programs (`workspace.mcpAdministration`): the runbooks hold no secret and say so when their capabilities are not offered. Whether they should be withheld from MCP while administration is closed is open.
+- X9: the skill for Feishu and Lark comes with their connector, from another package; its name is that package's.

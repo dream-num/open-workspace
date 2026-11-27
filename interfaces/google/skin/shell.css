@@ -299,14 +299,6 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 }
 @media (max-width: 720px) { .sign-in-card.consent { grid-template-columns: 1fr; row-gap: 24px; } }
 
-/* The apps with access to one's account (AppsWithAccess.tsx), in the dialog of the account menu. */
-.apps-dialog { width: min(560px, calc(100vw - 32px)); }
-.apps-list { display: grid; margin: 8px 0 0; padding: 0; list-style: none; }
-.apps-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--ow-color-outline-variant); }
-.apps-list li > div { display: grid; gap: 2px; min-width: 0; }
-.apps-list strong { font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
-.apps-list span { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
-
 /* The side panels apps offer in every header (panels.tsx): a round button like the launcher's, and a panel on the
    right of the page, as Gemini's and Workspace Studio's open in Google's apps. Not measured yet: their panels in the
    editors are recorded as not measured in docs/ui/copilot.md and docs/ui/flows.md. */

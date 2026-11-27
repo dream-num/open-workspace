@@ -25,7 +25,8 @@ export interface StoredRun {
   input?: "voice";
   answer: string;
   target?: RunTarget;
-  context?: RunView["context"];
+  /** Task-only source receipts share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
+  context?: RunView["context"] | { mentionRead: ResourceRef[] };
   profileVersion: string;
   provider: string;
   use: string;
@@ -135,8 +136,13 @@ export type StoredProposal = ProposalView & { workspace: string; person: string 
 export type StoredActivity = ActivityView & {
   workspace: string;
   person: string;
-  /** How it is undone, when it can be: the capability and its input, run as the person. */
-  inverse?: { capability: string; input: Record<string, unknown> };
+  /** The request id of the call it is about, when it is about one the pipeline took: what ties it to the audit's record. */
+  request?: string;
+  /** The chain that call was made in, when it is neither a run's nor a proposal's. */
+  chain?: string;
+  /** When its person undid it in My agents, and who: what it made is then no longer listed as made. */
+  undoneAt?: number;
+  undoneBy?: string;
 };
 /** A failure, under the key that makes the same failure one entry: `model`, `routine:<id>`, `budget`. */
 export type StoredFailure = FailureView & { workspace: string; person: string; key: string; resolvedAt?: number };
@@ -152,7 +158,7 @@ export interface CopilotRepository {
   run(workspace: string, id: string): Promise<StoredRun | undefined>;
   /** A conversation's runs, the first first. */
   runs(workspace: string, session: string, user: string): Promise<StoredRun[]>;
-  /** Runs left running or waiting, in every organization: after a restart nothing runs them any more. */
+  /** Runs recorded as running or waiting in any organization, including runs live in another process. */
   unfinished(): Promise<StoredRun[]>;
   /** Removes an organization's conversations not touched since `before`, with their runs. Answers how many. */
   purge(workspace: string, before: number): Promise<number>;

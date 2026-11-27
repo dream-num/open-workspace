@@ -1,4 +1,4 @@
-import type { ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention } from "@open-workspace/chat-contracts";
+import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention } from "@open-workspace/chat-contracts";
 
 /*
  * The message provider behind Chat (DESIGN, Layers; COM-08). It carries the workspace's conversations over as rooms,
@@ -16,7 +16,7 @@ export interface ProviderMessage {
   /** Only Chat marks a new, validated pick as eligible to publish a mention. */
   picked?: true;
   /** An app posts through the workspace service account and never holds a Matrix session. */
-  app?: { connector: string; name: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number };
+  app?: { connector: string; name: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number; kept?: AnswerKept };
   everyone: boolean;
   files: string[];
   meeting?: MeetingCard;

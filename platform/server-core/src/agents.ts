@@ -17,6 +17,11 @@ export interface AgentDecision {
   decision: "allowed" | "ask" | "forbidden";
   rule: { key: string; level: string };
   because: string;
+  /**
+   * Set by a rule that forbids and may be excepted (AGP-011, check 1): the refusal then carries a request for an
+   * exception, which goes to the administrator the rule names, or to the organization's administrators when it names none.
+   */
+  exception?: { administrator?: string };
 }
 
 export interface AgentPolicy {
@@ -46,6 +51,8 @@ export interface AgentAccount {
   /** "Mochi · Ada's agent", wherever it is shown. */
   label: string;
   active: boolean;
+  /** When its person paused it in My agents (AGP-041): it does nothing until they resume it, and its history stays. */
+  pausedAt?: number;
   createdAt: number;
 }
 

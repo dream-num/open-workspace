@@ -58,11 +58,63 @@ jobs:
 
   # Types on both sides, import boundaries, links, licenses and messages; then the server's own tests, whose
   # database layer runs on SQLite and on PostgreSQL, the oldest the workspace supports (platform/database/DESIGN.md).
-  check:
+  # The static checks and the client, apart from the unit tests so that neither waits for the other.
+  static:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: workspace
+          POSTGRES_PASSWORD: workspace
+          POSTGRES_DB: workspace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: The optional media service runs on its own dependencies
+        run: |
+          cd services/media
+          pnpm install --ignore-workspace --frozen-lockfile
+          # The worker comes prebuilt; without it the install would compile it, which this job has no time for.
+          test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
+          node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
+      - run: pnpm build:client
+      - run: pnpm test:client
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+      - run: pnpm --dir packages/client pack --pack-destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typescript-client
+          path: |
+            packages/client/dist/openapi.json
+            packages/client/dist/*.tgz
+          if-no-files-found: error
+
+  # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
+  # are those of `pnpm test:unit`; a test file must not depend on another having run before it.
+  unit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:15
@@ -89,16 +141,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
-      - name: The optional media service runs on its own dependencies
-        run: |
-          cd services/media
-          pnpm install --ignore-workspace --frozen-lockfile
-          # The worker comes prebuilt; without it the install would compile it, which this job has no time for.
-          test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
-          node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
-      - run: pnpm test:unit
+      - name: Unit and API tests, shard ${{ matrix.shard }} of 4
+        run: node --experimental-strip-types --test --test-shard=${{ matrix.shard }}/4 "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
@@ -106,18 +152,22 @@ jobs:
           WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
-      - run: pnpm build:client
-      - run: pnpm test:client
+
+  # Keep the required check's name stable and fail it if the static checks or any unit shard failed.
+  check:
+    needs: [changes, static, unit]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
         env:
-          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
-      - run: pnpm --dir packages/client pack --pack-destination dist
-      - uses: actions/upload-artifact@v4
-        with:
-          name: typescript-client
-          path: |
-            packages/client/dist/openapi.json
-            packages/client/dist/*.tgz
-          if-no-files-found: error
+          CODE: ${{ needs.changes.outputs.code }}
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs.unit.result }}
+        run: |
+          if [ "$CODE" != "true" ]; then exit 0; fi
+          test "$STATIC" = success && test "$UNIT" = success
 
   # Build the workspace and its cover render page once for all three shards.
   e2e-build:

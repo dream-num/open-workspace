@@ -34,8 +34,8 @@ test("an administrator exports the records a period, a person, a file and a kind
   const csv = await run("admin.audit.export", { format: "csv", limit: 1 }) as { content: string; count: number; truncated: boolean };
   assert.deepEqual([csv.count, csv.truncated], [1, true]);
   const lines = csv.content.trimEnd().split("\r\n");
-  assert.equal(lines[0], "time,actor_id,actor_name,actor_kind,app,channel,capability,outcome,resource_type,resource_id,request_id,correlation_id,task_id");
-  assert.equal(lines[1], "2026-11-04T00:00:00.000Z,ada,Ada,person,,http,drive.admin.file.transfer,done,drive.file,file-2,r-a4,,");
+  assert.equal(lines[0], "time,actor_id,actor_name,actor_kind,app,channel,capability,outcome,resource_type,resource_id,request_id,correlation_id,task_id,task,operation_id,grant_id");
+  assert.equal(lines[1], "2026-11-04T00:00:00.000Z,ada,Ada,person,,http,drive.admin.file.transfer,done,drive.file,file-2,r-a4,,,,,");
 
   // A member sees no report of the organization.
   await assert.rejects(Promise.resolve().then(() => run("admin.audit.export", { format: "csv" }, "member")), /administrators/);

@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { roomTimeline, type RoomTimeline, type HistoryPage } from "./matrix-timeline.ts";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { chatTaskStates, WAVEFORM_BARS, WAVEFORM_MAX } from "@open-workspace/chat-contracts";
+import { answerKeptReasons, chatTaskStates, WAVEFORM_BARS, WAVEFORM_MAX } from "@open-workspace/chat-contracts";
 import { isMentionRef } from "@open-workspace/core/mention";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderState, type ProviderVoice } from "../provider.ts";
 
@@ -282,7 +282,8 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
     if (app && await isService(workspace, event.sender) && typeof app.connector === "string" && typeof app.requester === "string"
         && typeof app.name === "string" && (app.task === undefined || typeof app.task === "string")
         && (app.state === undefined || (app.task && chatTaskStates.includes(app.state)))
-        && (app.sequence === undefined || (app.state && Number.isSafeInteger(app.sequence) && app.sequence >= 0))) {
+        && (app.sequence === undefined || (app.state && Number.isSafeInteger(app.sequence) && app.sequence >= 0))
+        && (app.kept === undefined || (app.state === "completed" && answerKeptReasons.includes(app.kept)))) {
       message.app = app;
       base.sender = app.connector;
     } else if (!target && base.sender && typeof record?.pickProof === "string" && record.pickProof.length === 43) {

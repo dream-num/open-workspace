@@ -22,12 +22,15 @@ import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
+import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
 import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
 import type { FastifyRequest } from "fastify";
 import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./access.ts";
+import { driveAccessRequests } from "./requests.ts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
 import { documentsOf, type Announce } from "./documents.ts";
@@ -100,7 +103,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -164,8 +167,16 @@ export const files: ServerModule = {
     const passages = services.find(PASSAGE_SOURCES);
     if (passages) passages.register("drive.file", drivePassages(repository, access, passages));
     // Other modules work on the files through this port, not through the database or this module, and by the same rules.
+    /**
+     * "Agent changes need review" (AGP-053): a document whose owner asks for it takes no content from an agent, an app
+     * or a service account here. Their change belongs in a worktree, which the document tools keep; a snapshot saved
+     * into Drive would become the main document the next time its unit is made. Asked of the Office module when used.
+     */
+    const heldForReview = async (caller: Caller, id: string) => {
+      if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
+    };
     services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
-      blobs, release,
+      blobs, release, heldForReview,
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     }));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
@@ -481,7 +492,12 @@ export const files: ServerModule = {
       });
 
       scope.put<WithId & { Body: { content: unknown; preview: string; base?: number } }>(routes.fileContent(":id"), {
-        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({ id: (request.params as { id: string }).id }) }), bodyLimit: WHOLE_FILE,
+        // The content saved is part of the call: a confirmation of it binds a digest of the snapshot and the version it
+        // is saved over (AGP-031), not the file's id alone.
+        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({
+          id: (request.params as { id: string }).id,
+          content: createHash("sha256").update(JSON.stringify((request.body as { content?: unknown } | undefined)?.content ?? null)).digest("hex"),
+        }) }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
           body: { type: "object", required: ["content", "preview"], properties: { content: {}, preview: { type: "string" }, base: { type: "number" } } },
@@ -491,6 +507,7 @@ export const files: ServerModule = {
         const { workspace, user } = caller;
         const { id } = request.params;
         await access.check(caller, id, "edit");
+        await heldForReview(caller, id);
         const file = await repository.atomically(async (store) => {
           const entry = planSave(await store.catalog(workspace), id, request.body.preview, Date.now(), request.body.base);
           await store.put(workspace, user, entry);
@@ -586,6 +603,8 @@ export const files: ServerModule = {
     const query = { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
     const command = { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] } } as const;
     const readOnly = { state: "unsupported", reason: "The store this workspace keeps its files in only reads." } as const;
+    /** A capability with what its act will do resolved for a confirmation (AGP-031). */
+    const confirmed = (made: Capability, confirmation: NonNullable<Capability["confirmation"]>): Capability => ({ ...made, confirmation });
     const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
       definition, run,
       // Each command below returns one file entry, including creates and copies whose input has no result id.
@@ -683,7 +702,7 @@ export const files: ServerModule = {
         const made = await create(caller, { id: randomUUID(), kind: project ? "project" : "folder", name: named(name), parentId: folder ?? null });
         return described((await access.view(caller, made.id))!);
       }),
-      capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
+      confirmed(capability<{ id: string; name?: string; folder?: string | null; starred?: boolean }>({
         ...command, id: "drive.file.update", idempotent: true,
         acts: [
           { act: "edit", resource: "drive.file", target: "id" },
@@ -706,6 +725,16 @@ export const files: ServerModule = {
         if (folder !== undefined) patch.parentId = folder;
         if (starred !== undefined) patch.starred = starred || undefined;
         return described(await change(callerOf(context), id, patch));
+      }), async (input, context) => {
+        // What the change is made to: the file at its revision now, and where a move takes it, whose audience it then
+        // has. A save through the content route names a digest of the snapshot it writes (AGP-031).
+        const caller = callerOf(context);
+        const file = await allowed(caller, String(input.id), "read");
+        const folder = input.folder === undefined ? undefined : input.folder === null ? null : await allowed(caller, String(input.folder), "read");
+        return {
+          shown: { targetVersion: `${contentRevision(file)}`, ...(folder !== undefined ? { audience: folder ? `${folder.name} (${folder.id})` : "My files" } : {}) },
+          bound: { file: file.id, name: file.name, parent: file.parentId ?? null, change: { name: input.name ?? null, folder: input.folder === undefined ? "unchanged" : input.folder, starred: input.starred ?? null, content: input.content ?? null } },
+        };
       }),
       capability<{ id: string }>({
         ...command, id: "drive.file.trash", idempotent: true,
@@ -759,6 +788,9 @@ export const files: ServerModule = {
         nameOf: async (workspace, userId) => (await memberships?.people(workspace, [userId]).catch(() => []))?.[0]?.name ?? userId,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
+      // Asking for access one does not have, routed and answered by Drive's own rules (AGP-033).
+      const requests = services.find(REQUESTS);
+      if (requests) capabilities.push(...driveAccessRequests({ repository, authorization, requests, memberships }));
     }
     return {
       status: (): ModuleStatus["files"] => ({ ready: true }), capabilities,

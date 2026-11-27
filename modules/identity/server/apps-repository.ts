@@ -12,6 +12,7 @@ import { token } from "@open-workspace/server-core/module";
 
 /** An app that registered: a public client, which proves itself with PKCE rather than a secret. */
 export interface AppClient {
+  taskOnly?: true;
   id: string;
   name: string;
   /** Where the authorization server may send the browser back to, exactly as registered. */
@@ -78,7 +79,11 @@ export interface StoredTaskCredential extends TaskCredential {
 
 /** What a token stands for, as identifying a request needs it. */
 export interface TokenHolder {
-  kind: "access" | "refresh";
+  taskScopes?: string[];
+  taskRecipient?: string;
+  kind: "access" | "refresh" | "task-reference" | "task-access";
+  /** Present only for a mention's reference or the access token exchanged for it. */
+  task?: string;
   expiresAt: number;
   revokedAt?: number;
   grant: AppGrant;
@@ -192,6 +197,7 @@ export interface StoredServiceCredential {
 export interface CredentialAttempts { failures: number; lastAt: number; blockedUntil: number }
 
 export interface AppsRepository {
+  ensureTaskClient(id: string, now: number): Promise<void>;
   putClient(client: AppClient): Promise<void>;
   client(id: string): Promise<AppClient | undefined>;
   /** Every app that has a grant in the organization or a policy there, for its administrators. Service accounts are not apps and are left out. */
@@ -231,6 +237,13 @@ export interface AppsRepository {
 
   /** `credentialId` ties a service account's token to the credential it was asked with, so that revoking the credential ends it. */
   putToken(id: string, grantId: string, kind: "access" | "refresh", now: number, expiresAt: number, credentialId?: string): Promise<void>;
+  taskDecision(workspace: string, task: string): Promise<"approved" | "ended" | undefined>;
+  approveTaskOnce(workspace: string, task: string): Promise<boolean>;
+  /** Return the nonce of the standing dispatch, renewing only an expired, unspent reference. Use inside atomically. */
+  putTaskReference(id: string, grantId: string, task: string, now: number, expiresAt: number, nonce: string, recipient: string): Promise<string | undefined>;
+  /** Replace the hash and lifetime of a live, unused reference in one write. */
+  exchangeTaskReference(referenceId: string, tokenId: string, now: number, expiresAt: number, scopes: string[]): Promise<boolean>;
+  revokeTaskCredentials(workspace: string, task: string, now: number): Promise<void>;
   /** What a token stands for, by its hash, whether or not it is still good: the caller checks. */
   token(id: string): Promise<TokenHolder | undefined>;
   revokeToken(id: string, now: number): Promise<void>;

@@ -73,6 +73,10 @@ Leaves to: N7 (an upgrade one machine at a time, and joining with one release of
 
 A and C add their migrations and table copy order in `src/schema/chat-platform-grants.ts` and `src/schema/chat-platform-schedules.ts`, respectively. Both lists feed the migration runner and the database mover. If B needs 244, agree its tables and copy order in that review.
 
+## AP9 An installation's credentials by id
+
+- [x] Migration 257 replaces `signing_ref` and `token_ref` of `chat_platform_installations` by one `credentials` column on both databases: a JSON object by the ids the platform's connector declares, `{"ref": …}` for a secret and `{"value": …}` otherwise. Nothing is carried over from the two columns. The [repository contract](../../modules/identity/server/chat-platform-testing.ts) reads the object back through every way an installation is read, and the mover copies it like any other column.
+
 ## AP1: Grants bound to acts and resources
 
 - [x] Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023).

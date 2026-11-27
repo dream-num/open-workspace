@@ -1,0 +1,508 @@
+import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { authorizationDetailType, type AuthorizationDetail, type GrantItem } from "@open-workspace/core/grant";
+import type { DocumentReviewSetting, DocumentWorktree, WorktreePreview } from "@open-workspace/core/office-review";
+import { removeTestDirectory } from "@open-workspace/database/testing/directory";
+import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
+import type { AuditRecord } from "@open-workspace/server-core/audit";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./server.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
+
+/*
+ * "Agent changes need review" (AP5; AGP-050 to AGP-053, AGP-AT-04), through HTTP and MCP on both databases, on the
+ * Univer SDK's own Worktree service: nothing stands in for it here.
+ *
+ * One thing is reached beside the server's ways in. A collaboration session sends its changesets over a WebSocket,
+ * which these tests do not open; what such a session's changeset meets is the main documents' port, so a module made
+ * for the test hands that port over (`probe`), and the test submits to it with a delegation as a session would.
+ */
+
+function scenario(kind: "sqlite" | "postgres", title: string, exercise: (context: TestContext, variables: Record<string, string>) => Promise<void>) {
+  test(`${title} (${kind})`, async (context) => {
+    const directory = await mkdtemp(join(tmpdir(), "agent-review-"));
+    const variables: Record<string, string> = { WORKSPACE_DATABASE: kind, WORKSPACE_DATA: directory, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" };
+    let postgres: TestPostgres | undefined;
+    try {
+      if (kind === "postgres") {
+        postgres = await startTestPostgres();
+        variables.WORKSPACE_DATABASE_URL = await postgres.database();
+      }
+      await exercise(context, variables);
+    } finally {
+      context.after(async () => {
+        try { await postgres?.stop(); } finally { removeTestDirectory(directory); }
+      });
+    }
+  });
+}
+
+/** Hands the test the main documents' port, as the collaboration service gives it to the other modules. */
+function probe() {
+  const held: { main?: Collaboration } = {};
+  const module: ServerModule = {
+    manifest: { id: "probe", version: "0.0.1", platform: 1, requires: [COLLABORATION] },
+    start(_context, services) { held.main = services.get(COLLABORATION); return {}; },
+  };
+  return { module, held };
+}
+
+type Server = Awaited<ReturnType<typeof accountsServer>>;
+function callers({ capability, mcp }: Server) {
+  const ok = async (id: string, input: object, who: Headers) => {
+    const answer = await capability(id, input, who);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  };
+  const tool = async (id: string, input: object, who: Headers) => {
+    const answer = (await mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, who)).body;
+    const result = answer.result as { isError?: boolean; content: { text: string }[] } | undefined;
+    assert.ok(result, JSON.stringify(answer));
+    const text = result.content[0].text;
+    return { refused: Boolean(result.isError), output: (() => { try { return JSON.parse(text); } catch { return text; } })() };
+  };
+  const tools = async (who: Headers) => {
+    const found: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const { result } = (await mcp("tools/list", cursor ? { cursor } : {}, who)).body as { result: { tools: { name: string }[]; nextCursor?: string } };
+      found.push(...result.tools.map((entry) => entry.name));
+      cursor = result.nextCursor;
+    } while (cursor);
+    return found;
+  };
+  return { ok, tool, tools };
+}
+const json = (who: Headers) => ({ ...who, "content-type": "application/json" });
+const OFFERED = "features.worktree.enabled";
+
+/** A service account of the organization, signed in with its secret. */
+async function serviceAccount({ call }: Server, ok: ReturnType<typeof callers>["ok"], admin: Headers, name: string) {
+  const issued = await ok("identity.serviceaccount.create", { name, purpose: "Keeps the prices of the quotes up to date", responsible: "ada" }, admin);
+  const signedIn = await call("POST", "/workspace-api/oauth/token", new URLSearchParams({ grant_type: "client_credentials", client_id: issued.account.id, client_secret: issued.credential.secret }).toString(),
+    { "content-type": "application/x-www-form-urlencoded" });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  return { id: issued.account.id as string, headers: { authorization: `Bearer ${signedIn.body.access_token}` } as Headers };
+}
+
+/** How each kind of document is written to and read, by the tools a program has for it. */
+const kinds: Record<string, { write(id: string, text: string): [string, object]; read: string }> = {
+  // Each text has a cell of its own, by its first letter, so that no change overwrites another.
+  sheet: { write: (id, text) => ["office.sheet.write", { id, cell: `A${text.charCodeAt(0) - 64}`, rows: [[text]] }], read: "office.sheet.read" },
+  doc: { write: (id, text) => ["office.doc.write", { id, text }], read: "office.doc.read" },
+  smartdoc: { write: (id, text) => ["office.doc.write", { id, text }], read: "office.doc.read" },
+  slide: { write: (id, text) => ["office.slide.add", { id, slides: [{ title: text, body: "Agenda" }] }], read: "office.slide.read" },
+  base: { write: (id, text) => ["office.base.write", { id, records: [{ values: { Name: text } }] }], read: "office.base.read" },
+  board: { write: (id, text) => ["office.board.add", { id, items: [{ type: "sticky", text }] }], read: "office.board.read" },
+};
+
+for (const kind of ["sqlite", "postgres"] as const) {
+  scenario(kind, "AGP-050: the setting is offered by the organization, per kind of document, and never for a PDF", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { call, capability, person, app } = server;
+    const { ok, tool, tools } = callers(server);
+    const ada = await person("ada", "admin");
+    const assistant = await app("Ada's assistant", ada);
+    const made = async (fileKind: string) => (await call("POST", "/workspace-api/files", { kind: fileKind, name: `A ${fileKind}`, parentId: null }, json(ada))).body.id as string;
+    const sheet = await made("sheet");
+
+    // Until the organization offers worktrees, the setting says so, and no worktree tool is found or runs (WT-02).
+    const before = await ok("office.review.get", { id: sheet }, ada) as DocumentReviewSetting;
+    assert.deepEqual([before.enabled, before.version, before.canChange, before.limit?.code, before.unattributed], [false, 0, true, "not_offered", undefined]);
+    assert.deepEqual((await tools(assistant.headers)).filter((name) => name.startsWith("office_worktree")), []);
+    const closed = await capability("office.worktree.list", { id: sheet }, ada);
+    assert.deepEqual([closed.status, closed.body.code], [403, "not_enabled"]);
+    const refused = await capability("office.review.update", { id: sheet, expectedVersion: 0, enabled: true }, ada);
+    assert.deepEqual([refused.status, refused.body.code, refused.body.detail?.limit], [403, "not_enabled", "not_offered"]);
+
+    // An administrator offers them: every kind the editors make can have the setting, and a PDF cannot.
+    assert.equal((await capability("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada)).status, 200);
+    for (const fileKind of Object.keys(kinds)) {
+      const setting = await ok("office.review.get", { id: fileKind === "sheet" ? sheet : await made(fileKind) }, ada) as DocumentReviewSetting;
+      assert.deepEqual([setting.kind, setting.enabled, setting.limit], [fileKind, false, undefined]);
+    }
+    const pdf = await made("pdf");
+    const unbranched = await ok("office.review.get", { id: pdf }, ada) as DocumentReviewSetting;
+    assert.deepEqual([unbranched.limit?.code, /does not branch PDF/.test(unbranched.limit!.reason)], ["kind", true]);
+    const on = await capability("office.review.update", { id: pdf, expectedVersion: 0, enabled: true }, ada);
+    assert.deepEqual([on.body.code, on.body.detail?.limit], ["unsupported", "kind"]);
+    // The same answer through MCP, where the worktrees' tools are now found.
+    const read = await tool("office.review.get", { id: pdf }, assistant.headers);
+    assert.deepEqual([read.refused, read.output.limit?.code], [false, "kind"]);
+    assert.deepEqual((await tools(assistant.headers)).filter((name) => name.startsWith("office_worktree")).sort(), [
+      "office_worktree_discard", "office_worktree_get", "office_worktree_list", "office_worktree_merge", "office_worktree_open", "office_worktree_preview",
+      "office_worktree_review", "office_worktree_submit",
+    ]);
+    assert.deepEqual(await ok("office.worktree.list", { id: sheet }, ada), []);
+    // With the setting off, an agent that may edit edits the main document, as before (AGP-051).
+    const written = await tool("office.sheet.write", { id: sheet, rows: [["Desk", 100]] }, assistant.headers);
+    assert.equal(written.refused, false, JSON.stringify(written.output));
+    assert.deepEqual((await ok("office.sheet.read", { id: sheet }, ada)).values, [["Desk", 100]]);
+  });
+
+  scenario(kind, "AGP-AT-04: the owner turns the setting on, agents write worktrees, people merge, and the record says who", async (context, variables) => {
+    const { module, held } = probe();
+    const server = await accountsServer(context, variables, [...installed, module]);
+    const { call, capability, person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    const grace = await person("grace", "member");
+    const bob = await person("bob", "member");
+    const assistant = await app("Ada's assistant", ada);
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const pricing = await serviceAccount(server, ok, ada, "Pricing");
+
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    for (const id of ["grace", "bob", pricing.id]) await ok("drive.access.grant", { id: quote, subject: { kind: "user", id }, role: "editor" }, ada);
+    const write = (text: string, cell: string): [string, object] => ["office.sheet.write", { id: quote, cell, rows: [[text]] }];
+    const content = async (who: Headers) => JSON.stringify((await ok("office.sheet.read", { id: quote }, who)).values);
+    const listed = async (who: Headers) => await ok("office.worktree.list", { id: quote }, who) as DocumentWorktree[];
+
+    // The setting: off by default; edit access and an agent never change it; the owner does (AGP-050).
+    const off = await ok("office.review.get", { id: quote }, grace) as DocumentReviewSetting;
+    assert.deepEqual([off.enabled, off.limit, off.canChange], [false, undefined, false]);
+    assert.equal((await capability("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, bob)).status, 403, "edit access does not include it");
+    assert.equal((await capability("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, assistant.headers)).status, 403, "nor does an agent acting for the owner");
+    assert.equal((await tool("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, assistant.headers)).refused, true);
+    assert.equal((await capability("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, pricing.headers)).status, 403);
+    assert.equal((await capability("office.worktree.open", { id: quote }, assistant.headers)).status, 400, "nothing is held while it is off");
+    const on = await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true, reviewers: ["grace"] }, ada) as DocumentReviewSetting;
+    assert.deepEqual([on.enabled, on.reviewers, on.version, on.updatedBy], [true, ["grace"], 1, "ada"]);
+
+    // An outside agent acting for the owner, over MCP: its change is kept, and is not in the main document (AGP-051).
+    const first = await tool(...write("Lamp 40", "A3"), assistant.headers);
+    assert.equal(first.refused, false, JSON.stringify(first.output));
+    assert.match(JSON.stringify(first.output), /Lamp 40/, "the agent is answered from its worktree");
+    assert.doesNotMatch(await content(ada), /Lamp/);
+    const [mine] = await listed(assistant.headers);
+    assert.deepEqual([mine.state, mine.written.by.id, mine.written.by.app?.name, mine.canSubmit, mine.canMerge], ["written", "ada", "Ada's assistant", true, false]);
+    // It keeps writing to the same worktree, and reads its own changes there, which nobody else's reading shows (AGP-052).
+    assert.equal((await tool(...write("Shelf 60", "A4"), assistant.headers)).refused, false);
+    assert.deepEqual((await listed(ada)).map((entry) => entry.id), [mine.id]);
+    assert.match(JSON.stringify((await tool("office.sheet.read", { id: quote }, assistant.headers)).output), /Lamp 40.*Shelf 60/);
+    assert.equal((await tool("office.worktree.open", { id: quote }, assistant.headers)).output.id, mine.id);
+    assert.equal((await capability("office.worktree.open", { id: quote }, ada)).status, 400, "a person's changes are the main document's");
+    // A service account over HTTP: a worktree of its own.
+    await ok(...write("Rug 80", "A6"), pricing.headers);
+    const all = await listed(ada);
+    assert.deepEqual(all.map((entry) => [entry.written.by.kind, entry.state]).sort(), [["person", "written"], ["service", "written"]]);
+    const theirs = all.find((entry) => entry.written.by.kind === "service")!;
+    assert.doesNotMatch(await content(ada), /Lamp|Shelf|Rug/);
+    assert.doesNotMatch(JSON.stringify((await ok("office.sheet.read", { id: quote }, pricing.headers)).values), /Lamp/, "one agent does not read another's worktree");
+
+    // The same holds below the tools: a changeset to the main document under a delegation, which is what a
+    // collaboration session opened by an app sends, is refused; and Drive keeps no snapshot an agent saves (AGP-053).
+    const asApp: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "session",
+      delegation: { client: assistant.client, name: "Ada's assistant", grant: "session" } };
+    const { revision } = await held.main!.open({ workspace: "default", user: "ada" }, quote);
+    await assert.rejects(held.main!.submit({ workspace: "default", user: "ada", context: asApp }, quote, [{ id: "sheet.mutation.set-range-values", params: { unitId: quote } }], revision),
+      /agent changes be reviewed/);
+    const saved = await call("PUT", `/workspace-api/files/${quote}/content`, { content: { id: quote }, preview: "Lamp" }, json(assistant.headers));
+    assert.deepEqual([saved.status, saved.body.detail?.review], [403, "required"]);
+
+    // An app is granted writing a worktree apart from editing (AGP-025): one granted only to edit cannot write here now.
+    const editor = await app("Edits only", ada, { items: [kindGrant("drive.file", "read", "edit")] });
+    const edits = await capability(...write("Vase 9", "A10"), editor.headers);
+    assert.deepEqual([edits.status, edits.body.detail?.act], [403, "write_worktree"], JSON.stringify(edits.body));
+    const brancher = await app("Writes worktrees", ada, { items: [kindGrant("drive.file", "read", "write_worktree")] });
+    const branched = await capability(...write("Vase 9", "A10"), brancher.headers);
+    assert.equal(branched.status, 200, JSON.stringify(branched.body));
+    assert.doesNotMatch(await content(ada), /Vase/);
+    assert.equal((await capability(...write("Vase 9", "A10"), editor.headers)).status, 403);
+
+    // People with edit access keep editing the main document.
+    await ok(...write("Chair 70", "A5"), bob);
+    assert.match(await content(ada), /Chair 70/);
+
+    // The agent submits, and never reviews or merges, its own or another's; nor does a service account (AGP-052).
+    assert.equal((await capability("office.worktree.preview", { id: quote, worktree: mine.id }, ada)).status, 409, "a worktree being written is not evaluated");
+    const submitted = await tool("office.worktree.submit", { id: quote, worktree: mine.id }, assistant.headers);
+    assert.deepEqual([submitted.refused, submitted.output.state, submitted.output.submitted?.by.app?.name], [false, "submitted", "Ada's assistant"]);
+    assert.equal((await tool(...write("Late 1", "A7"), assistant.headers)).refused, false, "a later change opens a new worktree");
+    assert.equal((await listed(ada)).length, 4);
+    for (const agent of [assistant.headers, pricing.headers]) {
+      assert.equal((await capability("office.worktree.merge", { id: quote, worktree: mine.id }, agent)).status, 403);
+      assert.equal((await capability("office.worktree.review", { id: quote, worktree: mine.id, decision: "approved" }, agent)).status, 403);
+    }
+    assert.equal((await tool("office.worktree.merge", { id: quote, worktree: mine.id }, assistant.headers)).refused, true);
+    // Edit access alone does not merge; a worktree that was not submitted is not merged by anyone.
+    assert.equal((await capability("office.worktree.merge", { id: quote, worktree: mine.id }, bob)).status, 403);
+    assert.equal((await capability("office.worktree.merge", { id: quote, worktree: theirs.id }, ada)).status, 409);
+    assert.doesNotMatch(await content(ada), /Lamp/);
+
+    // The reviewer sees that it fits a document that moved on, and merges at the revision looked at: now the main
+    // document shows the agent's change beside what people wrote meanwhile.
+    const preview = await ok("office.worktree.preview", { id: quote, worktree: mine.id }, grace) as WorktreePreview;
+    assert.deepEqual([preview.status, preview.behind, preview.revision > revision], ["fits", true, true]);
+    const stale = await capability("office.worktree.merge", { id: quote, worktree: mine.id, expectedRevision: revision }, grace);
+    assert.equal(stale.status, 409, "the document moved since that revision");
+    const merged = await ok("office.worktree.merge", { id: quote, worktree: mine.id, expectedRevision: preview.revision }, grace) as DocumentWorktree;
+    assert.deepEqual([merged.state, merged.written.by.app?.name, merged.submitted?.by.id, merged.reviewed?.by.id, merged.reviewed?.decision, merged.merged?.by.id, merged.merged!.revision > preview.revision],
+      ["merged", "Ada's assistant", "ada", "grace", "approved", "grace", true]);
+    const after = await content(ada);
+    assert.match(after, /Lamp 40/);
+    assert.match(after, /Shelf 60/);
+    assert.match(after, /Chair 70/);
+    assert.doesNotMatch(after, /Rug|Late/);
+    assert.equal((await capability("office.worktree.merge", { id: quote, worktree: mine.id }, grace)).status, 409, "merged once");
+    assert.equal((await ok("office.worktree.preview", { id: quote, worktree: mine.id }, grace) as WorktreePreview).status, "merged");
+
+    // The record ties the worktree's steps together by its id (AGP-053).
+    const audit = (await ok("admin.audit.list", { resource: mine.id }, ada) as AuditRecord[]).map((entry) => [entry.capability, entry.actor.id, entry.delegation?.name, entry.operation?.parent?.id]).reverse();
+    assert.deepEqual(audit, [
+      ["office.worktree.created", "ada", "Ada's assistant", quote], ["office.worktree.submitted", "ada", "Ada's assistant", quote], ["office.worktree.merged", "grace", undefined, quote],
+    ]);
+    const events = (await ok("admin.event.list", { type: "office.worktree.merged" }, ada) as { data: { id: string; file: string } }[]).filter((event) => event.data.file === quote);
+    assert.deepEqual(events.map((event) => event.data.id), [mine.id]);
+
+    // A reviewer asks the service account for changes, which gives its worktree back to write on.
+    await ok("office.worktree.submit", { id: quote, worktree: theirs.id }, pricing.headers);
+    assert.equal((await capability(...write("Mat 20", "A9"), pricing.headers)).status, 200, "a submitted worktree is frozen: the change opens another");
+    const back = await ok("office.worktree.review", { id: quote, worktree: theirs.id, decision: "changes_requested", note: "Rugs are not sold." }, grace) as DocumentWorktree;
+    assert.deepEqual([back.state, back.reviewed?.decision, back.reviewed?.note], ["written", "changes_requested", "Rugs are not sold."]);
+
+    // Turning the setting off keeps the worktrees and merges none (AGP-052); an agent's next change is the main document's.
+    const turnedOff = await ok("office.review.update", { id: quote, expectedVersion: 1, enabled: false }, ada) as DocumentReviewSetting;
+    assert.deepEqual([turnedOff.enabled, turnedOff.version], [false, 2]);
+    assert.deepEqual((await listed(ada)).map((entry) => entry.state).sort(), ["merged", "written", "written", "written", "written"]);
+    assert.doesNotMatch(await content(ada), /Rug|Late|Mat/);
+    await ok(...write("Direct 5", "A8"), pricing.headers);
+    assert.match(await content(ada), /Direct 5/);
+    const gone = await ok("office.worktree.discard", { id: quote, worktree: theirs.id }, grace) as DocumentWorktree;
+    assert.deepEqual([gone.state, gone.discarded?.by.id], ["discarded", "grace"]);
+    assert.equal((await capability("office.worktree.submit", { id: quote, worktree: theirs.id }, pricing.headers)).status, 409, "what is discarded is over");
+  });
+
+  scenario(kind, "AGP-050: where the organization stops offering worktrees, an agent's change to a reviewed document is refused, and its worktree waits", async (context, variables) => {
+    const { module, held } = probe();
+    const server = await accountsServer(context, variables, [...installed, module]);
+    const { call, capability, person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    const assistant = await app("Ada's assistant", ada);
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
+    const write = (text: string, cell: string): [string, object] => ["office.sheet.write", { id: quote, cell, rows: [[text]] }];
+    const content = async () => JSON.stringify((await ok("office.sheet.read", { id: quote }, ada)).values);
+    assert.equal((await tool(...write("Lamp 40", "A3"), assistant.headers)).refused, false);
+    const [kept] = await ok("office.worktree.list", { id: quote }, ada) as DocumentWorktree[];
+
+    // An administrator stops offering worktrees: nothing an agent writes to the document is kept, in a worktree or in it.
+    await ok("admin.setting.change", { key: OFFERED, value: false, expectedVersion: 1 }, ada);
+    const reason = /does not offer worktrees; turn it on or turn off review for the document/;
+    const overMcp = await tool(...write("Shelf 60", "A4"), assistant.headers);
+    assert.equal(overMcp.refused, true);
+    assert.match(JSON.stringify(overMcp.output), reason);
+    const overHttp = await capability(...write("Shelf 60", "A4"), assistant.headers);
+    assert.deepEqual([overHttp.status, overHttp.body.code, overHttp.body.detail?.resolution], [403, "not_enabled", "not_enabled"], JSON.stringify(overHttp.body));
+    assert.match(overHttp.body.message, reason);
+    const saved = await call("PUT", `/workspace-api/files/${quote}/content`, { content: { id: quote }, preview: "Shelf" }, json(assistant.headers));
+    // Drive answers not_enabled with its own status for it, 503.
+    assert.deepEqual([saved.status, saved.body.code], [503, "not_enabled"], JSON.stringify(saved.body));
+    assert.match(saved.body.message, reason);
+    // A collaboration session opened with a delegation is refused with the same reason.
+    const asApp: ExecutionContext = { workspace: "default", actor: { id: "ada", name: "ada", kind: "person" }, scopes: ["read", "write"], channel: "page", requestId: "session",
+      delegation: { client: assistant.client, name: "Ada's assistant", grant: "session" } };
+    const { revision } = await held.main!.open({ workspace: "default", user: "ada" }, quote);
+    await assert.rejects(held.main!.submit({ workspace: "default", user: "ada", context: asApp }, quote, [{ id: "sheet.mutation.set-range-values", params: { unitId: quote } }], revision), reason);
+    // The agent still reads the document, the main one; the owner still edits it.
+    const read = await tool("office.sheet.read", { id: quote }, assistant.headers);
+    assert.equal(read.refused, false, JSON.stringify(read.output));
+    assert.doesNotMatch(JSON.stringify(read.output), /Lamp|Shelf/);
+    await ok(...write("Chair 70", "A5"), ada);
+    assert.match(await content(), /Chair 70/);
+    assert.doesNotMatch(await content(), /Lamp|Shelf/);
+
+    // Offered again, the worktree made before is there for review, as it was, and the agent goes on writing to it.
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 2 }, ada);
+    const again = await ok("office.worktree.list", { id: quote }, ada) as DocumentWorktree[];
+    assert.deepEqual(again.map((entry) => [entry.id, entry.state]), [[kept.id, "written"]]);
+    assert.equal((await tool(...write("Shelf 60", "A4"), assistant.headers)).refused, false);
+    assert.deepEqual((await ok("office.worktree.list", { id: quote }, ada) as DocumentWorktree[]).map((entry) => entry.id), [kept.id]);
+    assert.doesNotMatch(await content(), /Lamp|Shelf/);
+  });
+
+  scenario(kind, "AGP-051, AGP-053: a person joins an agent's worktree in a session, and the Worktree endpoint keeps the workspace's rules", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    const carol = await person("carol", "member");
+    const assistant = await app("Ada's assistant", ada);
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
+    // The agent's session is answered its worktree before it edits, as office.worktree.open says.
+    const mine = (await tool("office.worktree.open", { id: quote }, assistant.headers)).output as DocumentWorktree;
+    assert.equal(mine.state, "written");
+
+    // The SDK's routes are on the HTTP server itself.
+    await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (server.server.app.server.address() as AddressInfo).port;
+    const raw = (method: string, path: string, who: Headers, payload?: object) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const sent = httpRequest({ host: "127.0.0.1", port, method, path, headers: { host: "127.0.0.1:4999", ...(payload ? { "content-type": "application/json" } : {}), ...who } }, (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => { text += chunk; });
+        response.on("end", () => { let body: unknown = text; try { body = JSON.parse(text); } catch { /* Not JSON. */ } resolve({ status: response.statusCode ?? 0, body }); });
+      });
+      sent.on("error", reject);
+      sent.end(payload ? JSON.stringify(payload) : undefined);
+    });
+    const root = `/universer-api/worktrees/${mine.id}`;
+
+    // Who may read the document reads the worktree; a member it was not shared with does not.
+    const read = await raw("GET", root, ada);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.match(JSON.stringify(read.body), /"draft"/);
+    assert.equal((await raw("GET", root, assistant.headers)).status, 200);
+    const stranger = await raw("GET", root, carol);
+    assert.notEqual(stranger.status, 200, JSON.stringify(stranger.body));
+    // Nobody makes, submits, merges or discards a worktree there: those are the workspace's capabilities.
+    for (const [path, payload] of [["/universer-api/worktrees", { worktreeID: "elsewhere", units: [quote] }], [`${root}/ready`, {}], [`${root}/merge`, {}], [`${root}/discard`, {}]] as const) {
+      const refused = await raw("POST", path, ada, payload);
+      assert.notEqual(refused.status, 200, `${path}: ${JSON.stringify(refused.body)}`);
+      assert.match(JSON.stringify(refused.body), /through the workspace's capabilities/, path);
+    }
+    assert.equal(((await ok("office.worktree.get", { id: quote, worktree: mine.id }, ada)) as DocumentWorktree).state, "written", "and nothing changed its state");
+
+    /** A session in the worktree, as the editors' client opens it: its ticket, the WebSocket, HELLO, then JOIN of the document. */
+    async function session(who: Headers) {
+      const asked = await raw("GET", `/universer-api/user/session-ticket?unitID=${quote}`, who);
+      assert.equal(asked.status, 200, JSON.stringify(asked.body));
+      const sessionTicket = (asked.body?.ticket ?? asked.body?.sessionTicket ?? asked.body?.data?.ticket) as string;
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${root}/comb/connect?unitID=${quote}&sessionTicket=${encodeURIComponent(sessionTicket)}`, { headers: who } as never);
+      const received: any[] = [];
+      socket.onmessage = (message) => { received.push(JSON.parse(String(message.data))); };
+      await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The worktree session did not open.")); });
+      context.after(() => socket.close());
+      const until = async (what: string, found: () => boolean) => {
+        const end = Date.now() + 5_000;
+        while (!found()) {
+          if (Date.now() > end) assert.fail(`${what} not received: ${JSON.stringify(received)}`);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      };
+      socket.send(JSON.stringify({ cmd: 1, routeKey: "" }));
+      await until("HELLO", () => received.some((message) => message.cmd === 1));
+      socket.send(JSON.stringify({ cmd: 2, routeKey: quote, joinReq: { rooms: [{ roomID: quote, args: "" }] } }));
+      await until("an answer to JOIN", () => received.some((message) => message.cmd === 2) || socket.readyState === WebSocket.CLOSED);
+      return { received, until, joined: received.find((message) => message.cmd === 2) };
+    }
+    // The owner joins the agent's worktree and hears what the agent writes there as it is committed (AGP-051).
+    const joined = await session(ada);
+    assert.ok(joined.joined && !JSON.stringify(joined.joined).includes("PERMISSION_DENIED"), JSON.stringify(joined.joined));
+    assert.equal((await tool("office.sheet.write", { id: quote, cell: "A3", rows: [["Lamp 40"]] }, assistant.headers)).refused, false);
+    await joined.until("the agent's change in the worktree's session", () => joined.received.some((message) => message.cmd === 6 && message.collaMsg?.newCsEvent?.cs));
+    assert.doesNotMatch(JSON.stringify((await ok("office.sheet.read", { id: quote }, ada)).values), /Lamp/, "which is still not in the main document");
+    // A session opened with the app's token joins its own worktree: that is where a delegated session writes (AGP-053).
+    const delegated = await session(assistant.headers);
+    assert.ok(delegated.joined && !JSON.stringify(delegated.joined).includes("PERMISSION_DENIED"), JSON.stringify(delegated.joined));
+    // Someone the document was not shared with is not let into the room.
+    const outside = await session(carol);
+    assert.ok(!outside.joined || /PERMISSION_DENIED|do not have access/.test(JSON.stringify(outside.joined)), JSON.stringify(outside.received));
+  });
+
+  scenario(kind, "AGP-070, AGP-071: an app's session on the collaboration routes is decided by its grant at each call, and reaches only its own worktree", async (context, variables) => {
+    const server = await accountsServer(context, variables);
+    const { person, app } = server;
+    const { ok, tool } = callers(server);
+    const ada = await person("ada", "admin");
+    await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+    const quote = (await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Item", "Price"], ["Desk", 100]] }, ada)).id as string;
+    const plain = (await ok("office.document.create", { kind: "sheet", name: "Plan", rows: [["Step"]] }, ada)).id as string;
+    await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
+    // Written once, so that the plan has a unit and versions on the collaboration service.
+    await ok("office.sheet.write", { id: plain, cell: "A2", rows: [["Draft"]] }, ada);
+    const item = (id: string, ...actions: string[]): AuthorizationDetail => ({ type: authorizationDetailType, actions, resource: { kind: "drive.file", id } });
+    // One app is given reading and writing worktrees of the quote, and nothing of the plan; another is given everything.
+    const writer = await app("Quote writer", ada, { items: [item(quote, "read"), item(quote, "write_worktree")] });
+    const other = await app("Everything", ada);
+    const mine = (await tool("office.worktree.open", { id: quote }, writer.headers)).output as DocumentWorktree;
+    const theirs = (await tool("office.worktree.open", { id: quote }, other.headers)).output as DocumentWorktree;
+    assert.notEqual(mine.id, theirs.id);
+
+    await server.server.app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (server.server.app.server.address() as AddressInfo).port;
+    const status = (path: string, who: Headers) => new Promise<number>((resolve, reject) => {
+      const sent = httpRequest({ host: "127.0.0.1", port, method: "GET", path, headers: { host: "127.0.0.1:4999", ...who } }, (response) => { response.resume(); response.on("end", () => resolve(response.statusCode ?? 0)); });
+      sent.on("error", reject);
+      sent.end();
+    });
+    const worktree = (id: string) => `/universer-api/worktrees/${id}`;
+    const versions = (id: string) => `/universer-api/history/${encodeURIComponent(id)}/creators`;
+
+    // The main collaboration routes with an app's token: the app reaches a file by its item, not by its person's access.
+    assert.equal(await status(versions(plain), ada), 200, "the person reads the plan's versions");
+    assert.notEqual(await status(versions(plain), writer.headers), 200, "an app given nothing of the plan does not");
+    assert.equal(await status(versions(plain), other.headers), 200);
+    assert.equal(await status(versions(quote), writer.headers), 200, "nor the quote's beyond its item");
+
+    // The Worktree routes: each agent its own worktree, and a person with access any.
+    assert.equal(await status(worktree(mine.id), writer.headers), 200);
+    assert.notEqual(await status(worktree(theirs.id), writer.headers), 200, "not another agent's worktree");
+    assert.notEqual(await status(worktree(mine.id), other.headers), 200);
+    assert.equal(await status(worktree(theirs.id), ada), 200);
+
+    // The person takes back the app's reading of the quote: its next call is refused, though its worktree is open.
+    const items = await ok("identity.app.grant.list", { app: writer.client }, ada) as GrantItem[];
+    const reading = items.find((entry) => entry.acts.includes("read") && entry.resource.id === quote)!;
+    assert.deepEqual(await ok("identity.app.grant.revoke", { id: reading.id }, ada), { revoked: true });
+    assert.notEqual(await status(worktree(mine.id), writer.headers), 200);
+    assert.notEqual(await status(versions(quote), writer.headers), 200);
+    assert.equal(await status(worktree(mine.id), ada), 200, "the worktree is still the person's to review");
+  });
+
+  for (const fileKind of Object.keys(kinds)) {
+    scenario(kind, `AGP-AT-04 for a ${fileKind}: an agent's change is in its worktree, not in the document, until a person merges it`, async (context, variables) => {
+      const server = await accountsServer(context, variables);
+      const { call, person, app } = server;
+      const { ok, tool } = callers(server);
+      const ada = await person("ada", "admin");
+      const assistant = await app("Ada's assistant", ada);
+      await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
+      const pricing = await serviceAccount(server, ok, ada, "Pricing");
+      const { write, read } = kinds[fileKind];
+      const file = (await call("POST", "/workspace-api/files", { kind: fileKind, name: "Quote", parentId: null }, json(ada))).body.id as string;
+      await ok("drive.access.grant", { id: file, subject: { kind: "user", id: pricing.id }, role: "editor" }, ada);
+      const content = async () => JSON.stringify(await ok(read, { id: file }, ada));
+      // What a person wrote before, so that the document is not empty when it is branched.
+      await ok(...write(file, "Desk 100"), ada);
+      await ok("office.review.update", { id: file, expectedVersion: 0, enabled: true }, ada);
+
+      // An outside agent over MCP, merged by its person over HTTP, after the person went on editing the document.
+      const written = await tool(...write(file, "Lamp 40"), assistant.headers);
+      assert.equal(written.refused, false, JSON.stringify(written.output));
+      assert.match(JSON.stringify((await tool(read, { id: file }, assistant.headers)).output), /Lamp 40/, "the agent reads its change in its worktree");
+      assert.doesNotMatch(await content(), /Lamp/);
+      await ok(...write(file, "Chair 70"), ada);
+      const [mine] = await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[];
+      assert.deepEqual([mine.state, mine.written.by.app?.name], ["written", "Ada's assistant"]);
+      assert.equal((await tool("office.worktree.submit", { id: file, worktree: mine.id }, assistant.headers)).output.state, "submitted");
+      assert.equal((await tool("office.worktree.merge", { id: file, worktree: mine.id }, assistant.headers)).refused, true, "an agent does not merge its own");
+      assert.doesNotMatch(await content(), /Lamp/);
+      assert.equal((await ok("office.worktree.preview", { id: file, worktree: mine.id }, ada) as WorktreePreview).status, "fits");
+      assert.equal((await ok("office.worktree.merge", { id: file, worktree: mine.id }, ada) as DocumentWorktree).state, "merged");
+      const after = await content();
+      for (const text of ["Desk 100", "Lamp 40", "Chair 70"]) assert.match(after, new RegExp(text), `${text} after the merge`);
+
+      // A service account over HTTP, merged by a person over MCP.
+      await ok(...write(file, "Rug 80"), pricing.headers);
+      assert.doesNotMatch(await content(), /Rug/);
+      const theirs = (await ok("office.worktree.list", { id: file }, ada) as DocumentWorktree[]).find((entry) => entry.written.by.kind === "service")!;
+      await ok("office.worktree.submit", { id: file, worktree: theirs.id }, pricing.headers);
+      assert.equal((await ok("office.worktree.merge", { id: file, worktree: theirs.id }, pricing.headers).catch(() => "refused")), "refused");
+      const merged = await tool("office.worktree.merge", { id: file, worktree: theirs.id }, ada);
+      assert.deepEqual([merged.refused, merged.output.state, merged.output.merged?.by.id], [false, "merged", "ada"]);
+      assert.match(await content(), /Rug 80/);
+    });
+  }
+}

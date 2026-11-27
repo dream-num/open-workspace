@@ -27,8 +27,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Conversions are checked against Drive's settings, so Drive starts first.
   // Chat, without a message server here, can only say so (AT-20).
   // Localization starts first: the organization module reads people's time zones from it (PE1).
-  // Copilot starts before Chat: a mention in Chat is handed to the agent's runs (AP6).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "copilot", "chat", "recording", "sites", "agui", "a2a"]);
+  // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
+  // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -45,6 +46,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     }
   }
   expect(tools.map((tool) => tool.name)).toEqual(["workspace_status_get", "workspace_module_list", "workspace_eventtype_list", "workspace_task_get", "workspace_task_list", "workspace_task_cancel",
+    // Requests are the host's too (AP3): a program follows and takes back what it asked; deciding is the signed-in person's.
+    "workspace_request_list", "workspace_request_get", "workspace_request_cancel",
     // Drive starts after the authorization service it asks, which starts after the organization it reads; covers after Drive.
     "organization_organization_get", "organization_member_list", "organization_group_list", "organization_group_members",
     // The directory every app finds people in, under who may find whom (PE1); its fixture stands for the places guests share.
@@ -62,7 +65,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_source_list", "drive_source_browse", "drive_source_mount", "drive_source_unmount", "nextcloud_account_get",
     "drive_drive_list", "drive_drive_get", "drive_drive_create", "drive_drive_update", "drive_drive_delete",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove",
-    "drive_access_get", "drive_access_explain", ...modules.covers.ready ? ["office_page_render"] : [],
+    "drive_access_get", "drive_access_explain", "drive_access_request", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
@@ -70,11 +73,15 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "office_board_read", "office_board_add", "office_board_change", "office_document_export",
     // A document's own locale, CSV imported with a preview, and what an export was made with (G6).
     "office_document_locale_get", "office_document_locale_update", "office_sheet_import_preview", "office_sheet_import", "office_export_get",
+    // A document's "Agent changes need review" setting (AP5). The worktrees' tools are found only where the organization offers worktrees.
+    "office_review_get", "office_review_update",
     "admin_brand_color_check", "admin_brand_get", "automation_connection_list",
     // A person's connections to outside MCP servers, and the calls through them their Copilot and agent make (X8).
     "automation_connection_operations", "automation_connection_read", "automation_connection_write",
     "automation_connector_add", "automation_connector_change", "automation_connector_connect", "automation_connector_delete",
     "automation_connector_disconnect", "automation_connector_finish", "automation_connector_list",
+    // The task of a mention in Chat, read and answered by its author in the conversation's view (AP6).
+    "automation_mentiontask_get", "automation_mentiontask_answer",
     // A decision a flow's run waits for is answered by the people it names, programs among them (F3).
     "automation_decision_answer", "automation_decision_list", "automation_flow_create", "automation_flow_list", "automation_flow_get", "automation_flow_update", "automation_flow_delete",
     "automation_flow_revision_list", "automation_flow_run", "automation_flow_turnoff", "automation_flow_verify",
@@ -165,9 +172,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
     "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
-    // The agent at work on its own: its state, its wakes and stop, its proposals and its activity (WA2).
+    // The agent at work on its own: its state, its wakes and stop, and its proposals (WA2).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
-    "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline", "copilot_activity_list", "copilot_activity_undo",
+    "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline",
+    // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
+    "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
     // publishing are the person's or an administrator's, and a draft needs the organization's chat model.
     "copilot_skill_list", "copilot_skill_get", "copilot_skill_create", "copilot_skill_update", "copilot_skill_turnoff", "copilot_skill_copy", "copilot_skill_template_list",
@@ -183,10 +192,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running"]);
+      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
+      // My agents is there for the one person of a workspace without accounts too (AGP-040).
+      "identity running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
     .toEqual(expect.arrayContaining(["contacts", "transcription", "minutes"]));

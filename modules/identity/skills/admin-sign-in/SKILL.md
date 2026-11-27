@@ -1,0 +1,96 @@
+---
+name: admin-sign-in
+description: Setting up how people sign in to the workspace - the company's directory by OpenID Connect, accounts the workspace keeps itself, moving from one to the other, the organization's domains and who joins without an invitation, and how long a session lasts. For an administrator's agent; read it before changing anything about signing in, since a mistake locks people out.
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+
+# Signing in
+
+Open Workspace {{version}}. Use this when an administrator wants people to sign in with the company's identity provider (Google, Microsoft Entra, Okta, Keycloak and most company directories speak OpenID Connect), with accounts of the workspace's own (passkeys and passwords, made from invitation links), or both; and when they decide who becomes a member. Signing in makes nobody a member: membership comes from an invitation, a verified domain the organization lets in, or an organization open to everyone the deployment lets sign in.
+
+How people sign in is the **deployment's**: variables of the server, read when it starts, set by whoever runs the server's machine. What follows from it for one organization (domains, who joins, binding accounts, session length) is its administrators', in Admin. Everything here changes how people sign in: rule 2 applies to every step.
+
+## Rules
+
+1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.
+2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes.
+3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
+4. **Read, then change.** Read the state first, and change a setting from the version it was read at: `capability:admin.setting.list` with scope `organization` answers each setting's value in effect, where it comes from and its version (a secret only as set or not), and `capability:admin.setting.change` takes the key, the value and that `expectedVersion`. A setting of the deployment alone is not changed there: it is a `WORKSPACE_` variable of the server, set on its machine and read at the next start.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+
+## Check first
+
+- `capability:admin.setting.list` with scope `deployment` shows how the deployment signs people in: `setting:workspace.auth` (`local`, `oidc`, `accounts`), `setting:workspace.url`, `setting:workspace.oidc.issuer`, `setting:workspace.oidc.clientId`, `setting:workspace.oidc.name`, `setting:workspace.oidc.domains`, and for `setting:workspace.oidc.clientSecret` only whether it is set.
+- `capability:organization.organization.get` answers the organization's name, who may join it without an invitation, and the caller's role.
+- `capability:organization.domain.list` lists its domains with whether each is verified; `capability:organization.invitation.list` the invitations not taken up; `capability:organization.member.list` its members with their roles and how they joined.
+- Ask who the deployment's administrators are and whether one of them is at hand: the steps on the server's machine are theirs.
+
+## Steps
+
+### The company's directory, by OpenID Connect
+
+1. The administrator registers the workspace at the provider (Outside the workspace, 1) and gives you the issuer's address and the client id. Neither is a secret. The client secret never comes here.
+2. On the server's machine, whoever runs it sets, where the server reads its variables (the deployment's environment file; `.env.local` in a copy of the repository): `WORKSPACE_AUTH=oidc`, `WORKSPACE_URL` (the address people open, https), `WORKSPACE_OIDC_ISSUER`, `WORKSPACE_OIDC_CLIENT_ID`, `WORKSPACE_OIDC_CLIENT_SECRET` (left out for a public client), optionally `WORKSPACE_OIDC_NAME` (the name on the sign-in button) and `WORKSPACE_OIDC_DOMAINS`. With a provider anyone can register at, such as Google, `WORKSPACE_OIDC_DOMAINS` is not optional: without it anyone can sign in.
+3. They restart the server. Settings that do not add up stop it at start with the reason; it never runs open.
+4. **The first administrator**, where nobody administers yet: on the server's machine, `pnpm admin:first <address>` with the server's settings. The address becomes its person's at their first sign-in. It runs once.
+5. Check the redirect address with the administrator: the server prints it at start, and it is `<origin of WORKSPACE_URL>/workspace-api/sign-in/oidc/callback`.
+
+### Accounts of the workspace's own
+
+1. On the server's machine: `WORKSPACE_AUTH=accounts`, `WORKSPACE_URL`, and a restart. With the `WORKSPACE_OIDC_` variables beside it, the company's provider is offered as well.
+2. The first administrator: `pnpm admin:first <address>` prints a link that makes their account once, within 24 hours. The link is a secret: it is theirs to open, not yours to see.
+3. Accounts come from invitations. `capability:organization.invitation.create` with the address and role invites someone; where the workspace sends no mail yet (see `admin-workspace-mail`), the administrator takes a link to share in Admin › Directory › Users instead. Do not ask for `link: true` yourself: the answer would carry a single-use link into this conversation.
+4. Someone locked out: an administrator issues a recovery link in Admin › Directory › Users, shown once. The last owner runs `pnpm account:recover <address>` on the server's machine.
+
+### Moving from own accounts to the company's directory
+
+1. Set the `WORKSPACE_OIDC_` variables beside `WORKSPACE_AUTH=accounts` and restart.
+2. `setting:identity.providerBinding` to `address`: at a member's first sign-in through the provider, the identity whose verified address is that member's becomes their account, with everything they had. Left `off`, nothing is bound and a second account would be made. Ask first, and have one person try before everyone is told.
+3. Only when every member is bound: `setting:identity.ownSignIn` off refuses a bound member's password or passkey with the reason. Members not bound to the provider are not affected, so nobody is locked out by it; still ask first.
+
+### Who becomes a member
+
+1. `capability:organization.domain.add` answers the DNS TXT record for a domain; the administrator publishes it (Outside, 2); `capability:organization.domain.verify` then looks for it.
+2. `capability:organization.organization.update` with `joinPolicy`: `invitation` (only those invited), `domain` (also people with a verified address at a verified domain), `anyone` (everyone the deployment lets sign in). Say which people the change lets in before making it.
+3. `capability:organization.member.update` changes a role, suspends or reactivates a member; `capability:organization.member.remove` removes one. Owners alone make owners, and the last owner stays one.
+
+### How long a session lasts
+
+`setting:identity.sessionMaxHours`: hours after signing in that a person signs in again in this organization, 336 (14 days) unless changed, between an hour and 30 days.
+
+## Outside the workspace
+
+1. **At the identity provider**, in its administration console, a new application of the kind web application that signs in with OpenID Connect and the authorization code flow:
+   - redirect (callback) address: `<origin of WORKSPACE_URL>/workspace-api/sign-in/oidc/callback`, exactly;
+   - back-channel logout address: `<WORKSPACE_URL>/workspace-api/sign-in/oidc/back-channel-logout`, so that signing out or being disabled at the provider ends the person's sessions and their apps' tokens here;
+   - scopes: `openid`, `profile`, `email`; the address must come verified.
+   Copy the issuer's address (the one whose `/.well-known/openid-configuration` answers) and the client id for step 2. The client secret is copied by the server's administrator straight into the server's variables.
+2. **At the domain's DNS host**: the TXT record `capability:organization.domain.add` answered, at the host and with the value it names.
+3. **On the server's machine**: the variables, the restart, `pnpm admin:first`. You cannot do these; say exactly what to set and let the administrator report back.
+
+## Verify
+
+- `capability:admin.setting.list` with scope `deployment`: the values in effect after the restart, and the client secret reported as set.
+- The administrator signs in once in a private window, as a person who should get in and, where domains are limited, as one who should not. A sign-in that fails comes back with `?sign-in-error=`: `denied` (cancelled at the provider), `not-allowed` (outside the admitted domains), `failed` (anything else; the reason is in the server's log).
+- `capability:organization.member.list` shows who joined and how. `capability:admin.audit.list` with `kind` `identity.` shows what the audit log holds of accounts, such as sessions the provider ended (`identity.session.end`).
+- You cannot sign in as someone else or read the provider's console: say which of these the administrator confirmed.
+
+## When it fails
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| The server does not start after the change | A variable is missing or does not fit `WORKSPACE_AUTH`; its one line of reason says which. Fix it on the machine |
+| The provider shows a redirect error | The redirect address registered there is not exactly the one the server prints at start |
+| `not-allowed` | The person's verified address is outside `WORKSPACE_OIDC_DOMAINS` |
+| Someone signs in and belongs to no organization | Signing in made them nobody's member: invite them, or verify their domain and let domains in |
+| A member got a second, empty account after the provider was added | `setting:identity.providerBinding` was `off` at their first sign-in through it. Do not merge by hand; ask the deployment's administrator |
+| A domain does not verify | The TXT record is not visible yet, or sits at another host. Compare with `capability:organization.domain.list`, try again later |
+| `forbidden` on a role change | Only owners make or change owners |
+
+## Undo
+
+- Back to the earlier way of signing in: the earlier values of `WORKSPACE_AUTH` and the `WORKSPACE_OIDC_` variables, and a restart. Accounts and files stay. Ask first, and keep one administrator who can sign in both ways until it is settled.
+- `setting:identity.ownSignIn` on again lets bound members use their password or passkey again. `setting:identity.providerBinding` to `off` binds nobody new; accounts already bound stay bound.
+- `capability:organization.organization.update` with `joinPolicy` `invitation` closes the organization to everyone not invited; members who joined stay. `capability:organization.domain.remove` gives a domain up; `capability:organization.invitation.revoke` withdraws an invitation.

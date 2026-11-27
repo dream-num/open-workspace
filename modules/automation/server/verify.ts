@@ -398,7 +398,12 @@ export async function verifyFlow(definition: FlowDocument, context: ExecutionCon
     // found wanting is not asked about again, so each problem is said once.
     const pointer = node.pointer;
     if (findings.filter((finding) => finding.severity === "error").length === before) checks.push(options.registry.check(entry.id, sampled(input, entry.input as Record<string, unknown>, variables), { ...context, channel: "automation" }).then(({ refusal, findings: found }) => {
-      if (refusal) {
+      // A rule that asks an app first before an act of this effect does not ask the flow: its steps run as its owner
+      // and are the flow's (requirements for agents' permissions, section 13). The warning below says what it does.
+      const detail = refusal && typeof refusal.detail === "object" ? refusal.detail as { resolution?: string; act?: unknown; scopes?: unknown } : undefined;
+      const asksTheApp = context.delegation !== undefined && refusal?.code === "forbidden" && detail?.resolution === "approve_yourself" && detail.act === undefined
+        && detail.scopes === undefined && (entry.effect === "external" || entry.effect === "destructive");
+      if (refusal && !asksTheApp) {
         const fix = refusal.code === "forbidden" ? "Ask for access, or choose something you may change."
           : refusal.code === "not_found" ? "Choose something that is there and that you can open."
           : refusal.code === "invalid_input" ? "Check the step's inputs." : "Ask an administrator, or remove the step.";

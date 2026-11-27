@@ -1,7 +1,7 @@
 import type { AppPolicy, AppsRepository } from "@open-workspace/identity-server/apps-repository";
 import {
   itemColumns, itemValues, itemOf, type ItemRow, attemptsOf, clientOf, codeColumns, signingKeyColumns, signingKeyOf, ssoAppColumns, ssoAppOf, ssoAppQuery, type SigningKeyRow, type SsoAppRow, clientsInQuery, grantsInQuery, grantsOfEntry, grantsOfQuery, organizationGrantOf, type OrganizationGrantRow, codeOf, grantOf, holderOf, joinedClient,
-  serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, tokenQuery,
+  serviceAccountOf, serviceAccountQuery, serviceCredentialColumns, serviceCredentialOf, taskReferenceQuery, tokenQuery,
   type AttemptsRow, type ClientsInRow, type GrantsOfRow, type ServiceAccountRow, type ServiceCredentialRow, type TokenRow,
 } from "../sqlite/apps.ts";
 import { platformAppMethods } from "../chat-platform-grants.ts";
@@ -11,12 +11,15 @@ const grantColumns = "id, workspace_id, user_id, client_id, scopes, created_at, 
 
 export function postgresApps(database: PostgresDatabase): AppsRepository {
   return repositoryOf<AppsRepository>(database, {
+    async ensureTaskClient(on, id, now) {
+      await on.query("INSERT INTO oauth_clients (id, name, redirect_uris, created_at, task_only) VALUES ($1, $1, '[]', $2, 1) ON CONFLICT (id) DO NOTHING", [id, now]);
+    },
     async putClient(on, entry) {
       await on.query("INSERT INTO oauth_clients (id, name, redirect_uris, uri, created_at) VALUES ($1, $2, $3, $4, $5)",
         [entry.id, entry.name, JSON.stringify(entry.redirectUris), entry.uri ?? null, entry.createdAt]);
     },
     async client(on, id) {
-      const [row] = (await on.query("SELECT id, name, redirect_uris, uri, created_at FROM oauth_clients WHERE id = $1", [id])).rows;
+      const [row] = (await on.query("SELECT id, name, redirect_uris, uri, created_at, task_only FROM oauth_clients WHERE id = $1", [id])).rows;
       return row && clientOf(row);
     },
     clientsIn: async (on, workspace) => ((await on.query(clientsInQuery("$1"), [workspace])).rows as ClientsInRow[]).map((row) => ({
@@ -81,6 +84,23 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
         [id, grantId, kind, now, expiresAt, credentialId ?? null]);
     },
     async token(on, id) { const [row] = (await on.query(tokenQuery("$1"), [id])).rows as TokenRow[]; return row && holderOf(row); },
+    async taskDecision(on, workspace, task) {
+      const result = await on.query<{ decision: "approved" | "ended" }>("SELECT decision FROM oauth_task_decisions WHERE workspace_id = $1 AND task_id = $2", [workspace, task]);
+      return result.rows[0]?.decision;
+    },
+    approveTaskOnce: async (on, workspace, task) => (await on.query("INSERT INTO oauth_task_decisions VALUES ($1, $2, 'approved') ON CONFLICT DO NOTHING", [workspace, task])).rowCount === 1,
+    async putTaskReference(on, id, grant, task, now, expiresAt, nonce, recipient) {
+      await on.query(taskReferenceQuery("$1, $2, $3, $4, $5, $6, $7"), [id, grant, task, now, expiresAt, nonce, recipient]);
+      const result = await on.query<{ task_nonce: string }>("SELECT task_nonce FROM oauth_tokens WHERE grant_id = $1 AND task_id = $2 AND task_recipient = $3 AND revoked_at IS NULL", [grant, task, recipient]);
+      return result.rows[0]?.task_nonce;
+    },
+    exchangeTaskReference: async (on, reference, token, now, expiresAt, scopes) => (await on.query(`UPDATE oauth_tokens SET id = $1, kind = 'task-access', created_at = $2, expires_at = $3, task_scopes = $5
+      WHERE id = $4 AND kind = 'task-reference' AND revoked_at IS NULL AND expires_at > $2`, [token, now, expiresAt, reference, scopes.join(" ")])).rowCount === 1,
+    async revokeTaskCredentials(on, workspace, task, now) {
+      await on.query("INSERT INTO oauth_task_decisions VALUES ($1, $2, 'ended') ON CONFLICT (workspace_id, task_id) DO UPDATE SET decision = 'ended'", [workspace, task]);
+      await on.query(`UPDATE oauth_tokens SET revoked_at = $1 WHERE task_id = $2 AND revoked_at IS NULL
+        AND grant_id IN (SELECT id FROM oauth_grants WHERE workspace_id = $3)`, [now, task, workspace]);
+    },
     async revokeToken(on, id, now) { await on.query("UPDATE oauth_tokens SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL", [now, id]); },
     async touchGrant(on, id, now) { await on.query("UPDATE oauth_grants SET used_at = $1 WHERE id = $2 AND (used_at IS NULL OR used_at < $3)", [now, id, now - 60_000]); },
     // A service account (K6): a user for its name, a client and a grant for its tokens, and its own row.

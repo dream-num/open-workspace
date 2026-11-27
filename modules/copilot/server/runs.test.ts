@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CatalogEntry } from "@open-workspace/core/capability";
+import type { TaskView } from "@open-workspace/core/task";
+import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ProfileInEffect, RunEvent } from "@open-workspace/copilot-contracts";
 import { defaultAgentPolicy } from "@open-workspace/server-core/agents";
-import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { memoryConfig } from "@open-workspace/server-core/config/memory";
+import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
+import { createConfiguration } from "@open-workspace/server-core/config/service";
+import { createRegistry, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { memoryIdempotency } from "@open-workspace/server-core/idempotency";
 import type { AgentProvider, AgentRun } from "./agent.ts";
+import { copilotCapabilities } from "./capabilities.ts";
 import type { Contexts } from "./context.ts";
+import { createReadAloud } from "./speech.ts";
 import { memoryCopilot } from "./memory.ts";
 import type { Profiles } from "./profile.ts";
+import { createAgents } from "./workspace-agent.ts";
+import { createPolicy, policySettings } from "./policy.ts";
 import { createRuns } from "./runs.ts";
+import { serverSkills } from "@open-workspace/server-core/server-skills";
 import { createTimeService, fixedClock } from "@open-workspace/intl/time";
 
 /*
@@ -117,22 +128,94 @@ test("a spoken prompt runs as a typed one and is kept as spoken; a typed one is 
   runs.close();
 });
 
-test("a run that cannot start ends as failed with the reason; one left running by a stopped process is ended at the next start", async () => {
+test("a run that cannot start ends as failed with the reason", async () => {
   const repository = memoryCopilot();
   const broken = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(async () => ({ answer: "", state: "done" }), true) });
   const failed = await broken.start({ prompt: "Hi" }, ada);
   assert.equal((await broken.read(failed.id, ada)).state, "failed");
   assert.equal((await broken.read(failed.id, ada)).error, "The provider could not start.");
 
-  const hanging = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(() => new Promise(() => {})) });
-  const left = await hanging.start({ prompt: "Work long" }, ada);
-  assert.equal((await repository.run("default", left.id))?.state, "running");
-  // Another process starts on the same database: nothing runs that run any more.
-  const next = createRuns({ repository, registry: registry(), contexts, profiles, settings, provider: scripted(async () => ({ answer: "", state: "done" })) });
-  assert.equal(await next.recover(), 1);
-  const ended = await repository.run("default", left.id);
-  assert.deepEqual([ended?.state, ended?.error], ["failed", "The server stopped while this ran, and this assistant cannot resume a run."]);
-  hanging.close();
+  broken.close();
+});
+
+test("startup preserves a worker's live mention, reconciles a cancelled task, and keeps the worker's answer readable only with source access", async () => {
+  const repository = memoryCopilot();
+  const config = memoryConfig();
+  const configuration = createConfiguration({ definitions: policySettings, repository: config, secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  const agents = createAgents({ repository, configuration, policy: createPolicy(configuration, () => "none") });
+  const mention = { task: "read-notes-task", connector: "notes", prompt: "Read the notes", operations: ["read"] };
+  const allowed = { channels: ["mcp"] as CatalogEntry["channels"], availability: { state: "ready" as const } };
+  const catalog = registry([{ id: "automation.connection.operations", ...allowed }, { id: "automation.connection.read", ...allowed, effect: "none" }]);
+  let readable = true;
+  catalog.execute = async (id, input, context) => {
+    if (id === mentionTaskCapabilities.get) return { id: (input as { id: string }).id, state: "running", ...(readable && { author: context.actor.id }) };
+    if (id === "automation.connector.list") return { connectors: [{ id: "notes", kind: "mcp", enabled: true, places: ["chat"] }] };
+    if (id === "automation.connection.operations") return [{ connector: "notes", connectorName: "Notes", connection: "mine", kind: "personal", operation: "read", reads: true }];
+    assert.equal(id, "automation.connection.read");
+    return { text: "Minutes" };
+  };
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const queueRow: TaskView = { id: mention.task, workspace: ada.workspace, actor: ada.actor, kind: "automation.mentiontask.run", queue: "automation",
+    state: "running", priority: "interactive", attempts: 1, maxAttempts: 3, createdAt: 1 };
+  const cancelled = { ...queueRow, id: "cancelled-task", state: "cancelled" as const, endedAt: 2 };
+  const options = { repository, contexts, profiles, settings, registry: catalog, agents, taskModel: async () => ({ state: "ready" as const }),
+    tasks: { get: async (id: string) => id === mention.task ? queueRow : id === cancelled.id ? cancelled : undefined } };
+  const worker = createRuns({ ...options, provider: {
+    ...scripted(async () => ({ answer: "", state: "done" })),
+    start(_task, tools, hooks) {
+      return { steer() {}, abort: release, done: (async () => {
+        await held;
+        const tool = tools[0];
+        assert.equal((await hooks.before({ id: "read", tool, input: {} })).allow, true);
+        const read = await tool.execute("read", {}, AbortSignal.timeout(5000));
+        assert.equal(read.isError, false);
+        return { state: "done" as const, answer: read.text };
+      })() };
+    },
+  } });
+  const running = await worker.start({ prompt: mention.prompt }, ada, mention);
+  const kept = (await repository.run(ada.workspace, running.id))!;
+  const session = (await repository.session(ada.workspace, kept.session))!;
+  const abandoned = { ...session, id: "mention-cancelled" };
+  await repository.putSession(abandoned);
+  await repository.putRun({ ...kept, session: abandoned.id, id: cancelled.id });
+  const api = createRuns({ ...options, provider: scripted(async () => assert.fail("Recovery and replay must not start a provider")) });
+  assert.equal(await api.recover(), 1);
+  assert.equal((await repository.run(ada.workspace, cancelled.id))?.state, "cancelled");
+  assert.equal((await api.read(mention.task, ada)).state, "running");
+  const stream = worker.follow(mention.task, 0, ada, AbortSignal.timeout(5000))[Symbol.asyncIterator]();
+  assert.equal((await stream.next()).value.type, "run.started");
+  release();
+  for await (const event of worker.follow(mention.task, 0, ada, AbortSignal.timeout(5000))) if (event.type === "run.finished") break;
+  const replayed = await api.start({ prompt: mention.prompt }, ada, mention);
+  assert.equal(replayed.answer, JSON.stringify({ text: "Minutes" }));
+  assert.equal(replayed.state, "done");
+  const unused = async () => assert.fail("Reading a saved result must not call a model");
+  const models = { available: async () => ({ state: "ready" as const }), generate: unused, embed: unused, translate: unused, speak: unused, transcribe: unused, streamTranscribe: unused };
+  const commands = createRegistry({ idempotency: memoryIdempotency() });
+  commands.register(copilotCapabilities({ runs: api, contexts, profiles, models, readAloud: createReadAloud({ runs: api, models, configuration }) }));
+  const cancel = () => commands.execute("copilot.run.cancel", { id: mention.task }, { ...ada, idempotencyKey: "cancel-read-notes" });
+  assert.deepEqual(await cancel(), await api.read(mention.task, ada));
+  assert.deepEqual(await cancel(), await api.read(mention.task, ada));
+  const voice = createReadAloud({ runs: api, configuration, models: { ...models, speak: async () => {
+    readable = false;
+    return { bytes: Uint8Array.of(1), characters: 5, mediaType: "audio/mpeg", complete: true };
+  } } });
+  await assert.rejects(voice.speak(mention.task, ada), /no longer have access/);
+  await assert.rejects(cancel(), /no longer have access/);
+  const denied = { ...mention, task: "denied-task" };
+  await assert.rejects(api.start({ prompt: denied.prompt }, ada, denied), /no longer have access/);
+  assert.equal(await repository.run(ada.workspace, denied.task), undefined);
+  await assert.rejects(stream.next(), /no longer have access/);
+  await assert.rejects(api.read(mention.task, ada), /no longer have access/);
+  await assert.rejects(api.events(mention.task, 0, ada), /no longer have access/);
+  await assert.rejects(api.session(kept.session, ada), /no longer have access/);
+  assert.deepEqual(await api.sessions(ada, 10), []);
+  await repository.putSession({ ...session, id: "conversation-before-mentions", title: "Earlier conversation", updatedAt: 1 });
+  assert.deepEqual((await api.sessions(ada, 1)).map(entry => entry.title), ["Earlier conversation"]);
+  worker.close();
+  api.close();
 });
 
 test("a page that stops following stops nothing; cancelling does, and declines the question the run waits on", async () => {
@@ -309,5 +392,36 @@ test("a run reads its prompt's times in a frame fixed at its start; an ambiguous
   assert.deepEqual([named.time?.frame.timeZone, named.time?.frame.sources, named.time?.mentions[0].value],
     ["Asia/Tokyo", { timeZone: "task", week: "settings", language: "task" }, { kind: "date", date: "2026-12-02" }]);
   assert.match(systems.at(-1)!, /Answer in the language de-DE: this task asked for it\./);
+  runs.close();
+});
+
+test("an administrator's agent is offered the runbooks for administration and reads one that fits; a member's is never told of them (X9)", async () => {
+  // The server's registry with the skills its parts add, as the server makes it.
+  const skills = serverSkills("1.0.0");
+  skills.add("mcp", new URL("../../../protocols/mcp/skills/", import.meta.url));
+  skills.add("slack", new URL("../../../connectors/slack/skills/", import.meta.url));
+  skills.add("models", new URL("../../models/skills/", import.meta.url));
+  const systems: string[] = [];
+  const runs = createRuns({
+    repository: memoryCopilot(), registry: registry(), contexts, profiles, settings, serverSkills: skills,
+    provider: { ...scripted(async () => ({ answer: "Done.", state: "done" })), start(task, tools, hooks) { systems.push(task.system); return scripted(async () => ({ answer: "Done.", state: "done" })).start(task, tools, hooks); } },
+  });
+  const finish = async (run: { id: string }, as: ExecutionContext) => { for await (const _event of runs.follow(run.id, 0, as, new AbortController().signal)) { /* until it ends */ } };
+  const owner: ExecutionContext = { ...grace, role: "owner" };
+
+  await finish(await runs.start({ prompt: "Help me set up Slack for the company" }, owner), owner);
+  const administering = systems.pop()!;
+  assert.match(administering, /<server-skills>\n- admin-models: [^\n]+\n- admin-slack: Setting up Slack[^\n]+\n- core: [\s\S]*<\/server-skills>/);
+  // Its line fits what was asked, so it is given in full, with the capabilities named as the run's tools.
+  assert.match(administering, /<server-skill name="admin-slack">[\s\S]*Never ask for a secret[\s\S]*`identity_platform_installation_create`[\s\S]*<\/server-skill>/);
+  assert.doesNotMatch(administering, /<server-skill name="admin-models">/);
+  // Named with @, a runbook is read in full though no word of it was asked.
+  await finish(await runs.start({ prompt: "Follow @admin-models please" }, owner), owner);
+  assert.match(systems.pop()!, /<server-skill name="admin-models">/);
+
+  await finish(await runs.start({ prompt: "Help me set up Slack for the company, @admin-slack" }, ada), ada);
+  const member = systems.pop()!;
+  assert.match(member, /- core: /);
+  assert.doesNotMatch(member, /admin-slack|admin-models|identity_platform_installation/);
   runs.close();
 });

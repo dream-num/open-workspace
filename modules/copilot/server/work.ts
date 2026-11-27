@@ -18,9 +18,10 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GenerateResult, ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
+import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
+import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { dayOf, isWorking, nextWorking, workingHours } from "./hours.ts";
 import type { CopilotRepository, StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredWork } from "./repository.ts";
-import { inverseOf } from "./undo.ts";
 import type { Agents } from "./workspace-agent.ts";
 
 /*
@@ -35,7 +36,7 @@ import type { Agents } from "./workspace-agent.ts";
  * with no model; what changed since the agent last looked is sorted by the fast use `copilot.triage`; and only what
  * needs judgment is given to the main use, in a run of the agent's own (`runs.ts`), whose every call is checked by the
  * same gate a conversation's is, again at the moment of the call. What its rules say to ask first becomes a proposal
- * that waits for its person; what it did is in the activity list, with what undoes it; what failed is kept once per
+ * that waits for its person; what it did is noted for its person's activity in My agents; what failed is kept once per
  * cause with a count, told once, and a routine that keeps failing is paused until the cause is gone.
  *
  * A wake with nothing new makes no model call (WSA-050). What a wake took is let go only once it was dealt with: a
@@ -124,7 +125,7 @@ export interface WorkOptions {
   registry: Pick<CapabilityRegistry, "check" | "execute" | "definitions" | "agentDecision">;
   models: ModelService;
   configuration: ConfigurationService;
-  agents: Pick<Agents, "acting" | "prepare">;
+  agents: Pick<Agents, "acting" | "prepare" | "pausedAt">;
   tasks?: Tasks;
   events?: Events;
   notifications?: Notifications;
@@ -137,8 +138,12 @@ const hash = (text: string) => createHash("sha256").update(text).digest().readUI
 const clip = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)}…`;
 const firstSentence = (text: string) => (/^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text).slice(0, 200);
 const view = <T extends { workspace: string; person: string }>(entry: T) => {
-  const { workspace: _workspace, person: _person, ...shown } = entry as T & { inverse?: unknown; key?: unknown; resolvedAt?: unknown };
-  delete (shown as { inverse?: unknown }).inverse;
+  const { workspace: _workspace, person: _person, ...shown } = entry as T & { request?: unknown; undoneAt?: unknown; undoneBy?: unknown; key?: unknown; resolvedAt?: unknown };
+  // What ties a note to the audit, and whether it was undone, are for My agents, which says both from the audit itself.
+  delete shown.request;
+  delete (shown as { chain?: unknown }).chain;
+  delete shown.undoneAt;
+  delete shown.undoneBy;
   delete (shown as { key?: unknown }).key;
   delete (shown as { resolvedAt?: unknown }).resolvedAt;
   return shown;
@@ -289,9 +294,14 @@ export function createWork(options: WorkOptions) {
     if (existing && existing.resolvedAt === undefined) await repository.putFailure({ ...existing, paused: false, resolvedAt: now() });
   }
 
-  // Activity (WSA-013, WSA-065): what the agent did on its own or tried to, with what undoes it.
+  // What the agent did on its own or tried to (WSA-013, WSA-065), as this module notes it: why, by which rule, and what
+  // it made. The person reads it, and undoes it, in My agents, where these notes join the audit's records (AGP-042).
   async function record(context: ExecutionContext, entry: {
     capability: string; effect: ActivityView["effect"]; outcome: ActivityOutcome; source: WorkSource; run?: string; proposal?: string;
+    /** The request id of the call it is about: the audit's record of that call carries the same. */
+    request?: string;
+    /** The chain that call was made in, when it is neither a run's nor a proposal's: the audit names its task by it. */
+    chain?: string;
     rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
   }): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
@@ -300,19 +310,17 @@ export function createWork(options: WorkOptions) {
     const definition = definitions.find(each => each.id === entry.capability);
     const title = entry.title ?? firstSentence(definition?.description ?? entry.capability);
     const input = entry.input && typeof entry.input === "object" && !Array.isArray(entry.input) ? entry.input as Values : {};
-    const reversible = selectCapabilityActs(definition?.acts, input).filter(act => act.undo);
-    // Activity can execute one inverse with one resource binding.
-    const act = reversible.length === 1 ? reversible[0] : undefined;
-    const inverse = act ? definitions.find(each => each.id === act.undo) : undefined;
-    const undo = entry.outcome === "done"
-      ? inverseOf(act, inverse, entry.input, entry.output, context.workspace)
-      : { reason: "Nothing was done." };
+    // What it made or changed in place, for "what it made": named as the record of the call names it.
+    const act = reversibleAct(selectCapabilityActs(definition?.acts, input));
+    const acted = entry.outcome === "done" && act ? actedResource(act, entry.input, entry.output, context.workspace) : undefined;
+    // A folder opens where files do.
+    const made = acted && { ...acted, type: acted.type === "drive.folder" ? FILE_RESOURCE : acted.type };
     const stored: StoredActivity = {
       workspace: context.workspace, person: context.actor.id, id: randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,
       outcome: entry.outcome, source: entry.source, ...(entry.run ? { run: entry.run } : {}), ...(entry.proposal ? { proposal: entry.proposal } : {}),
       ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.reason ? { reason: clip(entry.reason, 500) } : {}),
-      ...(undo.resource ?? entry.resource ? { resource: undo.resource ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
-      undo: undo.inverse ? { available: true } : { available: false, reason: undo.reason ?? "It cannot be undone from here." }, ...(undo.inverse ? { inverse: undo.inverse } : {}),
+      ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
+      ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
     };
     await repository.atomically(async (store) => {
       await store.addActivity(stored);
@@ -386,9 +394,9 @@ export function createWork(options: WorkOptions) {
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(context.localization ? { localization: context.localization } : {}),
     };
   }
-  /** Only a person answers for their agent: the agent never accepts its own proposal or undoes its own act. */
+  /** Only a person answers for their agent: the agent never accepts its own proposal. */
   function personOnly(context: ExecutionContext) {
-    if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only the agent's person answers its proposals and undoes its acts; the agent never does it for them.");
+    if (context.actor.kind !== "person" || context.actor.agent) throw new WorkspaceError("forbidden", "Only the agent's person answers its proposals; the agent never does it for them.");
   }
 
   // Planning the next wake: spread over the interval by the agent's own offset (WSA-057), inside working hours.
@@ -429,6 +437,8 @@ export function createWork(options: WorkOptions) {
     }
     const mode = await proactive(context);
     if (!mode.on) return { state: "off", reason: `Proactive mode is off (copilot.agentProactive, set by ${mode.level}).` };
+    // Its person paused it in My agents (AGP-041): it does nothing until they resume it there.
+    if (await options.agents.pausedAt(context.workspace, context.actor.id) !== undefined) return { state: "stopped", reason: "Paused by its person in My agents; it does nothing until it is resumed there." };
     if (work.stoppedAt !== undefined) return { state: "stopped", reason: `Stopped by ${work.stoppedBy === context.actor.id ? "its person" : "an administrator"}; it does nothing on its own until it is resumed.` };
     const available = await models.available(AUTONOMOUS_USE, context);
     if (available.state !== "ready") return { state: "notConfigured", reason: available.reason ?? "The organization has no model for copilot.autonomous." };
@@ -718,10 +728,13 @@ export function createWork(options: WorkOptions) {
     },
 
     /**
-     * Why a run of the agent may make no more calls: its person stopped it. A run of its own work is held by any stop;
-     * a conversation by a stop made after it started, since its person asking again is a new start.
+     * Why a run of the agent may make no more calls: its person paused or stopped it. A pause holds every run. A run of
+     * its own work is held by any stop; a conversation by a stop made after it started, since its person asking again is
+     * a new start.
      */
     async halted(workspace: string, person: string, startedAt: number, background: boolean): Promise<string | undefined> {
+      // Paused in My agents, it does nothing at all, in a conversation either, until its person resumes it there (AGP-041).
+      if (await options.agents.pausedAt(workspace, person) !== undefined) return "Its person paused the agent in My agents: it makes no calls until it is resumed there.";
       const work = await repository.work(workspace, person);
       if (work?.stoppedAt === undefined) return undefined;
       return background || startedAt <= work.stoppedAt ? "Its person stopped the agent: it makes no more calls." : undefined;
@@ -749,7 +762,7 @@ export function createWork(options: WorkOptions) {
       const explained = await registry.agentDecision(acting, { id: proposal.capability, effect: proposal.effect });
       if (explained.decision === "forbidden") {
         await answer(context, proposal, "failed", { answeredBy: context.actor.id, reason: explained.because });
-        await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "refused", source: proposal.source, proposal: proposal.id, rule: { key: explained.rule.key, level: explained.rule.level }, reason: explained.because, title: proposal.title });
+        await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "refused", source: proposal.source, proposal: proposal.id, request: acting.requestId, rule: { key: explained.rule.key, level: explained.rule.level }, reason: explained.because, title: proposal.title });
         throw new WorkspaceError("forbidden", explained.because, { detail: { resolution: "forbidden_by_policy", rule: explained.rule.key, level: explained.rule.level } });
       }
       const given = input ?? proposal.input;
@@ -769,7 +782,7 @@ export function createWork(options: WorkOptions) {
         await answer(context, taken, "failed", { reason }, "accepted").catch(() => undefined);
         throw error;
       }
-      const activity = await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "done", source: proposal.source, proposal: proposal.id, input: given, output, title: proposal.title });
+      const activity = await record(context, { capability: proposal.capability, effect: proposal.effect, outcome: "done", source: proposal.source, proposal: proposal.id, request: acting.requestId, input: given, output, title: proposal.title });
       const done: StoredProposal = { ...taken, ...(activity ? { activity: activity.id } : {}) };
       // The activity's id is added to the accepted proposal; it stays accepted.
       await repository.putProposal(done, "accepted");
@@ -790,27 +803,20 @@ export function createWork(options: WorkOptions) {
       for (const proposal of await repository.proposals(workspace, person, { state: "waiting", limit: 1000 })) await answer(context, proposal, "lapsed", { reason }).catch(() => undefined);
     },
 
+    /**
+     * Its person undid an act of an agent of theirs in My agents (identity.activity.undone): what this agent made of
+     * that resource is no longer among what it made. The undoing itself is identity's, by the capability's own undo.
+     */
+    async undone(workspace: string, person: string, resource: string, at: number) {
+      for (const entry of await repository.activities(workspace, person, { limit: 500 })) {
+        if (entry.outcome === "done" && entry.resource?.id === resource && entry.undoneAt === undefined) await repository.markUndone(workspace, person, entry.id, at, person);
+      }
+    },
+
+    /** The agent's notes on what it did for the person, the latest first: what this module tells My agents. */
     async activities(context: ExecutionContext, filter: { before?: number; limit?: number }) {
       if (context.actor.agent) throw new WorkspaceError("forbidden", "An agent does not read its own activity list; its person does.");
       return (await repository.activities(context.workspace, context.actor.id, { ...(filter.before !== undefined ? { before: filter.before } : {}), limit: filter.limit ?? 50 })).map((entry) => view(entry) as ActivityView);
-    },
-
-    /** Its person undoes an act of the agent in one step (WSA-013): the inverse runs as them, and the entry says so. */
-    async undo(context: ExecutionContext, id: string) {
-      personOnly(context);
-      const entry = await repository.activity(context.workspace, id);
-      if (!entry || entry.person !== context.actor.id) throw new WorkspaceError("not_found", "There is no such act of your agent's.");
-      if (entry.undoneAt !== undefined) throw new WorkspaceError("conflict", "That was undone already.");
-      if (!entry.inverse) throw new WorkspaceError("unsupported", entry.undo.reason ?? "That cannot be undone from the activity list.");
-      await registry.execute(entry.inverse.capability, entry.inverse.input, { ...context, requestId: randomUUID(), correlationId: `copilot.activity:${entry.id}`, causationId: context.requestId });
-      const at = now();
-      const marked = await repository.atomically(async (store) => {
-        if (!await store.markUndone(context.workspace, context.actor.id, entry.id, at, context.actor.id)) return false;
-        await events?.publish(context, "copilot.activity.undone", { agent: entry.agent, activity: entry.id, capability: entry.capability }, { subject: entry.agent });
-        return true;
-      });
-      if (!marked) throw new WorkspaceError("conflict", "That was undone meanwhile.");
-      return view({ ...entry, undoneAt: at, undoneBy: context.actor.id }) as ActivityView;
     },
   };
 }

@@ -64,7 +64,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       return { refused: Boolean(body.result.isError), text: body.result.content[0].text as string, body: body.result.isError ? body.result.structuredContent : JSON.parse(body.result.content[0].text) };
     };
     const mcp = async <T = Todo>(id: string, input: object): Promise<T> => {
-      const answer = await tool(id, input);
+      let answer = await tool(id, input);
+      // What cannot be undone is asked about first when an app does it (AGP-031): Grace confirms, and the same call runs.
+      if (answer.refused && await app.confirm(answer.body, grace)) answer = await tool(id, input);
       assert.ok(!answer.refused, `${id}: ${answer.text}`);
       return answer.body as T;
     };
@@ -229,8 +231,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const soon = new Date(Date.now() + 10 * 60_000);
     const local = new Date(soon.getTime() + 9 * 3_600_000).toISOString().slice(0, 16);
     const nearly = await http("todos.item.create", { title: "Call the bank", due: local, dueTimeZone: TOKYO });
-    const told = await until(() => http<{ notifications: { app: string; category: string; title: string; resource?: { id: string } }[] }>("notifications.notification.list", {}), (page) => page.notifications.some((entry) => entry.category === "reminder"));
-    const reminder = told.notifications.find((entry) => entry.category === "reminder")!;
+    const told = await until(() => http<{ notifications: { app: string; category: string; title: string; resource?: { id: string } }[] }>("notifications.notification.list", {}), (page) => page.notifications.some((entry) => entry.category === "reminder" && entry.resource?.id === nearly.id));
+    // The fixed dates above may fall near today, so another item's reminder may come too: this one is looked for by its id.
+    const reminder = told.notifications.find((entry) => entry.category === "reminder" && entry.resource?.id === nearly.id)!;
     assert.deepEqual([reminder.app, reminder.resource?.id], ["todos", nearly.id]);
     assert.match(reminder.title, /Call the bank/);
     void app; void grace;

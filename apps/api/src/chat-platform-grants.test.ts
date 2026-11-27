@@ -50,7 +50,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const made = await api.capability(installs.create.id, { platform: "test-chat", installation: mention.team_id, appName: "Team bot" }, ada);
     assert.equal(made.status, 200);
     const local: string = made.body.installation.id;
-    const enabled = await api.capability(installs.update.id, { id: local, signingSecret: testSecret, botToken: "fixture-token" }, ada);
+    const enabled = await api.capability(installs.update.id, { id: local, credentials: { signingSecret: testSecret, botToken: "fixture-token" } }, ada);
     assert.equal(enabled.body.state, "active");
     const deliver = async (user: string, delivery: string) => {
       const raw = JSON.stringify({ ...mention, event_id: delivery, event: { ...mention.event, user } });

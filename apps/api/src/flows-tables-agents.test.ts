@@ -221,8 +221,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
     const flow = await ok<FlowView>("automation.flow.create", { definition }, ada);
     await turnOn(flow);
-    const assistant = await app("Ada's assistant", ada);
-    const first = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { order: "3 chairs" } }, assistant.headers);
+    // Ada starts it herself: a run her assistant starts is the app's, whose step that leaves the workspace asks her
+    // first (decision 0042, AGP-031), and a flow's step does not wait for that answer yet (#485).
+    const first = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { order: "3 chairs" } }, ada);
 
     // The first use waits for an administrator, and nothing is sent until one approves (AGT-11).
     const waiting = await until(() => run(first.run), (view) => view.state === "waiting");

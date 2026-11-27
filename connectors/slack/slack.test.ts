@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatPlatformContract } from "@open-workspace/server-core/chat-platform/testing";
-import { botUserId, mention, now, signed, testSecret } from "./fixtures.ts";
+import { botUserId, mention, now, signed, testCredentials } from "./fixtures.ts";
 import { slackConnector } from "./index.ts";
 
 chatPlatformContract("Slack", () => {
@@ -9,7 +9,7 @@ chatPlatformContract("Slack", () => {
   const delivery = signed(body);
   const signedAt = now - 301_000;
   return {
-    connector: slackConnector(botUserId), secret: testSecret, now, mention: delivery,
+    connector: slackConnector(botUserId), credentials: testCredentials, now, mention: delivery,
     retry: { ...delivery, headers: { ...delivery.headers, "X-Slack-Retry-Num": "1", "X-Slack-Retry-Reason": "http_timeout" } },
     otherMention: signed(JSON.stringify({ ...mention, event_id: "other-delivery" })),
     ignored: signed(JSON.stringify({ ...mention, event: { ...mention.event, user: botUserId } })),
@@ -27,5 +27,8 @@ chatPlatformContract("Slack", () => {
 test("Slack advertises the operations built for this step", () => {
   const connector = slackConnector(botUserId);
   assert.equal(connector.platform, "slack");
+  assert.deepEqual(connector.credentials, [{ id: "signingSecret", secret: true }, { id: "botToken", secret: true }]);
+  assert.deepEqual(connector.sendsWith, ["botToken"]);
+  assert.equal(connector.installationFrom, undefined);
   assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true });
 });

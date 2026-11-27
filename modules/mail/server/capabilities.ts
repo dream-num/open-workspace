@@ -1,8 +1,11 @@
 import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { createHash } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import { administers } from "@open-workspace/core/organization";
+import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
 import type { Mail } from "./service.ts";
@@ -220,6 +223,24 @@ const sharedSchema: JsonSchema = {
   },
 };
 
+
+/**
+ * What a send will send, for its confirmation (AGP-031): every recipient, the files with a version each, and, bound
+ * without being shown, the sender, the headers each recipient is in, the subject and a digest of the text. A draft is
+ * read as it is now, so that approving "send this draft" approves its recipients, not only its id.
+ */
+const sending = (mail: Mail, capability: Parameters<Mail["outgoing"]>[1]) => async (input: Record<string, unknown>, context: ExecutionContext): Promise<ConfirmedAct> => {
+  const { from, message } = await mail.outgoing(context, capability, input);
+  const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+  const attachments = (message.attachments ?? []).map((file) => "bytes" in file
+    ? { id: digest(file.bytes).slice(0, 32), name: file.name, version: `sha256:${digest(file.bytes)}` }
+    : { id: file.blobId, name: file.name, version: `${file.size}` });
+  const to = message.to, cc = message.cc ?? [], bcc = message.bcc ?? [];
+  return {
+    shown: { recipients: [...new Set([...to, ...cc, ...bcc])], ...(attachments.length ? { attachments } : {}) },
+    bound: { from, to, cc, bcc, subject: message.subject, text: digest(message.text), inReplyTo: message.inReplyTo ?? null },
+  };
+};
 
 export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capability[] {
   const administrative = (definition: Omit<CapabilityDefinition, Exclude<keyof typeof base, "openWorld"> | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
@@ -503,6 +524,9 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
           } } },
         } },
       },
+      // The mailbox it answers for is part of what an app's call reaches, so that a task's reach must hold it (AGP-084).
+      resources: (input: Input, context: ExecutionContext) => agentCall(context) && typeof input.mailbox === "string" && typeof input.file === "string"
+        ? { targets: [{ workspace: context.workspace, type: "mail.mailbox", id: input.mailbox }, { workspace: context.workspace, type: "drive.file", id: input.file }], uses: [] } : [],
       run: (input: Input, context: ExecutionContext) => mail.cardCheck(context, input as never),
     },
     {
@@ -514,6 +538,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         input: { type: "object", additionalProperties: false, required: ["mailbox", "to"], properties: { mailbox: mailboxField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "The subject." }, ...writing } },
         output: outcomeSchema,
       },
+      confirmation: sending(mail, "mail.message.send"),
       run: (input: Input, context: ExecutionContext) => mail.send(context, input as never),
     },
     {
@@ -525,6 +550,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField, all: { type: "boolean", description: "Reply to everyone on the message, not only its sender." }, to: addresses("Recipients in place of those worked out."), subject: { type: "string", maxLength: 998, description: "A subject in place of Re: and the message's." }, ...writing } },
         output: outcomeSchema,
       },
+      confirmation: sending(mail, "mail.message.reply"),
       run: (input: Input, context: ExecutionContext) => mail.reply(context, input as never),
     },
     {
@@ -535,6 +561,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "to"], properties: { mailbox: mailboxField, message: messageField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "A subject in place of Fwd: and the message's." }, ...writing } },
         output: outcomeSchema,
       },
+      confirmation: sending(mail, "mail.message.forward"),
       run: (input: Input, context: ExecutionContext) => mail.forward(context, input as never),
     },
     // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
@@ -571,6 +598,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
         input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField, send: writing.send } },
         output: outcomeSchema,
       },
+      confirmation: sending(mail, "mail.draft.send"),
       run: (input: Input, context: ExecutionContext) => mail.draftSend(context, input as never),
     },
     {

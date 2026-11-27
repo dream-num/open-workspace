@@ -6,9 +6,11 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
-import { memoryAudit } from "./audit.ts";
-import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
+import { memoryAudit, noteAudit } from "./audit.ts";
+import { askedInPerson, confirmedAgentCall, contextFor, createRegistry, fingerprintOf, itemCovers, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
+import { memoryRequests } from "./requests/memory.ts";
+import { createRequests } from "./requests/service.ts";
 import { memoryTasks } from "./tasks/memory.ts";
 import { createTasks } from "./tasks/queue.ts";
 
@@ -35,7 +37,10 @@ test("a call runs with the context it was given, and answers with the output", a
   let seen: ExecutionContext | undefined;
   registry.register([note({ run: (input, context) => { seen = context; return { id: `for ${input.text}` }; } })]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "hello" }, person()), { id: "for hello" });
-  assert.deepEqual(seen, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
+  // The pipeline adds which operation the call is (AGP-044), and nothing else.
+  const { operationId, ...given } = seen!;
+  assert.equal(typeof operationId, "string");
+  assert.deepEqual(given, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
 });
 
 test("a mention task carries its queue reach and a reason only while waiting (AGP-071, CHAT-102)", async () => {
@@ -423,17 +428,234 @@ const organizationAsks: AgentPolicy = {
   },
 };
 
-test("a rule nobody set does not ask an app or a service account, which cannot be asked; it asks a person's own agent", async () => {
+test("a rule nobody set asks an outside app's person and a person's own agent, and does not ask a service account", async () => {
   const registry = createRegistry();
   const acts = [{ act: "read", resource: "office.input" }];
   registry.register([note({ definition: definition({ id: "notes.note.send", effect: "external", acts }) })]);
-  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
-  assert.deepEqual(await registry.execute("notes.note.send", { text: "One" }, app), { id: "n1" });
-  const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
-  await assert.rejects(registry.execute("notes.note.send", { text: "Two" }, own), (error: WorkspaceError) => {
+  const asked = async (context: ExecutionContext) => assert.rejects(registry.execute("notes.note.send", { text: "One" }, context), (error: WorkspaceError) => {
     assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
     return true;
   });
+  // Decision 0042's default applies to an app acting for a person. Without a request service nobody can be asked.
+  await asked({ ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } });
+  await asked({ ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } });
+  // A service account has no person: a rule nobody set lets it through to its own grants on the resource.
+  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "mcp");
+  assert.deepEqual(await registry.execute("notes.note.send", { text: "Two" }, service), { id: "n1" });
+});
+
+function confirming(policy?: AgentPolicy) {
+  let clock = 1_000_000;
+  const tasks = createTasks({
+    repository: memoryTasks(), now: () => clock, asked: (id) => requests.standing(id),
+    // A task an app asked for runs under the app's grant, as the server restores it.
+    contextOf: async (task) => ({ workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
+      ...(task.grantId ? { delegation: { grant: task.grantId, client: "app", name: "Notes app" } } : {}) }),
+  });
+  const requests = createRequests({ repository: memoryRequests(), tasks, now: () => clock });
+  requests.registerManagers({ type: "identity.serviceaccount", managedBy: async (context) => context.actor.id === "lead" ? ["job"] : [], people: async () => ["lead"] });
+  const registry = createRegistry({ requests, idempotency: memoryIdempotency(), now: () => clock, defer: (_id, input, context) => tasks.enqueue("notes.task.run", input, context, { ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}) }) });
+  if (policy) registry.registerAgentPolicy(policy);
+  tasks.registerAgentCheck(registry.recheckTask);
+  tasks.defineQueue({ name: "work", concurrency: 1, timeoutMs: 1000, maxWaiting: 9, maxWaitingPerOrganization: 9, organizationShare: 1 });
+  const sent: unknown[] = [];
+  const acts = [{ act: "read", resource: "office.input" }];
+  const input = { type: "object" as const, required: ["to"], properties: { to: { type: "array", items: { type: "string" } }, attachments: { type: "array", items: { type: "object", properties: { id: { type: "string" }, version: { type: "string" } } } } } };
+  registry.register([
+    note({ definition: definition({ id: "notes.note.send", effect: "external", acts, input, channels: ["http", "mcp", "automation"] }), run: (given) => { sent.push(given); return { id: `sent-${sent.length}` }; } }),
+    note({ definition: definition({ id: "notes.note.queue", effect: "external", acts, input, execution: "task" }), run: (given) => { sent.push(given); return { id: `queued-${sent.length}` }; } }),
+    note({ definition: definition({ id: "notes.note.forward", acts, input }), run: (given, context) => registry.execute("notes.note.send", given, context) }),
+  ]);
+  tasks.define({ kind: "notes.task.run", queue: "work", description: "Runs the queued send.", run: (given, { context }) => registry.execute("notes.note.queue", given, context) });
+  tasks.define({ kind: "notes.task.forward", queue: "work", description: "Sends as a step of other work.", run: (given, { context }) => registry.execute("notes.note.send", given, context) });
+  const app = (): ExecutionContext => ({ ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } });
+  const signedIn = (id = "u1", role: "member" | "admin" = "member"): ExecutionContext => contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: "default", name: "Test", role } }, "http");
+  const refused = async (work: Promise<unknown>) => {
+    try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as { code: string; message: string; detail: { resolution: string; request?: { id: string; state: string; link: string } } }; throw error; }
+    return assert.fail("it was not refused");
+  };
+  const turn = async () => { await tasks.tick(); await tasks.idle(); };
+  return { registry, requests, tasks, sent, app, signedIn, refused, turn, pass: (ms: number) => { clock += ms; } };
+}
+
+test("an act that asks first is refused with a request, and once approved the same call runs once, however often it is approved or retried (AGP-031)", async () => {
+  const { registry, requests, sent, app, signedIn, refused, pass } = confirming();
+  const quote = { to: ["chen@example.com"], attachments: [{ id: "f1", version: "3" }] };
+  const first = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "approve_yourself", "waiting"]);
+  const id = first.detail.request!.id;
+  assert.equal(first.detail.request!.link, `/#/requests/${id}`);
+  // Asked again before it is decided, it is the same request; a look without doing makes none.
+  assert.equal((await refused(registry.execute("notes.note.send", quote, app()))).detail.request!.id, id);
+  assert.deepEqual((await registry.check("notes.note.send", { to: ["new@example.com"] }, app())).refusal?.detail, { resolution: "approve_yourself" });
+  const shown = await requests.get(signedIn(), id);
+  assert.deepEqual([shown.kind, shown.capability, shown.shown, shown.mayDecide, shown.app?.name], ["confirmation", "notes.note.send", { recipients: ["chen@example.com"], attachments: [{ id: "f1", version: "3" }] }, true, "Notes app"]);
+  assert.equal(sent.length, 0);
+  // The app does not give its person's answer.
+  assert.equal((await refused(requests.decide(app(), id, "approve"))).code, "forbidden");
+
+  await requests.decide(signedIn(), id, "approve");
+  await requests.decide(signedIn(), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
+  // A retry does not send again: the first answer is what is left of the act.
+  for (let retry = 0; retry < 2; retry++) {
+    const again = await registry.execute("notes.note.send", quote, app()).catch((error: WorkspaceError) => error.toBody());
+    assert.ok((again as { id?: string }).id === "sent-1" || (again as { code?: string }).code === "conflict", JSON.stringify(again));
+  }
+  // Under a key of its own the same act is another operation: it asks on its own, and runs once under that key.
+  const keyed = { ...app(), idempotencyKey: "k1" };
+  const other = (await refused(registry.execute("notes.note.send", quote, keyed))).detail.request!;
+  assert.deepEqual([other.state, other.id === id], ["waiting", false]);
+  assert.deepEqual(sent, [quote]);
+  await requests.decide(signedIn(), other.id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, keyed), { id: "sent-2" });
+  const repeated = await registry.execute("notes.note.send", quote, keyed).catch((error: WorkspaceError) => error.toBody());
+  assert.ok((repeated as { id?: string }).id === "sent-2" || (repeated as { code?: string }).code === "conflict", JSON.stringify(repeated));
+  assert.deepEqual(sent, [quote, quote]);
+  // Another recipient, another attachment's version, or one more: another act, which asks again.
+  for (const changed of [{ ...quote, to: ["li@example.com"] }, { ...quote, attachments: [{ id: "f1", version: "4" }] }, { ...quote, to: [...quote.to, "li@example.com"] }]) {
+    const other = await refused(registry.execute("notes.note.send", changed, app()));
+    assert.deepEqual([other.detail.request!.state, other.detail.request!.id === id], ["waiting", false]);
+  }
+  // Another app's same call is its own asking, as is the person's other grant.
+  assert.notEqual((await refused(registry.execute("notes.note.send", quote, { ...app(), delegation: { grant: "other-grant", client: "other", name: "Other" } }))).detail.request!.id, id);
+  // Once nothing is left of the act, the same call is a new act: the confirmation held for one.
+  pass(25 * 60 * 60 * 1000);
+  const later = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([later.detail.request!.state, later.detail.request!.id === id], ["waiting", false]);
+  assert.equal(sent.length, 2);
+});
+
+test("a declined confirmation refuses the act, and asking again is a new request", async () => {
+  const { registry, requests, sent, app, signedIn, refused } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const id = (await refused(registry.execute("notes.note.send", quote, app()))).detail.request!.id;
+  assert.equal((await requests.decide(signedIn(), id, "decline", "Not yet")).state, "declined");
+  const again = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([again.detail.request!.state, again.detail.request!.id === id], ["waiting", false]);
+  assert.equal(sent.length, 0);
+});
+
+test("work that answers with a task is queued once its confirmation is approved, and its task runs it once", async () => {
+  const { registry, requests, tasks, sent, app, signedIn, refused, turn } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const id = (await refused(registry.execute("notes.note.queue", quote, app()))).detail.request!.id;
+  await turn();
+  assert.equal(sent.length, 0, "nothing is queued before the answer");
+  await requests.decide(signedIn(), id, "approve");
+  const queued = await registry.execute("notes.note.queue", quote, app()) as { id: string };
+  assert.equal((await registry.execute("notes.note.queue", quote, app()) as { id: string }).id, queued.id, "a retry answers the same task");
+  await turn();
+  await turn();
+  const done = await tasks.get(queued.id);
+  assert.deepEqual([done?.state, done?.output, sent.length], ["done", { id: "queued-1" }, 1]);
+  assert.ok((await requests.get(signedIn(), id)).usedAt);
+});
+
+test("a task whose step asks first waits, goes on once when it is approved, and fails with the reason when it is declined (AGP-031)", async () => {
+  const { requests, tasks, sent, app, signedIn, turn } = confirming();
+  const start = async (to: string) => (await tasks.enqueue("notes.task.forward", { to: [to] }, app())).id;
+  const [approved, declined] = [await start("chen@example.com"), await start("li@example.com")];
+  await turn();
+  await turn();
+  assert.deepEqual([(await tasks.get(approved))?.state, (await tasks.get(declined))?.state], ["waiting", "waiting"]);
+  const asked = await requests.list(signedIn(), { role: "decider" });
+  const of = (task: string) => asked.find((request) => request.task === task)!.id;
+  assert.equal((await tasks.get(approved))?.waitingFor, `A decision on request ${of(approved)}.`);
+  await requests.decide(signedIn(), of(approved), "approve");
+  await requests.decide(signedIn(), of(approved), "approve");
+  await requests.decide(signedIn(), of(declined), "decline", "Wrong customer");
+  await turn();
+  await turn();
+  const done = await tasks.get(approved);
+  assert.deepEqual([done?.state, done?.output, sent], ["done", { id: "sent-1" }, [{ to: ["chen@example.com"] }]]);
+  const failed = await tasks.get(declined);
+  assert.deepEqual([failed?.state, failed?.error?.message], ["failed", `Request ${of(declined)} was declined: Wrong customer`]);
+});
+
+test("a service account is asked only by a rule a level set, and those who answer for it confirm", async () => {
+  const { registry, requests, sent, signedIn, refused } = confirming(organizationAsks);
+  const service = contextFor({ user: { id: "job", name: "Job" }, kind: "service", scopes: ["write"], workspace: { id: "default", name: "Test", role: "member" } }, "mcp");
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, service));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_admin", "waiting"]);
+  const id = first.detail.request!.id;
+  assert.deepEqual((await requests.list(signedIn("lead"), { role: "decider" })).map((request) => [request.id, request.asker.kind, request.deciders]),
+    [[id, "service", [{ kind: "managers", type: "identity.serviceaccount", id: "job" }]]]);
+  assert.deepEqual(await requests.list(signedIn("u1"), { role: "decider" }), [], "another member is not asked");
+  await requests.decide(signedIn("lead"), id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, service), { id: "sent-1" });
+  assert.equal(sent.length, 1);
+});
+
+test("a rule that forbids and may be excepted asks the administrator it names, and nobody excepts themselves (AGP-011)", async () => {
+  const policy: AgentPolicy = { async decide(_context, { effect }) {
+    return effect === "external" ? { decision: "forbidden", rule: { key: "data.leaves", level: "organization" }, because: "Quote data stays inside.", exception: { administrator: "root" } }
+      : { decision: "allowed", rule: { key: effect, level: "default" }, because: "" };
+  } };
+  const { registry, requests, sent, app, signedIn, refused } = confirming(policy);
+  const quote = { to: ["chen@example.com"] };
+  const first = await refused(registry.execute("notes.note.send", quote, app()));
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_admin", "waiting"]);
+  const id = first.detail.request!.id;
+  assert.equal((await refused(requests.decide(signedIn(), id, "approve"))).code, "not_found");
+  // The person's own agent cannot be excepted by its person's answer.
+  const own = { ...person(), actor: { ...person().actor, agent: { id: "agent", name: "Mochi" } } };
+  assert.deepEqual((await refused(registry.execute("notes.note.send", quote, confirmedAgentCall(own, fingerprintOf("notes.note.send", quote))))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
+  assert.equal((await requests.decide(signedIn("root", "admin"), id, "approve")).kind, "exception");
+  assert.deepEqual(await registry.execute("notes.note.send", quote, app()), { id: "sent-1" });
+  assert.equal(sent.length, 1);
+});
+
+test("an app cannot show its person's answer itself: only a task carries an approved request's", async () => {
+  const { registry, sent, app, refused } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  const forged = confirmedAgentCall(app(), fingerprintOf("notes.note.send", quote));
+  assert.equal((await refused(registry.execute("notes.note.send", quote, forged))).detail.request?.state, "waiting");
+  assert.equal(sent.length, 0);
+});
+
+test("what its person asked for themselves, verified, is not asked back; a rule that forbids still forbids", async () => {
+  const { registry, requests, tasks, sent, app, signedIn, refused, turn } = confirming();
+  const quote = { to: ["chen@example.com"] };
+  assert.deepEqual(await registry.execute("notes.note.send", quote, askedInPerson(app(), fingerprintOf("notes.note.send", quote))), { id: "sent-1" });
+  // Only for exactly what was asked.
+  assert.equal((await refused(registry.execute("notes.note.send", { to: ["li@example.com"] }, askedInPerson(app(), fingerprintOf("notes.note.send", quote))))).detail.request?.state, "waiting");
+  // Queued, its task runs it without asking either.
+  const queued = await registry.execute("notes.note.queue", quote, askedInPerson(app(), fingerprintOf("notes.note.queue", quote))) as { id: string };
+  await turn();
+  await turn();
+  assert.deepEqual([(await tasks.get(queued.id))?.state, sent.length], ["done", 2]);
+  assert.equal((await requests.list(signedIn(), { role: "decider" })).length, 1);
+  const forbids = confirming({ async decide() { return { decision: "forbidden", rule: { key: "data.leaves", level: "organization" }, because: "Quote data stays inside.", exception: {} }; } });
+  assert.deepEqual((await forbids.refused(forbids.registry.execute("notes.note.send", quote, askedInPerson(forbids.app(), fingerprintOf("notes.note.send", quote))))).detail, { resolution: "forbidden_by_policy", rule: "data.leaves", level: "organization" });
+});
+
+test("an agent whose person lacks access is refused with a request to whoever may grant it (AGP-033, AGP-034)", async () => {
+  const requests = createRequests({ repository: memoryRequests() });
+  const open = new Set<string>();
+  requests.registerAccess({ type: "test.fixture", route: async (_context, resource) => resource.id === "hidden" ? undefined : { route: [[{ kind: "person", id: "owen" }]], name: "Plan" }, approve: async (request) => { open.add(request.resource!.id); } });
+  const registry = createRegistry({ requests, authorize: async (_context, _definition, uses) => {
+    if (uses.some((use) => !open.has(use.resource.id))) throw new WorkspaceError("forbidden", "You may only read this note.");
+  } });
+  registry.register([note({ resources: (input, context) => [{ resource: { workspace: context.workspace, type: "test.fixture", id: String(input.text) }, action: "edit" }] })]);
+  registry.registerGrantStore({
+    items: async context => [{ id: "item", grant: context.delegation!.grant, acts: ["edit"], resource: { kind: "test.fixture" }, confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 }],
+    consume: async () => {}, bindTask: async () => {},
+  });
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  const first = await registry.execute("notes.note.add", { text: "plan" }, app).catch((error: WorkspaceError) => error.toBody()) as { code: string; message: string; detail: { resolution: string; request?: { id: string; state: string } } };
+  assert.deepEqual([first.code, first.detail.resolution, first.detail.request?.state], ["forbidden", "ask_resource_owner", "waiting"]);
+  assert.match(first.message, /^You may only read this note\. Request .* waits for a decision\.$/);
+  // Where nobody can be asked, the refusal names the way out and carries no request; a person is not asked for either.
+  const body = (work: Promise<unknown>) => work.then(() => assert.fail("it was not refused"), (error: WorkspaceError) => error.toBody());
+  assert.deepEqual((await body(registry.execute("notes.note.add", { text: "hidden" }, app))).detail, { resolution: "ask_resource_owner" });
+  assert.equal((await body(registry.execute("notes.note.add", { text: "plan" }, person()))).detail, undefined);
+  assert.deepEqual((await registry.check("notes.note.add", { text: "other" }, app)).refusal?.detail, { resolution: "ask_resource_owner" });
+  const owner = contextFor({ user: { id: "owen", name: "Owen" }, kind: "person", scopes: ["read", "write"], workspace: { id: "default", name: "Test", role: "member" } }, "http");
+  assert.deepEqual((await requests.list(owner, { role: "decider" })).map((request) => [request.id, request.action, request.resource]), [[first.detail.request!.id, "edit", { type: "test.fixture", id: "plan", name: "Plan" }]]);
+  await requests.decide(owner, first.detail.request!.id, "approve");
+  assert.deepEqual(await registry.execute("notes.note.add", { text: "plan" }, app), { id: "n1" });
 });
 
 test("agent policy applies to every channel and records the deciding rule (AGP-070)", async () => {
@@ -506,4 +728,93 @@ test("transient input requires policy but no stored consent or item lookup", asy
     assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
     return true;
   });
+});
+
+test("an agent's call is recorded with the task, the operation and the grant items its person's activity shares with the audit (AGP-044)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit });
+  const item = { id: "item-1", grant: "app-grant", acts: ["edit", "create"], resource: { kind: "test.fixture" }, confirm: false, source: "consent" as const, grantedBy: "u1", createdAt: 1 };
+  registry.registerGrantStore({ items: async () => [item], consume: async () => {}, bindTask: async () => {} });
+  registry.registerAgentPolicy({ decide: async (_context, { id }) => id === "notes.note.send"
+    ? { decision: "forbidden", rule: { key: "external", level: "organization" }, because: "The organization forbids it." }
+    : { decision: "allowed", rule: { key: "write", level: "default" }, because: "" } });
+  registry.register([
+    note({ run: (_input, context) => { noteAudit(context, { recipients: ["grace"] }); return { id: "n1" }; } }),
+    note({ definition: definition({ id: "notes.note.make", acts: [{ act: "create", resource: "test.fixture", undo: "notes.note.add", reaches: ["people"] }] }), run: () => ({ id: "made-1" }) }),
+    note({ definition: definition({ id: "notes.note.send", effect: "external" }) }),
+  ]);
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  let seen: string | undefined;
+  registry.register([note({ definition: definition({ id: "notes.note.peek" }), run: (_input, context) => { seen = context.operationId; return { id: "n" }; } })]);
+
+  await registry.execute("notes.note.add", { text: "one" }, { ...app, requestId: "first" });
+  // The same act asked for again under its key is one operation; another key is another act.
+  await registry.execute("notes.note.add", { text: "two" }, { ...app, requestId: "second", idempotencyKey: "key-1" });
+  await registry.execute("notes.note.add", { text: "two" }, { ...app, requestId: "third", idempotencyKey: "key-1" });
+  await registry.execute("notes.note.add", { text: "two" }, { ...app, requestId: "fourth", idempotencyKey: "key-2", correlationId: "chain-1" });
+  await registry.execute("notes.note.make", { text: "made" }, { ...app, requestId: "fifth" });
+  await refusal(registry.execute("notes.note.send", { text: "out" }, { ...app, requestId: "sixth" }));
+  await registry.execute("notes.note.peek", { text: "x" }, { ...app, requestId: "seventh" });
+
+  const [peek, sent, made, fourth, third, second, first] = await audit.list({ workspace: "default", limit: 10 });
+  assert.equal(first.task, "first", "a call that belongs to no chain is a task of its own");
+  assert.equal(fourth.task, "chain-1", "a call in a chain belongs to the chain's task");
+  assert.ok(first.operationId && second.operationId && first.operationId !== second.operationId);
+  assert.equal(second.operationId, third.operationId, "a retry under the same key is the same operation");
+  assert.deepEqual([second.task, third.task], [second.operationId, second.operationId], "and the same task, though it arrived as another request");
+  assert.notEqual(third.operationId, fourth.operationId);
+  assert.equal(peek.operationId, seen, "the capability is told which operation it is");
+  assert.deepEqual(first.grantItems, ["item-1"]);
+  assert.deepEqual(first.operation, { acts: [{ act: "edit", resource: "test.fixture" }], recipients: ["grace"] });
+  // What an act made is named by its result, and whom it reaches by its declaration.
+  assert.deepEqual(made.operation, { acts: [{ act: "create", resource: "test.fixture" }], reaches: ["people"], resource: { workspace: "default", type: "test.fixture", id: "made-1" } });
+  assert.equal(sent.outcome, "forbidden");
+  assert.deepEqual(sent.operation?.refusal, { resolution: "forbidden_by_policy" });
+  assert.deepEqual(sent.operation?.acts, [{ act: "edit", resource: "test.fixture" }], "a call refused first of all still says what it was");
+  // The audit answers by each of the three ids, and by the agent a record was made through.
+  const ids = async (filter: Partial<Parameters<typeof audit.list>[0]>) => (await audit.list({ workspace: "default", limit: 10, ...filter })).map((record) => record.requestId);
+  assert.deepEqual(await ids({ task: "chain-1" }), ["fourth"]);
+  assert.deepEqual(await ids({ operation: second.operationId }), ["third", "second"]);
+  assert.equal((await ids({ grant: "app-grant" })).length, 7);
+  assert.equal((await ids({ agent: "app" })).length, 7);
+
+  // What a person does themselves carries the ids too, and nothing of an agent's.
+  await registry.execute("notes.note.peek", { text: "mine" }, { ...person(), requestId: "own" });
+  const [own] = await audit.list({ workspace: "default", limit: 1 });
+  assert.deepEqual([own.task, typeof own.operationId, own.grantItems, own.operation], ["own", "string", undefined, undefined]);
+  assert.deepEqual(await ids({ agent: true, limit: 1 }), ["seventh"]);
+});
+
+test("an agent's call is recorded as the act its capability narrowed it to, not every act declared (AP4, AP5)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit });
+  const item = { id: "item-1", grant: "app-grant", acts: ["edit", "write_worktree"], resource: { kind: "test.fixture" }, confirm: false, source: "consent" as const, grantedBy: "u1", createdAt: 1 };
+  registry.registerGrantStore({ items: async () => [item], consume: async () => {}, bindTask: async () => {} });
+  const both = [{ act: "edit", resource: "test.fixture" }, { act: "write_worktree", resource: "test.fixture", reaches: ["people" as const] }];
+  const tool = note({ definition: definition({ acts: both }) });
+  // As Office does for a document held for review: the capability asks one of its two declared acts.
+  tool.acts = async (input) => tool.definition.acts!.filter((act) => act.act === (input.text === "held" ? "write_worktree" : "edit"));
+  registry.register([tool]);
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  await registry.execute("notes.note.add", { text: "plain" }, { ...app, requestId: "plain" });
+  await registry.execute("notes.note.add", { text: "held" }, { ...app, requestId: "held" });
+  const [held, plain] = await audit.list({ workspace: "default", limit: 2 });
+  assert.deepEqual(plain.operation?.acts, [{ act: "edit", resource: "test.fixture" }]);
+  assert.equal(plain.operation?.reaches, undefined);
+  assert.deepEqual([held.operation?.acts, held.operation?.reaches], [[{ act: "write_worktree", resource: "test.fixture" }], ["people"]]);
+});
+
+test("one test of an item for every way it is asked: act, end, organization, audience and placement", async () => {
+  const item = { id: "item", grant: "grant", acts: ["read"], resource: { kind: "chat.thread", id: "root" }, confirm: false, source: "consent" as const, grantedBy: "ada", createdAt: 0 };
+  const target = { workspace: "org", type: "chat.thread", id: "root" };
+  const check = { now: 10, workspace: "org", audience: () => true };
+  assert.equal(await itemCovers(item, "read", "chat.thread", target, check), true);
+  assert.equal(await itemCovers(item, "reply", "chat.thread", target, check), false);
+  assert.equal(await itemCovers({ ...item, expiresAt: 10 }, "read", "chat.thread", target, check), false);
+  assert.equal(await itemCovers({ ...item, confirm: true }, "read", "chat.thread", target, check), false);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, workspace: "other" }, check), false);
+  assert.equal(await itemCovers({ ...item, audience: "organization" }, "read", "chat.thread", target, { ...check, audience: () => false }), false);
+  assert.equal(await itemCovers({ ...item, resource: { kind: "chat.thread" } }, "read", "chat.thread", { ...target, id: "other" }, check), true);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, check), false);
+  assert.equal(await itemCovers(item, "read", "chat.thread", { ...target, id: "reply" }, { ...check, covers: async () => true }), true);
 });

@@ -26,7 +26,7 @@ for (const engine of databaseKinds) {
         grantId: id + "-grant", state: "active", version: 1, createdBy: "owner", createdAt: 1 });
     }
     await db.chatPlatforms.create({ id: "bot", workspace: "default", platform: "test-chat", installation: "team", appName: "Reports",
-      state: "pending", createdAt: 1, updatedAt: 1, createdBy: "owner" });
+      state: "pending", credentials: {}, createdAt: 1, updatedAt: 1, createdBy: "owner" });
     return { store: db.platformSchedules, removeInstallation: () => db.chatPlatforms.remove("default", "bot") };
   });
 }

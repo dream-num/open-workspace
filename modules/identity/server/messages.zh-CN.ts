@@ -16,4 +16,6 @@ export default {
   "identity.platformAgent.cancelled": "你的工作区智能助理任务已取消。",
   "identity.platformAgent.replyEnded": "这次回复的授权已结束。请再次提及机器人，为新任务授权。",
   "identity.platformAgent.no_model": "你的工作区智能助理暂时不可用。",
+  "identity.platformAgent.private": "你的 Workspace Agent 已私下回答。",
+  "identity.platformAgent.privateAnswer": "{answer}\n\n只有你能看到这个回答。要把它发布到对话中，请打开 {url}",
 };

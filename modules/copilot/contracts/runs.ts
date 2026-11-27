@@ -93,7 +93,11 @@ export type PromptInput = (typeof promptInputs)[number];
 export const COPILOT_VOICE_USE = "copilot.voice";
 
 /** A question the run waits on: may it make this call? (Confirmation before what cannot be undone or leaves the workspace.) */
-export interface RunAsk { id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string }
+export interface RunAsk {
+  id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string;
+  /** What the call would be made with, so that its person sees what they allow: whom a file is shared with, what is sent. */
+  input?: unknown;
+}
 
 export interface RunView {
   id: string;

@@ -112,7 +112,9 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         manifest: connector.manifest({ appName: "Test app", installation: deliveries[0].event.kind === "mention" ? deliveries[0].event.mention.installation : undefined,
           requestUrl: "https://example.test/events" }),
         membershipRequest: connector.membership?.(first.mention), memberAnswers: membership && connector.member &&
-          [connector.member(membership.member), connector.member(membership.stranger), connector.member({ status: 200, body: "{}" })],
+          [connector.member(membership.member, first.mention), connector.member(membership.stranger, first.mention), connector.member({ status: 200, body: "{}" }, first.mention),
+            // An answer about someone else proves nothing about this speaker.
+            connector.member(membership.member, { ...first.mention, speaker: { ...first.mention.speaker, user: first.mention.speaker.user + "2" } })],
         followed: created && operations.privateReplies.kind === "request" && operations.privateReplies.followUp !== undefined
           ? connector.followUp?.(created, operations.privateReplies) : undefined,
         steps, unkeyed: connector.signingKeys ? connector.verify(mention, credentials, now) : undefined,
@@ -172,13 +174,14 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     assert.equal(value.ignored.kind, "ignored");
     assert.ok(platformIgnoreReasons.includes(value.ignored.reason));
     for (const supported of Object.values(value.supports)) assert.equal(typeof supported, "boolean");
-    assert.ok(connector.speakerSigned === undefined || typeof connector.speakerSigned === "boolean");
+    assert.equal(typeof connector.speakerSigned, "boolean", "a connector says whether its speaker comes signed with the message");
     if (connector.speakerSigned === false) {
       // A speaker the message does not prove is at least checked to be in the conversation before anything is handed over.
       assert.ok(connector.membership && connector.member && membership, "a connector whose speaker is unsigned checks membership");
       assert.equal(value.membershipRequest?.kind, "request");
       assert.deepEqual(value.memberAnswers?.slice(0, 2), [true, false]);
       assert.ok(value.memberAnswers && value.memberAnswers[2] !== true, "an answer that is not the platform's proves no membership");
+      assert.ok(value.memberAnswers && value.memberAnswers[3] !== true, "an answer about another person proves no membership");
     }
     if (value.operations.privateReplies.kind === "request" && value.operations.privateReplies.followUp !== undefined) {
       assert.ok(connector.followUp && created, "a request with a follow-up is followed with the platform's answer");

@@ -18,6 +18,8 @@ export function postgresPlatformGrants(database: PostgresDatabase): PlatformGran
       return row && { ...itemOf(row), receiptTask: row.use_task ?? undefined };
     },
     claimLapseNotice: async (on, id, delivery) => (await on.query(sql.claimLapseNotice, [id, delivery])).rowCount === 1,
+    choosePost: async (on, id, delivery, at) => (await on.query(sql.choosePost, [at, id, delivery])).rowCount === 1,
+    postChosen: async (on, id, delivery) => ((await on.query(sql.postChosen, [id, delivery])).rows[0]?.post_chosen_at ?? null) !== null,
   }, { lock: "chat_platform_installations", joins: true });
   return { ...store, withTransactionReads: read => withTransactionReads(database, read) };
 }

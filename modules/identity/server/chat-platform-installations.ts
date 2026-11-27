@@ -124,6 +124,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
               revoked = true;
             }
           } catch (error) {
+            // A rate limit, or the platform saying it cannot answer now (RetryLater, `unavailable`), queues identification.
             if (!(error instanceof RetryLater || (error instanceof WorkspaceError && error.code === "rate_limited"))) throw error;
             retry = error;
           }

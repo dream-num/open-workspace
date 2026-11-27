@@ -26,5 +26,7 @@ export function platformGrantStatements(mark: (index: number) => string) {
     deliveryItem: `SELECT i.* FROM chat_platform_deliveries d JOIN oauth_grant_items i ON i.id = d.reply_item
       WHERE d.installation_id = ${a} AND d.delivery_id = ${b}`,
     claimLapseNotice: `UPDATE chat_platform_deliveries SET lapse_notified = 1 WHERE installation_id = ${a} AND delivery_id = ${b} AND lapse_notified = 0`,
+    choosePost: `UPDATE chat_platform_deliveries SET post_chosen_at = ${a} WHERE installation_id = ${b} AND delivery_id = ${c} AND post_chosen_at IS NULL`,
+    postChosen: `SELECT post_chosen_at FROM chat_platform_deliveries WHERE installation_id = ${a} AND delivery_id = ${b}`,
   };
 }

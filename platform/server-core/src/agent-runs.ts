@@ -23,8 +23,9 @@ export type AgentRunRequest = {
 
 export type AgentRunUpdate =
   | { state: Exclude<ChatTaskState, "waiting_for_input" | "completed" | "failed"> }
-  /** `ask` names a pending approval of a write, which only `answer` settles. Without it the question is shown and nothing more. */
-  | { state: "waiting_for_input"; question: string; ask?: string }
+  /** `ask` names a pending approval of a write, which only `answer` settles. Without it the question is shown and nothing more.
+   * `input` is what the asked call would be made with, shown to the person beside the question and to nobody else. */
+  | { state: "waiting_for_input"; question: string; ask?: string; input?: unknown }
   /** Complete sources beyond the prompt. Omit when unknown. An empty list means the prompt alone. */
   | { state: "completed"; answer: string; read?: readonly ResourceRef[] }
   | { state: "failed"; reason: string };

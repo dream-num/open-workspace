@@ -1,6 +1,6 @@
 # Open Workspace supplementary requirements: permissions and consent for agents
 
-Version: 1.3
+Version: 1.4
 Date: 2026-11-26
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: identity, authorization, every module's capabilities, Copilot and the Workspace Agent, Office, the protocols, the command line, automation, testing
@@ -12,6 +12,8 @@ Version 1.1, of the same day, adds section 12 with AGP-080 to AGP-091 and AGP-AT
 Version 1.2, of the same day, changes AGP-011: the owner answered that a person's own Workspace Agent is not granted item by item (section 11, item 17).
 
 Version 1.3, of 2026-11-27, says in AGP-023 how the consent page's boxes start, and adds the owner's answers on trusting the command line's terminal and on those boxes (section 11, items 23 and 24).
+
+Version 1.4, of 2026-11-28, adds the owner's answers on chat platforms whose statement of who spoke does not cover the message: what such a mention may do, and where its answer goes (section 11, items 27 and 28, and section 13.1).
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -263,7 +265,8 @@ Answered on 2026-11-27, while K1 and AP3 were finished:
 
 Answered on 2026-11-28, while BR4 (Microsoft Teams) was reviewed:
 
-25. On a platform whose statement of who spoke does not cover the message, Microsoft Teams and DingTalk's HTTP mode, a mention may be read and answered, but every act of the speaker's agent that writes, sends or deletes waits for that person's own confirmation in the workspace, on the private task page (`#/platform-task/<id>`): a token captured from one message can carry another body naming another person. Section 13.1's "own asking, not asked back" holds only where the statement is signed with the message (Slack, Feishu) or arrives over a connection the workspace opened (Discord). The connector says which it is (`speakerSigned`), and before such a mention is handed over the platform is asked whether the speaker is in the conversation; one who is not makes nothing.
+27. On a platform whose statement of who spoke does not cover the message, Microsoft Teams and DingTalk's HTTP mode, a mention may be read and answered, but every act of the speaker's agent that writes, sends or deletes waits for that person's own confirmation in the workspace, on the private task page (`#/platform-task/<id>`): a token captured from one message can carry another body naming another person. Section 13.1's "own asking, not asked back" holds only where the statement is signed with the message (Slack, Feishu) or arrives over a connection the workspace opened (Discord). The connector says which it is (`speakerSigned`), and before such a mention is handed over the platform is asked whether the speaker is in the conversation; one who is not makes nothing. A read that sends the person's data to an outside service (an open-world capability, such as `automation.connection.read`) is asked about too.
+28. On such a platform, an answer that uses the person's workspace data is not posted to the conversation directly: it goes to the person alone, on their private task page and, where the platform lets the bot write to them alone, in a private message, and the thread shows only that it was answered privately. The person may then choose "Post to the conversation" (`identity.platform.task.post`), which posts it as their confirmed act; nobody else can. An answer from the prompt alone, which read nothing of theirs, is posted as on any platform. The question a change waits on shows what the call would be made with, such as whom a file is shared with.
 
 ## 12. Outside agents and tools, and the places they are met
 
@@ -339,6 +342,6 @@ Three arrangements were made by the lead while AP1, AP2, AP6 and AP8 were brough
 ### 13.1 Settled by the owner on 2026-11-27
 
 - **What a person asked for themselves is not asked back.** A mention a chat platform signed for a speaker who linked their account (AGP-060) is that person's own asking: queuing their agent's run for it needs no confirmation, while a rule that forbids still forbids.
-- **Unless the platform does not prove who spoke with the message** (the owner, 2026-11-28; section 11, item 25). Where a connector declares its speaker's statement unsigned (`speakerSigned` false: Microsoft Teams, DingTalk's HTTP mode), the mention may be read and answered as above, but each act of the person's agent that writes, sends or deletes waits for that person's own yes on the private task page, whatever their rules allow; and a speaker the platform does not place in the conversation makes nothing.
+- **Unless the platform does not prove who spoke with the message** (the owner, 2026-11-28; section 11, items 27 and 28). Where a connector declares its speaker's statement unsigned (`speakerSigned` false: Microsoft Teams, DingTalk's HTTP mode), each act of the person's agent that writes, sends or deletes, and each read that sends their data to an outside service, waits for that person's own yes on the private task page, whatever their rules allow; a speaker the platform does not place in the conversation makes nothing; and an answer that used the person's data goes to them alone, the thread showing only that it was answered privately, until they choose to post it to the conversation themselves.
 - **The answer goes back where it was asked without asking again.** The reply of an outside bot for a linked speaker (`identity.platform.mention.reply`), posted in the thread where that person made the mention, counts as their own asking and is not confirmed again: it goes to the person who asked, in the conversation they are in. Posting anywhere else, or anything else the run does outside the workspace, is asked about as any act is. Safe and easy to use at once was the owner's aim.
 - **An administrator's own agent administers, confirmed once for a whole plan.** A person's own Workspace Agent acting for an administrator may call administration capabilities whether or not the organization opened administration to outside programs (`workspace.mcpAdministration`, which keeps governing outside apps only). It does not ask about each act: it shows the administrator the whole set of administration acts it means to make (the plan of a runbook, with each act and its effect), the administrator reviews and approves the set once, and the approved set runs, each act still under the administrator's access and the levels' rules and each recorded; anything outside the approved set is asked about again. A person's own agent still asks through Copilot's proposals until AP3's last step moves them onto the request service; an app cannot give its person's answer either way (AGP-035).

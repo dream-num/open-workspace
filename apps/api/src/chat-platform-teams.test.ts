@@ -265,7 +265,7 @@ for (const engine of engines) {
     const [refusedChat, notice] = ws.requests.slice(beforeNotice);
     assert.deepEqual(refusedChat.body.members, [{ id: withoutApp }]);
     assert.deepEqual([notice.method, notice.url, notice.body.replyToId], ["POST", `${service}v3/conversations/${encodeURIComponent(mention.conversation.id)}/activities/1800000000650`, "1800000000650"]);
-    assert.equal(cardText(notice.body), "The bot could not write to you privately to link your account. Add the bot's app for yourself, then mention it again.");
+    assert.equal(cardText(notice.body), "The bot could not write to you privately to link your account. Let the bot send you private messages (on Teams, add its app for yourself), then mention it again.");
     assert.ok(!JSON.stringify(notice.body).includes("platform-link"));
     const invitations = ws.requests.length;
 

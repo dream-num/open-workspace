@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { discordConnector } from "@open-workspace/connector-discord";
-import { applicationId, botToken, botUserId, channelId, dmChannelId, gatewayStandIn, speakerId } from "@open-workspace/connector-discord/testing";
+import { applicationId, botToken, botUserId, channelId, dmChannelId, gatewayStandIn, guildId, otherGuildId, speakerId } from "@open-workspace/connector-discord/testing";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities as ops, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
@@ -53,6 +53,11 @@ function restStandIn() {
     const path = request.url.slice(api.length);
     if (request.headers.authorization !== `Bot ${botToken}`) return { status: 401, body: JSON.stringify({ message: "401: Unauthorized", code: 0 }) };
     if (path === "/users/@me") return { status: 200, body: JSON.stringify({ id: botUserId, username: "workspace", bot: true }) };
+    if (path === "/applications/@me") return { status: 200, body: JSON.stringify({ id: applicationId, bot_public: true }) };
+    // The speaker is a member of the company's server; nobody else is.
+    const member = /^\/guilds\/(\d+)\/members\/(\d+)$/.exec(path);
+    if (member) return member[1] === guildId && member[2] === speakerId ? { status: 200, body: JSON.stringify({ user: { id: speakerId } }) }
+      : { status: 404, body: JSON.stringify({ code: 10007, message: "Unknown Member" }) };
     if (path === "/gateway/bot") return { status: 200, body: JSON.stringify({ url: "wss://gateway.discord.gg", shards: 1,
       session_start_limit: { total: 1000, remaining: 999, reset_after: 0, max_concurrency: 1 } }) };
     const body = request.body ? JSON.parse(request.body) as Record<string, unknown> : {};
@@ -88,7 +93,7 @@ async function setUp(ws: Workspace, admin: Headers) {
   };
   const platforms = (await call(ops.platforms.id, {})).body as { platform: string; supports: object; credentials: object[]; installationFrom?: string; keptConnection?: boolean }[];
   const entry = platforms.find(listed => listed.platform === "discord");
-  assert.deepEqual(entry, { platform: "discord", supports: discordConnector().supports, credentials: [{ id: "applicationId", secret: false }, { id: "botToken", secret: true }],
+  assert.deepEqual(entry, { platform: "discord", supports: discordConnector().supports, credentials: [{ id: "applicationId", secret: false }, { id: "botToken", secret: true }, { id: "guildIds", secret: false }],
     installationFrom: "applicationId", keptConnection: true });
   // Slack needs a public HTTPS address to deliver to; Discord needs none.
   assert.equal((await call(ops.create.id, { platform: "slack", installation: "T1", appName: "Workspace" })).status, 503);
@@ -98,7 +103,8 @@ async function setUp(ws: Workspace, admin: Headers) {
   assert.equal(created.body.requestUrl, undefined);
   assert.equal(created.body.manifest.portal, "https://discord.com/developers/applications");
   assert.deepEqual(created.body.installation.connection, { state: "off" });
-  assert.equal((await call(ops.update.id, { id, credentials: { applicationId } })).body.state, "pending");
+  // The Application ID, and the company's server: the only one the installation answers in.
+  assert.equal((await call(ops.update.id, { id, credentials: { applicationId, guildIds: guildId } })).body.state, "pending");
   const active = await call(ops.update.id, { id, credentials: { botToken } });
   assert.equal(active.status, 200);
   assert.deepEqual([active.body.state, active.body.botUserId, active.body.installation, active.body.requestUrl], ["active", botUserId, applicationId, undefined]);
@@ -148,6 +154,8 @@ for (const engine of engines) {
     await until(async () => (await listed(ws, admin, id)).connection?.state === "connected", "connected");
     const row = await listed(ws, admin, id);
     assert.equal(typeof row.connection?.since, "number");
+    // Discord says anyone may add this bot: Admin tells the administrator.
+    assert.deepEqual((row.connection as { notes?: string[] }).notes, ["public_bot"]);
     assert.equal(typeof row.verifiedAt, "number", "the first connection is the first verified contact");
     assert.equal(gateway.counts.identified, 1);
     const changes = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.connection.type, limit: 100 });
@@ -178,9 +186,17 @@ for (const engine of engines) {
     gateway.message({ id: "1600000000000000003", guild: null, channel: dmChannelId, content: "what changed today?" });
     await until(async () => (await saved("1600000000000000003"))?.state === "handed", "the direct message handed over");
     assert.equal((await saved("1600000000000000003"))?.mention?.directMessage, true);
-    // A message in a server that does not mention the bot is not for it.
+    // A message in a server that does not mention the bot never reaches the receiver.
     gateway.message({ id: "1600000000000000004", content: "hello all", mentions: [] });
-    await until(async () => (await saved("1600000000000000004"))?.outcome === "not_a_mention", "an ordinary message passed over");
+    // A mention in a server that is not the company's is outside the installation, and so is a direct message from
+    // someone of none of its servers who has not linked an account: kept as such, and nobody is invited.
+    const invitations = rest.sent.length;
+    gateway.message({ id: "1600000000000000005", guild: otherGuildId });
+    gateway.message({ id: "1600000000000000006", guild: null, channel: dmChannelId, author: { id: "1600000000000000099", username: "stranger" }, content: "hi" });
+    await until(async () => (await saved("1600000000000000006"))?.outcome === "outside_installation", "a stranger's direct message kept as outside");
+    assert.equal((await saved("1600000000000000005"))?.outcome, "outside_installation");
+    assert.equal(await saved("1600000000000000004"), undefined);
+    assert.equal(rest.sent.length, invitations, "nobody outside is written to");
 
     // A state, its edit and the answer are replies to the message that asked, sent with the bot token as Bot.
     const connector = discordConnector(botUserId);
@@ -212,17 +228,20 @@ for (const engine of engines) {
     const [overMcp] = JSON.parse(tool.body.result.content[0].text);
     assert.deepEqual([overMcp.id, overMcp.platform, overMcp.connection.state], [id, "discord", "connected"]);
 
-    // Turned off, the installation is no longer wanted: the next round closes its connection.
+    // Turned off, the installation is no longer wanted: the next round closes its connection and ends its session.
     assert.equal((await call(ops.update.id, { id, state: "off" })).body.state, "off");
     await ws.keeper().round();
     await until(() => gateway.connected() === 0, "the connection closed");
-    assert.deepEqual((await listed(ws, admin, id)).connection, { state: "off" });
-    // On again, it resumes the session it left.
+    await until(() => gateway.closes.includes(1000), "closed with 1000");
+    const off = await listed(ws, admin, id);
+    assert.equal(off.connection?.state, "off");
+    assert.equal(JSON.parse((await ws.database.chatPlatforms.connection(id))?.resume ?? "null"), null, "nothing left to resume");
+    // On again, it starts a new session.
     assert.equal((await call(ops.update.id, { id, state: "on" })).body.state, "active");
     await ws.keeper().round();
     await until(async () => (await listed(ws, admin, id)).connection?.state === "connected", "connected again");
-    assert.equal(gateway.counts.resumed, 1);
-    assert.equal(gateway.counts.identified, 1);
+    assert.equal(gateway.counts.resumed, 0);
+    assert.equal(gateway.counts.identified, 2);
 
     // A token Discord refuses turns the installation off as revoked, and its connection with it.
     const refused = await call(ops.update.id, { id, credentials: { botToken: "test-wrong-value" } });
@@ -237,7 +256,8 @@ test("postgres: BAT-11: the machine holding Discord's connection stops, another 
   const postgres = await startTestPostgres();
   t.after(() => postgres.stop());
   const database = await postgres.database();
-  const gateway = await gatewayStandIn({ heartbeatMs: 500 });
+  // Heartbeats every two seconds: two servers on one machine are slow enough to miss a shorter one's acknowledgement.
+  const gateway = await gatewayStandIn({ heartbeatMs: 2_000 });
   t.after(() => gateway.close());
   const rest = restStandIn();
   // Two machines of one deployment: one database, one secret key, each its own worker keeping connections.
@@ -266,8 +286,8 @@ test("postgres: BAT-11: the machine holding Discord's connection stops, another 
   await until(() => second.keeper().held("identity.chat").length === 1, "the second machine took the connection over");
   await until(async () => (await listed(second, secondAdmin, id)).connection?.state === "connected", "the second machine connected");
   // It resumed the session the first left, from the last message taken: Discord replays what came after.
-  assert.equal(gateway.counts.identified, 1);
-  assert.equal(gateway.counts.resumed, 1);
+  await until(() => gateway.counts.resumed >= 1, "resumed, as many times as the connection dropped meanwhile");
+  assert.equal(gateway.counts.identified, 1, "never a new session");
   await until(async () => (await saved("1600000000000000013"))?.state === "handed", "what came meanwhile handed over");
   assert.equal((await saved("1600000000000000012"))?.state, "handed");
   const handovers = await second.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.mention.type, limit: 100 });

@@ -142,6 +142,7 @@ test("outside targets and people come through the port, never to a guest, and ar
     async conversations(context, query) { asked.push(`conversations:${context.actor.id}:${query.text}:${query.purpose}:${query.from ?? ""}:${query.message ?? ""}`); return [slack]; },
     async people() { return [{ id: "p-lin", name: "Lin", account: "lin@partner.example", target: slack }]; },
     async get() { return []; },
+    async send() { return []; },
   };
   const setup = withDirectory({}, targets);
   const answer = await setup.call<RecipientSearchResult>("chat.recipient.search", { kinds: ["me", "target", "outsidePerson"] }, as("ada"));
@@ -177,10 +178,31 @@ test("Me is a forward's and a personal flow's, never a rule's or a shared flow's
   assert.equal(await kinds({}), 1);
   assert.equal(await kinds({ purpose: "flow" }), 1);
   assert.equal(await kinds({ purpose: "flow", shared: true }), 0);
-  assert.equal(await kinds({ purpose: "rule" }), 0);
+  const sales = await setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace"] }, as("ada"));
+  assert.equal(await kinds({ purpose: "rule", from: sales.id }), 0);
   assert.equal(await kinds({ query: "\u6211" }), 0);
   assert.equal(await kinds({ query: "\u6211", meName: "\u6211" }), 1);
   assert.equal(await kinds({ query: "lov" }), 1, "by the person's own name too");
+});
+
+test("a rule's recipients are found only by a manager of the space it forwards (BRG-032, BRG-006)", async () => {
+  const asked: string[] = [];
+  const targets: ChatTargets = {
+    async mine() { return []; },
+    async conversations(context, query) { asked.push(`${context.actor.id}:${query.purpose}:${query.from ?? ""}`); return []; },
+    async people() { return []; },
+    async get() { return []; },
+    async send() { return []; },
+  };
+  const setup = withDirectory({}, targets);
+  const sales = await setup.call<ConversationView>("chat.conversation.create", { kind: "space", name: "Sales", people: ["grace"] }, as("ada"));
+  const group = await setup.call<ConversationView>("chat.conversation.create", { kind: "group", people: ["grace", "bob"] }, as("ada"));
+  const search = (input: object, who: string) => setup.call<RecipientSearchResult>("chat.recipient.search", { kinds: ["target"], purpose: "rule", ...input }, as(who));
+  assert.equal(await refusal(search({}, "ada")), "invalid_input", "a rule names its conversation");
+  assert.equal(await refusal(search({ from: sales.id }, "grace")), "forbidden", "a member who does not manage the space makes no rule");
+  assert.equal(await refusal(search({ from: group.id }, "ada")), "forbidden", "a group conversation has no managers, so no rules");
+  await search({ from: sales.id }, "ada");
+  assert.deepEqual(asked, [`ada:rule:${sales.id}`], "the port is asked only for the manager's");
 });
 
 test("nobody can claim a person's own conversation beforehand, and it is never another conversation (BRG-012)", async () => {

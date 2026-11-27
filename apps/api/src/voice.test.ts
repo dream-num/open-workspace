@@ -489,12 +489,16 @@ test("voice sessions require a person with write access and bind tickets to the 
   const writer = await app("writer", ada, "read write");
   const start = (headers: Headers, extra = {}) => call("POST", VOICE_SESSIONS_ROUTE, { use: USE, ...extra }, headers);
   const payload = { outcome: "sent", seconds: 0 };
-  const device = await start(writer.headers, { encrypted: true, recognizers: ["device"] });
+  // Voice input is the page's: an app acting for Ada, with write or not, cannot start a session (AGP-070).
+  for (const program of [writer.headers, readOnly.headers]) {
+    const refused = await start(program, { encrypted: true, recognizers: ["device"] });
+    assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  }
+  const device = await start(ada, { encrypted: true, recognizers: ["device"] });
   assert.equal(device.status, 200, JSON.stringify(device.body));
-  assert.equal((await call("POST", voiceSessionEndRoute(device.body.session), payload, ada)).status, 404);
-  assert.equal((await call("POST", voiceSessionEndRoute(device.body.session), payload, writer.headers)).status, 200);
+  assert.equal((await call("POST", voiceSessionEndRoute(device.body.session), payload, grace)).status, 404);
+  assert.equal((await call("POST", voiceSessionEndRoute(device.body.session), payload, ada)).status, 200);
   assert.equal((await start({})).status, 401);
-  assert.equal((await start(readOnly.headers)).status, 403);
   const raw = await server.app.inject({ method: "POST", url: `${VOICE_TRANSCRIPTIONS_ROUTE}?use=${USE}`, headers: { "content-type": "audio/L16" }, payload: Buffer.alloc(1_100_000) });
   assert.equal(raw.statusCode, 401);
 
@@ -520,7 +524,7 @@ test("voice sessions require a person with write access and bind tickets to the 
     socket.close();
     return answer.type === "error" ? answer.code : answer.type;
   }
-  for (const headers of [grace, remote, writer.headers, { ...ada, origin: PAGE.replace("http:", "https:") },
+  for (const headers of [grace, remote, { ...ada, origin: PAGE.replace("http:", "https:") },
     { ...ada, origin: "http://127.0.0.1:4998", "x-forwarded-host": "127.0.0.1:4998" }]) {
     assert.equal(await open(headers), "forbidden");
   }

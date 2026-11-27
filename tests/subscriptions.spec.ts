@@ -53,13 +53,20 @@ test("a program signed in for Grace follows the files made in Ada's folder: sign
     programs = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
     const program = programs.request;
 
-    // Over MCP, it subscribes to the files made in the folder; the secret is shown this once.
-    const answer = await (await program.post(`${PAGE}/workspace-api/mcp`, {
+    // Over MCP, it subscribes to the files made in the folder. Sending to an outside address is asked of Grace first
+    // (AGP-031): she approves the request, and the same call, under the same key, then makes it; the secret is shown once.
+    const subscribe = async () => (await (await program.post(`${PAGE}/workspace-api/mcp`, {
       headers: { Accept: "application/json, text/event-stream" },
       data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspace_subscription_create", arguments: {
-        address: receiver.url("/plans"), types: ["files.file.created"], resource: { type: "drive.file", id: folder },
+        address: receiver.url("/plans"), types: ["files.file.created"], resource: { type: "drive.file", id: folder }, idempotencyKey: `plans-${stamp}`,
       } } },
-    })).json() as { result: { isError?: boolean; content: { text: string }[] } };
+    })).json()) as { result: { isError?: boolean; content: { text: string }[] } };
+    const asked = await subscribe();
+    expect(asked.result.isError).toBe(true);
+    const request = /Request ([0-9a-f-]{36}) waits for a decision/.exec(asked.result.content[0].text)?.[1];
+    expect(request, asked.result.content[0].text).toBeTruthy();
+    await call(grace, "workspace.request.decide", { id: request, decision: "approve" });
+    const answer = await subscribe();
     expect(answer.result.isError, answer.result.content[0].text).toBeFalsy();
     subscription = JSON.parse(answer.result.content[0].text) as Subscription;
     expect(subscription.secret).toMatch(/^whsec_/);

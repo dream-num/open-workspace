@@ -101,7 +101,7 @@ test("the consent page names Hedy's account and the organization, lets her choos
     await expect(entries).toContainText(`In ${first.name}`);
     expect((await secondApp.get(api("files"))).status()).toBe(401);
     expect((await firstApp.get(api("files"))).status()).toBe(200);
-    await dialog.getByRole("button", { name: `Remove the access of ${name}`, exact: true }).click();
+    await hedy.getByRole("button", { name: `Disconnect ${name} in ${first.name}`, exact: true }).click();
     await expect(entries).toHaveCount(0);
     expect((await firstApp.get(api("files"))).status()).toBe(401);
   } finally {

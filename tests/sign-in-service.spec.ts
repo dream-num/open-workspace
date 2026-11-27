@@ -104,10 +104,10 @@ test.describe.serial("the workspace as a sign-in service for other tools", () =>
 
     // My agents lists the tool among what she connected, with what it was shared and that it can do nothing else.
     await visit(page, "#/agents");
-    const tool = page.getByRole("region", { name, exact: true });
-    await expect(tool).toBeVisible();
-    await expect(tool.getByText("Signs you in · Sees your name and picture · Sees your email address", { exact: false })).toBeVisible();
-    await expect(tool.getByText("It can do nothing in the workspace.", { exact: false })).toBeVisible();
+    const listed = page.getByRole("region", { name, exact: true });
+    await expect(listed).toBeVisible();
+    await expect(listed.getByText("Signs you in · Sees your name and picture · Sees your email address", { exact: false })).toBeVisible();
+    await expect(listed.getByText("It can do nothing in the workspace.", { exact: false })).toBeVisible();
     await page.close();
   });
 

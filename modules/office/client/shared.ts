@@ -103,6 +103,9 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       // The document's own locale (G6), after Google Sheets' File › Settings; Language above stays the interface's.
       { id: "file.settings", label: "Settings", blocked: ({ server }) => server ? false : "offline",
         run: async ({ app }) => app.openDialog((await import("./DocumentSettingsDialog")).DocumentSettingsDialog) },
+      // "Agent changes need review" and the document's worktrees (AP5), beside the document's other settings.
+      { id: "file.review", label: "Agent changes", blocked: ({ server }) => server ? false : "offline",
+        run: async ({ app }) => app.openDialog((await import("./AgentReviewDialog")).AgentReviewDialog) },
       { id: "file.language", label: "Language", children: locales.map((locale) => ({
         id: `file.language.${locale}`, label: localeNames[locale], literal: true,
         checked: (context) => context.locale === locale, run: ({ app }) => app.setLocale(locale),

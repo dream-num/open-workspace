@@ -14,10 +14,10 @@ function header(value: Record<string, unknown> | undefined) {
   return value?.schema === "2.0" && record(value.header) ? value.header : undefined;
 }
 
-/** The tenant the event was sent for. A check of the address names none. */
+/** The app the event was sent to, by the App ID its developer console shows. A check of the address names none. */
 export function feishuInstallation(delivery: PlatformDelivery): string | undefined {
-  const tenant = header(envelope(delivery))?.tenant_key;
-  return id(tenant) ? tenant : undefined;
+  const app = header(envelope(delivery))?.app_id;
+  return id(app) ? app : undefined;
 }
 
 /**
@@ -96,9 +96,10 @@ export function readFeishu(delivery: PlatformDelivery, botUserId?: string, platf
   const speaker = record(sender.sender_id) ? sender.sender_id.open_id : undefined;
   if (sender.sender_type === undefined) return { kind: "ignored", reason: "incomplete" };
   if (sender.sender_type !== "user" || speaker === botUserId) return { kind: "ignored", reason: "from_a_bot" };
-  const installation = head.tenant_key, workspace = sender.tenant_key;
-  if (!id(installation) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
-  if (workspace !== installation) return { kind: "ignored", reason: "outside_installation" };
+  // The installation is the app. The tenant it runs in is the event's, and a speaker of another tenant is outside it.
+  const installation = head.app_id, tenant = head.tenant_key, workspace = sender.tenant_key;
+  if (!id(installation) || !id(tenant) || !id(workspace)) return { kind: "ignored", reason: "incomplete" };
+  if (workspace !== tenant) return { kind: "ignored", reason: "outside_installation" };
   const mentions = mentioned(message.mentions);
   if (!mentions) return { kind: "ignored", reason: "incomplete" };
   if (message.chat_type !== "p2p" && message.chat_type !== "group") return { kind: "ignored", reason: "incomplete" };

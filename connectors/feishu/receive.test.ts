@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PlatformDelivery } from "@open-workspace/core/chat-platform";
 import { platformIgnoreReasons } from "@open-workspace/core/chat-platform";
-import { botUserId, mention, tenant } from "./fixtures.ts";
+import { appId, botUserId, mention, tenant } from "./fixtures.ts";
 import { feishuDeliveryId, feishuInstallation, readFeishu } from "./receive.ts";
 
 /** A delivery as these functions are given it: verified, then opened. */
@@ -22,16 +22,16 @@ test("a connector awaiting the bot's id cannot read a mention", () => {
   assert.deepEqual(readFeishu(plain(mention)), { kind: "ignored", reason: "incomplete" });
 });
 
-test("a mention of the bot in a group carries its tenant, speaker, time and the message to reply to", () => {
+test("a mention of the bot in a group carries its app, the speaker with their tenant, the time and the message to reply to", () => {
   const event = withMessage({ root_id: "om_root", parent_id: "om_parent", thread_id: "omt_topic" },
     { sender_id: { ...mention.event.sender.sender_id, user_id: "employee-number" }, role: "owner", accountId: "claimed-account" });
   const delivery = plain(event);
   assert.deepEqual(readFeishu(delivery, botUserId), { kind: "mention", mention: {
-    installation: tenant, speaker, text: "@Workspace hello",
+    installation: appId, speaker, text: "@Workspace hello",
     conversation: "oc_test_chat", thread: "om_test_message", deliveryId: "om_test_message", sentAt: 1800000000123,
   } });
   assert.equal(feishuDeliveryId(delivery), "om_test_message");
-  assert.equal(feishuInstallation(delivery), tenant);
+  assert.equal(feishuInstallation(delivery), appId);
 });
 
 test("the service an installation was made for names the speaker's platform", () => {
@@ -43,7 +43,7 @@ test("the service an installation was made for names the speaker's platform", ()
 test("a message written to the bot directly is read without a mention", () => {
   const result = readFeishu(plain(withMessage({ chat_type: "p2p", content: JSON.stringify({ text: "hello" }), mentions: undefined })), botUserId);
   assert.deepEqual(result, { kind: "mention", mention: {
-    installation: tenant, speaker, text: "hello", conversation: "oc_test_chat", thread: "om_test_message", deliveryId: "om_test_message", sentAt: 1800000000123,
+    installation: appId, speaker, text: "hello", conversation: "oc_test_chat", thread: "om_test_message", deliveryId: "om_test_message", sentAt: 1800000000123,
   } });
 });
 
@@ -52,7 +52,7 @@ test("one message under two events is one delivery, and another event keeps its 
   assert.equal(feishuDeliveryId(again), feishuDeliveryId(plain(mention)));
   const other = plain({ ...mention, header: { ...mention.header, event_type: "im.message.message_read_v1" }, event: { reader: {} } });
   assert.equal(feishuDeliveryId(other), "test-event");
-  assert.equal(feishuInstallation(other), tenant);
+  assert.equal(feishuInstallation(other), appId);
   assert.deepEqual(readFeishu(other, botUserId), { kind: "ignored", reason: "not_a_mention" });
 });
 
@@ -72,8 +72,12 @@ test("a rich text message is read as its lines of text", () => {
   assert.equal(result.kind === "mention" && result.mention.text, "Report\n@Workspace read this page\n\nreturn 0");
 });
 
-test("another tenant's speaker is outside the installation", () => {
+test("a speaker of another tenant than the one the app runs in is outside the installation", () => {
   assert.deepEqual(readFeishu(plain(withMessage({}, { tenant_key: "other-tenant" })), botUserId), { kind: "ignored", reason: "outside_installation" });
+  // The same app delivering for another tenant: the speaker is that tenant's own, and the mention names the tenant as theirs.
+  const elsewhere = readFeishu(plain({ ...withMessage({}, { tenant_key: "other-tenant" }), header: { ...mention.header, tenant_key: "other-tenant" } }), botUserId);
+  assert.equal(elsewhere.kind === "mention" && elsewhere.mention.installation, appId);
+  assert.equal(elsewhere.kind === "mention" && elsewhere.mention.speaker.workspace, "other-tenant");
 });
 
 test("bots, other messages and incomplete events are ignored with a reason from the interface's list", () => {
@@ -95,6 +99,7 @@ test("bots, other messages and incomplete events are ignored with a reason from 
     [withMessage({}, { sender_id: {} }), "incomplete"],
     [withMessage({}, { tenant_key: "" }), "incomplete"],
     [{ ...mention, header: { ...mention.header, tenant_key: undefined } }, "incomplete"],
+    [{ ...mention, header: { ...mention.header, app_id: "" } }, "incomplete"],
     [withMessage({ chat_type: "topic" }), "incomplete"],
     [withMessage({ mentions: "everyone" }), "incomplete"],
     [withMessage({ mentions: [{ id: { open_id: botUserId } }] }), "incomplete"],

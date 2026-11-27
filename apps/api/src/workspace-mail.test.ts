@@ -92,13 +92,13 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres") 
    * A tool that reaches outside the workspace, called by an app for its person: the app is asked first, its person
    * confirms signed in, and the same call then runs (AGP-031).
    */
-  const confirmed = async <T>(name: string, input: object, headers: Headers, who: Headers): Promise<{ isError?: boolean; value: T }> => {
+  const confirmed = async <T>(name: string, input: object, headers: Headers, who: Headers, mailed = false): Promise<{ isError?: boolean; value: T }> => {
     const asked = await server.mcp("tools/call", { name, arguments: input }, headers);
     const request = asked.body.result?.structuredContent?.detail?.request as { id: string } | undefined;
     assert.ok(asked.body.result?.isError && request, `${name} was not asked about first: ${JSON.stringify(asked.body)}`);
-    // The person is told by mail too, with the link that decides it: that mail leaves first, so that what this test
-    // reads of the relay afterwards is the act's alone.
-    await until(() => received, (mail) => mail.some((entry) => /asks you to confirm an act/.test(entry.data) && entry.data.includes("Auto-Submitted")));
+    // Where the organization's mail goes through the relay, the person is told by mail too, with the link that decides
+    // it: that mail leaves first, so that what this test reads of the relay afterwards is the act's alone.
+    if (mailed) await until(() => received, (mail) => mail.some((entry) => /asks you to confirm an act/.test(entry.data) && entry.data.includes("Auto-Submitted")));
     await ok("workspace.request.decide", { id: request.id, decision: "approve" }, who);
     return tool<T>(name, input, headers);
   };
@@ -157,7 +157,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   const administrator = await app("Hedy's administration client", hedy, "read write administer");
   assert.equal((await tool("outbound_sender_get", {}, administrator.headers)).isError, true);
   await set("workspace.mcpAdministration", true);
-  const tested = await confirmed<{ task: string; from: string }>("outbound_message_test", { to: "nobody@refused.test" }, administrator.headers, hedy);
+  const tested = await confirmed<{ task: string; from: string }>("outbound_message_test", { to: "nobody@refused.test" }, administrator.headers, hedy, true);
   assert.equal(tested.isError, undefined, JSON.stringify(tested.value));
   assert.equal(tested.value.from, "no-reply@acme.test");
   const failing = await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "failing");

@@ -124,7 +124,8 @@ export interface ClusterRepository {
   /**
    * Takes the lease `name` for `holder` until `until`, in one statement, if no one holds it, its holder let it lapse
    * (`expiresAt` at or before `at`), or `holder` holds it already, which renews it: two machines never hold it together.
-   * Answers the lease as it is after, whoever holds it.
+   * A new holder's `takenAt` is the store's own time as the statement runs, so a later holder's is never earlier, and
+   * may serve as a fencing token; a renewal keeps it. Answers the lease as it is after, whoever holds it.
    */
   takeLease(name: string, holder: string, at: number, until: number): Promise<LeaseRecord>;
   /** The lease as it is, lapsed or not; `undefined` when no one took it or it was let go. */
@@ -218,7 +219,8 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
     async takeLease(name, holder, at, until) {
       const found = leases.get(name);
       if (!found || found.holder === holder || found.expiresAt <= at) {
-        leases.set(name, { name, holder, takenAt: found?.holder === holder ? found.takenAt : at, expiresAt: until });
+        // A new holder's time is the store's clock as it takes it, never a time its caller read before.
+        leases.set(name, { name, holder, takenAt: found?.holder === holder ? found.takenAt : clock(), expiresAt: until });
       }
       return copy(leases.get(name)!);
     },

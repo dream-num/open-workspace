@@ -76,6 +76,9 @@ export const sendRefusals: Record<number, Reason> = {
   230002: "not_in_conversation", 232009: "not_in_conversation",
   // The app was disabled or removed from the tenant. A bearer that merely ran out is `unknown`: the next one is asked for.
   99991662: "revoked", 99991673: "revoked",
+  // The app was not granted a scope the request needs (Feishu's general error codes): its scopes are added, and a
+  // version released again.
+  99991672: "missing_permission",
 };
 const credentialRefusals: Record<number, Reason> = {
   ...sendRefusals,

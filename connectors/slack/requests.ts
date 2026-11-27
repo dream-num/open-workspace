@@ -57,6 +57,8 @@ const refusals: Record<string, Extract<PlatformSent, { failed: string }>["failed
   account_inactive: "revoked",
   not_authed: "revoked",
   token_expired: "revoked",
+  // An installation made before the manifest asked for a scope (channels:read, groups:read): it is updated and reinstalled.
+  missing_scope: "missing_permission",
 };
 
 export function responseData({ status, body }: PlatformResponse): { data: Record<string, unknown> } | PlatformFailure {

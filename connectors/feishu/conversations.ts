@@ -1,5 +1,5 @@
 import type { PlatformFailure, PlatformRequest, PlatformResponse } from "@open-workspace/core/chat-platform";
-import type { ChatConversations, ConversationLink, PlatformConversation, PlatformConversations } from "@open-workspace/core/chat-platform-targets";
+import type { ChatConversations, ConversationLink, DescribedConversation, PlatformConversation, PlatformConversations } from "@open-workspace/core/chat-platform-targets";
 import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
 import { feishuSupport } from "./index.ts";
 import { answered, sendRefusals } from "./requests.ts";
@@ -10,7 +10,9 @@ import { answered, sendRefusals } from "./requests.ts";
  * its chat id. The share link that invites people to join (`…/client/chat/chatter/add_by_link?link_token=…`) carries
  * only a token that no open API turns into a chat id, so it is not read: the group is found by its name instead, from
  * the groups the bot is in (`GET /open-apis/im/v1/chats`), and its name is read with `GET /open-apis/im/v1/chats/:id`.
- * Both need the `im:chat:readonly` scope the manifest asks for.
+ * Both need the `im:chat:readonly` scope the manifest asks for; an app without it is answered 99991672, said as "the
+ * app lacks a permission". A group is read before it becomes a target. A group with people of other tenants
+ * (`external`) is not refused: section 7 of the requirements refuses Slack Connect alone.
  */
 
 const chat = /^oc_[A-Za-z0-9]+$/;
@@ -41,11 +43,14 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
     name: platform === "feishu" ? "Feishu" : "Lark",
     can: { post: true, threadReply: feishuSupport.threads, edit: feishuSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: false, files: feishuSupport.files },
     link: feishuLink(platform),
+    accepts: conversation => chat.test(conversation),
     describe: conversation => get(`/open-apis/im/v1/chats/${encodeURIComponent(conversation)}`),
-    described(response: PlatformResponse): { name: string } | PlatformFailure {
+    described(response: PlatformResponse): DescribedConversation | PlatformFailure {
       const result = answered(response, sendRefusals);
       if ("failed" in result) return result;
-      const name = (result.data.data as Record<string, unknown> | undefined)?.name;
+      const data = result.data.data as Record<string, unknown> | undefined;
+      const name = data?.name;
+      // No workspace is said: the installation is the app (its App ID), and the bearer it reads with is its tenant's.
       return typeof name === "string" && name.trim() ? { name } : { failed: "unknown" };
     },
     list: cursor => get("/open-apis/im/v1/chats", { page_size: "100", ...(cursor ? { page_token: cursor } : {}) }),

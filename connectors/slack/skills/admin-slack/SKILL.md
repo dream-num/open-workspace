@@ -41,9 +41,9 @@ Never call `capability:identity.platform.installation.update` with `credentials`
 
 In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps to the Slack workspace:
 
-1. **Create New App › From a manifest**, choose the Slack workspace, and paste the manifest. Copy it from Admin › Apps › Chat platforms › the installation › **App manifest** (Copy). It asks for the bot scopes `app_mentions:read` and `chat:write`, and `channels:read` and `groups:read` so that an administrator can add a channel as a target by its link or name, and subscribes to `app_mention` at the request address. Slack may warn that the address is not verified yet: that is expected until step 4.
+1. **Create New App › From a manifest**, choose the Slack workspace, and paste the manifest. Copy it from Admin › Connections › Chat platforms › the installation › **App manifest** (Copy). It asks for the bot scopes `app_mentions:read` and `chat:write`, and `channels:read` and `groups:read` so that an administrator can add a channel as a target by its link or name, and subscribes to `app_mention` at the request address. Slack may warn that the address is not verified yet: that is expected until step 4.
 2. In the Slack app, **Basic Information › App Credentials › Signing Secret**: Show, copy.
-3. In the workspace, Admin › Apps › Chat platforms › the installation › Credentials: paste it into **Signing secret**, then **Save credentials**.
+3. In the workspace, Admin › Connections › Chat platforms › the installation › Credentials: paste it into **Signing secret**, then **Save credentials**.
 4. Back in the Slack app, **Event Subscriptions**: the Request URL must be the installation's **Request address**; choose **Retry** until Slack shows it verified.
 5. **Install App › Install to Workspace**, and allow it.
 6. **OAuth & Permissions › Bot User OAuth Token** (it starts with `xoxb-`): copy, paste into **Bot token** in the same Admin section, **Save credentials**. The page then shows the bot user ID Slack answered.
@@ -65,6 +65,9 @@ In Slack, at `https://api.slack.com/apps`, signed in as someone who may add apps
 | `state` stays `pending` with both secrets set | Slack was busy when the workspace asked who the bot is; it asks again by itself. Read again in a minute |
 | `reason` `revoked` with a `revokedAt` | Slack said the token is revoked or the app was removed. The administrator installs the app again, pastes the new bot token, then turns the installation on |
 | A mention gets no answer | The app is not in that channel; the channel is shared with another organization through Slack Connect, which is ignored on purpose; or the person has not linked their account and missed the private reply: they mention it again for a fresh link |
+| `missing_permission`: "The app lacks a permission. Update its scopes on the platform and reinstall it." | The Slack app was installed before its manifest asked for a scope it now needs, such as `channels:read` and `groups:read` for adding a channel as a target. The administrator pastes the current **App manifest** into the app's settings on api.slack.com, reinstalls it to the workspace, and pastes the new Bot User OAuth Token if Slack issued one; then try again |
+| Adding a channel is refused: it is shared with another company | The channel is a Slack Connect channel (`is_ext_shared`), which is never a target. Choose a channel of the company's own workspace |
+| Adding a channel is refused: another workspace | Slack answered that the channel belongs to another team than the installation's. Install the app in that workspace, or choose a channel of this one |
 | `forbidden` | The caller is not an owner or administrator of the organization |
 
 Signed deliveries and the text of their mentions are kept `setting:identity.platform.deliveryRetentionDays` days (7 unless changed).

@@ -31,6 +31,8 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
   const [worktrees, setWorktrees] = useState<DocumentWorktree[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** The switch as the person just set it, shown while the server keeps it; what the server answers replaces it. */
+  const [asked, setAsked] = useState<boolean>();
 
   const load = useCallback(async () => {
     const read = await callCapability<DocumentReviewSetting>(ids.get, { id: file.id });
@@ -65,7 +67,11 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
       setBusy(false);
     }
   }
-  const toggle = (enabled: boolean) => change(() => callCapability(ids.update, { id: file.id, expectedVersion: setting!.version, enabled }));
+  const toggle = async (enabled: boolean) => {
+    if (busy) return;
+    setAsked(enabled);
+    try { await change(() => callCapability(ids.update, { id: file.id, expectedVersion: setting!.version, enabled })); } finally { setAsked(undefined); }
+  };
   const act = (capability: string, worktree: string, more: object = {}) => change(() => callCapability(capability, { id: file.id, worktree, ...more }));
 
   const who = (party: WorktreeParty) => party.app ? t("office.review.through", { name: party.name, app: party.app.name })
@@ -79,7 +85,7 @@ export function AgentReviewDialog({ file, onClose }: EditorDialogProps) {
     {!setting && !error && <p role="status">{t("office.review.loading")}</p>}
     {setting && <>
       <div className="office-settings-field office-settings-check">
-        <input id={`${id}-enabled`} type="checkbox" checked={setting.enabled} disabled={locked || busy} aria-describedby={`${id}-help ${id}-reason`}
+        <input id={`${id}-enabled`} type="checkbox" checked={asked ?? setting.enabled} disabled={locked || busy} aria-describedby={`${id}-help ${id}-reason`}
           onChange={(event) => { void toggle(event.target.checked); }}/>
         <label htmlFor={`${id}-enabled`}>{t("office.review.enabled")}</label>
         <span className="office-settings-help office-settings-limit" id={`${id}-help`}>{t("office.review.help")}</span>

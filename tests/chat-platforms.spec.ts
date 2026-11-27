@@ -126,7 +126,7 @@ for (const viewport of chatViewports) {
   });
 }
 
-test("AGP-091: Feishu and Lark are offered with what they support, and their setup asks for the App ID", async ({ browser }) => {
+test("AGP-091: Feishu and Lark are offered with what they support, and their setup asks for the App ID only with the credentials", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const [page] = pages;
   try {
@@ -147,7 +147,10 @@ test("AGP-091: Feishu and Lark are offered with what they support, and their set
     await main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "feishu", exact: true }) }).getByRole("link", { name: "Set up" }).click();
     await expect(main.getByRole("heading", { name: "Set up feishu" })).toBeVisible();
     await expect(main.getByLabel("App name")).toBeVisible();
-    await expect(main.getByLabel("App ID", { exact: true })).toBeVisible();
+    // The App ID is the installation's id, entered once with the credentials after the configuration is generated.
+    await expect(main.getByText("You enter the App ID with the credentials, after the configuration is generated.")).toBeVisible();
+    await expect(main.getByLabel("App ID", { exact: true })).toHaveCount(0);
     await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Generate configuration" })).toBeVisible();
   } finally { await closeAccounts(pages); }
 });

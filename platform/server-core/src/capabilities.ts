@@ -418,7 +418,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     await options.audit.add({
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: id, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(taskId && { taskId }),
-      task: activityTaskOf(context), operationId,
+      // A call that belongs to no chain is a task of its own. One its caller keyed is named by its operation, so that
+      // a retry of it, which arrives as another request, is the same task and not a second one.
+      task: context.idempotencyKey && !context.delegation?.task && !context.correlationId ? operationId : activityTaskOf(context), operationId,
       ...(context.delegation ? { delegation: context.delegation } : {}), ...(grantItems?.length && { grantItems }),
       ...(Object.keys(operation).length && { operation }),
     }).catch(() => undefined);
@@ -476,6 +478,14 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // before its grant is looked at.
     const queuedFor = (caller as GrantContext)[admittedReach]?.operation;
     if (caller.taskId && queuedFor?.fingerprint === fingerprintOf(id, input ?? {})) recording.operationId = operationIdOf(caller, queuedFor);
+    if (agentCall(caller) && input && typeof input === "object" && !Array.isArray(input)) {
+      // What an agent's call was, by the acts declared for it now: the record outlives a later change of the
+      // declaration, and says it of a call refused before anything else was looked at too.
+      const asked = selectCapabilityActs(definition.acts, input as Record<string, unknown>);
+      if (asked.length) operation.acts = asked.map(({ act, resource }) => ({ act, resource }));
+      const reaches = [...new Set(asked.flatMap((act) => act.reaches ?? []))];
+      if (reaches.length) operation.reaches = reaches;
+    }
     let context: GrantContext = caller.localization || !options.localize ? caller : { ...caller, localization: await options.localize(subjectOf(caller)) };
     // A preview is asked only of a capability that promises to change nothing when asked for one.
     if (context.preview && !definition.preview) throw new WorkspaceError("unsupported", `${id} cannot show what it would do without doing it.`);
@@ -494,12 +504,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     const values = given as Record<string, unknown>;
     const selected = selectCapabilityActs(definition.acts, values);
-    if (agentCall(context) && selected.length) {
-      // What an agent's call was, by the acts declared for it now: the record outlives a later change of the declaration.
-      operation.acts = selected.map(({ act, resource }) => ({ act, resource }));
-      const reaches = [...new Set(selected.flatMap((act) => act.reaches ?? []))];
-      if (reaches.length) operation.reaches = reaches;
-    }
+
     const acts = selected.filter(act => isStoredGrantResourceKind(act.resource));
     const resolved = await capability.resources?.(values, context) ?? [];
     const uses = [...(Array.isArray(resolved) ? resolved : resolved.uses)];

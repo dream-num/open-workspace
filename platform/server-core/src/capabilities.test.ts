@@ -542,6 +542,7 @@ test("an agent's call is recorded with the task, the operation and the grant ite
   assert.equal(fourth.task, "chain-1", "a call in a chain belongs to the chain's task");
   assert.ok(first.operationId && second.operationId && first.operationId !== second.operationId);
   assert.equal(second.operationId, third.operationId, "a retry under the same key is the same operation");
+  assert.deepEqual([second.task, third.task], [second.operationId, second.operationId], "and the same task, though it arrived as another request");
   assert.notEqual(third.operationId, fourth.operationId);
   assert.equal(peek.operationId, seen, "the capability is told which operation it is");
   assert.deepEqual(first.grantItems, ["item-1"]);
@@ -550,6 +551,7 @@ test("an agent's call is recorded with the task, the operation and the grant ite
   assert.deepEqual(made.operation, { acts: [{ act: "create", resource: "test.fixture" }], reaches: ["people"], resource: { workspace: "default", type: "test.fixture", id: "made-1" } });
   assert.equal(sent.outcome, "forbidden");
   assert.deepEqual(sent.operation?.refusal, { resolution: "forbidden_by_policy" });
+  assert.deepEqual(sent.operation?.acts, [{ act: "edit", resource: "test.fixture" }], "a call refused first of all still says what it was");
   // The audit answers by each of the three ids, and by the agent a record was made through.
   const ids = async (filter: Partial<Parameters<typeof audit.list>[0]>) => (await audit.list({ workspace: "default", limit: 10, ...filter })).map((record) => record.requestId);
   assert.deepEqual(await ids({ task: "chain-1" }), ["fourth"]);

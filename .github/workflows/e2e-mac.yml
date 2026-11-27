@@ -20,9 +20,8 @@ on:
         required: false
         default: sqlite
 
-concurrency:
-  group: e2e-mac
-  cancel-in-progress: false
+# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
+# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
 
 jobs:
   e2e:

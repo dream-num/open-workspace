@@ -40,6 +40,9 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       return plain;
     };
     const without = (ids: readonly string[]) => Object.fromEntries(Object.entries(credentials).filter(([id]) => !ids.includes(id)));
+    // What a call may name: the credentials that are no secret, as the caller hands them to `identify`.
+    const named = without(declared.filter(field => field.secret).map(field => field.id));
+    const altered = { ...mention, rawBody: mention.rawBody + " " };
     const shown = { state: "running", text: 'Processing "Quarterly report"' } as const;
     const links = [{ text: "*Budget* <@someone> & <!channel>", url: "https://workspace.example.test/d/budget" },
       { text: "Schedule", url: "https://workspace.example.test/d/schedule" }];
@@ -47,7 +50,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       const verified = [
         connector.verify(mention, credentials, now), connector.verify(wrongSignature, credentials, now),
         connector.verify(old.delivery, credentials, now), connector.verify(old.delivery, credentials, old.signedAt),
-        connector.verify({ ...mention, rawBody: mention.rawBody + " " }, credentials, now),
+        connector.verify(altered, credentials, now),
         // An installation whose credentials were not entered yet verifies nothing.
         connector.verify(mention, {}, now),
       ];
@@ -59,7 +62,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       const reply = { conversation: first.mention.conversation, text: "Answer" };
       const secondSpeaker = { ...first.mention.speaker, user: first.mention.speaker.user + "2" };
       const operations: Record<keyof PlatformSupport, PlatformRequest> = {
-        identify: connector.identify(),
+        identify: connector.identify(named),
         privateReplies: connector.private(reply, first.mention.speaker, shown.text),
         threads: connector.answer({ ...reply, thread: first.mention.thread ?? "thread" }),
         editAnswer: connector.answer(reply, success.message),
@@ -86,7 +89,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         invalidLinks: ["http://workspace.example.test/d/budget", "/relative", "mailto:budget@example.test"].map(url =>
           connector.answer({ ...reply, links: [links[0], { text: "Invalid", url }] })),
         success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
-        identified: identity && connector.identified(identity.response), identifyFailure: connector.identified(refusal),
+        identified: identity && operations.identify.kind === "request" ? connector.identified(identity.response, operations.identify) : undefined,
+        identifyFailure: connector.identified(refusal, operations.identify.kind === "request" ? operations.identify : undefined),
+        // Where the signature covers the time alone, a changed body verifies and is refused by the signature it carries.
+        signatures: connector.signatureId && [mention, altered, otherMention].map(delivery => connector.signatureId!(delivery)),
         manifest: connector.manifest({ appName: "Test app", requestUrl: "https://example.test/events" }),
         // Before its id is known an installation's configuration is written without the address.
         unaddressed: connector.installationFrom === undefined ? undefined : connector.manifest({ appName: "Test app" }),
@@ -118,7 +124,13 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       for (const { event } of value.deliveries) assert.equal(event.kind === "mention" && event.mention.installation, credentials[from.id]);
       assert.equal(typeof value.unaddressed, "object");
     }
-    assert.deepEqual(value.verified, [true, false, false, true, false, false]);
+    if (connector.signatureId) {
+      const [signed, changed, other] = value.signatures!;
+      assert.ok(signed, "a verified delivery has a signature to take");
+      assert.equal(changed, signed, "a changed body is refused as a second delivery under the signature it carries");
+      assert.notEqual(other, signed, "two deliveries have two signatures");
+      assert.deepEqual(value.verified.filter((_, index) => index !== 4), [true, false, false, true, false]);
+    } else assert.deepEqual(value.verified, [true, false, false, true, false, false]);
     const [first, repeated, retried, other] = value.deliveries;
     for (const { id, event } of value.deliveries) {
       assert.ok(id);
@@ -157,10 +169,13 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.equal(stateText(value.operations.states.body), shown.text);
       if (value.state.kind === "request") assert.equal(stateText(value.state.body), shown.text);
     }
+    // The caller adds the bearer, in the header the connector names or in Authorization.
+    const bearerHeaders = ["authorization", ...(connector.bearerHeader === undefined ? [] : [connector.bearerHeader.toLowerCase()])];
+    if (connector.bearerHeader !== undefined) assert.match(connector.bearerHeader, /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, "the bearer's header is a header name");
     for (const request of [value.answer, value.state, ...Object.values(value.operations)]) {
       if (request.kind !== "request") continue;
       assert.equal(request.authorization, "bearer");
-      assert.ok(Object.keys(request.headers).every(key => key.toLowerCase() !== "authorization"));
+      assert.ok(Object.keys(request.headers).every(key => !bearerHeaders.includes(key.toLowerCase())));
     }
     if (value.supports.identify) {
       assert.ok(identity);

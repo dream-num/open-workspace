@@ -31,7 +31,7 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     assert.equal(method, "SendMessage");
     const data = params.message.parts.find((part: { data?: object }) => part.data).data;
     const exchanged = await server.token({ grant_type: TASK_TOKEN_EXCHANGE,
-      subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: data.credential.reference });
+      subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: data.credential.reference, client_id: data.credential.clientId });
     assert.equal(exchanged.status, 200, "the real task reached Identity's credential issuer after startup");
     sentMentions.push(data.thread.id);
     const result = { task: { id: params.message.messageId, status: { state: "TASK_STATE_COMPLETED" },

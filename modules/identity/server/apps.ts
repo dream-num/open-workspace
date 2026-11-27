@@ -417,6 +417,7 @@ export function appsServer(options: AppsOptions) {
       throw new OAuthError("invalid_request", "A task reference can be exchanged only for an access token.");
     }
     if (body.actor_token || body.actor_token_type) throw new OAuthError("invalid_request", "The task already identifies its actor.");
+    if (!body.client_id) throw new OAuthError("invalid_request", "client_id is needed: the connector's client, as the task's message names it.");
     if ((body.resource && body.resource !== issuer && body.resource !== issuer + routes.mcp)
       || (body.audience && body.audience !== issuer)) throw new OAuthError("invalid_target", "This token is for this workspace.");
     const access = await tasks.exchange(body.subject_token, body.client_id, body.scope);

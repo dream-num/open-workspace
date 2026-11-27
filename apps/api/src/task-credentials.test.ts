@@ -141,13 +141,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
     }
     const references: string[] = [];
     const bearers: string[] = [];
+    // The client each reference was issued for, which its exchange names as the task's message does.
+    const issuedTo = new Map<string, string>();
     const reference = async (record: MentionTask, person = record.author) => {
       const value = await issuer().reference({ workspace: record.workspace, client: record.connector, person, task: record.id });
       references.push(value);
+      issuedTo.set(value, record.connector);
       return value;
     };
     const exchange = async (subject_token: string, extra = {}) => {
-      const result = await api.token({ grant_type: TASK_TOKEN_EXCHANGE, subject_token, subject_token_type: TASK_REFERENCE_TOKEN_TYPE, ...extra });
+      const result = await api.token({ grant_type: TASK_TOKEN_EXCHANGE, subject_token, subject_token_type: TASK_REFERENCE_TOKEN_TYPE,
+        client_id: issuedTo.get(subject_token) ?? client, ...extra });
       if (result.body.access_token) bearers.push(result.body.access_token);
       return result;
     };
@@ -175,7 +179,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
         engine === "sqlite" ? [otherStore, ...modules] : [...modules, otherStore], { log });
       const retry = await otherIssuer().reference({ workspace: record.workspace, person: record.author, client, task: record.id });
       assert.ok(original === retry);
-      const redeemed = await other.token({ grant_type: TASK_TOKEN_EXCHANGE, subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: retry });
+      const redeemed = await other.token({ grant_type: TASK_TOKEN_EXCHANGE, subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: retry, client_id: record.connector });
       assert.equal(redeemed.status, 200);
       bearers.push(redeemed.body.access_token);
       assert.ok(await authenticate(redeemed.body.access_token));
@@ -187,8 +191,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       records.set(record.id, record);
       const binding = { workspace: record.workspace, task: record.id, person: record.author, client: connector.id };
       const details: AuthorizationDetail[] = [
-        { type: authorizationDetailType, actions: ["read", "reply"], resource: { kind: "chat.thread", id: record.thread } },
-        { type: authorizationDetailType, actions: ["read"], resource: { kind: "drive.file", id: inside } },
+        // Reading the thread and replying in it to the organization's people are two items (AGP-020, AGP-083).
+        { type: authorizationDetailType, resource: { kind: "chat.thread", id: record.thread }, actions: ["read"] },
+        { type: authorizationDetailType, resource: { kind: "chat.thread", id: record.thread }, actions: ["reply"], audience: "organization" },
+        { type: authorizationDetailType, resource: { kind: "drive.file", id: inside }, actions: ["read"] },
       ];
       assert.equal(await api.database.apps.client(connector.id), undefined);
       const queued = { ...record, state: "queued" as const, waitReason: undefined };
@@ -211,15 +217,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       const device = await api.call("POST", routes.oauthDevice, { client_id: connector.id });
       assert.equal(device.body.error, "invalid_client");
       const approval = await api.approval(request, ada);
-      const answer = { ...approval, selected: [{ index: 0, duration: "once" }, { index: 1, duration: "P30D" }] };
+      const answer = { ...approval, selected: [{ index: 0, duration: "once" }, { index: 1, duration: "P30D" }, { index: 2, duration: "P30D" }] };
       const approve = () => api.call("POST", routes.oauthConsent, answer, ada);
       const [given, concurrent] = await Promise.all([approve(), approve()]);
       assert.deepEqual([given.status, concurrent.status, (await approve()).status], [200, 200, 200]);
       assert.deepEqual(given.body, { redirect: "/#/chat/room/task/" + record.id });
       const current = await issuer().grantItems(binding);
-      assert.deepEqual(current.map(item => item.resource.id).sort(), [record.thread, inside].sort());
+      assert.deepEqual(current.map(item => item.resource.id).sort(), [record.thread, record.thread, inside].sort());
       const personal = (await api.database.apps.grantOf(record.workspace, record.author, connector.id))!;
-      assert.equal((await api.database.apps.grantItems(personal.id)).length, 2);
+      assert.equal((await api.database.apps.grantItems(personal.id)).length, 3);
       const events = await api.capability("admin.event.list", { type: "identity.grant.item.created" }, owner);
       assert.deepEqual(events.body.filter((event: { data: { grant: string } }) => event.data.grant === personal.id)
         .map((event: { data: { item: string } }) => event.data.item).sort(), current.map(item => item.id).sort());
@@ -232,13 +238,16 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       assert.ok(caller?.via?.task === record.id);
       assert.ok(await registry.execute("drive.file.read", { id: inside }, contextFor(caller, "http")));
       assert.equal((await api.call("POST", routes.oauthConsent, approval, ada)).status, 403);
-      const other = { ...current[1], id: randomUUID(), resource: { kind: "drive.file", id: outside } };
+      const other = { ...current.find(item => item.resource.kind === "drive.file")!, id: randomUUID(), resource: { kind: "drive.file", id: outside } };
       await api.database.apps.putGrantItem(other);
-      assert.equal((await issuer().grantItems(binding)).length, 2);
-      const once = current.find(item => item.resource.kind === "chat.thread")!;
+      assert.equal((await issuer().grantItems(binding)).length, 3);
+      const once = current.find(item => item.resource.kind === "chat.thread" && item.acts.includes("read"))!;
       assert.equal(await api.database.apps.touchGrantItem(once.id, Date.now()), true);
       assert.equal(await api.database.apps.touchGrantItem(once.id, Date.now()), false);
-      assert.deepEqual((await issuer().grantItems(binding)).map(item => item.resource.id), [inside]);
+      // The read item was for once; the reply item and the file's stand.
+      const left = await issuer().grantItems(binding);
+      assert.deepEqual(left.map(item => item.resource.id).sort(), [record.thread, inside].sort());
+      assert.deepEqual(left.find(item => item.resource.kind === "chat.thread")?.acts, ["reply"]);
     });
     await t.test("an administrator can trust an allowed connector before first use", async () => {
       const connector = await agent("trusted-agent");
@@ -326,7 +335,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       records.set(record.id, record);
       const approved = await api.call("POST", routes.oauthConsent, answer, signed);
       assert.deepEqual(approved.body, { redirect: "/#/chat/room/task/" + record.id });
-      assert.equal((await issuer().grantItems(binding)).length, 21);
+      // Twenty files, and the thread's two items: reading it and replying in it.
+      assert.equal((await issuer().grantItems(binding)).length, 22);
     });
     await t.test("cancellation rechecks only the pinned grant and items after local revocation", async () => {
       const record = task();
@@ -410,6 +420,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": mention t
       assert.equal((await exchange(ref)).body.error, "invalid_grant");
       const fresh = await reference(record);
       assert.equal((await exchange(fresh, { client_id: "other" })).body.error, "invalid_grant");
+      // The connector's client is required: a reference alone redeems nothing.
+      const anonymous = await api.token({ grant_type: TASK_TOKEN_EXCHANGE, subject_token: fresh, subject_token_type: TASK_REFERENCE_TOKEN_TYPE });
+      assert.deepEqual([anonymous.status, anonymous.body.error], [400, "invalid_request"]);
       assert.equal((await exchange(fresh, { subject_token_type: "other" })).body.error, "invalid_request");
       const freshBearer = await exchange(fresh);
       assert.equal(freshBearer.status, 200);

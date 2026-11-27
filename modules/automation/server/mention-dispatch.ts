@@ -159,7 +159,7 @@ export function startMentionDispatch(options: Options) {
         data: { task: task.id, thread: { id: task.thread, conversation: task.conversation,
           url: new URL(`/#/chat/c/${encodeURIComponent(task.conversation)}/t/${encodeURIComponent(task.thread)}`, base).href },
         files: task.files.map(file => ({ id: file, url: new URL(routes.fileLink(encodeURIComponent(file)), base).href })),
-        credential: { reference, tokenEndpoint: new URL(routes.oauthToken, base).href } } });
+        credential: { reference, tokenEndpoint: new URL(routes.oauthToken, base).href, clientId: task.connector } } });
     } else if (request.method === "find") body = listContextTasks(id, request.contextId);
     else body = request.method === "get" ? getTask(id, request.remote) : cancelTask(id, request.remote);
     if ((await repository.connector(task.workspace, task.connector))?.version !== connector.version) {

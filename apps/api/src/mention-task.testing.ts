@@ -21,7 +21,7 @@ import { approveMentionConsent } from "./mention-task-fixture.ts";
 import { installed } from "./server.ts";
 import { accountsServer, bearer, type Headers } from "./testing.ts";
 
-type ResultPart = { text?: string; data?: { task: string; files: { id: string; url: string }[]; thread: { id: string; conversation: string; url: string }; credential: { reference: string; tokenEndpoint: string } } };
+type ResultPart = { text?: string; data?: { task: string; files: { id: string; url: string }[]; thread: { id: string; conversation: string; url: string }; credential: { reference: string; tokenEndpoint: string; clientId: string } } };
 type Request = { method: string; id: string; params: { id?: string; message?: { messageId: string; taskId?: string; parts: ResultPart[] } } };
 type Reply = { id: string; text: string; task?: { task: string; state: string }; sender: { kind: string; id: string } };
 const address = "https://93.184.216.34/a2a";
@@ -252,7 +252,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
     const sends = () => stub.requests.filter(row => row.method === "SendMessage");
     const sent = (task: string) => eventually(async () => sends().find(row => row.params.message?.parts.some(part => part.data?.task === task)), "SendMessage did not arrive");
     async function redeem(reference: string) {
-      const values = { grant_type: TASK_TOKEN_EXCHANGE, subject_token: reference, subject_token_type: TASK_REFERENCE_TOKEN_TYPE };
+      const values = { grant_type: TASK_TOKEN_EXCHANGE, subject_token: reference, subject_token_type: TASK_REFERENCE_TOKEN_TYPE, client_id: connector };
       const result = await post(routes.oauthToken, new URLSearchParams(values));
       assert.equal(result.status, 200, "Identity exchanges the reference sent by Automation");
       assert.equal((await post(routes.oauthToken, new URLSearchParams(values))).body.error, "invalid_grant");
@@ -312,8 +312,9 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       assert.ok(retry.messageId === request.params.message!.messageId);
       assert.ok(retry.parts.find(part => part.data)?.data?.credential.reference === data.credential.reference);
       assert.equal(stub.remoteTasks.size, remoteCount + 1);
+      assert.equal(data.credential.clientId, connector);
       const spent = await post(routes.oauthToken, new URLSearchParams({ grant_type: TASK_TOKEN_EXCHANGE,
-        subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: data.credential.reference }));
+        subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: data.credential.reference, client_id: connector }));
       assert.equal(spent.body.error, "invalid_grant");
       await t.test("the bearer redeemed on the first delivery still reads the named sheet after redelivery", async () => {
         const response = await readNamedFile(entry.task, file, access);
@@ -625,7 +626,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
           }
           assert.ok(!await authenticate({ headers: access }));
           const exchange = await post(routes.oauthToken, new URLSearchParams({ grant_type: TASK_TOKEN_EXCHANGE,
-            subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: reference }));
+            subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: reference, client_id: connector }));
           assert.equal(exchange.body.error, "invalid_grant");
         };
         const current = (await api.database.automation.connector("default", connector))!;

@@ -195,7 +195,7 @@ test("the A2A transport gets the remaining time and only the task reference; fai
   assert.equal(sent?.timeoutMs, 5);
   assert.deepEqual(sent.rules, { privateNetworks: false, loopback: false });
   const request = JSON.parse(sent.body!);
-  assert.deepEqual(request.params.message.parts[1].data.credential, { reference: "one-use", tokenEndpoint: "https://workspace.test/workspace-api/oauth/token" });
+  assert.deepEqual(request.params.message.parts[1].data.credential, { reference: "one-use", tokenEndpoint: "https://workspace.test/workspace-api/oauth/token", clientId: connector.id });
   assert.equal(references(), 1);
 });
 

@@ -103,7 +103,9 @@ if (process.platform === "win32" && !data) {
     "models.feature.enable", "copilot.skill.turnon", "copilot.skill.turnoff", "copilot.skill.publish",
   ]) assert.ok(actsOf(id).every(act => act.undo === undefined), id);
   assert.equal(actsOf("drive.file.read")[0].act, "read");
-  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file", target: "id" }]);
+  // An Office tool that edits declares writing to the document's worktree beside editing it, and asks the one that
+  // applies (AP5): an app is granted the one or the other.
+  assert.deepEqual(actsOf("office.sheet.write"), [{ act: "edit", resource: "drive.file", target: "id" }, { act: "write_worktree", resource: "drive.file", target: "id" }]);
   assert.deepEqual(actsOf("office.tool.submit"), [{ act: "edit", resource: "drive.file" }]);
   assert.deepEqual(actsOf("office.page.render"), [{ act: "preview", resource: "office.input", reaches: ["outside"] }]);
   assert.deepEqual(actsOf("office.sheet.import.preview"), [{ act: "preview", resource: "office.input" }]);
@@ -135,7 +137,7 @@ if (process.platform === "win32" && !data) {
   // Drive and Office: reach, read, edit, export, share and changing members are each their own act.
   assert.deepEqual(grain("drive.file.list"), ["reach drive.file"]);
   assert.deepEqual(grain("drive.file.read"), ["read drive.file id"]);
-  assert.deepEqual(grain("office.sheet.write"), ["edit drive.file id"]);
+  assert.deepEqual(grain("office.sheet.write"), ["edit drive.file id", "write_worktree drive.file id"]);
   assert.deepEqual(grain("office.document.export"), ["export drive.file id"]);
   assert.deepEqual(grain("drive.access.grant"), ["share drive.file id"]);
   assert.deepEqual(grain("drive.drive.member.add"), ["add_member drive.drive id"]);

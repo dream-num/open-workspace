@@ -1,0 +1,55 @@
+---
+name: admin-knowledge
+description: Setting up Knowledge for an organization - which content is indexed (a whole source such as Drive or Chat, or one folder, shared drive or space), keeping index text on private model connections, and turning on search by meaning and answers from the workspace. For an administrator's agent; read it before changing content indexing or a knowledge setting.
+metadata:
+  version: "{{version}}"
+  audience: administrators
+---
+
+# Knowledge
+
+Open Workspace {{version}}. Use this when an administrator wants the workspace's search and answers to find content, or to keep some of it out: a folder of sensitive files, a confidential space. The content index takes passages from Drive's names, Office documents' text and Chat's messages as they change, and every result is checked against the reader's access at that moment: indexing never shows anyone something they could not open. What is administered is what is indexed at all, and where its text may be sent for search by meaning. Admin › Apps › Knowledge holds both, with **Content indexing** on the same page.
+
+## Rules
+
+1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.
+2. **Ask before anything that changes how people sign in, or deletes, restores or moves data.** Say what will change and for whom, and wait for a yes.
+3. **Say what you could not verify.** A check you could not run, a state you could not read, a step outside the workspace that you only have the administrator's word for: name each in your answer.
+4. **Read, then change.** Read the state first, and change a setting from the version it was read at: `capability:admin.setting.list` with scope `organization` answers each setting's value in effect, where it comes from and its version (a secret only as set or not), and `capability:admin.setting.change` takes the key, the value and that `expectedVersion`. A setting of the deployment alone is not changed there: it is a `WORKSPACE_` variable of the server, set on its machine and read at the next start.
+5. **This skill opens nothing.** Every capability here is checked for the caller like any other call. Where a tool named here is not among yours, or is refused as not offered, the organization has not opened administration to programs (`setting:workspace.mcpAdministration`, in Admin › Account › Server, off by default): say so, and walk the administrator through the same steps in Admin instead.
+
+## Check first
+
+- `capability:admin.indexing.modules`: the installed content sources whose indexing the organization controls.
+- `capability:admin.indexing.get` with a `module`, and a `place` for one folder, shared drive or space: whether it is indexed, whether a containing folder, drive or the whole source turned it off, and the version to change it against.
+- `capability:admin.setting.list` with scope `organization`: `setting:knowledge.privateEmbeddings`, its value and version.
+- `capability:models.feature.list`: the features `knowledge.index` (search by meaning) and `knowledge.answers` (answers from the workspace), whether each is on and with which model.
+
+## Steps
+
+1. **What is indexed.** `capability:admin.indexing.change` with the `module`, an optional `place` (`{ workspace, type, id }`: a folder or shared drive found with `capability:drive.admin.file.search`, a space with `capability:chat.admin.conversation.list`), `enabled`, the `expectedVersion` read and `expectedWorkspace`, the organization's id. Turning indexing off removes that place's indexed text and vectors at once; turning it on again indexes it anew as it changes. Ask before turning off a whole source.
+2. **Where index text may go.** `setting:knowledge.privateEmbeddings` (on by default) sends index text and search queries only to model connections marked private, running on the company's own machines. Turned off, they may go to any connection the organization allows: say so, and ask first.
+3. **Search by meaning and answers.** Each is an AI feature of the models module: turn it on with its model as the skill `admin-models` says, with `capability:models.feature.enable` and `knowledge.index` or `knowledge.answers`. Without them, search still finds words; with private embeddings on and no private connection, search by meaning has no model.
+
+## Outside the workspace
+
+Nothing, unless a private model connection is to be added for embeddings: that is the skill `admin-models`, and its machine is the deployment's.
+
+## Verify
+
+- `capability:admin.indexing.get` for the source and the place: `enabled` and in effect, or off with the scope that turned it off.
+- `capability:knowledge.search` as the administrator, for a word of a file they can read in an indexed place: it is found. Say that you searched as the administrator, whose access is not everyone's, and that indexing a large source takes time.
+
+## When it fails
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| A place stays off after turning it on | A containing folder, shared drive or the whole source is off: `capability:admin.indexing.get` says which |
+| Search by meaning finds nothing new | The feature `knowledge.index` is off, has no model, or private embeddings are on and no connection is private |
+| `conflict` | Someone changed it since it was read: read again |
+| `forbidden` | The caller is not an owner or administrator of the organization |
+
+## Undo
+
+- Indexing turned off is turned on again with the same capability; what was removed is indexed anew as it changes, not at once.
+- `setting:knowledge.privateEmbeddings` changed with no `value` takes the default again. What was already sent to a connection cannot be called back: ask before turning it off.

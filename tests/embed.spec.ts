@@ -192,7 +192,7 @@ test("an app opens, edits and saves a document in its WebView without a browser 
     await visit(owner, "#/device");
     await owner.getByLabel("Enter the code shown on your device").fill(device.user_code);
     await owner.getByRole("button", { name: "Next", exact: true }).click();
-    await owner.getByRole("button", { name: "Allow", exact: true }).click();
+    await owner.getByRole("button", { name: /^Allow everything these permissions cover / }).click();
     await expect(owner.getByRole("heading", { name: "You're signed in" })).toBeVisible();
     const tokens = await (await owner.request.post(api("oauth/token"), form({ grant_type: DEVICE, client_id: client, device_code: device.device_code }))).json() as { access_token: string };
     const native = await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${tokens.access_token}` } });

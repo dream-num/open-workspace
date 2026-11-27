@@ -6,7 +6,7 @@ import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
 import { homeApp } from "./apps";
-import { ConsentItems, ConsentPrimaryAction } from "./ConsentItems";
+import { ConsentEverything, ConsentEverythingAction, ConsentItems, ConsentPrimaryAction } from "./ConsentItems";
 import { translateParts, useT } from "./i18n";
 import { ProductIcon } from "./shell";
 import { UserText } from "./text";
@@ -28,6 +28,11 @@ import { CircleAlert, Info, ShieldCheck } from "./ui/icons";
  * page says "Sign in to {app}", names the app's organization, which cannot be changed, and lists the details the app
  * would receive. Once the person allowed it, the page answers for them without asking, unless the tool asked to be
  * asked again; a tool that wants a sign-in newer than the session's has the person sign in again first.
+ *
+ * An app that asks for scopes alone names no item, and is given one for everything its scopes allow (section 13,
+ * item 1 of requirements-agent-permissions.md, an arrangement the owner has yet to confirm). The page shows that
+ * item under the scopes as a box of its own, ticked, with how wide it is and how long it lasts. Unticked, the app is
+ * connected with no item, and each of its calls is told to ask the person.
  */
 
 type Asked = ConsentRequestView;
@@ -53,6 +58,8 @@ export default function Consent({ route, user }: { route: string; user: User }) 
   const [organization, setOrganization] = useState<string>();
   const [asked, setAsked] = useState<Asked>();
   const [selected, setSelected] = useState<(GrantDuration | undefined)[]>([]);
+  // The scope-wide item of a request for scopes alone: its duration while ticked, nothing once unticked.
+  const [everything, setEverything] = useState<GrantDuration>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [finished, setFinished] = useState<"approved" | "declined">();
@@ -69,6 +76,8 @@ export default function Consent({ route, user }: { route: string; user: User }) 
     void post<Asked>(routes.oauthRequest, { ...request, ...(organization ? { workspace: organization } : {}) }).then((answer) => {
       if (live) {
         setSelected(answer.items?.map(() => undefined) ?? []);
+        // The one box that starts ticked: without it an app that names no item could do nothing once allowed.
+        setEverything(answer.everything?.duration);
         setAsked(answer);
       }
     })
@@ -87,7 +96,8 @@ export default function Consent({ route, user }: { route: string; user: User }) 
       // The answer is for the account and the organization that are on the screen.
       const done = await post<{ redirect?: string; approved?: boolean }>(routes.oauthConsent, {
         ...request, approve, account: asked.person.id, workspace: asked.workspace.id,
-        ...(asked.items ? { selected: selected.flatMap((duration, index) => duration ? [{ index, duration }] : []) } : {}),
+        ...(asked.items ? { selected: selected.flatMap((duration, index) => duration ? [{ index, duration }] : []) }
+          : asked.everything ? { selected: everything ? [{ index: 0, duration: everything }] : [] } : {}),
       });
       if (done.redirect) {
         window.location.assign(done.redirect);
@@ -168,12 +178,16 @@ export default function Consent({ route, user }: { route: string; user: User }) 
               <ul className="consent-scopes">
                 {asked.scopes.map((scope) => <li key={scope}><ShieldCheck size={20}/>{scopeText[scope] ?? scope}</li>)}
               </ul>
+              {asked.everything && <ConsentEverything app={asked.app.name} organization={asked.workspace.name} choices={asked.everything.choices}
+                initial={asked.everything.duration} selected={everything} onChange={setEverything} busy={busy}/>}
             </>}
             <p className="consent-note">{t("workspace.consentTrust", { app: asked.app.name })}</p>
           </>}
           <div className="consent-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => void answer(false)}>{t("workspace.cancel")}</button>
-            {!asked.refusal && <ConsentPrimaryAction items={items} selected={selected} onClick={() => void answer(true)} busy={busy}/>}
+            {!asked.refusal && (asked.everything && !items
+              ? <ConsentEverythingAction selected={everything} onClick={() => void answer(true)} busy={busy}/>
+              : <ConsentPrimaryAction items={items} selected={selected} onClick={() => void answer(true)} busy={busy}/>)}
           </div>
         </>}
       </div>

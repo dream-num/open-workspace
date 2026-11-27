@@ -138,7 +138,8 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }, (input, context) => input.format === "document" ? documents().documentFlows(context, input.starter) : repository.flows(context.workspace)),
     capability<{ id: string; enabled?: boolean; definition?: FlowDocument; expectedRevision?: number }>({
       ...command, id: ops.update.id, idempotent: true, input: ops.update.input, output: ops.update.output,
-      acts: [{ act: "edit", resource: "automation.flow" }],
+      // Switching a flow on here turns it on to run continuously, which is granted apart from editing it (AGP-025).
+      acts: [{ act: "edit", resource: "automation.flow", target: "id" }, { act: "enable", resource: "automation.flow", target: "id", when: "enabled" }],
       description: "Saves a new draft of a flow kept as a file: give id, the definition and expectedRevision, the draft revision it was made from; what runs does not change until the new revision is checked and turned on. Or switch a flow of one step on or off with id and enabled.",
     }, async (input, context) => {
       checkFlowUpdate(input);
@@ -168,7 +169,7 @@ export function automationCapabilities(repository: AutomationRepository, tasks: 
     }),
     capability<{ id: string }>({
       ...command, id: ops.delete.id, idempotent: true, effect: "destructive", input: ops.delete.input, output: ops.delete.output,
-      acts: [{ act: "delete", resource: "automation.flow" }],
+      acts: [{ act: "delete", resource: "automation.flow", target: "id" }],
       description: "Deletes a flow by its id, so that its starter no longer sets it off; a flow kept as a file goes to Drive's Trash with it. Its runs stay in the history. Answers with the id.",
     }, async ({ id }, context) => {
       if (await repository.flow(context.workspace, id)) {

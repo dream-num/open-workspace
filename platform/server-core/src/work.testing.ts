@@ -5,9 +5,10 @@ import type { IdempotencyRepository } from "./idempotency.ts";
 
 /* What every audit log and idempotency store does, run against each (memory here, both databases in platform/database). */
 
+// A record as the pipeline writes it names its task: a call that belongs to no chain is a task of its own.
 const record = (id: string, change: Partial<AuditRecord> = {}): AuditRecord => ({
   id, workspace: "default", at: 100, actor: { id: "ada", name: "Ada", kind: "person" }, channel: "http", capability: "drive.file.create",
-  outcome: "done", requestId: `r-${id}`, ...change,
+  outcome: "done", requestId: `r-${id}`, task: `r-${id}`, ...change,
 });
 
 export function auditContract(name: string, make: () => AuditRepository | Promise<AuditRepository>) {
@@ -43,6 +44,33 @@ export function auditContract(name: string, make: () => AuditRepository | Promis
     // A kind is a prefix of the capability's name, never a pattern: a `%` or `_` in it matches itself alone.
     assert.deepEqual(await ids({ kind: "drive_file" }), []);
     assert.deepEqual(await ids({ kind: "%" }), []);
+  });
+
+  test(`${name}: the audit answers by task, by operation, by grant and by the agent a record was made through (AGP-044)`, async () => {
+    const store = await make();
+    const app = { client: "app-1", name: "Notes app", grant: "g-1" };
+    const ada = { id: "ada", name: "Ada", kind: "person" as const };
+    await store.add(record("c1", { task: "task-1", operationId: "op-1", delegation: app, grantItems: ["item-1", "item-2"], operation: { acts: [{ act: "edit", resource: "drive.file" }] } }));
+    await store.add(record("c2", { task: "task-1", operationId: "op-1", delegation: app, outcome: "unavailable" }));
+    await store.add(record("c3", { task: "task-2", operationId: "op-2", delegation: { ...app, client: "app-2", grant: "g-2" } }));
+    await store.add(record("c4", { task: "copilot.run:r1", operationId: "op-3", actor: { ...ada, agent: { id: "agent-1", name: "Mochi" } } }));
+    await store.add(record("c5", { task: "task-3", operationId: "op-4", actor: { id: "robot", name: "Robot", kind: "service" } }));
+    const { task: _none, ...written } = record("c6", { operationId: "op-5", correlationId: "chain-9" });
+    await store.add(written);
+    const ids = async (filter: Omit<Parameters<AuditRepository["list"]>[0], "workspace" | "limit">) =>
+      (await store.list({ workspace: "default", limit: 10, ...filter })).map((entry) => entry.id);
+    const [kept] = await store.list({ workspace: "default", operation: "op-1", limit: 1, outcome: "done" });
+    assert.deepEqual([kept.task, kept.operationId, kept.grantItems, kept.operation], ["task-1", "op-1", ["item-1", "item-2"], { acts: [{ act: "edit", resource: "drive.file" }] }]);
+    assert.deepEqual(await ids({ task: "task-1" }), ["c2", "c1"]);
+    assert.deepEqual(await ids({ operation: "op-1" }), ["c2", "c1"], "one act and its retry");
+    assert.deepEqual(await ids({ grant: "g-2" }), ["c3"]);
+    assert.deepEqual(await ids({ agent: "app-1" }), ["c2", "c1"]);
+    assert.deepEqual(await ids({ agent: "agent-1" }), ["c4"], "a person's own agent is named by its account");
+    assert.deepEqual(await ids({ agent: "robot" }), ["c5"], "a service account is its own agent");
+    assert.deepEqual(await ids({ agent: true }), ["c5", "c4", "c3", "c2", "c1"], "what a person did themselves is left out");
+    assert.deepEqual(await ids({ actor: "ada", agent: true }), ["c4", "c3", "c2", "c1"]);
+    // A record a module wrote itself, which names no task, belongs to the one its chain says.
+    assert.deepEqual(await ids({ task: "chain-9" }), ["c6"]);
   });
 
   test(`${name}: audit preserves the exact service, origin and resource revision alongside a person's records`, async () => {

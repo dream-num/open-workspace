@@ -6,7 +6,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import { chatTaskStates, mentionTaskSchema, type MentionTask } from "@open-workspace/core/mention-task";
 import type { AgentPolicy } from "./agents.ts";
-import { memoryAudit } from "./audit.ts";
+import { memoryAudit, noteAudit } from "./audit.ts";
 import { contextFor, createRegistry, Picture, type Capability } from "./capabilities.ts";
 import { memoryIdempotency } from "./idempotency.ts";
 import { memoryTasks } from "./tasks/memory.ts";
@@ -35,7 +35,10 @@ test("a call runs with the context it was given, and answers with the output", a
   let seen: ExecutionContext | undefined;
   registry.register([note({ run: (input, context) => { seen = context; return { id: `for ${input.text}` }; } })]);
   assert.deepEqual(await registry.execute("notes.note.add", { text: "hello" }, person()), { id: "for hello" });
-  assert.deepEqual(seen, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
+  // The pipeline adds which operation the call is (AGP-044), and nothing else.
+  const { operationId, ...given } = seen!;
+  assert.equal(typeof operationId, "string");
+  assert.deepEqual(given, { workspace: "default", role: "member", actor: { id: "u1", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "mcp", requestId: "r1" });
 });
 
 test("a mention task carries its queue reach and a reason only while waiting (AGP-071, CHAT-102)", async () => {
@@ -506,4 +509,57 @@ test("transient input requires policy but no stored consent or item lookup", asy
     assert.deepEqual(error.toBody().detail, { resolution: "approve_yourself" });
     return true;
   });
+});
+
+test("an agent's call is recorded with the task, the operation and the grant items its person's activity shares with the audit (AGP-044)", async () => {
+  const audit = memoryAudit();
+  const registry = createRegistry({ audit });
+  const item = { id: "item-1", grant: "app-grant", acts: ["edit", "create"], resource: { kind: "test.fixture" }, confirm: false, source: "consent" as const, grantedBy: "u1", createdAt: 1 };
+  registry.registerGrantStore({ items: async () => [item], consume: async () => {}, bindTask: async () => {} });
+  registry.registerAgentPolicy({ decide: async (_context, { id }) => id === "notes.note.send"
+    ? { decision: "forbidden", rule: { key: "external", level: "organization" }, because: "The organization forbids it." }
+    : { decision: "allowed", rule: { key: "write", level: "default" }, because: "" } });
+  registry.register([
+    note({ run: (_input, context) => { noteAudit(context, { recipients: ["grace"] }); return { id: "n1" }; } }),
+    note({ definition: definition({ id: "notes.note.make", acts: [{ act: "create", resource: "test.fixture", undo: "notes.note.add", reaches: ["people"] }] }), run: () => ({ id: "made-1" }) }),
+    note({ definition: definition({ id: "notes.note.send", effect: "external" }) }),
+  ]);
+  const app = { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } };
+  let seen: string | undefined;
+  registry.register([note({ definition: definition({ id: "notes.note.peek" }), run: (_input, context) => { seen = context.operationId; return { id: "n" }; } })]);
+
+  await registry.execute("notes.note.add", { text: "one" }, { ...app, requestId: "first" });
+  // The same act asked for again under its key is one operation; another key is another act.
+  await registry.execute("notes.note.add", { text: "two" }, { ...app, requestId: "second", idempotencyKey: "key-1" });
+  await registry.execute("notes.note.add", { text: "two" }, { ...app, requestId: "third", idempotencyKey: "key-1" });
+  await registry.execute("notes.note.add", { text: "two" }, { ...app, requestId: "fourth", idempotencyKey: "key-2", correlationId: "chain-1" });
+  await registry.execute("notes.note.make", { text: "made" }, { ...app, requestId: "fifth" });
+  await refusal(registry.execute("notes.note.send", { text: "out" }, { ...app, requestId: "sixth" }));
+  await registry.execute("notes.note.peek", { text: "x" }, { ...app, requestId: "seventh" });
+
+  const [peek, sent, made, fourth, third, second, first] = await audit.list({ workspace: "default", limit: 10 });
+  assert.equal(first.task, "first", "a call that belongs to no chain is a task of its own");
+  assert.equal(fourth.task, "chain-1", "a call in a chain belongs to the chain's task");
+  assert.ok(first.operationId && second.operationId && first.operationId !== second.operationId);
+  assert.equal(second.operationId, third.operationId, "a retry under the same key is the same operation");
+  assert.notEqual(third.operationId, fourth.operationId);
+  assert.equal(peek.operationId, seen, "the capability is told which operation it is");
+  assert.deepEqual(first.grantItems, ["item-1"]);
+  assert.deepEqual(first.operation, { acts: [{ act: "edit", resource: "test.fixture" }], recipients: ["grace"] });
+  // What an act made is named by its result, and whom it reaches by its declaration.
+  assert.deepEqual(made.operation, { acts: [{ act: "create", resource: "test.fixture" }], reaches: ["people"], resource: { workspace: "default", type: "test.fixture", id: "made-1" } });
+  assert.equal(sent.outcome, "forbidden");
+  assert.deepEqual(sent.operation?.refusal, { resolution: "forbidden_by_policy" });
+  // The audit answers by each of the three ids, and by the agent a record was made through.
+  const ids = async (filter: Partial<Parameters<typeof audit.list>[0]>) => (await audit.list({ workspace: "default", limit: 10, ...filter })).map((record) => record.requestId);
+  assert.deepEqual(await ids({ task: "chain-1" }), ["fourth"]);
+  assert.deepEqual(await ids({ operation: second.operationId }), ["third", "second"]);
+  assert.equal((await ids({ grant: "app-grant" })).length, 7);
+  assert.equal((await ids({ agent: "app" })).length, 7);
+
+  // What a person does themselves carries the ids too, and nothing of an agent's.
+  await registry.execute("notes.note.peek", { text: "mine" }, { ...person(), requestId: "own" });
+  const [own] = await audit.list({ workspace: "default", limit: 1 });
+  assert.deepEqual([own.task, typeof own.operationId, own.grantItems, own.operation], ["own", "string", undefined, undefined]);
+  assert.deepEqual(await ids({ agent: true, limit: 1 }), ["seventh"]);
 });

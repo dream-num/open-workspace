@@ -91,7 +91,7 @@ All requests carry the bearer the caller obtained with `authorize`, and go to `h
 
 **A private message** is the same create with `privateMessageViewer` `{ "name": "users/…" }`, the speaker: only they and the app see it, in the space and thread where they asked. It carries the link to sign in. Where Google refuses it as `PERMISSION_DENIED` or `NOT_FOUND`, identity posts its notice in the thread in Google Chat's words (`identity.platformLink.privateRefused.googlechat`): write to the app in a direct message, then mention it again.
 
-**Membership.** `spaces.members.get` at `spaces/{space}/members/{id}`, the speaker's numeric id. `JOINED` is a member; another state, or 404, is not.
+**Membership.** `spaces.members.get` at `spaces/{space}/members/{id}`, the speaker's numeric id. `JOINED` is a member, and only where the membership's `member.name` is the speaker's own `users/{id}`: another member's, or one that names nobody, proves nothing. Another state, or 404, is not a member.
 
 **Answers.** A message's `name` is its id. `PERMISSION_DENIED` (403) and `NOT_FOUND` (404) are `not_in_conversation`, the app no longer in the space or the space gone; 429 is `rate_limited`; 500, 503 and 504 are `unavailable`; anything else is `unknown`, and Google's words stay inside the connector.
 

@@ -106,9 +106,13 @@ test("membership is asked of the space as the app, and read from Google's answer
   const mentioned = { installation: "1", speaker: { platform: "googlechat", workspace: "d", user: speaker }, text: "", conversation: space, deliveryId: mention.message.name, sentAt: 0 };
   const request = sendable(connector.membership!(mentioned));
   assert.deepEqual([request.method, request.url], ["GET", `https://chat.googleapis.com/v1/${space}/members/112233445566778899000`]);
-  const member = (status: number, body: object) => connector.member!({ status, body: JSON.stringify(body) });
-  assert.equal(member(200, { name: space + "/members/1", state: "JOINED" }), true);
-  assert.equal(member(200, { name: space + "/members/1", state: "INVITED" }), false);
+  const member = (status: number, body: object) => connector.member!({ status, body: JSON.stringify(body) }, mentioned);
+  const own = { name: space + "/members/1", member: { name: speaker, type: "HUMAN" } };
+  assert.equal(member(200, { ...own, state: "JOINED" }), true);
+  assert.equal(member(200, { ...own, state: "INVITED" }), false);
+  // Only the speaker's own membership proves anything: another member's, or one naming nobody, does not.
+  assert.equal(member(200, { ...own, state: "JOINED", member: { name: "users/999", type: "HUMAN" } }), false);
+  assert.equal(member(200, { name: space + "/members/1", state: "JOINED" }), false);
   assert.equal(member(404, { error: { code: 404, status: "NOT_FOUND" } }), false);
   assert.deepEqual(member(403, { error: { code: 403, status: "PERMISSION_DENIED" } }), { failed: "not_in_conversation" });
   assert.deepEqual(member(429, {}), { failed: "rate_limited" });

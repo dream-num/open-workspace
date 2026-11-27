@@ -188,11 +188,15 @@ export function googleChatSent(response: PlatformResponse): PlatformSent {
   return id(result.name) && /^spaces\/[A-Za-z0-9_-]+\/messages\/[A-Za-z0-9_.-]+$/.test(result.name) ? { message: result.name } : { failed: "unknown" };
 }
 
-/** A membership of the space is the person's while it is `JOINED`; 404 is someone who is not in it. */
-export function googleChatMember(response: PlatformResponse): boolean | PlatformFailure {
+/**
+ * A membership of the space is the person's while it is `JOINED`, and it must be the speaker's own by their user
+ * resource name: another member's, or one that names nobody, proves nothing. 404 is someone who is not in it.
+ */
+export function googleChatMember(response: PlatformResponse, mention: PlatformMention): boolean | PlatformFailure {
   if (response.status === 404) return false;
   const result = answered(response);
   if ("failed" in result) return result as PlatformFailure;
   if (!id(result.name)) return { failed: "unknown" };
-  return result.state === "JOINED";
+  const member = result.member as { name?: unknown } | undefined;
+  return result.state === "JOINED" && typeof member?.name === "string" && member.name === mention.speaker.user;
 }

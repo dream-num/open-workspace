@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import { actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { actConditionKey, actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
 import { grantVocabularyProblems, isStoredGrantResourceKind } from "@open-workspace/core/grant";
@@ -299,7 +299,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       await checkAccess(context, entry.definition, reach.uses);
       if (context.delegation && context.actor.kind !== "service") {
         // Old tasks and newly introduced conditions have no recorded choice. Require the act in that case.
-        const current = entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (!act.when || reach.conditions?.[act.when] !== false)) ?? [];
+        const current = entry.definition.acts?.filter(act => isStoredGrantResourceKind(act.resource) && (actConditionKey(act) === undefined || reach.conditions?.[actConditionKey(act)!] !== false)) ?? [];
         const acts = [...current, ...(reach.acts ?? []).filter(old => !current.some(act => old.act === act.act && old.resource === act.resource))];
         if (acts.length && reach.operation && context.taskId) await grants?.bindTask(context.delegation.grant, reach.operation.key, context[receiptRoot]?.id ?? context.taskId);
         await checkItems(grants, resources?.covers, context, acts, reach.targets, now, false, reach.operation?.key);
@@ -555,7 +555,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     };
     await grantCheck(false);
     if (agentCall(context)) {
-      const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => act.when ? [[act.when, selected.includes(act)]] : []));
+      const conditions = Object.fromEntries((definition.acts ?? []).flatMap(act => actConditionKey(act) !== undefined ? [[actConditionKey(act)!, selected.includes(act)]] : []));
       context = { ...context, [admittedReach]: { capability: id, channel: context.channel, items: context[itemCeiling] ?? [], targets, uses, conditions, acts: acts.map(({ act, resource }) => ({ act, resource })), operation: grantOperation, ...(confirmedInput && { confirmedInput }) } };
     }
     return { entry, capability, definition, given, callback, context, grantCheck };

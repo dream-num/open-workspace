@@ -50,7 +50,7 @@ test("an app's connection test goes where its person approved, or nowhere", asyn
   const olga = (): ExecutionContext => contextFor({ user: { id: "olga", name: "Olga" }, kind: "person", scopes: ["read", "write", "admin"], workspace: { id: "default", name: "Test", role: "admin" } }, "http");
   const app = (): ExecutionContext => ({ ...olga(), requestId: `r${Math.random()}`, delegation: { grant: "console-grant", client: "console", name: "Olga's console" } });
   const refused = async (work: Promise<unknown>) => {
-    try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as { code: string; detail: { resolution: string; request?: { id: string; state: string } } }; throw error; }
+    try { await work; } catch (error) { if (error instanceof WorkspaceError) return error.toBody() as unknown as { code: string; detail: { resolution: string; request?: { id: string; state: string } } }; throw error; }
     return assert.fail("it was not refused");
   };
   const connect = async (address: string) => (await registry.execute("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address, key: "secret" }, olga()) as { id: string; version: number }).id;

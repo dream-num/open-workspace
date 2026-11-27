@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatbotUserId, conversationId, corp, message, mention, robotCode, staffId } from "./fixtures.ts";
-import { dingtalkDeliveryId, dingtalkInstallation, directConversation, readDingtalk } from "./receive.ts";
+import { dingtalkDeliveryId, dingtalkInstallation, dingtalkTenant, directConversation, readDingtalk } from "./receive.ts";
 
 const delivery = (rawBody: string) => ({ headers: {}, rawBody });
 const read = (changes: object = {}) => readDingtalk(delivery(message(changes)));
@@ -40,4 +40,12 @@ test("nothing DingTalk says beyond the speaker's ids is read, and the reply addr
   assert.ok(event.kind === "mention");
   assert.ok(!JSON.stringify(event).includes("sendBySession"));
   assert.ok(!JSON.stringify(event).includes("Someone Else"));
+});
+
+test("the robot's organization is what identity pins the installation to", () => {
+  assert.equal(dingtalkTenant(delivery(message())), corp);
+  // Ignored messages name it too, so that the first verified post of any kind pins it.
+  assert.equal(dingtalkTenant(delivery(message({ msgtype: "picture", text: undefined }))), corp);
+  for (const chatbotCorpId of [undefined, "", 7]) assert.equal(dingtalkTenant(delivery(message({ chatbotCorpId }))), undefined);
+  assert.equal(dingtalkTenant(delivery("not json")), undefined);
 });

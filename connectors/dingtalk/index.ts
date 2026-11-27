@@ -1,6 +1,6 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { dingtalkManifest } from "./manifest.ts";
-import { dingtalkDeliveryId, readDingtalk } from "./receive.ts";
+import { dingtalkDeliveryId, dingtalkTenant, readDingtalk } from "./receive.ts";
 import { dingtalkAuthorized, dingtalkHost, dingtalkIdentified, dingtalkRequests, dingtalkSent } from "./requests.ts";
 import { dingtalkSignatureId, validDingtalkDelivery } from "./signature.ts";
 
@@ -31,6 +31,7 @@ export function dingtalkConnector(botUserId?: string): ChatPlatformConnector {
     origin: dingtalkHost,
     verify: validDingtalkDelivery,
     signatureId: dingtalkSignatureId,
+    tenant: dingtalkTenant,
     deliveryId: dingtalkDeliveryId,
     read: readDingtalk,
     ...dingtalkRequests(botUserId),

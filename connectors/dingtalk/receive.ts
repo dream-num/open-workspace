@@ -18,6 +18,15 @@ export function dingtalkInstallation(delivery: PlatformDelivery): string | undef
   return id(code) ? code : undefined;
 }
 
+/**
+ * The organization the robot belongs to, `chatbotCorpId`. DingTalk's signature does not cover it, and a speaker's link
+ * is found by it, so identity keeps the first one a verified post names and refuses a post that names another.
+ */
+export function dingtalkTenant(delivery: PlatformDelivery): string | undefined {
+  const corp = message(delivery)?.chatbotCorpId;
+  return id(corp) ? corp : undefined;
+}
+
 /** DingTalk names a message by its `msgId`, which a second sending of it repeats. */
 export function dingtalkDeliveryId(delivery: PlatformDelivery): string | undefined {
   const value = message(delivery)?.msgId;

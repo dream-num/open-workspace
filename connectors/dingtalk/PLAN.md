@@ -10,6 +10,7 @@ The [work package](https://github.com/dream-num/open-workspace/issues/494) bring
 - [x] Build the requests: the access token, the robot query that identifies the robot, a message to a group and a message to one person, as plain text. Read DingTalk's answers and refusals.
 - [x] Write the configuration an administrator enters in the developer console and where each value goes (AGP-091), and the runbook for an administrator's agent.
 - [x] Register `dingtalk`, name its fields on the Admin page in English and Chinese, and run AGP-AT-09 through the composed server on SQLite and PostgreSQL against a stand-in.
+- [x] After review: accept one spelling of a signature and take it by its bytes, with the case in the contract kit; pin the installation to the organization its first verified post names (migration 269); declare the origin the connector sends to.
 - [ ] Run against a real DingTalk tenant, and settle each point under [Open](DESIGN.md#open).
 - [ ] Links and files in an answer, and states that change in place, through a card DingTalk updates.
-- [ ] Stream mode, if the owner prefers it to the HTTP address (see Open).
+- [ ] Stream mode, the next step and then the default (see Open): its connection held in the workers, one machine per installation, taken over on failure.

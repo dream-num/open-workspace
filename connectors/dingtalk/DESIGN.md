@@ -4,7 +4,7 @@
 
 The [package entry](index.ts) returns one connector for the platform `dingtalk`. Every operation returns data synchronously, as [Slack's](../slack/DESIGN.md) and [Feishu's](../feishu/DESIGN.md) do: the caller reads the secrets from their references, supplies its clock, takes signatures and delivery ids and sends the requests. The [server entry](server.ts) registers the platform and the runbook.
 
-DingTalk differs from Slack and Feishu in four ways, and each is an optional member of the [interface](../../platform/core/src/chat-platform.ts), or an optional argument, that they do not use:
+DingTalk differs from Slack and Feishu in five ways, and each is an optional member of the [interface](../../platform/core/src/chat-platform.ts), or an optional argument, that they do not use:
 
 | DingTalk | The interface |
 | --- | --- |
@@ -12,14 +12,16 @@ DingTalk differs from Slack and Feishu in four ways, and each is an optional mem
 | Reads its access token from `x-acs-dingtalk-access-token`, not from `Authorization` | `bearerHeader` names that header. The caller puts the bearer there, as it is. |
 | Has no call that says who the robot is; its calls name the robot by a code the administrator enters | `identify(credentials)` is given the credentials that are no secret, and builds a query of that robot code. |
 | Answers that query without naming the robot | `identified(response, request)` is also given the request, and reads the robot code from it. |
+| Names the robot's organization in the body, outside what the signature covers | `tenant(delivery)` returns `chatbotCorpId`. The caller keeps the first one a verified post names with the installation and refuses a post that names another. |
 
+Like Slack and Feishu it declares the one `origin` its requests go to, `https://api.dingtalk.com`; the caller refuses a request to any other before it adds the access token.
 Like Feishu, it exchanges stored credentials for a bearer (`authorize` and `authorized`), and the installation's id is one of its credentials (`installationFrom`).
 
 ## Why the HTTP address and not Stream mode
 
 DingTalk offers two ways for a robot to receive messages: HTTP mode, where DingTalk posts each message to an address of the app, and Stream mode, where the app holds a WebSocket connection to DingTalk open and messages arrive on it. DingTalk's pages recommend Stream mode.
 
-The connector serves HTTP mode, because the workspace receives every chat platform through identity's one signed route, and Stream mode needs a connection each server holds open for each installation, which identity does not have, and whose protocol is not on the pages that could be read for this package (see Sources). HTTP mode's signature covers the time and not the body, which the next section deals with. Whether Stream mode should replace it is under [Open](#open).
+The connector serves HTTP mode, because the workspace receives every chat platform through identity's one signed route, and Stream mode needs a connection each server holds open for each installation, which identity does not have, and whose protocol is not on the pages that could be read for this package (see Sources). HTTP mode's signature covers the time and not the body, which the next section deals with. The owner has decided that Stream mode comes next and becomes the default; until then HTTP mode is accepted with what it leaves, both under [Open](#open).
 
 ## Sources
 
@@ -54,9 +56,11 @@ DingTalk shows three values for one app and its robot. The connector [declares](
 
 ## Receiving a delivery
 
-**The signature.** `verify(delivery, credentials, now)` reads the `timestamp` and `sign` headers, each once, by name in any case. The timestamp is the time of the post in milliseconds, and it must lie within an hour of the caller's clock, both boundaries included: that is DingTalk's own rule. `sign` must be the Base64 of the HMAC-SHA256, keyed with the Client Secret, of the timestamp, a line break and the Client Secret, compared in constant time. The tests pin the value DingTalk's example's inputs give, since the page prints none.
+**The signature.** `verify(delivery, credentials, now)` reads the `timestamp` and `sign` headers, each once, by name in any case. The timestamp is the time of the post in milliseconds, and it must lie within an hour of the caller's clock, both boundaries included: that is DingTalk's own rule. `sign` must be the Base64 of the HMAC-SHA256, keyed with the Client Secret, of the timestamp, a line break and the Client Secret, compared in constant time. It is 32 bytes in 43 characters and the padding, and the 43rd character carries two bits that encode nothing; a decoder ignores them, so four strings decode to the same bytes. Only the one an encoder writes, with those bits zero (`[AEIMQUYcgkosw048]`), is accepted. The tests pin the value DingTalk's example's inputs give, since the page prints none.
 
-**The signature covers the time and not the body.** Whoever sees one post's headers, a proxy's log for instance, could send any body under them for an hour, and the body names the speaker. So the connector gives the signature's id (`signatureId`: the timestamp and the sign), and identity takes it with the first delivery that carries it, by its SHA-256, within the same transaction as everything else the delivery does ([migration 268](../../platform/database/src/schema/chat-platforms.ts)). A second delivery under a signature already taken is answered 200 and makes nothing, whatever its body. The taken signatures are purged with the deliveries, after `identity.platform.deliveryRetentionDays` days, at least one, which is longer than the hour a signature verifies. What this does not cover is under Open.
+**The signature covers the time and not the body.** Whoever sees one post's headers, a proxy's log for instance, could send any body under them for an hour, and the body names the speaker. So the connector gives the signature's id (`signatureId`: the timestamp and the decoded bytes of the sign, so that no other spelling of a signature is another id), and identity takes it with the first delivery that carries it, by its SHA-256, within the same transaction as everything else the delivery does ([migration 268](../../platform/database/src/schema/chat-platforms.ts)). A second delivery under a signature already taken is answered 200 and makes nothing, whatever its body. The taken signatures are purged with the deliveries, after `identity.platform.deliveryRetentionDays` days, at least one, which is longer than the hour a signature verifies. What this does not cover is under Open.
+
+**The organization is pinned.** The body names the robot's organization, `chatbotCorpId`, which the signature does not cover and a speaker's link is found by. `tenant` gives it, for every message that names one, ignored or not, and identity keeps the first one a verified post names with the installation ([migration 269](../../platform/database/src/schema/chat-platforms.ts)); a post that names another is answered 403 and makes nothing. A robot belongs to one app of one organization, so a new RobotCode, which is a new installation id, forgets it.
 
 **There is no check of the address** on DingTalk's pages, and no challenge: an installation is verified by its first signed delivery.
 
@@ -125,7 +129,7 @@ Identity is the caller and holds every credential, by the ids declared here. Its
 ## Not done
 
 - Links and files in an answer, and a state that changes in place. DingTalk's interactive cards can be updated and carry buttons, but they need a card template an administrator creates in DingTalk's card platform, and their own calls.
-- Stream mode, see Open.
+- Stream mode, the next step, see Open.
 - An app from DingTalk's app market, installed in many organizations, which obtains its token differently.
 - Rich text, pictures, voice and files a person sends: only text is read.
 
@@ -133,7 +137,9 @@ Identity is the caller and holds every credential, by the ids declared here. Its
 
 What DingTalk's pages leave unsaid, with what is built until a real tenant or the owner answers:
 
-- **HTTP mode or Stream mode.** Built: HTTP mode, with each signature taken once. It still trusts a body sent under headers someone saw before DingTalk's own post arrived, which needs the headers of a post that has not been delivered yet, and two posts DingTalk signs in the same millisecond carry the same signature, so the second makes nothing. Stream mode has neither weakness, since the connection is the workspace's own, and DingTalk recommends it; it needs identity to hold a connection open for each installation, and its protocol from a page that can be read. Proposed: keep HTTP mode, and add Stream mode as a second way in once identity can hold such connections.
+- **HTTP mode until Stream mode (the owner, 2026-11-28).** HTTP mode is accepted with the residual risk below until Stream mode is built. Stream mode is the next step and will be the default: the owner decided that long-lived connections to a platform run in the workers, one machine holding each installation's connection and another taking it over when that machine fails. Its protocol still has to come from a page that can be read. What HTTP mode leaves, since its signature covers the time and not the body:
+  - **A post rolled back or never handled leaves its signature unused for up to an hour.** A signature is taken in the transaction that handles the post. When that transaction rolls back, or the post never reaches the workspace (a proxy that logs and drops it), the signature is not taken, and whoever saw its headers can send any body under them until DingTalk's hour ends. The organization is pinned and a speaker's link is still needed, so such a body can only speak for a linked person of the robot's own organization.
+  - **Two posts DingTalk signs in the same millisecond lose the second.** Their signatures are the same, so the second is answered 200 and makes nothing. Its speaker sees no answer and can write again.
 - **`robotCode` in an HTTP post.** The page on receiving messages lists it for Stream mode and not for HTTP mode; the guides to sending say to take it from the received message. A post without it is refused as for no installation. If a tenant shows it missing, the installation would have to be taken from the address alone, which the receiver does not do for any platform today.
 - **The hosts.** The paths and fields are from `help.dingtalk.io`, whose pages show `api.dingtalk.io`; the connector talks to `api.dingtalk.com`, as `open.dingtalk.com`'s pages do. Whether DingTalk's international service should be a second platform, as Lark is to Feishu, is the owner's.
 - **The body of a refusal.** The pages list error codes and HTTP statuses, not the body's shape. The connector reads the code from `code`.

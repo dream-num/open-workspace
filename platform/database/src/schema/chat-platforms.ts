@@ -82,4 +82,6 @@ const credentials = `
 
 export const chatPlatformCredentialsMigration: Migration = {
   id: 257, name: "identity: a chat installation's credentials by the ids its connector declares", sqlite: credentials, postgres: credentials,
+  // It drops the two columns, which this release no longer reads.
+  removes: { since: "0.1.0" },
 };

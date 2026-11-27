@@ -76,11 +76,13 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
     assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
     return answer.body as T;
   };
+  const hedy = await server.person("hedy", "owner");
+  // A test message leaves the workspace, so Hedy's app is asked first; she approves, and the same call is made again (AGP-031).
   const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
-    const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
+    const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[]; structuredContent?: unknown };
+    if (result.isError && await server.confirm(result.structuredContent, hedy)) return tool<T>(name, input, headers);
     return { ...(result.isError ? { isError: true } : {}), value: (result.isError ? result.content[0].text : JSON.parse(result.content[0].text)) as T };
   };
-  const hedy = await server.person("hedy", "owner");
   const versions = new Map<string, number>();
   const set = async (key: string, value: unknown) => {
     const state = await ok<{ own: { version: number } }>("admin.setting.change", { key, value, expectedVersion: versions.get(key) ?? 0 }, hedy);

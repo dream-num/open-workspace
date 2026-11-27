@@ -22,7 +22,7 @@ Open Workspace {{version}}. Use this when people should read Chat messages in th
 
 - `capability:models.feature.list`: whether `translation.chat` and `translation.documents` are on, with which model for each use, and whether a call would be made now.
 - `capability:translation.status.get`, as the administrator: whether a translator serves Chat messages and documents in the organization, with the reason when not, and their own automatic translation with where its value comes from and any lock.
-- `capability:admin.setting.list` with scope `organization`: `setting:translation.automatic`, its value, lock and version; with scope `deployment`, `setting:translation.automaticLock`, a reason that fixes the deployment's value for every organization.
+- `capability:admin.setting.list` with scope `organization`: `setting:translation.automatic`, its value, lock and version; with scope `deployment`, which only the deployment's administrators may read, `setting:translation.automaticLock`, a reason that fixes the deployment's value for every organization. An organization's administrator does not see it there: for them, `capability:translation.status.get` and `capability:admin.setting.list` with scope `organization` show the automatic value locked, with its reason.
 
 ## Steps
 
@@ -47,7 +47,7 @@ Nothing, unless a model connection is to be added for the translator: the skill 
 | The automatic setting is refused as locked | The deployment locked it with `setting:translation.automaticLock`: only the server's administrator changes that |
 | A conversation is not translated | It is end-to-end encrypted, which is never sent to a translator |
 | `conflict` | Someone saved since it was read: read again |
-| `forbidden` | The caller is not an owner or administrator of the organization |
+| `forbidden` | The caller is not an owner or administrator of the organization; or, for scope `deployment`, not an administrator of the deployment |
 
 ## Undo
 

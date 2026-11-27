@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import { automationModule } from "@open-workspace/automation-server";
 import type { Connector } from "@open-workspace/automation-server/repository";
+import { TASK_REFERENCE_TOKEN_TYPE, TASK_TOKEN_EXCHANGE } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
 import { CHAT_POSTS, type ChatPosts } from "@open-workspace/server-core/chat-posts";
-import { MENTION_TASKS, type MentionTasks } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
+import { TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
+import { approveMentionConsent } from "./mention-task-fixture.ts";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./server.ts";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -21,24 +24,46 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
   const matrix = createHomeserver({ jwtKey: key, jwtIssuer: "open-workspace", jwtAudience: "open-workspace-chat" });
   const port = await matrix.listen(0);
   let getPosts!: () => ChatPosts;
-  const started: Parameters<MentionTasks["start"]>[0][] = [];
   let lookups = 0;
-  const provider: ServerModule = {
+  const sentMentions: string[] = [];
+  const automation = automationModule(async request => {
+    const { id, method, params } = JSON.parse(request.body!);
+    assert.equal(method, "SendMessage");
+    const data = params.message.parts.find((part: { data?: object }) => part.data).data;
+    const exchanged = await server.token({ grant_type: TASK_TOKEN_EXCHANGE,
+      subject_token_type: TASK_REFERENCE_TOKEN_TYPE, subject_token: data.credential.reference });
+    assert.equal(exchanged.status, 200, "the real task reached Identity's credential issuer after startup");
+    sentMentions.push(data.thread.id);
+    const result = { task: { id: params.message.messageId, status: { state: "TASK_STATE_COMPLETED" },
+      artifacts: [{ parts: [{ text: "@Poll has an answer" }] }] } };
+    return { status: 200, headers: {}, truncated: false, text: JSON.stringify({ jsonrpc: "2.0", id, result }) };
+  });
+  const startAutomation = automation.start;
+  let credentialLookups = 0;
+  automation.start = async (host, services) => {
+    let started = false;
+    const running = await startAutomation(host, {
+      ...services,
+      find(wanted) {
+        if (wanted.key === TASK_CREDENTIALS.key) {
+          assert.ok(started, "Automation must resolve the credential provider when the task uses it");
+          credentialLookups++;
+        }
+        return services.find(wanted);
+      },
+    });
+    started = true;
+    return running;
+  };
+  const fixture: ServerModule = {
     manifest: { id: "mentionfixture", version: "0.1.0", platform: PLATFORM_API, testing: true,
-      provides: [withTasks ? MENTION_TASKS : MENTIONABLE], optional: [CHAT_POSTS] },
+      provides: withTasks ? [] : [MENTIONABLE], optional: [CHAT_POSTS] },
     start(host, services) {
       if (withTasks) {
-        const order = host.modules!.map((module) => module.id);
-        assert.equal(order.indexOf("mentionfixture") < order.indexOf("chat"), mode === "tasks-first");
-        getPosts = () => {
-          const posts = services.find(CHAT_POSTS);
-          assert.ok(posts, "Chat is installed when the task posts");
-          return posts;
-        };
-        services.provide(MENTION_TASKS, { async start(input) {
-          await getPosts().post({ ...input, id: "answer-" + input.message, text: "@Poll has an answer", task: "task-" + input.message });
-          started.push(input);
-        } });
+        const order = host.modules!.map(module => module.id);
+        assert.ok(order.includes("chat") && order.includes("automation"));
+        assert.equal(order.indexOf("automation") < order.indexOf("chat"), mode === "tasks-first");
+        getPosts = () => services.find(CHAT_POSTS)!;
       } else services.provide(MENTIONABLE, {
         async list() { lookups++; return []; },
         async get() { lookups++; return undefined; },
@@ -46,20 +71,24 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
       return {};
     },
   };
-  const modules = installed.filter((module) => withTasks || module.manifest.id !== "automation");
-  const server = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",automation,directoryfixture" : ""),
+  const modules = installed.filter(module => module.manifest.id !== "automation" && module.manifest.id !== "chat");
+  const chat = installed.find(module => module.manifest.id === "chat")!;
+  const ordered = withTasks ? (mode === "tasks-first" ? [automation, chat] : [chat, automation]) : [chat];
+  const server: Awaited<ReturnType<typeof accountsServer>> = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,chat,mentionfixture" + (withTasks ? ",files,drive,office,automation,directoryfixture,models,copilot" : ""),
     WORKSPACE_TESTING: "1", WORKSPACE_DATA: directory, WORKSPACE_DATABASE: engine,
     ...(engine === "postgres" && { WORKSPACE_DATABASE_URL: process.env.WORKSPACE_TEST_DATABASE_URL! }),
     WORKSPACE_CHAT_MATRIX_URL: "http://127.0.0.1:" + port, WORKSPACE_CHAT_MATRIX_JWT_KEY: key,
-    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
-  }, mode === "tasks-first" ? [provider, ...modules] : [...modules, provider])
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_COPILOT_AGENT_EXTERNAL_ACTIONS: "allowed",
+  }, [...ordered, ...modules, fixture])
     .finally(() => t.after(() => matrix.close()));
 
   const owner = await server.person("ada", "owner", "default", 3_600_000);
   const guest = await server.person("guest", "guest", "default", 3_600_000);
   const member = await server.person("bob", "member", "default", 3_600_000);
   const events = (type: string) => server.database.work.outbox.list({ workspace: "default", type, limit: 100 });
+
+  if (withTasks) assert.equal((await server.capability("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, owner)).status, 200);
 
   for (const channel of ["http", "mcp"]) await t.test(channel, async () => {
     async function call(id: string, input: object, who: Headers = owner) {
@@ -92,7 +121,7 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     const connector: Connector = {
       workspace: "default", id, name: "Poll", kind: "agent", address: "https://agent.test", signIn: { kind: "none" },
       enabled: true, review: "allowed", card: { name: "Poll", description: "Run a poll", skills: [], fetchedAt: 1 },
-      audience: { everyone: true, people: [], groups: [], places: [] }, data: { kinds: [], private: false }, operations: [],
+      audience: { everyone: true, people: [], groups: [], places: [] }, data: { kinds: ["chat"], private: false }, operations: [],
       createdAt: 1, changedAt: 1, changedBy: "ada", version: 1,
     };
     const registry = server.database.automation;
@@ -109,6 +138,7 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
 
     const before = (await events("chat.mention.created")).length;
     const send = { ...draft, id: randomUUID() };
+    assert.equal(await server.database.apps.client(id), undefined);
     const first = await ok("chat.message.send", send);
     const sent = await events("chat.mention.created");
     assert.equal(sent.length, before + 1);
@@ -121,28 +151,40 @@ test(engine + ": Chat with " + mode + " through the workspace server", async (t)
     assert.deepEqual(source.mentions[0].ref, mention);
     await ok("chat.message.send", { conversation, text: source.text, mentions: source.mentions });
     await ok("chat.message.send", { conversation, text: "@Poll" });
-    await ok("chat.message.edit", { ...draft, message: first.id, everyone: false });
 
     const target = { workspace: "default", conversation, thread: first.id, connector: id, requester: "ada" };
     const until = Date.now() + 10_000;
-    while (!started.some((entry) => entry.message === first.id)) {
-      assert.ok(Date.now() < until, "the mention reached the task handler and the handler posted its answer");
+    let realTask = await registry.mentionTaskFor("default", first.id, id);
+    let approved = false;
+    while (realTask?.state !== "completed") {
+      if (realTask?.state === "failed") assert.fail(realTask.reason);
+      if (!approved && realTask?.waitReason === "grant") {
+        const view = await ok("automation.mentiontask.get", { id: realTask.id });
+        assert.equal(await approveMentionConsent(server, view.grantUrl, owner), "/#/chat/" + conversation + "/task/" + realTask.id);
+        approved = true;
+      }
+      assert.ok(Date.now() < until, "Automation did not finish the mention");
       await wait(50);
+      realTask = await registry.mentionTaskFor("default", first.id, id);
     }
-    assert.deepEqual(started.filter((entry) => entry.conversation === conversation), [{ ...target, message: first.id }]);
-    const task = "task-" + first.id;
-    const posted = { ...target, id: "answer-" + first.id, text: "@Poll has an answer", task };
+    assert.equal(approved, true);
+    assert.ok(credentialLookups > 0);
+    assert.deepEqual(sentMentions.filter(message => message === first.id), [first.id]);
+    await ok("chat.message.edit", { ...draft, message: first.id, everyone: false });
+    const task = realTask.id;
+    const posted = { ...target, id: task + "-answer-0", text: "@Poll has an answer", task };
     const reply = posted.id;
     const answer = await read(reply, member);
     assert.equal(await getPosts().post(posted), reply);
     assert.deepEqual(answer.sender, { kind: "app", id, name: "Poll" });
     assert.equal(answer.text, posted.text);
-    const state = await getPosts().setState({ ...target, task, state: "queued", sequence: 0 });
-    assert.equal(await getPosts().setState({ ...target, task, state: "running", sequence: 1 }), state);
-    for (const sequence of [0, 1]) assert.equal(await getPosts().setState({ ...target, task, state: "failed", sequence }), state);
-    assert.deepEqual((await read(state)).task, { task, state: "running", requester: "ada", canCancel: true });
+    const orderedTask = "sequences-" + task;
+    const state = await getPosts().setState({ ...target, task: orderedTask, state: "queued", sequence: 0 });
+    assert.equal(await getPosts().setState({ ...target, task: orderedTask, state: "running", sequence: 1 }), state);
+    for (const sequence of [0, 1]) assert.equal(await getPosts().setState({ ...target, task: orderedTask, state: "failed", sequence }), state);
+    assert.deepEqual((await read(state)).task, { task: orderedTask, state: "running", requester: "ada", canCancel: true });
     assert.equal((await read(state, member)).task.canCancel, false);
-    assert.equal(await getPosts().setState({ ...target, task, state: "completed", sequence: 2 }), state);
+    assert.equal(await getPosts().setState({ ...target, task: orderedTask, state: "completed", sequence: 2 }), state);
     assert.equal((await read(state)).task.canCancel, false);
 
     assert.equal((await events("chat.mention.created")).length, before + 1, "replay, copy, plain text, edit and app posts are inert");

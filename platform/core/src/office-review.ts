@@ -99,6 +99,12 @@ export interface DocumentWorktree {
   /** What the caller may do to it now. An agent never reviews or merges, whatever its access (AGP-052). */
   canSubmit: boolean;
   canMerge: boolean;
+  /**
+   * Whether the caller may see the document a merge of this submitted worktree would make (office.worktree.preview
+   * with `content`, the review's editor): its owner, its managers and its named reviewers, and the agent that wrote
+   * it. Every other reader sees its state and whether it fits, not its content (the owner, 2026-11-28).
+   */
+  canPreview: boolean;
   canDiscard: boolean;
 }
 

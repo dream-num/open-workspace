@@ -293,10 +293,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // runs only while the app's grant stands, with what the grant allows now (AG-04, AT-13).
   // A task someone asked for tells of its end with an event, kept with the end (AGF-005).
   let announce: ((task: Parameters<ReturnType<typeof announceEndings>>[0]) => Promise<void>) | undefined;
-  // A task whose step waits for a request asks, once it waits, whether the request was decided meanwhile (AP3).
+  // A task whose step waits for a request asks where the request stands, as it starts waiting and before it runs again (AP3).
   let requests: Requests | undefined;
   const tasks = createTasks({
-    repository: database.work.tasks, modulesOff, localize, stillAsked: async (id) => await requests?.waiting(id) ?? true,
+    repository: database.work.tasks, modulesOff, localize, asked: async (id) => requests?.standing(id),
     // A machine of a cluster takes its leases under its own id, so that they go back when it is removed (N2).
     ...(config.node ? { leasePrefix: `${config.node.node}/` } : {}), ending: (task) => announce?.(task) ?? Promise.resolve(),
     // Counted once the end is committed (N7).

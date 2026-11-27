@@ -183,7 +183,7 @@ test("whoever asked takes a request back, and nobody else does", async () => {
 
 test("a task whose step waits for a request goes on when it is approved, and fails with the reason when it is declined or lapses (AGP-031)", async () => {
   let clock = 1_000_000;
-  const tasks = createTasks({ repository: memoryTasks(), now: () => clock, stillAsked: (id) => requests.waiting(id) });
+  const tasks = createTasks({ repository: memoryTasks(), now: () => clock, asked: (id) => requests.standing(id) });
   const requests = createRequests({ repository: memoryRequests(), now: () => clock, tasks });
   requests.registerAccess({ type: "drive.file", route: async () => ({ route: [[{ kind: "person", id: "grace" }]] }), approve: async (request) => { open.add(request.resource!.id); } });
   tasks.defineQueue({ name: "work", concurrency: 2, timeoutMs: 1000, maxWaiting: 9, maxWaitingPerOrganization: 9, organizationShare: 2 });

@@ -444,7 +444,7 @@ test("a rule nobody set asks an outside app's person and a person's own agent, a
 function confirming(policy?: AgentPolicy) {
   let clock = 1_000_000;
   const tasks = createTasks({
-    repository: memoryTasks(), now: () => clock, stillAsked: (id) => requests.waiting(id),
+    repository: memoryTasks(), now: () => clock, asked: (id) => requests.standing(id),
     // A task an app asked for runs under the app's grant, as the server restores it.
     contextOf: async (task) => ({ workspace: task.workspace, actor: task.actor, scopes: task.scopes, channel: "automation", requestId: task.requestId, correlationId: task.correlationId,
       ...(task.grantId ? { delegation: { grant: task.grantId, client: "app", name: "Notes app" } } : {}) }),

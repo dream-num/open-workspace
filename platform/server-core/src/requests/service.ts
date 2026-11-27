@@ -92,8 +92,8 @@ export interface Requests {
   confirmation(context: ExecutionContext, definition: Pick<CapabilityDefinition, "id" | "description">, act: Act, ruling: AgentDecision, options: { make: boolean; renew?: boolean }): Promise<RequestRecord | undefined>;
   /** Marks an approved confirmation's act as run. Answers whether this call marked it. */
   used(id: string): Promise<boolean>;
-  /** Whether a request still waits, for a task that is about to wait for it. */
-  waiting(id: string): Promise<boolean>;
+  /** Where a request stands, for the task that waits for it: its state, until when it waits, and how it ended in words. */
+  standing(id: string): Promise<{ state: RequestState; expiresAt?: number; message?: string } | undefined>;
   get(context: ExecutionContext, id: string): Promise<WorkspaceRequest>;
   list(context: ExecutionContext, input: { role?: "asker" | "decider"; states?: RequestState[]; limit?: number }): Promise<WorkspaceRequest[]>;
   decide(context: ExecutionContext, id: string, decision: "approve" | "decline", reason?: string): Promise<WorkspaceRequest>;
@@ -109,7 +109,7 @@ export const REQUESTS = token<Requests>("workspace.requests", "requests for gran
 export interface RequestsOptions {
   repository: RequestRepository;
   events?: Pick<Events, "publish">;
-  tasks?: Pick<Tasks, "wake" | "get">;
+  tasks?: Pick<Tasks, "wake" | "get" | "list">;
   /** A request's life in the organization, in milliseconds (AGP-032). Default 7 days. */
   lifeMs?(workspace: string): Promise<number>;
   /** The organization's administrators, by user id, to tell them. */
@@ -220,9 +220,19 @@ export function createRequests(options: RequestsOptions): Requests {
       options.log?.(error);
     }
   }
-  /** A task that waited goes on, to run its step or to fail with the reason. */
+  /**
+   * Every task that waits for the request goes on, to run its step or to fail with the reason: the one that asked,
+   * and any that asked the same while it waited and was answered with the same request.
+   */
   const wake = async (request: RequestRecord) => {
-    if (request.task) await options.tasks?.wake(request.task).catch((error: unknown) => options.log?.(error));
+    const tasks = options.tasks;
+    if (!tasks) return;
+    try {
+      const waiting = (await tasks.list({ workspace: request.workspace, states: ["waiting"], limit: 500 })).filter((task) => task.waitingFor === waitingForRequest(request.id)).map((task) => task.id);
+      for (const id of new Set([...(request.task ? [request.task] : []), ...waiting])) await tasks.wake(id);
+    } catch (error) {
+      options.log?.(error);
+    }
   };
 
   /** Stages nobody can answer are left out; the administrators stand at the end of every route. */
@@ -323,7 +333,11 @@ export function createRequests(options: RequestsOptions): Requests {
     },
 
     used: async (id) => repository.use(id, now()),
-    waiting: async (id) => (await repository.get(id))?.state === "waiting",
+    async standing(id) {
+      const request = await repository.get(id);
+      if (!request) return undefined;
+      return request.state === "waiting" ? { state: request.state, expiresAt: request.expiresAt } : { state: request.state, message: refusalWith(request, "approve_yourself", "").message };
+    },
 
     async get(context, id) {
       const { request, keys } = await visible(context, id);

@@ -27,6 +27,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
+| AP4 | Migration 253: the audit's task, operation, grant, grant items and agent as columns, filled for the records already there, with an index on a person's records made through an agent. Migration 254: `agent_accounts.paused_at` (AGP-041, AGP-044) | done: the audit's and the accounts' contract tests on SQLite and PostgreSQL |
 | AP8.2 | Unique chat installation addresses and durable delivery claims | implemented |
 | AP1, step 1 | Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023) | implemented on `wp/ap1-grants` |
 | D1.1 | Repository interfaces become asynchronous; modules, the `Documents` port and the tools follow | done |

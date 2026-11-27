@@ -88,7 +88,7 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 1. The contracts: the agent's status, proposals, activity and failures, the uses `copilot.autonomous` and `copilot.triage`, the step `proposed`. Done: `contracts/proactive.ts`.
 2. The store: work, what changed, proposals, activity and failures, migration 184 on both databases, held by the contract tests. Done.
 3. The engine: wakes as tasks on `copilot.agents`, spread inside working hours asked of the calendar, bursts of events in one wake, rules before the fast model before the main one, the daily budget, failures once per cause, routines paused and resumed, the stop. Done: `server/work.ts`, `server/hours.ts`.
-4. Background runs through the same gate, with proposals for what the rules ask first and the activity list with undo. Done: `server/runs.ts`, `server/undo.ts`.
+4. Background runs through the same gate, with proposals for what the rules ask first and a note of each act. Done: `server/runs.ts`. The list of those acts and their undo moved to My agents with AP4 (below).
 5. Capabilities and events over HTTP, MCP, the command line and flows. Done: `server/work-capabilities.ts`.
 6. The page: the Agent entry and page, the background work above the conversation. Done, not compared with Workspace Studio (docs/ui/copilot.md).
 7. The load test of WSA-054. Written: `tests/perf/agents-load.mts`, run at 40 agents in the batch that built it, not at 1,000.
@@ -99,13 +99,22 @@ Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-work
 | WAT-10 | Stop during a send: ended within five seconds, the next part never sent, held until resumed | `server/work.test.ts`; `apps/api/src/agent-work.test.ts`; `tests/agent.spec.ts` |
 | WAT-11 | Thirty wakes with nothing new: no model call | `server/work.test.ts`; `apps/api/src/agent-work.test.ts` |
 | WAT-12 | Proposals listed and accepted over MCP with the person's token: the same list, the acceptance the person's | `apps/api/src/agent-work.test.ts`, `server/work.test.ts`; `tests/agent.spec.ts` |
-| WAT-13 | A calendar block and a to-do undone; the list shows them undone | `server/work.test.ts` (the to-do a stand-in until L2), `apps/api/src/agent-work.test.ts` (a Drive folder for the second); `tests/agent.spec.ts` |
+| WAT-13 | A calendar block and a to-do undone; the list shows them undone | In My agents since AP4: `apps/api/src/agent-work.test.ts` (an event, a folder, a document and a to-do, undone with `identity.activity.undo`); `server/work.test.ts` for what the agent notes; `tests/agent.spec.ts` |
 | WAT-18 | The load: conversations as fast, background caught up within the hour, no agent past its budget | `tests/perf/agents-load.mts`; the budget in `server/work.test.ts` |
 | WAT-19 | The Agent entry while proactive mode is on, its page, gone when off | `tests/agent.spec.ts`, written and not run; its status in `apps/api/src/agent-work.test.ts` |
 | WAT-20 | A routine losing access: one failure with a button, paused after five, resumed with access | `server/work.test.ts`, with a routine of the test's: the routines are WA3's |
 | WAT-21 | The model connection down: retried with backoff, one notice, nothing lost | `server/work.test.ts` |
 
 Left for WA3: the routines themselves (`Routine` in `server/work.ts`), and with them the failures a person meets on the Agent page in practice.
+
+## AP4: Feeding My agents
+
+Needs: AP1. [Decision 0069](../../docs/decisions/0069-agent-delegation-and-confirmations.md), item 7; AGP-040, AGP-042.
+
+- [x] `INSIDE_AGENT_FEED`: the agent's work, the rules in effect and its notes, for identity's page (`server/feed.ts`).
+- [x] A note names the request id and the chain of the call it is about, so that it joins the audit's record of it.
+- [x] `copilot.activity.list`, `copilot.activity.undo` and `copilot.activity.undone` removed; the Agent page links to the agent's activity in My agents.
+- [x] A paused agent makes no call; what was undone in My agents leaves "Made by your agent".
 
 ## WA4: The agent and flows
 

@@ -41,6 +41,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | AP8.2 | Server registry of installed chat platforms | implemented |
+| AP4 | The audit record names the task, the operation and the grant items of a call, and for an agent's call the acts, the resource, the refusal's way out and the queued task; the audit answers by task, operation, grant and agent; `noteAudit`; `undo.ts` binds a declared undo to a record; `INSIDE_AGENT_FEED`; an agent account's `pausedAt` (AGP-042, AGP-044) | done: `capabilities.test.ts`, `undo.test.ts`, the audit's contract in `work.testing.ts` on memory and both databases |
 | AP1, step 1 | Validate optional acts and expose grant coverage through `AUTHORIZATION` (AGP-022, AGP-024) | implemented on `wp/ap1-grants` |
 | AP1, step 2 | Serve the consent page's Drive lookup through the existing registry under the person's identity | used by `wp/ap1-grants-acts` |
 | AP1, step 3 | Refuse missing grant declarations, unknown acts or resource kinds, and conditions on undeclared input fields (AGP-024, AGP-025) | implemented on `wp/ap1-grants-acts` |

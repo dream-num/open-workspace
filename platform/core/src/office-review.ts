@@ -106,6 +106,13 @@ export interface DocumentWorktree {
    */
   canPreview: boolean;
   canDiscard: boolean;
+  /**
+   * Whether the caller may read what the worktree holds and join its room: its author, for its own; a person who may
+   * edit the document; and those who see its merge's result (`canPreview`'s people), so that a reviewer the setting
+   * names reads the worktree they review. Every other reader of the document sees that it exists and its state, not
+   * its content (the owner, 2026-11-28).
+   */
+  canRead: boolean;
 }
 
 /** Whether a worktree still takes its author's changes. */

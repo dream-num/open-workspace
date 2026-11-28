@@ -38,6 +38,8 @@ export interface ChatTargetUse {
   from?: string;
   /** For a forward: the message forwarded, in `from`. */
   message?: string;
+  /** Private retry key resolved by the forwarding service for exactly one concrete destination. */
+  delivery?: string;
   /**
    * For a conversation's rule: the rule and the person who created it. Set by the server-side caller that runs the
    * rule (Chat's rule service, Flows), never taken from a client's input. A rule's sends run as the rule itself

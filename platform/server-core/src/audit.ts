@@ -80,6 +80,8 @@ export interface AuditRecord {
     reaches?: ("people" | "outside")[];
     /** Whom it was sent to, by their ids or addresses, when the capability's module notes them (`noteAudit`). */
     recipients?: string[];
+    /** Link or explicitly exported copy per file in a forwarded Chat message, without its name or content. */
+    forwardedFiles?: { id: string; mode: "link" | "copy" }[];
     /** For a call refused: the way out the refusal named (AGP-034), and the request that now waits to be decided, if one was made. */
     refusal?: { resolution?: string; request?: string };
     /** For an act that ran once a request let it: the confirmation, or the plan of an administrator's own agent, that approved it. */

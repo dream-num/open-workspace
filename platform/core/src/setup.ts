@@ -103,8 +103,8 @@ export const firstDaySampleCapabilities = {
     output: sampleView(["new", "active", "withdrawn"]),
   },
   ensure: {
-    ...sampleOperation, id: "drive.samples.ensure", kind: "command", effect: "write", acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }], requires: { scopes: ["write"] },
-    description: "Makes the caller's getting-started document and setup checklist in personal Drive once, without a model. A retry recovers the same set. Withdrawn samples stay withdrawn.",
+    ...sampleOperation, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, id: "drive.samples.ensure", kind: "command", effect: "write", acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }], requires: { scopes: ["write"] },
+    description: "Makes the caller's getting-started document and setup checklist in personal Drive once, using only setup steps the caller can read without a model. A retry recovers the same set. Withdrawn samples stay withdrawn.",
     output: sampleView(["active", "withdrawn"]),
   },
   remove: {

@@ -163,8 +163,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ok<FlowRunView>("automation.run.get", { id: started.run }, ada)).state, "waiting");
     await ok("flowsfixture.mail.deliver", { from: "erp@example.com", subject: "Invoice 7", text: "1500" }, bob);
     // The run is her assistant's, and stays so after its waits: its failure path's message leaves the workspace, so it
-    // waits for Ada's confirmation, which her assistant cannot give (decision 0042, AGP-031, section 13 item 3).
-    const asking = await until(() => ok<FlowRunView>("automation.run.get", { id: started.run }, ada), (view) => view.state === "done" || view.state === "failed" || view.steps.some((step) => step.name === "tell" && step.state !== "running"));
+    // waits for Ada's confirmation, which her assistant cannot give (decision 0042, AGP-031, section 13 item 3). The
+    // step is seen waiting a moment before the run itself is.
+    const asking = await until(() => ok<FlowRunView>("automation.run.get", { id: started.run }, ada), (view) => view.state === "done" || view.state === "failed" || (view.state !== "running" && view.steps.some((step) => step.name === "tell" && step.state !== "running")));
     const tell = asking.steps.find((step) => step.name === "tell");
     assert.deepEqual([asking.state, tell?.state, tell?.awaiting?.for], ["waiting", "waiting", "request"], JSON.stringify(asking.steps));
     assert.match(asking.reason ?? "", /^Waiting for ada to approve tell/);

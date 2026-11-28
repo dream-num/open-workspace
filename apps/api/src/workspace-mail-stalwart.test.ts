@@ -27,7 +27,7 @@ const SENDER = "no-reply@openworkspace.test";
 const standIn = fileURLToPath(new URL("../../../tests/support/jmap-server.mjs", import.meta.url));
 
 async function launch(context: TestContext) {
-  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", JMAP_SEED_ACCOUNTS: "hedy", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(process.execPath, [standIn], { env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${SECRET}` }, stdio: ["ignore", "pipe", "inherit"] });
   context.after(async () => { const closed = once(child, "exit"); child.kill(); await closed; });
   const [line] = await once(createInterface({ input: child.stdout! }), "line") as [string];
   return /(http:\/\/\S+)/.exec(line)![1];
@@ -77,9 +77,6 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
     return answer.body as T;
   };
   const hedy = await server.person("hedy", "owner");
-  // Hedy is told of each request by mail through the same route: her address is a mailbox of the local instance, so
-  // that the only failure this test reads is the one it causes.
-  await server.database.accounts.putUser({ id: "hedy", name: "hedy", email: "hedy@openworkspace.test" }, Date.now(), true);
   // A test message leaves the workspace, so Hedy's app is asked first; she approves, and the same call is made again (AGP-031).
   const tool = async <T>(name: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
     const result = (await server.mcp("tools/call", { name, arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[]; structuredContent?: unknown };
@@ -133,25 +130,35 @@ for (const database of ["sqlite", "postgres"] as const) {
     const [invited] = await until(() => inbox(url, "bob@openworkspace.test"), (list) => list.length >= 1);
     assert.match(Object.values(invited.bodyValues ?? {}).map((part) => part.value).join("\n"), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
 
+    const invitationTask = await until(async () => (await store.work.tasks.list({ workspace: "default", states: ["done"], limit: 100 }))
+      .find((task) => task.kind === "outbound.message.send" && (task.input as { to: string }).to === "bob@openworkspace.test"), Boolean);
+    assert.ok(invitationTask);
+
+    // Hedy confirms in the app. A separate email copy of her confirmation would also update the sender's health.
+    await set("notifications.mail.enabled", false);
     // Over MCP, once the organization opens administration to apps: a domain the local test refuses fails with its answer.
     await set("workspace.mcpAdministration", true);
     const administrator = await app("Hedy's administration client", hedy, "read write administer");
     const outside = await tool<{ task: string; from: string }>("outbound_message_test", { to: "someone@example.com" }, administrator.headers);
     assert.equal(outside.isError, undefined, JSON.stringify(outside.value));
+    await until(() => store.work.tasks.get(outside.value.task), (task) => task?.state === "failed");
     const failing = await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "failing");
     assert.match(failing.value.lastFailure!.reason, /refused someone@example\.com: 550 5\.7\.1/);
     // One that the instance takes makes the route ready again.
     const again = await tool<{ task: string; from: string }>("outbound_message_test", { to: "alice@openworkspace.test" }, administrator.headers);
+    assert.equal(again.isError, undefined, JSON.stringify(again.value));
     assert.equal(again.value.from, SENDER);
     await until(() => inbox(url, "alice@openworkspace.test"), (list) => list.length >= 2);
+    await until(() => store.work.tasks.get(again.value.task), (task) => task?.state === "done");
     await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "ready");
 
     // Each message is a declared event with its route and none of its words.
     const events = await store.work.outbox.list({ workspace: "default", limit: 100 });
     const sent = events.filter((event) => event.type === "outbound.message.sent");
-    assert.ok(sent.length >= 3, JSON.stringify(sent));
+    assert.deepEqual(sent.map((event) => (event.data as { message: string }).message).sort(), [tested.task, invitationTask.id, again.value.task].sort());
     assert.ok(sent.every((event) => (event.data as { route: string }).route === "server"));
-    assert.ok(events.some((event) => event.type === "outbound.message.failed" && (event.data as { final: boolean; route: string }).final && (event.data as { route: string }).route === "server"));
+    const failure = events.find((event) => event.type === "outbound.message.failed" && (event.data as { message: string }).message === outside.value.task);
+    assert.deepEqual(failure?.data, { message: outside.value.task, route: "server", final: true, reason: failing.value.lastFailure!.reason });
     assert.equal(JSON.stringify(events.filter((event) => event.type.startsWith("outbound."))).includes("join"), false);
   });
 }

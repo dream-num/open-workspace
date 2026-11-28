@@ -42,7 +42,7 @@ export interface SetupStepDeclaration {
 
 /** The ids of the steps the platform's own modules declare, for the pages that draw them and the servers that declare them. */
 export const platformSteps = {
-  administrator: "identity.administrator", connection: "models.connection", speech: "models.speech", features: "models.features",
+  administrator: "identity.administrator", connection: "models.connection", speech: "models.speech", agent: "copilot.agent", features: "models.features",
 } as const;
 
 /**
@@ -166,6 +166,13 @@ export const setupCapabilities = {
         organization: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
       },
     },
+  },
+  finishAgent: {
+    ...administration, module: "copilot", id: "copilot.setup.finish", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "admin.setup" }],
+    description: "Records that the organization's administrator finished their own Workspace Agent's introduction, including when they keep its defaults. Returns the current copilot.agent step as admin.setup.get lists it. A dismissed step stays dismissed. This action changes only the checklist.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: stepSchema,
   },
   connect: {
     ...administration, module: "models", id: "models.setup.connect", kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] },

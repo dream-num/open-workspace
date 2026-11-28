@@ -157,11 +157,23 @@ test("SUT-12: with reduced motion every step is still and complete; without it, 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toBeVisible();
-    expect(await page.locator(".setup-page").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+    await makeAdministrator(page);
+    const rail = page.getByRole("navigation", { name: "Steps of the set-up" });
+    const step = page.locator(".setup-page");
+    await rail.getByRole("button", { name: "A model for speech" }).click();
+    await expect(step.getByRole("heading", { name: "A model for speech" })).toBeVisible();
+    expect(await step.evaluate((element) => element.getAnimations().length)).toBe(0);
+
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.getByRole("navigation", { name: "Steps of the set-up" }).waitFor();
-    expect(await page.locator(".setup-page").evaluate((element) => getComputedStyle(element).animationName)).toBe("setup-turn");
-    expect(await page.locator(".setup-page").evaluate((element) => getComputedStyle(element).animationDuration)).toBe("0.24s");
+    await rail.getByRole("button", { name: "A model that works" }).click();
+    await expect(step.getByRole("heading", { name: "A model that works" })).toBeVisible();
+    await expect(step).toHaveCSS("animation-name", "setup-turn");
+    await expect(step).toHaveCSS("animation-duration", "0.24s");
+    await step.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    });
+    await expect(step).toHaveCSS("opacity", "1");
+    await expect(step).toHaveCSS("transform", /^(?:none|matrix\(1, 0, 0, 1, 0, 0\))$/);
   } finally {
     await server.stop();
   }
@@ -183,4 +195,35 @@ test.describe("on a phone", () => {
       await server.stop();
     }
   });
+});
+
+test("NIT-04: first run explains unavailable capture on LAN HTTP, and asks for no device", async ({ page }) => {
+  test.setTimeout(90_000);
+  const server = await freshServer(CORE);
+  try {
+    // Serve the same production page at two test origins. Chromium evaluates the security of each origin.
+    await page.route(/^https?:\/\/first-run\.test\//, async (route) => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: server.origin + url.pathname + url.search });
+      await route.fulfill({ response });
+    });
+    await page.addInitScript(() => {
+      if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => {
+        document.documentElement.dataset.captureRequested = "true";
+        throw new Error("Setup must not request a camera or microphone.");
+      };
+    });
+    for (const origin of ["http://first-run.test", "https://first-run.test", server.origin]) {
+      await page.goto(origin + "/#/setup");
+      await expect(page.getByRole("navigation", { name: "Steps of the set-up" })).toBeVisible();
+      const secure = origin !== "http://first-run.test";
+      expect(await page.evaluate(() => window.isSecureContext)).toBe(secure);
+      const notice = page.getByRole("note").filter({ hasText: "camera and microphone" });
+      if (secure) await expect(notice).toHaveCount(0);
+      else await expect(notice).toContainText("trusted HTTPS");
+      await expect(page.locator("html")).not.toHaveAttribute("data-capture-requested", "true");
+    }
+  } finally {
+    await server.stop();
+  }
 });

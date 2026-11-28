@@ -13,9 +13,12 @@ import { keptConnections, type KeptConnectionSource, type KeptConnectionStatus }
 
 const leaseMs = 300;
 
-async function until(check: () => boolean, what: string) {
-  for (let i = 0; i < 300 && !check(); i++) await wait(5);
-  assert.ok(check(), what);
+async function until(check: () => boolean | Promise<boolean>, what: string) {
+  for (let i = 0; i < 300; i++) {
+    if (await check()) return;
+    await wait(5);
+  }
+  assert.ok(await check(), what);
 }
 
 /** A source whose connections stay open until aborted, or end at once when `failing` names them. */
@@ -236,9 +239,37 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     await one.stop();
   });
 
-  test(`${name}: a connection still closing is not opened again until it has closed`, async () => {
+  test(`${name}: a late acquisition cannot count as an open connection on the next round`, async (t) => {
+    const { leases } = await store();
+    const start = await leases.now();
+    let elapsed = 0;
+    const one = keptConnections({ leases: { ...leases, now: async () => start + elapsed }, holder: "one", leaseMs, clock: () => elapsed });
+    t.after(() => one.stop());
+    const first = source(["a"]);
+    one.add({ ...first.entry, async wanted() {
+      // The first round paused past its safety deadline. The database lease can still be renewed by the next round.
+      if (elapsed === 0) elapsed = leaseMs - 1;
+      return first.wanted;
+    } });
+    await one.round();
+    assert.equal(first.holds(), 0, "a late acquisition opens nothing");
+    assert.deepEqual(one.held("test"), [], "it cannot be renewed as a live holding");
+    await one.round();
+    await until(() => first.open.has("a"), "a timely round opens the connection");
+    assert.equal(first.holds(), 1);
+
+    // A later pause can also expire an existing holding before its timer gets to close it.
+    elapsed += leaseMs - 1;
+    await one.round();
+    await until(() => first.holds() === 2, "a fresh holding replaces the expired one");
+    assert.deepEqual(first.aborts, ["lost"]);
+  });
+
+  test(`${name}: a connection still closing is not opened again until it has closed`, async (t) => {
     const { leases, break: breakStore } = await store();
     const events: string[] = [];
+    let finishClosing!: () => void;
+    const mayClose = new Promise<void>((resolve) => { finishClosing = resolve; });
     let open = 0, most = 0;
     const entry: KeptConnectionSource = {
       name: "test", wanted: async () => ["a"],
@@ -247,8 +278,8 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
         most = Math.max(most, open);
         events.push("open");
         await new Promise<void>((resolve) => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
-        // Closing takes a while: it says where it stands last.
-        await wait(400);
+        // Keep the first source closing until the test has completed a recovery round.
+        await mayClose;
         events.push("closed");
         open--;
         return { reason: "stopped" };
@@ -256,21 +287,22 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     };
     const one = keeper(leases, "one");
     one.add(entry);
-    await one.round();
-    await until(() => open === 1, "open");
+    t.after(async () => { finishClosing(); await one.stop(); });
+    const roundUntilOpen = async () => { await one.round(); return open === 1; };
+    await until(roundUntilOpen, "open");
     breakStore();
     await one.round();
     // The deadline passes: the holding is aborted and closing. The lease lapses meanwhile, unclaimed.
     await until(() => one.held("test").length === 0, "aborted at its deadline");
-    await wait(100);
+    await until(async () => await one.leaseOf("test", "a") === undefined, "lease lapsed");
     breakStore(false);
     await one.round();
     assert.equal(one.held("test").length, 0, "not taken again while the last holding closes");
+    finishClosing();
     await until(() => events.includes("closed"), "closed");
-    await one.round();
-    await until(() => open === 1, "open again");
+    // Workers take another round if the first recovery attempt missed its lease deadline.
+    await until(roundUntilOpen, "open again");
     assert.equal(most, 1, "never two holdings at once");
     assert.deepEqual(events, ["open", "closed", "open"]);
-    await one.stop();
   });
 }

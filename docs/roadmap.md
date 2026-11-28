@@ -272,7 +272,7 @@ From [the requirements on installing, the first run and the first day](requireme
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | FR1 | The set-up pages: choices in the terminal, a step per installed module declared in its manifest, the administrator and the organization, models kept once they answered, the few features, the list of what is left in Admin, every step a capability | the installer, `platform/server-core`, `platform/client-core`, identity, models, admin | N0, A6, K7 | SUT-01 to SUT-04, SUT-06, SUT-10 to SUT-12 | in progress on `wp/fr1-setup` ([#519](https://github.com/dream-num/open-workspace/pull/519)). A module declares its set-up steps in its manifest and Admin keeps each organization's state of each (migration 280) with the list of what is left at the top of Home; the first start of an installed server asks the features and the data directory, or takes flags or an answers file, and prints a link that works once; the administrator and the organization, a model kept only once it answered with its first words, a model for speech and the few features are steps, each a capability over HTTP, the command line and, where administration is open, MCP. SUT-01 to SUT-04, SUT-06 and SUT-10 run over HTTP and MCP on both databases, SUT-11 from a script; the browser spec for SUT-01 to SUT-04, SUT-06 and SUT-12 is written. Left: the agent's step is FR2's |
-| FR2 | The agent in the set-up: its introduction in conversation, proactive mode and skills offered, the set-up tab with Admin's settings as context and its three prompts | `modules/copilot`, admin | FR1, C1, WA1; WA6 for skills | SUT-05, SUT-07 | planned |
+| FR2 | The agent in the set-up: its introduction in conversation, proactive mode and skills offered, the set-up tab with Admin's settings as context and its three prompts | `modules/copilot`, admin | FR1, C1, WA1; WA6 for skills | SUT-05, SUT-07 | in progress on `wp/fr2-agent-setup` ([#314](https://github.com/dream-num/open-workspace/issues/314)). The [design](../modules/copilot/DESIGN.md#first-run-introduction-fr2) and completion contract are defined. The introduction, the set-up conversation and their acceptance tests remain. |
 | FR3 | The first day: the agent's first message with real work, the welcome mail, inviting a partner and their short first run, the samples with the living list, the first act on its own, later members | `modules/copilot`, mail, organization, drive | FR2, WA2; the mail server for SUT-08 | SUT-08, SUT-09 | planned |
 | BP1 | [Native installers and trusted HTTPS](requirements-native-installation.md), including the browser check for capture on first run | server installer, CLI, client-core, release workflows | N0, FR1 | NIT-01 to NIT-04 | proposed design in [#530](https://github.com/dream-num/open-workspace/issues/530); native packages and trust enrollment await platform qualification |
 
@@ -344,6 +344,14 @@ From [the requirements on chat platforms, forwarding and their automation](requi
 | BR7 | Automatic forwarding in a conversation's settings: rules from when they are turned on, shown to members, controlled by managers, checked at each message, stopped with a reason; the organization's policy on what may send outside (BRG-030 to BRG-032, BRG-034, BRG-035) | `modules/chat`, `modules/admin` | BR3 | BAT-05 | planned |
 | BR8 | Flows: the trigger "A conversation receives a message" for Chat and the platforms, the action "Send message" with the picker, the preview before saving, "Customize in Flows" taking a rule over (BRG-033, BRG-040 to BRG-043) | `modules/automation`, `modules/chat` | BR7, F1 | BAT-06, BAT-07, BAT-08 | planned |
 | BR9 | Two-way sync, platform by platform, Slack and Feishu first: paired messages and threads, once on each side, no loops, retries in order, pause and resume, bridged authors as "name (platform)"; each platform offered once verified (BRG-052, BRG-053) | `modules/chat`, `modules/identity`, `connectors/*` | BR7, and BR4 to BR6 for their platforms | BAT-10 per platform | planned |
+
+## Business Plus parity
+
+[Requirements and acceptance](requirements-business-plus.md) for measuring Business Plus coverage.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| BP0 | Inventory the included features, record the evidence and verify completed rows | `docs`, `scripts` | None | BPT-01 to BPT-03 | [Matrix](parity/business-plus.md) and BPT-01 to BPT-03 evidence checks in `scripts/parity.test.mjs` ([#525](https://github.com/dream-num/open-workspace/issues/525)). The matrix records the product gaps. |
 
 ## The second phase
 

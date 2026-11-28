@@ -605,6 +605,7 @@ export default {
   "workspace.draft.copyName": "{name}（我的更改）",
   "workspace.setup.title": "设置 Open Workspace",
   "workspace.setup.steps": "设置步骤",
+  "workspace.setup.insecureMedia": "浏览器在这个地址会阻止使用摄像头和麦克风。如需使用，请通过受信任的 HTTPS 地址打开工作区。",
   "workspace.setup.opening": "正在打开设置…",
   "workspace.setup.unavailable": "无法连接设置。请确认工作区服务器正在运行，然后重新加载。",
   "workspace.setup.linkEnded": "此设置链接无效",

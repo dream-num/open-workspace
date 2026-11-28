@@ -62,6 +62,8 @@ SET-001 to SET-004, SET-010, SET-011, SET-013, SET-015, SET-027, SET-051 to SET-
 
 **What is kept.** Everything is the server's: a closed browser loses nothing, and Admin's list says where to go on (SET-053). The page keeps no key, password or link in its state after the call that took it, and never in the address.
 
+BP1-004. The setup page reads the browser’s secure-context verdict and explains that capture requires trusted HTTPS when the verdict is false. Checking the address requests no device access.
+
 ## Interface
 
 The shell follows Google Workspace: the header with search, the launcher of nine dots and the account picture, measured on Google Drive. The editor shell follows Google's editors. Recorded in `docs/ui/editor.md` and `docs/ui/home.md`; the frames and stylesheets that draw them are the pack `google`'s, apart from those that load with a component's chunk.

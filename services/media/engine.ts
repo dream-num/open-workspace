@@ -61,6 +61,8 @@ export interface MediaEngine {
   readonly name: string;
   readonly version: string;
   readonly workers: number;
+  /** A failed subprocess cannot own another router until the service restarts. */
+  available?(worker: number): boolean;
   /** Where browsers reach its media ports, for the deployment's checks (RTC-033, RTC-050). */
   readonly network?: MediaNodeNetwork;
   /** Makes a room on the worker of that index. `lost` is called when it ends without the service asking: its worker died. */

@@ -174,6 +174,39 @@ test("what the service does on its own is reported in order, read again without 
   assert.equal((await call("node.describe", {})).rooms, 0);
 });
 
+test("a lost receiving worker invalidates that room and its replacement uses only surviving workers", async t => {
+  const engine = fakeEngine(2).engine, dead = new Set<number>(), home: number[] = [], receivers: number[] = [];
+  let lost!: (reason: string) => void;
+  const media = createMediaService({ nodeId: "node-a", singleRouterReceivers: 1, engine: { ...engine,
+    available: index => !dead.has(index),
+    async createRoom(worker, onLost) {
+      assert.ok(!dead.has(worker));
+      home.push(worker);
+      const room = await engine.createRoom(worker, onLost);
+      return { ...room, multipleWorkers: true,
+        createTransport(onClose, target = worker) {
+          assert.ok(!dead.has(target));
+          receivers.push(target);
+          lost = onLost;
+          return room.createTransport(onClose, target);
+        } };
+    } } });
+  t.after(() => media.close());
+  const place = (epoch: number) => media.handle("room.create", { workspace: "acme", callId: "town", epoch, operationId: randomUUID() });
+  const listen = (epoch: number, endpointId: string) => media.handle("transport.create", { callId: "town", epoch, endpointId, direction: "recv", operationId: randomUUID() });
+  await place(1);
+  await listen(1, "a"); await listen(1, "b");
+  assert.deepEqual(receivers, [0, 1]);
+  dead.add(1); lost("worker_died");
+  assert.equal((await media.handle("node.describe", {})).rooms, 0);
+  await place(2);
+  await listen(2, "a"); await listen(2, "b");
+  assert.deepEqual(receivers, [0, 1, 0, 0]);
+  dead.delete(1); dead.add(0); lost("worker_died");
+  await place(3);
+  assert.deepEqual(home, [0, 0, 1]);
+});
+
 test("two simultaneous subscriptions compete for the last worker slot without exceeding it", async t => {
   const { call, room, endpoint } = service(t, { consumersPerWorker: 1 });
   await room("full");

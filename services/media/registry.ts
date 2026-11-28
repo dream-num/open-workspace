@@ -90,15 +90,19 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
     let held = true;
     return () => { if (held) { held = false; load.consumers--; } };
   }
+  function leastLoaded(receiving: boolean) {
+    let best: number | undefined, bestLoad = Infinity;
+    for (const [worker, load] of usage.entries()) {
+      if (engine.available?.(worker) === false || load.consumers >= consumersPerWorker) continue;
+      const score = load.consumers + (receiving ? load.receivers : 0);
+      if (score < bestLoad) { best = worker; bestLoad = score; }
+    }
+    if (best === undefined) throw new MediaRpcError("capacity", "No available media worker has space.");
+    return best;
+  }
   function receivingWorker(room: Room) {
     if (!room.engine.multipleWorkers || (room.receivers < singleRouterReceivers && usage[room.worker].consumers < consumersPerWorker)) return room.worker;
-    let best: number | undefined;
-    for (const [worker, load] of usage.entries()) {
-      if (load.consumers >= consumersPerWorker) continue;
-      if (best === undefined || load.consumers + load.receivers < usage[best].consumers + usage[best].receivers) best = worker;
-    }
-    if (best === undefined) throw new MediaRpcError("capacity", "Every media worker is full.");
-    return best;
+    return leastLoaded(true);
   }
   const operations = new Map<string, Operation>();
   const events: MediaEvent[] = [];
@@ -212,9 +216,7 @@ export function createMediaService({ engine, nodeId, consumersPerWorker = 500, s
           return answer(current);
         }
         // The least loaded worker takes the room, unless every worker is as full as one may get.
-        const loads = usage.map(load => load.consumers);
-        const worker = loads.indexOf(Math.min(...loads));
-        if (worker < 0 || loads[worker] >= consumersPerWorker) throw new MediaRpcError("capacity", "Every media worker is full.");
+        const worker = leastLoaded(false);
         const room: Room = { callId, workspace, epoch, handle: randomUUID(), worker, receivers: 0, objects: new Map(), engine: undefined as unknown as EngineRoom,
           leases: new Map(), ...(leaseSeconds ? { leaseMs: leaseSeconds * 1000 } : {}) };
         room.engine = await ofEngine(() => engine.createRoom(worker, (reason) => {

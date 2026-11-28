@@ -179,14 +179,17 @@ export type MailAction = typeof mailActions[number];
 export const chatActions = ["summarizeChat", "draftChatReply"] as const;
 export type ChatAction = typeof chatActions[number];
 
+export const slideActions = ["summarizeSlide"] as const;
+export type SlideAction = typeof slideActions[number];
+
 export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
 export type SheetAction = typeof sheetActions[number];
 
 export const docActions = ["summarizePassage", "suggestRewrite"] as const;
 export type DocAction = typeof docActions[number];
 
-const surfaceActions = { docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };
-export type SurfaceAction = DocAction | ChatAction | MailAction | SheetAction;
+const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };
+export type SurfaceAction = DocAction | ChatAction | MailAction | SheetAction | SlideAction;
 
 export function surfaceAction(key: string) {
   for (const [field, actions] of Object.entries(surfaceActions)) {
@@ -221,6 +224,7 @@ export function matchesPassage(expected: DocumentPassage, input: Record<string, 
 }
 
 export interface StartRun {
+  slideAction?: SlideAction;
   sheetAction?: SheetAction;
   docAction?: DocAction;
   chatAction?: ChatAction;

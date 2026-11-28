@@ -71,10 +71,15 @@ function slideView(presentation: Presentation, slide: Slide, number: number): Sl
   return { id: data.id, number, ...(layout ? { layout } : {}), ...(data.speakerNotes ? { notes: data.speakerNotes } : {}), elements };
 }
 
-/** Every slide in order, with the text on it. */
-export function readPresentation(presentation: Presentation): PresentationView {
+/** Every slide in order, or one native slide at its current position. */
+export function readPresentation(presentation: Presentation, slideId?: string): PresentationView {
   const { width, height } = presentation.getPageSize();
-  return { name: presentation.getName(), width, height, slides: presentation.getSlides().map((slide, index) => slideView(presentation, slide, index + 1)) };
+  const deck = { name: presentation.getName(), width, height };
+  const slides = presentation.getSlides();
+  if (slideId === undefined) return { ...deck, slides: slides.map((slide, index) => slideView(presentation, slide, index + 1)) };
+  const index = slides.findIndex(slide => slide.getId() === slideId);
+  if (index < 0) throw new SlideError("The selected slide is no longer available.");
+  return { ...deck, slides: [slideView(presentation, slides[index], index + 1)] };
 }
 
 /** A slide by its number, counted from 1 as the filmstrip counts them, or by its id. */

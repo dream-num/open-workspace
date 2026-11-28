@@ -150,6 +150,61 @@ test("SUT-02: with only Drive and Office the workspace opens after the administr
   }
 });
 
+test("SUT-10: the first administrator creates the two samples without a model and opens both native editors", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const server = await freshServer(`${CORE},files,drive,office,exchange,covers,features`, "embedded");
+  try {
+    await page.goto(server.link, { waitUntil: "domcontentloaded" });
+    await makeAdministrator(page);
+    const samples = page.getByRole("region", { name: "Samples in My Drive" });
+    const create = samples.getByRole("button", { name: "Create sample files" });
+    await expect(create).toBeVisible();
+    await testInfo.attach("first-day-before", { body: await page.screenshot(), contentType: "image/png" });
+    await create.click();
+    const guide = samples.getByRole("link", { name: "Getting-started document" });
+    const checklist = samples.getByRole("link", { name: "Setup checklist sheet" });
+    await expect(guide).toBeVisible({ timeout: 30_000 });
+    const first = await guide.getAttribute("href"), second = await checklist.getAttribute("href");
+    expect(first).not.toEqual(second);
+    await testInfo.attach("first-day-samples", { body: await page.screenshot(), contentType: "image/png" });
+    const screen = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(checklist).toBeInViewport();
+    expect(await samples.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await testInfo.attach("first-day-phone", { body: await page.screenshot(), contentType: "image/png" });
+    if (screen) await page.setViewportSize(screen);
+    await guide.click();
+    await expect(page).toHaveTitle(/Getting started \(sample\)/);
+    await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    await page.goBack();
+    await expect(checklist).toHaveAttribute("href", second!);
+    await checklist.click();
+    await expect(page).toHaveTitle(/Setup checklist \(sample\)/);
+    await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+  } finally {
+    await server.stop();
+  }
+});
+
+test("SET-023: a Drive-only server finishes setup without querying Office samples", async ({ page }) => {
+  test.setTimeout(180_000);
+  const server = await freshServer(`${CORE},files,drive`);
+  const calls: string[] = [];
+  page.on("request", request => { if (request.url().includes("/drive.samples.")) calls.push(request.url()); });
+  try {
+    await page.goto(server.link, { waitUntil: "domcontentloaded" });
+    const listed = page.waitForResponse(response => response.url().endsWith("/workspace.module.list") && response.ok());
+    await makeAdministrator(page);
+    await listed;
+    await expect(page.getByRole("region", { name: "Samples in My Drive" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Open the workspace" }).click();
+    await expect(page).toHaveURL(`${server.origin}/#/`);
+    expect(calls).toEqual([]);
+  } finally {
+    await server.stop();
+  }
+});
+
 test("SUT-12: with reduced motion every step is still and complete; without it, steps turn into one another", async ({ page }) => {
   test.setTimeout(180_000);
   const server = await freshServer();

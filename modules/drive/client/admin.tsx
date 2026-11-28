@@ -9,7 +9,7 @@ registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => 
  * without opening their content (W13, W15). The capabilities decide who may use them.
  */
 export const drivePages: AdminPage[] = [
-  { id: "drive.files", section: "apps", name: "Files", messages: "drive", order: 20, Page: lazy(() => import("./AdminFiles")) },
+  { id: "drive.files", section: "apps", name: "Files", messages: "drive", order: 20, Page: lazy(() => import("./AdminFiles")), setupCompletion: lazy(() => import("./SampleFiles")) },
   { id: "drive.team-drives", section: "apps", name: "Manage shared drives", messages: "drive", order: 21, Page: lazy(() => import("./AdminTeamDrives")) },
   // EN2: protected Team Drives, folders and files, and the browsers approved for them.
   { id: "drive.protected", section: "security", name: "Protected files", messages: "drive", order: 30, Page: lazy(() => import("./AdminProtected")) },

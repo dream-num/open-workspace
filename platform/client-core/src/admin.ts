@@ -40,6 +40,8 @@ export interface AdminPage {
   setup?: SetupStepPage[];
   /** This Admin page also offers help beside the first-run steps once a model has answered. */
   setupHelp?: true;
+  /** An installed module's own contribution to the completed setup page. */
+  setupCompletion?: ComponentType<{ servicesOff?: readonly string[] }>;
 }
 
 /** What a set-up step's page is handed by the frame (platform/client-core/src/setup). */

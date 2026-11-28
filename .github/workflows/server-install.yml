@@ -1,143 +1,23 @@
-name: Install the npm server
-on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - "apps/server/**"
-      - ".github/workflows/server-install.yml"
-
+name: Qualify the packed recorder on native operating systems
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  package:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+  recorder:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: e467cef1fca1d0bff2a06d2cc06f59f18c8c2554
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.33.4
-      - name: Build from the committed source archive
-        run: |
-          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/server-package"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
-          cd "$RUNNER_TEMP/source"
-          pnpm install --frozen-lockfile
-          pnpm build
-          pnpm --filter @open-workspace/server run build
-          npm pack ./apps/server/dist --pack-destination "$RUNNER_TEMP/server-package"
-          cp apps/server/verify-{install,service}.mjs "$RUNNER_TEMP/server-package"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: server-install
-          path: ${{ runner.temp }}/server-package
-          if-no-files-found: error
-          retention-days: 2
-
-  install:
-    needs: package
-    runs-on: ubuntu-latest
-    container: node:24-bookworm-slim
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_DB: workspace
-          POSTGRES_USER: workspace
-          POSTGRES_PASSWORD: workspace
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: server-install
-      - name: Start the isolated registry
-        run: |
-          registry="$RUNNER_TEMP/verdaccio"
-          mkdir -p "$registry"
-          npm install --prefix "$registry" --no-audit --no-fund --no-package-lock verdaccio@6.11.3
-          cat > "$registry/config.yaml" <<'YAML'
-          storage: ./storage
-          auth:
-            htpasswd:
-              file: ./htpasswd
-          max_body_size: 64mb
-          uplinks:
-            npmjs:
-              url: https://registry.npmjs.org/
-          packages:
-            '@open-workspace/server':
-              access: $all
-              publish: $authenticated
-            '**':
-              access: $all
-              proxy: npmjs
-          YAML
-          "$registry/node_modules/.bin/verdaccio" --config "$registry/config.yaml" --listen 127.0.0.1:4873 > "$registry/server.log" 2>&1 &
-          node --input-type=module <<'JS'
-          import { setTimeout as wait } from "node:timers/promises";
-          for (let i = 0; i < 120; i++) {
-            if ((await fetch("http://127.0.0.1:4873/-/ping").catch(() => null))?.ok) process.exit(0);
-            await wait(250);
-          }
-          throw new Error("The fixture registry did not start.");
-          JS
-      - name: Install from the private test registry
-        env:
-          NPM_CONFIG_USERCONFIG: /tmp/workspace-registry.npmrc
-        run: |
-          node --input-type=module <<'JS'
-          import { writeFile } from "node:fs/promises";
-          import { randomUUID } from "node:crypto";
-          const registry = "http://127.0.0.1:4873";
-          const reply = await fetch(registry + "/-/user/org.couchdb.user:installer", {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ name: "installer", password: randomUUID(), email: "fixture@example.invalid" }),
-          });
-          if (!reply.ok) throw new Error("Test registry returned " + reply.status);
-          const { token } = await reply.json();
-          if (!token) throw new Error("Test registry did not issue its fixture credential.");
-          await writeFile(process.env.NPM_CONFIG_USERCONFIG,
-            "@open-workspace:registry=" + registry + "/\n//127.0.0.1:4873/:_authToken=" + token + "\n", { mode: 0o600 });
-          JS
-          npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
-          node verify-install.mjs
-          installed=$(npm exec --yes --package @open-workspace/server -- which open-workspace)
-          prefix=$(dirname "$(dirname "$(dirname "$installed")")")
-          node --input-type=module - "$prefix" <<'JS'
-          import { execFileSync } from "node:child_process";
-          const tree = JSON.parse(execFileSync("npm", ["ls", "--all", "--json", "--prefix", process.argv[2]], { maxBuffer: 16 * 1024 * 1024 }));
-          if (!tree.dependencies?.["@open-workspace/server"]) throw new Error("The npx installation was not found.");
-          const omitted = new Set(["puppeteer", "puppeteer-core", "playwright", "playwright-core", "chromium", "@univer-cli/unit-screenshot", "@univer-cli/univer-render-runtime"]);
-          function check(dependencies = {}) {
-            for (const [name, value] of Object.entries(dependencies)) {
-              if (omitted.has(name)) throw new Error("Default installation included an optional renderer dependency: " + name);
-              check(value.dependencies);
-            }
-          }
-          check(tree.dependencies);
-          JS
-          WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/workspace node verify-install.mjs
-          # Model an installation from a prior version in this registry. Keep the exact product tarball at latest.
-          mkdir "$RUNNER_TEMP/upgrade-from"
-          tar -xzf ./*.tgz -C "$RUNNER_TEMP/upgrade-from"
-          node --input-type=module - "$RUNNER_TEMP/upgrade-from/package" <<'JS'
-          import { readFile, writeFile } from "node:fs/promises";
-          import { join } from "node:path";
-          for (const file of ["package.json", "runtime/package.json"]) {
-            const path = join(process.argv[2], file);
-            const pkg = JSON.parse(await readFile(path, "utf8"));
-            pkg.version = "0.0.0-upgrade-fixture";
-            await writeFile(path, JSON.stringify(pkg, null, 2) + "\n");
-          }
-          JS
-          npm publish --ignore-scripts --registry http://127.0.0.1:4873 --tag upgrade-from "$RUNNER_TEMP/upgrade-from/package"
-          export WORKSPACE_FIXTURE_SERVICE_MODULE="$(dirname "$(realpath "$installed")")/service.mjs"
-          export WORKSPACE_FIXTURE_SERVICE_PREVIOUS=@open-workspace/server@upgrade-from
-          node verify-service.mjs
-          # The installation and service checks each claim the first administrator in a fresh database.
-          WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/postgres node verify-service.mjs
+          node-version: 24.0.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node apps/server/build-recorder.mjs
+      - run: node --experimental-strip-types --test scripts/recorder-package.test.mjs

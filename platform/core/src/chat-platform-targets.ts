@@ -127,7 +127,14 @@ export interface ConversationFiles {
   complete(conversation: string, files: { id: string; title: string }[], text: string): PlatformRequest;
   completed(response: PlatformResponse): { sent: true } | PlatformFailure;
 }
+/** Slack measures the escaped text received by its Web API and incoming webhooks. */
+export const slackTextLimit = 40_000;
+export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+export const slackTextLength = (text: string) => [...slackText(text)].length;
+
 export interface ChatConversations {
+  /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
+  fits?(text: string): boolean;
   files?: ConversationFiles;
   /** The platform's name, as people know it. */
   readonly name: string;

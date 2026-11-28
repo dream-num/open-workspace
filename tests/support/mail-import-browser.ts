@@ -18,6 +18,14 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     await page.goto(options.origin + "/#/admin/p/mail.settings");
     const section = page.getByRole("region", { name: "Bring mail in" });
     await expect(section).toBeVisible({ timeout: 20_000 });
+    const cutover = section.locator("details").filter({ hasText: "Switch incoming mail to this server" });
+    await cutover.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(cutover.getByRole("listitem")).toHaveCount(6);
+    await expect(cutover.getByRole("listitem").nth(2)).toContainText("incoming SMTP on port 25");
+    await expect(cutover.getByRole("listitem").nth(3)).toContainText("zero new messages");
+    await expect(cutover.getByRole("listitem").last()).toContainText("erase the working copy");
+    await page.keyboard.press("Enter");
     await section.getByLabel("Source mailbox").selectOption({ value: JSON.stringify(["ada", options.source]) });
     await section.getByLabel("Target mailbox").fill(options.target);
     const check = section.getByRole("button", { name: "Test both mailboxes" });
@@ -46,6 +54,17 @@ export async function migrationPage(options: { origin: string; cookie: string; s
       await page.screenshot({ path: options.screenshots + "/mail-import-" + options.engine + "-desktop.png" });
     }
     await page.setViewportSize({ width: 390, height: 844 });
+    const toggle = cutover.locator("summary");
+    await toggle.click();
+    const toggleBox = await toggle.boundingBox();
+    assert.ok(toggleBox && toggleBox.x >= 0 && toggleBox.x + toggleBox.width <= 390 && toggleBox.height >= 44);
+    await expect(cutover.getByRole("listitem").last()).toBeVisible();
+    assert.ok(await cutover.evaluate(element => element.scrollWidth <= element.clientWidth));
+    if (options.screenshots) {
+      await toggle.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: options.screenshots + "/mail-cutover-" + options.engine + "-phone.png" });
+    }
+    await toggle.click();
     const end = job.getByRole("button", { name: "End import" });
     await end.scrollIntoViewIfNeeded();
     const phone = await end.boundingBox();
@@ -83,6 +102,6 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     await one.getByRole("button", { name: "End import" }).click();
     await one.getByRole("button", { name: "Erase working copy and end" }).click();
     await expect(one).toContainText("Ended", { timeout: 30_000 });
-    console.log("Mail import controls (CSS px)", options.engine, { desktop: [desktop.width, desktop.height], phone: [phone.width, phone.height] });
+    console.log("Mail import controls (CSS px)", options.engine, { desktop: [desktop.width, desktop.height], phone: [phone.width, phone.height], cutover: [toggleBox.width, toggleBox.height] });
   } finally { await browser.close(); }
 }

@@ -60,6 +60,16 @@ export function MailImports({ overview, members }: { overview: MailOverview; mem
   const selected = sources.find(account => JSON.stringify([account.user, account.address]) === source);
   const targets = [...new Set([...(overview.bindings ?? []), ...overview.testMailboxes].map(mailbox => mailbox.address))];
   return <>
+    <details className="mail-import-cutover"><summary>{t("mail.import.cutover")}</summary>
+      <ol>
+        <li>{t("mail.import.cutover.sample")}</li>
+        <li>{t("mail.import.cutover.ttl")}</li>
+        <li>{t("mail.import.cutover.preflight")}</li>
+        <li>{t("mail.import.cutover.switch")}</li>
+        <li>{t("mail.import.cutover.delivery")}</li>
+        <li>{t("mail.import.cutover.end")}</li>
+      </ol>
+    </details>
     <form className="ad-form" onSubmit={event => {
       event.preventDefault();
       if (!loaded || (!separate && !selected) || !target.trim()) return;

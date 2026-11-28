@@ -1,3 +1,10 @@
+.mail-import-cutover summary {
+  cursor: pointer;
+  padding-block: 12px;
+  line-height: var(--ow-font-line-20);
+}
+.mail-import-cutover li + li { margin-block-start: 8px; }
+
 .mail-import-count-label { display: none; }
 
 @media (max-width: 600px) {

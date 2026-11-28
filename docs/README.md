@@ -19,6 +19,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
 | How do accounts and signing in work, and how are they set up | [guides/accounts.md](guides/accounts.md) | How the code works today |
 | How does the workspace send its own mail, and how is a domain set up for it | [guides/workspace-mail.md](guides/workspace-mail.md) | How the code works today |
+| How does an organization move incoming mail to Stalwart | [guides/mail-cutover.md](guides/mail-cutover.md) | Mail import and DNS cutover |
 | How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
 | How is a deployment backed up, restored, watched in its logs and metrics and upgraded | [guides/operations.md](guides/operations.md) | How the code works today |
 | What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |

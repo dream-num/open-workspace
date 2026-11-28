@@ -31,7 +31,10 @@ export interface MailImportView {
 
 const text: JsonSchema = { type: "string", minLength: 1 };
 const id: JsonSchema = { type: "string", pattern: "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" };
-const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, pattern: "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$" };
+/** Mail import accepts a dot-atom mailbox and a DNS domain. Never interpret user input as an endpoint. */
+export const importAddressPattern = "^[A-Za-z0-9_%+'~-]+(?:\\.[A-Za-z0-9_%+'~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$";
+export const importOwnerPattern = "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$";
+const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, pattern: importAddressPattern };
 const count: JsonSchema = { type: "integer", minimum: 0 };
 const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
 export const mailImportViewSchema: JsonSchema = {
@@ -48,7 +51,7 @@ export const mailImportViewSchema: JsonSchema = {
 /** The source mailbox is an existing sealed Mail binding. An administrator may only request a target on the organization's instance. */
 export const mailImportCreateInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "sourceOwner", "source", "target"], properties: {
-    id, sourceOwner: { ...text, maxLength: 128 }, source: address, target: address,
+    id, sourceOwner: { ...text, pattern: importOwnerPattern, maxLength: 128 }, source: address, target: address,
   },
 };
 export const mailImportIdInput: JsonSchema & { type: "object" } = {

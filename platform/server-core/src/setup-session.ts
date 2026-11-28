@@ -6,4 +6,4 @@
  */
 export const principalSetup = Symbol("set-up session");
 /** The organization the set-up is for, on a principal Identity marked as a set-up session. */
-export type WithSetup = { [principalSetup]?: { workspace: string } };
+export type WithSetup = { [principalSetup]?: { workspace: string; sessionId: string } };

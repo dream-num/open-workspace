@@ -286,7 +286,7 @@ export function contextFor(principal: RequestPrincipal, channel: ExecutionContex
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
   return { workspace: workspace.id, ...(workspace.role ? { role: workspace.role } : {}), actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
-    ...(via ? { delegation: via } : {}), ...(setup ? { setup: true as const } : {}),
+    ...(via ? { delegation: via } : {}), ...(setup ? { setup: true as const, [principalSetup]: setup } : {}),
     ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
 }
 

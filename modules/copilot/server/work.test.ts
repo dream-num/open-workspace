@@ -586,3 +586,76 @@ test("a first-hour worker interrupted after Drive saved the star replays its rec
   assert.deepEqual(w.executed.map(call => call.id), ["drive.file.update"]);
   assert.deepEqual((await w.repository.activities("acme", "ada", { limit: 10 })).map(entry => entry.outcome).sort(), ["done", "proposed"]);
 });
+
+test("the first-hour setup offer waits for personal opt-in and creates one document only on approval", async () => {
+  const w = await world({ definitions: [definitionOf("office.document.create", "write")] });
+  const subscriber = w.subscribers.find(each => each.name === "copilot.first-hour-note")!;
+  const event = { ...uploaded("consent", w.now), module: "copilot", type: "copilot.policy.changed",
+    data: { scope: "person", rules: ["copilot.agentProactive"], user: "ada" } };
+  await subscriber.handle(event);
+  assert.deepEqual(await w.waiting(), []);
+  await w.choose("copilot.agentProactive", true);
+  await subscriber.handle({ ...event, data: { ...event.data, user: "another-member" } });
+  assert.deepEqual(await w.waiting(), []);
+  await subscriber.handle(event);
+  await subscriber.handle(event);
+  const [timer] = await w.waiting();
+  assert.equal(timer.kind, "copilot.first-hour.check");
+  assert.equal(timer.runAfter, w.now + 60_000);
+  w.at(timer.runAfter);
+  await w.kinds.get(timer.kind)!.run(timer.input, wakeOf(ada));
+  const note = (await w.waiting()).find(task => task.kind === "copilot.upload.propose")!;
+  await w.kinds.get(note.kind)!.run(note.input, { ...wakeOf(ada), task: note });
+  const proposal = (await w.waiting()).find(task => task.kind === PROPOSAL)!;
+  const [asked] = await w.requests.list(ada, { role: "decider" });
+  assert.equal(asked.capability, "office.document.create");
+  assert.equal(w.executed.length, 0);
+  await w.requests.decide(ada, asked.id, "approve");
+  await w.kinds.get(PROPOSAL)!.run(proposal.input, { ...wakeOf({ ...ada, actor: proposal.actor, correlationId: proposal.correlationId }), task: proposal });
+  assert.deepEqual(w.executed.map(each => each.id), ["office.document.create"]);
+});
+
+test("the note and an upload reserve a single first-hour task in either order", async () => {
+  for (const noteFirst of [true, false]) {
+    const w = await world({ ...uploadOptions, definitions: [...uploadOptions.definitions!, definitionOf("office.document.create", "write")] });
+    await w.choose("copilot.agentProactive", true);
+    const uploadedFile = uploaded("mine", w.now);
+    const noteInput = { note: "copilot.policy.changed", event: "consent", happened: w.now };
+    const offerNote = () => w.kinds.get("copilot.first-hour.check")!.run(noteInput, wakeOf(ada));
+    const offerUpload = () => w.subscribers.find(each => each.name === "copilot.first-hour-upload")!.handle(uploadedFile);
+    if (noteFirst) { await offerNote(); await offerUpload(); } else { await offerUpload(); await offerNote(); }
+    const reserved = (await w.waiting()).filter(task => task.kind === "copilot.upload.propose");
+    assert.equal(reserved.length, 1);
+    assert.equal("note" in (reserved[0].input as object), noteFirst);
+  }
+});
+
+test("a model withdrawn during the grace period leaves the first-hour offer unclaimed", async () => {
+  const w = await world({ definitions: [definitionOf("office.document.create", "write")] });
+  await w.choose("copilot.agentProactive", true);
+  w.configured.delete("copilot.autonomous");
+  await w.kinds.get("copilot.first-hour.check")!.run({ note: "copilot.policy.changed", event: "consent", happened: w.now }, wakeOf(ada));
+  assert.deepEqual(await w.waiting(), []);
+});
+
+test("revocation between reservation and execution leaves a later opted-in upload eligible exactly once", async () => {
+  const w = await world({ ...uploadOptions, definitions: [...uploadOptions.definitions!, definitionOf("office.document.create", "write")] });
+  const place = { organization: "acme", user: "ada" };
+  await w.choose("copilot.agentProactive", true);
+  const note = { note: "copilot.policy.changed", event: "first-consent", happened: w.now };
+  await w.kinds.get("copilot.first-hour.check")!.run(note, wakeOf(ada));
+  await w.configuration.change("copilot.agentProactive", "user", place, { value: false, expectedVersion: 1, actor: "ada" });
+  await w.turn();
+  assert.equal((await w.requests.list(ada, { role: "decider" })).length, 0);
+
+  w.at(w.now + 2_000);
+  await w.configuration.change("copilot.agentProactive", "user", place, { value: true, expectedVersion: 2, actor: "ada" });
+  const source = uploaded("later", w.now);
+  const uploads = w.subscribers.find(each => each.name === "copilot.first-hour-upload")!;
+  await Promise.all([uploads.handle(source), uploads.handle(source)]);
+  const reserved = (await w.waiting()).filter(task => task.kind === "copilot.upload.propose");
+  assert.equal(reserved.length, 1);
+  await w.turn();
+  const requests = await w.requests.list(ada, { role: "decider" });
+  assert.deepEqual(requests.map(each => each.input), [{ id: "later", starred: true }]);
+});

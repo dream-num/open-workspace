@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { FALLBACK_LANGUAGE, interfaceLanguages, type LocaleTag } from "@open-workspace/core/localization";
+import type { Formatters } from "@open-workspace/intl/format";
 import { formatMessage, formatMessageParts, loadMessageRuntime, nounParams, type MessageParams } from "@open-workspace/intl/messages";
 import { fallbackChain, negotiate } from "@open-workspace/intl/negotiate";
 
@@ -118,15 +119,21 @@ export async function applyLocale(locale: Locale, remember = false) {
   activateLocale(locale, remember);
 }
 
-export function applyLoadedLocale(locale: Locale) {
+let messageDisplay: Formatters["messages"] | undefined;
+
+export function applyLoadedLocale(locale: Locale, display?: Formatters["messages"]) {
   if (!locales.includes(locale)) return;
   asked++;
-  activateLocale(locale, false);
+  activateLocale(locale, false, display);
 }
 
-function activateLocale(locale: Locale, remember: boolean) {
+function activateLocale(locale: Locale, remember: boolean, display?: Formatters["messages"]) {
   if (remember) localStorage.setItem(STORAGE_KEY, locale);
-  if (current === locale) return;
+  if (current === locale && messageDisplay === display) return;
+  if (messageDisplay !== display) {
+    messageDisplay = display;
+    textsRevision++;
+  }
   current = locale;
   show(locale);
   listeners.forEach((listener) => listener());
@@ -179,7 +186,7 @@ function lookup(id: string, locale: Locale, english = texts.get(FALLBACK_LANGUAG
 }
 
 function render(tag: Locale, text: string, params?: MessageParams) {
-  const out = formatMessage(tag, text, params);
+  const out = formatMessage(tag, text, params, messageDisplay);
   return params && tag.startsWith("zh") ? spaced(out) : out;
 }
 
@@ -196,7 +203,7 @@ export function translate(id: string, locale: Locale = current, params?: Message
 export function translateParts<T extends object>(id: string, params: Record<string, MessageParams[string] | T>) {
   const found = lookup(id, current);
   if (!found) return [id];
-  const parts = formatMessageParts<T>(found.tag, found.text, params);
+  const parts = formatMessageParts<T>(found.tag, found.text, params, messageDisplay);
   return found.tag.startsWith("zh") ? parts.map(part => typeof part === "string" ? spaced(part) : part) : parts;
 }
 

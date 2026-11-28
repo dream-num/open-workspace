@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { made, watchCapture, type Recorded, type Signaled } from "./support/meet-capture";
 import { call, closeAccounts, PAGE, prepareAccounts, visit } from "./support/accounts";
 
 /*
@@ -23,52 +24,6 @@ test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-
 test.setTimeout(180_000);
 
 interface Capture { kind: string; facing?: string; state: string }
-type Recorded = { constraints: MediaStreamConstraints; tracks: MediaStreamTrack[] }[];
-
-type Signaled = { sent?: { requestId: string; method: string; payload: { source?: string; producer?: string } }; got?: { requestId?: string; result?: { producer?: string } } }[];
-
-/**
- * Lets the page use the stand-in devices, and records two things a test cannot see otherwise: what the page asks the
- * browser for, with the tracks it was given, and what its own client says on the call's signaling connection. The
- * list of a call's tracks exists only there: no capability answers it.
- */
-async function watchCapture(page: Page) {
-  await page.context().grantPermissions(["microphone", "camera"], { origin: PAGE });
-  await page.addInitScript(() => {
-    const devices = navigator.mediaDevices;
-    // A blank page between two visits has no devices.
-    if (!devices) return;
-    const original = devices.getUserMedia.bind(devices);
-    const recorded: { constraints: MediaStreamConstraints; tracks: MediaStreamTrack[] }[] = [];
-    (window as unknown as { recorded: typeof recorded }).recorded = recorded;
-    devices.getUserMedia = async (constraints?: MediaStreamConstraints) => {
-      const stream = await original(constraints);
-      recorded.push({ constraints: constraints ?? {}, tracks: stream.getTracks() });
-      return stream;
-    };
-    const signaled: { sent?: unknown; got?: unknown }[] = [];
-    (window as unknown as { signaled: typeof signaled }).signaled = signaled;
-    const Native = window.WebSocket;
-    window.WebSocket = class extends Native {
-      constructor(url: string | URL, protocols?: string | string[]) {
-        super(url, protocols);
-        if (!String(url).includes("/rtc/signaling")) return;
-        this.addEventListener("message", (event) => { try { signaled.push({ got: JSON.parse(String(event.data)) }); } catch { /* Not a message of the protocol. */ } });
-        const send = this.send.bind(this);
-        this.send = (data) => { try { signaled.push({ sent: JSON.parse(String(data)) }); } catch { /* Not a message of the protocol. */ } send(data); };
-      }
-    };
-  });
-}
-/** The producers this page's own client was answered, in order: the handles a client holds. */
-const made = (page: Page): Promise<{ source: string; id: string }[]> => page.evaluate(() => {
-  const signaled = (window as unknown as { signaled: Signaled }).signaled;
-  return signaled.flatMap((entry) => {
-    if (entry.sent?.method !== "producer.create") return [];
-    const answer = signaled.find((other) => other.got?.requestId === entry.sent!.requestId)?.got?.result?.producer;
-    return answer ? [{ source: entry.sent.payload.source ?? "", id: answer }] : [];
-  });
-});
 /** What this page's client asked about its producers, in order: `producer.pause <id>`. */
 const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { signaled: Signaled }).signaled
   .flatMap((entry) => entry.sent?.method.startsWith("producer.") && entry.sent.payload.producer ? [`${entry.sent.method} ${entry.sent.payload.producer}`] : []));
@@ -128,7 +83,7 @@ test("two people see and hear each other, share a screen, and devices open only 
   const pages = await prepareAccounts(browser, "Ada Lovelace");
   const [host, member] = pages;
   try {
-    for (const page of pages) await watchCapture(page);
+    for (const page of pages) await watchCapture(page, PAGE);
     // A stand-in for the browser's picker of what to share: a drawing that changes, as a shared tab does.
     await host.addInitScript(() => {
       if (!navigator.mediaDevices) return;
@@ -252,7 +207,7 @@ test("what a host stopped is silent for everyone, comes back only by the person'
   const pages = await prepareAccounts(browser, "Ada Lovelace");
   const [host, member] = pages;
   try {
-    for (const page of pages) await watchCapture(page);
+    for (const page of pages) await watchCapture(page, PAGE);
     const { meeting } = await call<{ meeting: { code: string } }>(host, "meet.meeting.create", {});
     await visit(host, `#/meet/${meeting.code}`);
     await host.getByRole("button", { name: "Join now" }).click();
@@ -353,7 +308,7 @@ test("a phone joins with its camera, turns to the other one, is turned, and come
     const device = await phone.context().newCDPSession(phone);
     await device.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await phone.setViewportSize({ width: 390, height: 844 });
-    for (const page of pages) await watchCapture(page);
+    for (const page of pages) await watchCapture(page, PAGE);
     const { meeting } = await call<{ meeting: { code: string } }>(phone, "meet.meeting.create", {});
     await visit(phone, `#/meet/${meeting.code}`);
     await expect(phone.locator(".meet-phone")).toBeVisible();

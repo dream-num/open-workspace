@@ -286,3 +286,8 @@
 .mr-player { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
 audio.mr-player { background: transparent; }
 .mr-file .mr-action { display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; padding: 0 24px; text-decoration: none; }
+
+.meet-noise label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.meet-noise input { width: 18px; height: 18px; }
+.meet-noise span { display: block; font-size: 13px; }
+.mc-menu .meet-noise { padding: 0 16px; }

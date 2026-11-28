@@ -390,3 +390,23 @@ test("the speakers chosen in the lobby are the call's, and open nothing (RTC-010
   await settled();
   assert.deepEqual([asked, local.state().chosen], [[], { speaker: "speaker-b" }]);
 });
+
+test("changing a muted microphone's processing keeps its producer and refuses a replacement after host stop", async () => {
+  const { capture } = browser();
+  const call = sessionOf();
+  const local = createLocalMedia({ capture });
+  local.attach(call.session);
+  await local.toggle("microphone");
+  await local.toggle("microphone");
+  const before = local.state().tracks.microphone!;
+  const next = trackOf("quiet") as unknown as MediaStreamTrack;
+  assert.equal(await local.replaceMicrophone(before, async () => next), next);
+  assert.equal(before.readyState, "ended");
+  assert.equal(local.state().microphone, "muted");
+  assert.equal(local.state().tracks.microphone, next);
+  assert.deepEqual(call.did, ["publish microphone microphone-1", "pause microphone", "replace microphone quiet"]);
+  assert.deepEqual(call.session.state().local.microphone, { producer: "p-microphone", paused: true });
+  call.stop("microphone", "host");
+  assert.equal(await local.replaceMicrophone(next, () => assert.fail("a stopped mic must stay off")), undefined);
+  assert.equal(local.state().microphone, "off");
+});

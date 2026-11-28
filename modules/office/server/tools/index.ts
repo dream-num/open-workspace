@@ -3,9 +3,11 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, FIRST_DAY_FILES } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
+import { firstDayTools } from "./first-day.ts";
+import { initialContent } from "./initial-content.ts";
 import { queuedTools } from "./queue.ts";
 import { EVENTS } from "@open-workspace/server-core/events";
 import type { ServerModule } from "@open-workspace/server-core/module";
@@ -76,7 +78,7 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [FIRST_DAY_FILES, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -143,15 +145,8 @@ export const office: ServerModule = {
         const owner = callerOf(context);
         // A file made without content is an entry alone: its editor makes the empty document when it is first opened.
         if (rows === undefined && present(text) === undefined) return documents.create(owner, file, undefined, (entry) => savedResult(entry.id, entry));
-        return withUniver(license, { id: file.id, type: kinds[kind] }, async (api) => {
-          if (kind === "sheet") {
-            const workbook = openWorkbook(api, file.id, title, undefined);
-            await writeRows(api, workbook, undefined, "A1", rows);
-            return documents.create(owner, file, { snapshot: workbook.save(), preview: sheetPreview(workbook) }, (entry) => savedResult(entry.id, entry));
-          }
-          const snapshot = (kind === "smartdoc" ? await newSmartDocument(api, file.id, title, String(text)) : newDocument(api, file.id, title, String(text))).save();
-          return documents.create(owner, file, { snapshot, preview: docPreview(snapshot) }, (entry) => savedResult(entry.id, entry));
-        });
+        const content = await initialContent(license, file, { rows, text });
+        return documents.create(owner, file, content, (entry) => savedResult(entry.id, entry));
       }),
       capability<{ id: string; sheet?: string; range?: string }>({
         ...query, id: "office.sheet.read",
@@ -291,6 +286,9 @@ export const office: ServerModule = {
     // works on an open document through the headless queue.
     const own = repository && locales ? localeTools({ documents, locales, repository, events, license, fileOf }) : [];
     const review = reviews ? reviewTools({ reviews, offered, engine: Boolean(engine && main) }) : [];
-    return { capabilities: [...registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools, ...own, ...review] };
+    const queued = registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools;
+    const firstDay = services.find(FIRST_DAY_FILES);
+    const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license }) : [];
+    return { capabilities: [...queued, ...own, ...review, ...samples] };
   },
 };

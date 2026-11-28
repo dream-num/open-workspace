@@ -750,7 +750,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         else if (host.current) host.current.inert = active;
       }}/>}
     actions={<>
-      {people.length > 0 && !lost && <Popover label={t("workspace.editor.peopleHere", { count: people.length })} icon={<Avatar user={people[0]} size={32}/>}>
+      {people.length > 0 && !lost && <Popover label={translate("workspace.editor.peopleHere", locale, { count: people.length })} icon={<Avatar user={people[0]} size={32}/>}>
         <ul className="editor-people" aria-label={t("workspace.editor.otherPeople")}>
           {people.map(person => <li key={person.id}><Avatar user={person} size={24}/><bdi>{person.name}</bdi></li>)}
         </ul>

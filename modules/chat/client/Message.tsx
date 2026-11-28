@@ -4,8 +4,8 @@ import { routes } from "@open-workspace/core/api";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { CirclePause, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
+import { CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -314,7 +314,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
       {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
       {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}
-      {actions.forward && !message.unavailable && <button type="button" aria-label={t("chat.forward.action")} title={t("chat.forward.action")} onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/></button>}
+      {actions.forward && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
+        <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>
+      </Popover>}
       <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
     </div>}

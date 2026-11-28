@@ -305,6 +305,9 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-unavailable a { color: var(--ow-color-primary); }
 
 /* Forward previews preserve the message and protected links at phone widths. */
+.ch-actions > .ch-forward-options .popover-trigger { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-forward-options .popover-items { min-width: 183px; border-radius: var(--ow-radius-16); padding-block: 8px; }
+.ch-forward-options .popover-items button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--ow-control-height-32); padding: 6px 12px; }
 .ch-forward-icon { transform: scaleX(-1); }
 .ch-forward-origin { color: var(--ow-color-on-surface-variant); margin: 4px 0; }
 .ch-forward-text { white-space: pre-wrap; overflow-wrap: anywhere; }

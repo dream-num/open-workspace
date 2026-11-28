@@ -156,3 +156,8 @@ BR1 ([requirements-chat-bridges.md](../requirements-chat-bridges.md), BRG-011, B
 The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) takes the rows, headings and list of the mention picker measured above: rows 44px, a 32px picture or tile, the name 14px/20px and a second line 12px/16px, headings 500 14px/20px `#444746`, the current row `#e1e3e1`, "No more results" in `#747775`. A space is a tile with radius 8px on `#f0f4f9`, as in the drawer. Its field holds the chosen recipients as chips 28px high, radius 14px, on Chat's people field (44px high, radius 8px). In Chat's "Find a chat" dialog the list stands in place under the field.
 
 **Not compared.** Google Chat's and Slack's conversation with oneself (Slack's "you" row and its "Send to yourself"), Google Chat's "Find people, spaces and apps" and Slack's "Share message" picker were not opened or measured for BR1: the machine it was built on had no access to the products. A later reading should measure the share pickers' row heights and section headings and Slack's own-conversation header, and record them here.
+
+
+### Forwarding a single message
+
+The desktop message toolbar puts Forward in More options. The popup follows the measured Google Chat More menu above (183px minimum width, 16px corners, 8px vertical padding and 32px rows). The recipient field uses the workspace's shared picker. Before sending, the sender reviews the rendered text and the access of each attachment for each destination. A delivered native copy includes the original conversation, author and local time. Its source link is visible to readers who can still open the original.

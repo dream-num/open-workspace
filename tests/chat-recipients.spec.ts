@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * The conversation with oneself (BRG-012) and the recipient picker every app shares (BRG-011), as people see them in
@@ -142,14 +142,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
-test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async () => {
+test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async ({ browser }) => {
   const [, ada, grace] = accounts;
   const own = await call<Conversation>(ada, "chat.conversation.self", {});
   const text = `Source for forwarding ${Date.now()}`;
-  const sent = await call<Message>(ada, "chat.message.send", { conversation: own.id, text });
+  const file = await make(ada, "doc", `Private figures ${Date.now()}`);
+  const sent = await call<Message>(ada, "chat.message.send", { conversation: own.id, text, files: [file] });
   await visit(ada, `#/chat/c/${encodeURIComponent(own.id)}?message=${encodeURIComponent(sent.id)}`);
   const source = message(timeline(ada), text);
   await source.hover();
+  await source.getByRole("button", { name: "More options" }).click();
   await source.getByRole("button", { name: "Forward", exact: true }).click();
   const dialog = ada.getByRole("dialog", { name: "Forward", exact: true });
   const picker = dialog.getByRole("combobox", { name: "Recipients" });
@@ -163,6 +165,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   const colleague = dialog.getByRole("region", { name: "Grace Hopper" });
   await expect(colleague).toContainText(note);
   await expect(colleague).toContainText(text);
+  await expect(colleague).toContainText("Some recipients may need access to this file.");
   await dialog.getByRole("button", { name: "Send forward" }).click();
   await expect(colleague.getByRole("status")).toHaveText("Delivered");
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -176,4 +179,10 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   await expect(received).toContainText(text);
   await expect(received).toContainText("Forwarded from");
   await expect(received.getByRole("link", { name: "Open original message" })).toHaveCount(0);
+  const protectedLink = received.locator(`a[href*="/file/${file}"]`);
+  const anonymous = await browser.newPage();
+  try {
+    await anonymous.goto((await protectedLink.getAttribute("href"))!);
+    await expect(anonymous.getByRole("link", { name: "Continue with Test directory" })).toBeVisible();
+  } finally { await anonymous.close(); await remove(ada, file); }
 });

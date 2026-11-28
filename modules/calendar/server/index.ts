@@ -14,11 +14,12 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource } from "@open-workspace/server-core/busy";
-import { CALL_EVENTS } from "@open-workspace/server-core/calls";
+import { APPOINTMENT_MEETINGS, CALL_EVENTS } from "@open-workspace/server-core/calls";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { calendarAccess } from "./access.ts";
@@ -349,7 +350,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
     events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents)],
   },
   start(context, services) {
@@ -363,7 +364,8 @@ export const calendar: ServerModule = {
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
-    publicBookingRoutes(context, publicBookings({ repository, time, memberships, busySources, isOn: context.isOn }));
+    publicBookingRoutes(context, publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
+      meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) }));
     services.provide(BUSY_TIME, { register: (source) => { busySources.push(source); } });
     // A meeting's recording is attached to the events the meeting is held at, as Google Meet attaches it (R5).
     services.provide(CALL_EVENTS, originEvents({ repository, events: services.get(EVENTS), time, now: () => epochMilliseconds(time.now()) }));

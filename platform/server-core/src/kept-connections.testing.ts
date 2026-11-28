@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as wait } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as wait } from "node:timers/promises";
 import type { ClusterRepository } from "./cluster/repository.ts";
 import { keptConnections, type KeptConnectionSource, type KeptConnectionStatus } from "./kept-connections.ts";
 
@@ -129,24 +129,45 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     await two.stop();
   });
 
-  test(`${name}: a renewal that throws leaves the connection open only until its deadline`, async () => {
+  test(`${name}: a renewal that throws leaves the connection open only until its deadline`, async (t) => {
     const { leases, break: breakStore } = await store();
+    let elapsed = 0;
+    let alarm: { at: number; expire(): void } | undefined;
+    const advance = (milliseconds: number) => {
+      elapsed += milliseconds;
+      if (alarm && elapsed >= alarm.at) alarm.expire();
+    };
     const only = source(["a"]);
-    const one = keeper(leases, "one");
+    // The deadline clock belongs to the keeper; database queries and the driver's own timers still run normally.
+    const one = keptConnections({ leases, holder: "one", leaseMs, clock: () => elapsed, deadlineTimer(delay, expire) {
+      alarm = { at: elapsed + delay, expire };
+      return () => { alarm = undefined; };
+    } });
+    t.after(() => one.stop());
     one.add(only.entry);
     await one.round();
-    await until(() => only.open.has("a"), "open");
+    assert.ok(only.open.has("a"), "open");
+    advance(leaseMs / 3);
     breakStore();
     await one.round();
-    assert.ok(only.open.has("a"), "still open within the lease");
-    await until(() => !only.open.has("a"), "closed by its deadline");
+    advance(leaseMs * 4 / 5 - elapsed - 1);
+    await nextTurn();
+    assert.ok(only.open.has("a"), "still open a millisecond before the safety deadline");
+    advance(1);
+    await nextTurn();
+    assert.equal(only.open.has("a"), false, "closed at the safety deadline without another round");
     assert.deepEqual(only.aborts, ["lost"]);
     assert.equal(only.holds(), 1);
-    // Once the database answers again, the next round takes it back.
+    // A delayed worker can miss the first recovery round even after the database answers again.
     breakStore(false);
+    const wanted = only.entry.wanted;
+    only.entry.wanted = async () => { advance(leaseMs); return wanted(); };
     await one.round();
-    await until(() => only.open.has("a"), "open again");
-    await one.stop();
+    assert.equal(only.holds(), 1, "a late round cannot open the connection");
+    only.entry.wanted = wanted;
+    await one.round();
+    assert.ok(only.open.has("a"), "a timely round opens it again");
+    assert.equal(only.holds(), 2);
   });
 
   test(`${name}: each process takes its share of new connections, and one more`, async () => {
@@ -204,39 +225,36 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     await one.stop();
   });
 
-  test(`${name}: a holding that finds a later fence gives its lease back, and the next take has a fresh one`, async () => {
+  test(`${name}: a holding that finds a later fence gives its lease back, and the next take has a fresh one`, async (t) => {
     const { leases } = await store();
-    // What the source writes about the connection carries the latest fence it saw; one written ahead of now makes the
-    // first holding stale.
-    let written = (await leases.now()) + 40;
+    // Place the source's simulated prior write ahead of the *actual* first acquisition, however late it arrives.
+    let written: number | undefined;
     const fences: number[] = [];
-    let open = 0;
+    let opened: number | undefined;
     const entry: KeptConnectionSource = {
       name: "test", wanted: async () => ["a"],
       async hold(_key, { signal, fence }) {
         fences.push(fence);
+        written ??= fence + 1;
         if (fence < written) return { reason: "starting", stale: true };
-        written = fence;
-        open++;
+        opened = fence;
         await new Promise<void>((resolve) => signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true }));
-        open--;
         return { reason: "stopped" };
       },
     };
-    const one = keeper(leases, "one");
+    const one = keptConnections({ leases, holder: "one", leaseMs, clock: () => 0 });
+    t.after(() => one.stop());
     one.add(entry);
     await one.round();
-    await until(() => fences.length === 1, "held once, stale");
-    await until(() => one.held("test").length === 0, "let go");
-    // The lease is given back in the store a moment after the holding ends; wait for the store, not a fixed delay.
-    let lease = await one.leaseOf("test", "a");
-    for (let i = 0; i < 300 && lease !== undefined; i++) { await wait(5); lease = await one.leaseOf("test", "a"); }
-    assert.equal(lease, undefined, "its lease given back");
-    await wait(50);
+    assert.equal(fences.length, 1);
+    assert.equal(opened, undefined, "the stale fence never opened the connection");
+    // An expired row would be invisible to leaseOf; this holding must actually give the stored lease back.
+    await until(async () => await leases.lease("kept:test:a") === undefined, "its lease given back");
+    await until(async () => await leases.now() > fences[0], "the store can issue a later fence");
     await one.round();
-    await until(() => open === 1, "held again");
-    assert.ok(fences[1] > fences[0] && fences[1] >= written);
-    await one.stop();
+    assert.equal(fences.length, 2);
+    assert.equal(opened, fences[1], "the fresh fence opened the connection");
+    assert.ok(fences[1] > fences[0]);
   });
 
   test(`${name}: a late acquisition cannot count as an open connection on the next round`, async (t) => {

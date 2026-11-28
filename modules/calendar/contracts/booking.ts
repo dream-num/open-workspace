@@ -45,7 +45,10 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
 const whole = (minimum: number, maximum?: number): JsonSchema =>
   ({ type: "integer", minimum, ...(maximum === undefined ? {} : { maximum }) });
 const text = (maxLength: number): JsonSchema => ({ type: "string", minLength: 1, maxLength });
-const uuid = { type: "string", format: "uuid" };
+export const appointmentIdSchema = { type: "string", pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" };
+const domainLabel = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
+const localPart = "[A-Za-z0-9!#$%&'*+\\-/=?^_`{|}~]+";
+const guestAddress = { type: "string", maxLength: 254, pattern: `^${localPart}(?:\\.${localPart})*@${domainLabel}(?:\\.${domainLabel})+$` };
 
 const settings = {
   title: text(1024), description: { type: "string", maxLength: 8000 }, timeZone: timeZoneSchema,
@@ -57,11 +60,11 @@ const requiredSettings = ["title", "timeZone", "windows", "durationMinutes", "mi
 const interval = { start: instantSchema, end: instantSchema };
 export const appointmentSchemas = {
   settings: object(settings, requiredSettings),
-  schedule: object({ ...settings, id: uuid, calendar: text(200), version: whole(1), publicId: uuid }, [...requiredSettings, "id", "calendar", "version"]),
+  schedule: object({ ...settings, id: appointmentIdSchema, calendar: text(200), version: whole(1), publicId: appointmentIdSchema }, [...requiredSettings, "id", "calendar", "version"]),
   date: object({ date: plainDateSchema, timeZone: timeZoneSchema }),
   page: object({ title: settings.title, description: settings.description, timeZone: timeZoneSchema, viewerTimeZone: timeZoneSchema,
     date: plainDateSchema, durationMinutes: settings.durationMinutes, slots: { type: "array", items: object(interval) } },
   ["title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
-  book: object({ requestId: uuid, start: instantSchema, name: text(200), email: { type: "string", format: "email", maxLength: 254 } }),
+  book: object({ requestId: appointmentIdSchema, start: instantSchema, name: text(200), email: guestAddress }),
   receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
 };

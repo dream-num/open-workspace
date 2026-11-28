@@ -22,5 +22,10 @@ installPack(google);
 
 // The catalogs of the current language, and English under them, come first, so the first frame is already in that
 // language. If they cannot be fetched the app still starts, and shows what it has.
-const publicPage = publicPageFor(location.hash.slice(1));
-void Promise.allSettled([loadLocale(), ...(publicPage ? [] : [loadWorkspaceLocalization()])]).then(() => ReactDOM.createRoot(document.getElementById("root")!).render(<Workspace/>));
+const guestAddress = () => Boolean(publicPageFor(location.hash.slice(1)));
+const publicOnEntry = guestAddress();
+void Promise.allSettled([loadLocale(), ...(publicOnEntry ? [] : [loadWorkspaceLocalization()])]).then(() => {
+  // Back or Forward may have crossed the workspace boundary while localization was in flight.
+  if (guestAddress() !== publicOnEntry) { location.reload(); return; }
+  ReactDOM.createRoot(document.getElementById("root")!).render(<Workspace/>);
+});

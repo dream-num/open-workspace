@@ -49,6 +49,20 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await session;
     await expect(preview.getByRole("heading", { name: "Office hours" })).toHaveCount(0);
     await preview.close();
+    const switching = await page.context().newPage();
+    await switching.addInitScript(() => { sessionStorage.setItem("booking-page-loads", String(Number(sessionStorage.getItem("booking-page-loads")) + 1)); });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await switching.route("**/workspace-api/capabilities/localization.preferences.get", async route => { await held; await route.continue(); });
+    const preferences = switching.waitForRequest(request => request.url().endsWith("/capabilities/localization.preferences.get"));
+    try {
+      await switching.goto(`${server.origin}/#/calendar`, { waitUntil: "domcontentloaded" });
+      await preferences;
+      await switching.evaluate(hash => { location.hash = hash; }, `#/bookings/${publicId}`);
+    } finally { release(); }
+    await expect(switching.getByRole("heading", { name: "Office hours" })).toBeVisible();
+    expect(await switching.evaluate(() => sessionStorage.getItem("booking-page-loads"))).toBe("2");
+    await switching.close();
     // Private HTTP hosts expose random bytes but need not expose the secure-context UUID convenience method.
     await guest.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
     for (const visitor of [guest, phone]) {

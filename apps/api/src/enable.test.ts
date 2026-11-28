@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { text } from "node:stream/consumers";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ClusterView, EnableReport, NodeView } from "@open-workspace/core/cluster";
 import { localBlobStores, openBlobStores } from "@open-workspace/connector-storage";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readNodeFile } from "@open-workspace/server-core/cluster/node-file";
+import { readConfig } from "@open-workspace/server-core/config";
 import { joinCluster, runCluster } from "./cluster-cli.ts";
-import { enablePending, pendingPath } from "./enable.ts";
+import { enablePending, objectsEnvironment, pendingPath } from "./enable.ts";
 import { installed, version } from "./server.ts";
 import { accountsServer, PAGE, suiteDirectories, type Headers } from "./testing.ts";
 
@@ -166,7 +169,8 @@ test("on the command line, with the server stopped, the move is made at once; a 
     out: (line: string) => output.push(line), err: (line: string) => output.push(line),
     fetch: (async () => { if (running) return new Response("{}", { status: 200 }); throw new Error("Nothing listens."); }) as typeof fetch,
   });
-  const args = ["cluster", "enable", "--database", await pg.database(), "--objects", objects(`cli-${Date.now()}`), "--bus", valkey!.url, "--address", `127.0.0.1:${await freePort()}`, "--name", "only"];
+  const destination = objects(`cli-${Date.now()}`);
+  const args = ["cluster", "enable", "--database", await pg.database(), "--objects", destination, "--bus", valkey!.url, "--address", `127.0.0.1:${await freePort()}`, "--name", "only"];
 
   assert.equal(await runCluster([...args, "--check"], env, terminal(true)), 0, output.join("\n"));
   assert.ok(output.every((line) => !line.includes("stand-in-secret")));
@@ -174,9 +178,29 @@ test("on the command line, with the server stopped, the move is made at once; a 
   assert.equal(readNodeFile(data), undefined);
 
   await app.server.close();
+
+  // A resumed move must recognize the contents of a file already in the bucket before the node switches stores.
+  const { stores } = openBlobStores(readConfig({ ...env, ...objectsEnvironment(destination) }).storage, data);
+  t.after(() => stores.close());
+  const blobs = stores.area("blobs");
+  const put = async (contents: string) => {
+    const writer = await blobs.begin("report-1");
+    await writer.write([Buffer.from(contents)], { final: true });
+    await writer.commit();
+  };
+  const original = "The quarterly report.", stale = "Old quarterly report.";
+  await put(stale);
+  await assert.rejects(runCluster(args, env, terminal(false)), /Verification failed for destination blob report-1/);
+  assert.equal(readNodeFile(data), undefined);
+  assert.equal(readFileSync(join(data, "blobs", "report-1"), "utf8"), original);
+  assert.equal(await text(await blobs.read("report-1")), stale);
+
+  await blobs.remove("report-1");
+  await put(original);
   output.length = 0;
   assert.equal(await runCluster(args, env, terminal(false)), 0, output.join("\n"));
   assert.match(output.join("\n"), new RegExp(`first of cluster ${id}`));
+  assert.ok(output.includes(`Files of blobs: 1 (${Buffer.byteLength(original)} bytes) in the object store.`));
   assert.deepEqual([readNodeFile(data)?.name, readNodeFile(data)?.environment.WORKSPACE_DATABASE], ["only", "postgres"]);
   // A machine of a cluster is not enabled twice.
   await assert.rejects(runCluster(args, env, terminal(false)), /in cluster .* already/);

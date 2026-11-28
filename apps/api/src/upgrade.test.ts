@@ -287,22 +287,28 @@ async function untilAnswered(send: () => Promise<{ status: number; body: any }>,
 
 test("postgres: CL-05: every machine upgraded one at a time while people send commands and tasks run: no request fails that a retry does not fix, nothing is lost or done twice", async (t) => {
   runs.clear();
+  let working = true;
+  let work: Promise<void> | undefined;
+  t.after(async () => { working = false; await work; });
   const { first, olga, machine, start, gateway, repository, database } = await cluster(t);
   const second = await machine(["api", "worker"], "second");
   await gateway.gateway.reload();
   assert.deepEqual(gateway.gateway.current().api.map((entry) => entry.name).sort(), ["first", "second"]);
 
-  // People work through the gateway all along: each command names itself with a key, and is sent again until answered.
-  const sent: { n: number; attempts: number; status: number }[] = [];
-  const principals = new Set<string>();
-  let working = true;
-  t.after(() => { working = false; });
-  const work = (async () => {
-    for (let n = 0; working; n++) {
-      const answered = await untilAnswered(() => ask(gateway.port, "POST", "/workspace-api/capabilities/upgradefixture.work.start", { ...olga, "idempotency-key": `n7-${n}` }, { n }));
-      sent.push({ n, attempts: answered.attempts, status: answered.last.status });
+  // A bounded number of distinct commands can await their worker. Keep sending through the gateway even when it is full.
+  const sent: { n: number; attempts: number; status: number; task: unknown }[] = [];
+  const principals = new Set<string | undefined>();
+  let next = 0;
+  const send = async (n: number) => {
+    const answered = await untilAnswered(() => ask(gateway.port, "POST", "/workspace-api/capabilities/upgradefixture.work.start", { ...olga, "idempotency-key": `n7-${n}` }, { n }));
+    sent.push({ n, attempts: answered.attempts, status: answered.last.status, task: answered.last.body?.task });
+  };
+  work = (async () => {
+    while (working) {
+      // At the high-water mark, replay the last request with its original key instead of growing the backlog.
+      await send(next - runs.size < 4 ? next++ : next - 1);
       const session = await untilAnswered(() => ask(gateway.port, "GET", "/workspace-api/session", olga));
-      if (session.last.body?.principal?.user?.id) principals.add(session.last.body.principal.user.id);
+      principals.add(session.last.body?.principal?.user?.id);
       await wait(20);
     }
   })();
@@ -318,6 +324,10 @@ test("postgres: CL-05: every machine upgraded one at a time while people send co
     const other = machines[name === "first" ? "second" : "first"];
     const upgraded = await upgradeMember(async () => {
       await current.server.server.close();
+      // The surviving machine must accept new work and answer its replay while its peer is actually offline.
+      const whileAway = next++;
+      await send(whileAway);
+      await send(whileAway);
       let installed = false;
       await assert.rejects(upgradeMember(async () => { installed = true; return NEXT; }, { env: { ...other.variables, WORKSPACE_DATA: other.data }, terminal }),
         (error: unknown) => error instanceof Error && new RegExp(`one at a time, and ${name} is away`).test(error.message));
@@ -330,7 +340,10 @@ test("postgres: CL-05: every machine upgraded one at a time while people send co
     const cluster = await database.cluster.cluster();
     assert.equal(cluster?.version, name === "first" ? version : NEXT, name === "first" ? "the cluster stays while another runs the release before" : "the last machine carries the cluster");
     await gateway.gateway.reload();
-    await wait(800);
+    const target = next + 10;
+    const until = Date.now() + 20_000;
+    while (next < target && Date.now() < until) await wait(20);
+    assert.ok(next >= target, `work continued after ${name} returned`);
   }
   assert.ok(said.some((line) => /first is back in the cluster with 99\.0\.0, serving from 1 process/.test(line)), said.join("\n"));
   assert.deepEqual((await repository.nodes()).filter((node) => node.state === "active" && node.roles.includes("api")).map((node) => node.version), [NEXT, NEXT]);
@@ -338,15 +351,27 @@ test("postgres: CL-05: every machine upgraded one at a time while people send co
   working = false;
   await work;
   // Nothing lost: every command answered; nothing done twice: each task ran once, however often its command was sent.
-  assert.ok(sent.length > 20, `people kept working: ${sent.length} commands`);
+  assert.ok(next > 20, `people kept working: ${next} distinct commands`);
   assert.deepEqual(sent.filter((entry) => entry.status !== 200), [], "every command was answered, retried where it had to be");
   const deadline = Date.now() + 20_000;
-  while ([...sent].some((entry) => runs.get(entry.n) === undefined) && Date.now() < deadline) await wait(100);
-  assert.deepEqual(sent.filter((entry) => runs.get(entry.n) !== 1).map((entry) => [entry.n, runs.get(entry.n)]), [], "each task ran exactly once");
-  const tasks = await database.work.tasks.list({ workspace: "default", queue: "upgradefixture", limit: 1000 });
-  assert.equal(tasks.length, sent.length, "one task per command, however often it was sent");
+  const records = () => database.work.tasks.list({ workspace: "default", queue: "upgradefixture", limit: next + 1 });
+  let tasks = await records();
+  while (tasks.some(task => task.state !== "done") && Date.now() < deadline) {
+    await wait(100);
+    tasks = await records();
+  }
+  assert.equal(tasks.length, next, "one stored task per distinct command, however often it was sent");
+  assert.equal(runs.size, next, "only the submitted commands ran");
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  for (const { n, task: id } of sent) {
+    assert.equal(runs.get(n), 1, `command ${n} ran exactly once`);
+    assert.ok(typeof id === "string", `command ${n} returned a task id`);
+    const task = byId.get(id);
+    assert.equal(task?.state, "done", `command ${n}'s task completed`);
+    assert.deepEqual(task.output, { n }, `every receipt for command ${n} resolves to its result`);
+  }
   assert.deepEqual([...principals], ["olga"], "signed in all along");
-  t.diagnostic(`${sent.length} commands; ${sent.filter((entry) => entry.attempts > 1).length} needed more than one try`);
+  t.diagnostic(`${next} distinct commands in ${sent.length} submissions; ${sent.filter((entry) => entry.attempts > 1).length} needed more than one try`);
 });
 
 test("postgres: CL-09: api machines go from two to four under load: throughput rises, and people stay signed in", async (t) => {

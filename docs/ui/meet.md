@@ -110,3 +110,9 @@ R5, 2026-11-25. Not measured: no Google account was opened for this package, so 
 ### Recorded microphone transcript
 
 At a 1440 × 900 desktop viewport, the transcript occupies the recording player's 960 px content column. It shows a request button until the person requests recognition. Each recognized passage has a microphone identifier and a button showing its position on the recording timeline. The button plays the corresponding source track at that point; the displayed language comes from recognition. Reopening a finished transcript makes no new model request. The production browser scenario, `tests/meeting-transcript.spec.ts`, captures the reader and checks access through the signed-in Drive file on SQLite and PostgreSQL. A side-by-side measurement of Google's post-meeting transcript reader is still outstanding.
+
+### Cited meeting minutes
+
+A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).
+
+Google Meet saves the notes in a Google document and can share it according to the organizer's settings. The workspace currently displays a private structured draft on the recording page. A visual measurement of Google's post-meeting notes document remains open. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)

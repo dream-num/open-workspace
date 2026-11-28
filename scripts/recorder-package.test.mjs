@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:net";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { readConfig } from "../platform/server-core/src/config.ts";
+import { readNodeFile } from "../platform/server-core/src/cluster/node-file.ts";
+import { enrollLocalRecorder, localRecorderMembership, runCluster } from "../apps/api/src/cluster-cli.ts";
+import { installRecorder, startLocalRecorder } from "../apps/server/bin/recorder.mjs";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -47,4 +53,36 @@ test("the optional recorder installs offline and answers the workspace outside i
     child.kill();
     await exited;
   }
+  const archive = join(prefix, tarball.filename);
+  const data = join(prefix, "personal workspace");
+  const directory = join(data, "services", "recorder");
+  await assert.rejects(installRecorder(data, archive, "0.0.0-wrong"), /for version/);
+  const [one, two] = await Promise.all([installRecorder(data, archive, manifest.version), installRecorder(data, archive, manifest.version)]);
+  assert.equal(one, two);
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const env = { WORKSPACE_DATA: data, PATH: process.env.PATH };
+  const config = readConfig(env);
+  await enrollLocalRecorder(config, directory, port);
+  const launch = async () => startLocalRecorder({ data, version: manifest.version, env, membership: await localRecorderMembership(config, directory), heartbeatMs: 50 });
+  const first = await launch();
+  const client = recorderClient({ url: env.WORKSPACE_RECORDING_URL, secret: env.WORKSPACE_RECORDING_SECRET, timeoutMs: 5000 });
+  const session = { recordingId: "supervised", workspace: "test", operationId: "installed", mode: "audio" };
+  try {
+    await client.call("session.open", session);
+    assert.equal((await client.call("session.get", { recordingId: session.recordingId })).state, "open");
+    await client.call("session.stop", { recordingId: session.recordingId, operationId: "stop" });
+  } finally { first.stop(); await first.stopped; }
+  const second = await launch();
+  try {
+    const next = { ...session, recordingId: "after-restart", operationId: "next" };
+    await client.call("session.open", next);
+    assert.equal((await client.call("session.get", { recordingId: next.recordingId })).state, "open");
+    const node = readNodeFile(directory);
+    assert.equal(await runCluster(["node", "remove", node.node], env, { out() {}, err() {}, fetch }), 0);
+    await Promise.race([second.stopped, delay(5000, undefined, { ref: false }).then(() => assert.fail("The revoked local recorder is still running"))]);
+    await assert.rejects(client.call("session.get", { recordingId: session.recordingId }));
+  } finally { second.stop(); await second.stopped; }
 });

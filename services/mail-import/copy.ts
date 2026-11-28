@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { dirname, join } from "node:path";
+import { deliverArchive, verifiedDestination, type Progress } from "./verified-export.ts";
 import { isIP } from "node:net";
 import { createInterface } from "node:readline";
 import { withImportIdentities } from "@open-workspace/mail-server/import-identities";
@@ -45,6 +47,8 @@ export async function copyMailbox(options: {
   binary: string; archive: string; source: Source; target: Target; signal?: AbortSignal;
   /** Import only these IMAP folder patterns, for a staged migration. */
   include?: string[];
+  /** Reconcile against the actual target independently of Message-ID and retain a private receipt for each source UID. */
+  verified?: { retryOnly?: boolean; progress?(state: Progress): void };
 }) {
   const { binary, archive, source, target, signal } = options;
   const { host, port, security } = source.server;
@@ -68,9 +72,16 @@ export async function copyMailbox(options: {
     ...(security === "none" ? ["--allow-cleartext"] : []), ...(options.include ?? []).flatMap((folder) => ["--include", folder]),
   ], source.password, signal);
   signal?.throwIfAborted();
-  const writes = await withImportIdentities(source.server, source.user, source.password, (identify) =>
-    withExportArchive(archive, identify, (snapshot) => vandelay(binary, [
-      "export", snapshot, "--url", target.url, "--account-id", target.account, "--auth-basic", target.user, "--objects", "Mailbox,Email", "--threads", "1",
-    ], target.password, signal)));
-  return { read: Object.fromEntries(reads), written: Object.fromEntries(writes) };
+  let progress: Progress | undefined;
+  const targetSession = options.verified ? await verifiedDestination(target, signal) : undefined;
+  const writes = await withImportIdentities(source.server, source.user, source.password, (identify, count) =>
+    withExportArchive(archive, identify, async (snapshot) => {
+      const result = await vandelay(binary, [
+      "export", snapshot, "--url", target.url, "--account-id", target.account, "--auth-basic", target.user, "--objects", options.verified ? "Mailbox" : "Mailbox,Email", "--threads", "1",
+      ], target.password, signal);
+      if (targetSession) progress = await deliverArchive({ snapshot, receipts: join(dirname(archive), "receipts.sqlite"), target: targetSession, count,
+        signal, retryOnly: options.verified?.retryOnly, progress: options.verified?.progress });
+      return result;
+    }));
+  return { read: Object.fromEntries(reads), written: Object.fromEntries(writes), ...(progress && { progress }) };
 }

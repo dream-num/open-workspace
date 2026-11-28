@@ -15,7 +15,7 @@ WORKDIR /workspace/services/mail-import
 COPY --from=binary /usr/local/bin/vandelay /usr/local/bin/vandelay
 COPY modules/mail/server/package.json modules/mail/server/import-identities.ts /workspace/modules/mail/server/
 COPY modules/mail/server/providers/imap-client.ts /workspace/modules/mail/server/providers/
-COPY services/mail-import/*.ts services/mail-import/package.json ./
+COPY services/mail-import/package.json services/mail-import/main.ts services/mail-import/server.ts services/mail-import/copy.ts services/mail-import/export-archive.ts services/mail-import/verified-export.ts ./
 RUN mkdir -p node_modules/@open-workspace /var/lib/open-workspace-mail-import && \
     ln -s /workspace/modules/mail/server node_modules/@open-workspace/mail-server && \
     chown node:node /var/lib/open-workspace-mail-import && chmod 0700 /var/lib/open-workspace-mail-import

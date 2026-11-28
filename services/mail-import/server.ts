@@ -3,14 +3,17 @@ import { createServer, type IncomingMessage } from "node:http";
 import { chmod, mkdir, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Progress } from "./verified-export.ts";
 import { copyMailbox } from "./copy.ts";
 
 interface Run {
   revision: number;
   state: "running" | "complete" | "stopped" | "failed" | "ending" | "ended";
   reason?: "interrupted" | "copy_failed";
+  folders?: Progress["folders"];
+  failures?: Progress["failures"];
 }
-type Pair = Pick<Parameters<typeof copyMailbox>[0], "source" | "target">;
+type Pair = Pick<Parameters<typeof copyMailbox>[0], "source" | "target"> & { retryOnly?: boolean };
 
 async function payload(request: IncomingMessage): Promise<Pair & { revision: number }> {
   const chunks: Buffer[] = [];
@@ -71,11 +74,17 @@ export async function createImportWorker(options: { directory: string; token: st
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const file = await open(archive, "a", 0o600);
         await file.close();
-        const copied = await (options.copy ?? copyMailbox)({ binary: options.binary, archive, ...pair, signal: controller.signal });
+        const copied = await (options.copy ?? copyMailbox)({ binary: options.binary, archive, ...pair, signal: controller.signal,
+          verified: { retryOnly: pair.retryOnly, progress(update) {
+            if (read(id)?.state === "running") save(id, { revision, state: "running", ...update });
+          } } });
         if ([...Object.values(copied.read), ...Object.values(copied.written)].some((part) => part.failed > 0)) {
           throw new Error("Some items failed to copy.");
         }
-        if (read(id)?.state === "running") save(id, { revision, state: "complete" });
+        if (read(id)?.state === "running") {
+          const partial = !!copied.progress?.failures.length;
+          save(id, { revision, state: partial ? "failed" : "complete", ...(partial && { reason: "copy_failed" as const }), ...copied.progress });
+        }
       } catch {
         if (read(id)?.state === "running") {
           save(id, controller.signal.aborted ? { revision, state: "stopped", reason: "interrupted" } : { revision, state: "failed", reason: "copy_failed" });
@@ -107,7 +116,7 @@ export async function createImportWorker(options: { directory: string; token: st
     if (current?.revision === body.revision) return [200, current];
     if (active.size) return [429, { error: "busy" }];
     if (!body.source?.server?.host || !body.source.user || !body.source.password || !body.target?.account || !body.target.password) return [400, { error: "pair_required" }];
-    start(id, body.revision, { source: body.source, target: body.target });
+    start(id, body.revision, { source: body.source, target: body.target, retryOnly: body.retryOnly === true });
     return [202, read(id)];
   }
   // Starts run in the background. Serialize short control operations including a stop's wait for the actual child.

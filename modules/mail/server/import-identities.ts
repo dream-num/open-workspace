@@ -2,7 +2,7 @@ import { astring, imapSession, type ImapSecret, type ImapServer } from "./provid
 
 /** Stable message identities distinguish one message in different folders from independent deliveries of identical bytes. */
 export async function withImportIdentities<T>(server: ImapServer, user: string, secret: ImapSecret,
-  use: (read: (folder: string, uidValidity: number, uids: number[]) => Promise<Map<number, string>>) => Promise<T>): Promise<T> {
+  use: (read: (folder: string, uidValidity: number, uids: number[]) => Promise<Map<number, string>>, count: (folder: string) => Promise<number>) => Promise<T>): Promise<T> {
   const session = await imapSession(server, user, secret);
   try {
     const capabilities = await session.capabilities();
@@ -25,6 +25,12 @@ export async function withImportIdentities<T>(server: ImapServer, user: string, 
       }
       if (uids.some((uid) => !ids.has(uid))) throw new Error("A source message changed. Run the IMAP import again.");
       return ids;
+    }, async (folder) => {
+      for (const response of await session.run("STATUS ", astring(folder), " (MESSAGES)")) {
+        const count = /\bMESSAGES (\d+)\b/i.exec(response.line);
+        if (count) return Number(count[1]);
+      }
+      throw new Error("The source folder did not report a message count.");
     });
   } finally {
     await session.logout();

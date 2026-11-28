@@ -50,6 +50,10 @@ export async function withExportArchive<T>(archive: string, identify: Identities
       const appearances = db.prepare("SELECT id,mailbox_ids,keywords FROM appearances WHERE original=? AND blob_id=? AND received_at=? ORDER BY id");
       const update = db.prepare("UPDATE emails SET mailbox_ids=?,keywords=? WHERE id=?");
       const remove = db.prepare("DELETE FROM emails WHERE id=?");
+      db.exec(`CREATE TABLE ow_source_entries AS SELECT folder, uidvalidity, uid, local_id AS email
+        FROM sync_id_imap WHERE type_name='email';
+        CREATE INDEX ow_source_email ON ow_source_entries(email);`);
+      const fold = db.prepare("UPDATE ow_source_entries SET email=? WHERE email=?");
       db.exec("BEGIN");
       for (const group of repeated.iterate()) {
         const rows = appearances.all(group.original, group.blob_id, group.received_at);
@@ -60,7 +64,7 @@ export async function withExportArchive<T>(archive: string, identify: Identities
           const flags: string[] = JSON.parse(String(row.keywords));
           for (const flag of flags) keywords.add(flag);
           allSeen &&= flags.includes("$seen");
-          if (row.id !== group.keep) remove.run(row.id);
+          if (row.id !== group.keep) { fold.run(group.keep, row.id); remove.run(row.id); }
         }
         // One JMAP email has one read state. Preserve the unread state of any of its source appearances.
         if (!allSeen) keywords.delete("$seen");

@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/mail-contracts": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },

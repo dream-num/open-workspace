@@ -518,6 +518,20 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
     without(revoked.body, onceShared.id);
     assert.equal((await capability("office.doc.read", { id: onceShared.id }, withdrawn)).status, 404);
 
+    const newcomer = await inviteTo("newcomer@example.test", doc);
+    const start = await step.createWithPassword(tokenIn(newcomer.link, "join"), "New Member", madePassword());
+    assert.equal(start.status, 200, JSON.stringify(start.body));
+    assert.equal(start.body.joinedWorkspace, "default");
+    const newSession = sessionOf(start);
+    assert.deepEqual(await ok("organization.invitation.arrival", {}, newSession), { workspace: "default", destination: doc });
+    const readArrival = async () => {
+      const call = await server.mcp("tools/call", { name: "organization_invitation_arrival", arguments: {} }, newSession);
+      return JSON.parse(call.body.result.content[0].text);
+    };
+    assert.deepEqual(await readArrival(), { workspace: "default", destination: doc });
+    await ok("drive.access.revoke", { id: doc.id, subject: { kind: "members" } });
+    assert.deepEqual(await readArrival(), { workspace: "default" });
+    await ok("drive.access.grant", { id: doc.id, subject: { kind: "members" }, role: "viewer" });
     const linked = await inviteTo("pat@example.com", privateDoc);
     const token = tokenIn(linked.link, "join");
     without((await step.link(token)).body, privateDoc.id);

@@ -163,3 +163,8 @@ A service that is off is off everywhere for that organization: its apps leave th
 ## What is not there
 
 For the sign-in service: back-channel and front-channel logout, pairwise subjects, group names in the `groups` claim, and tools that cannot use PKCE ([modules/identity/DESIGN.md](../../modules/identity/DESIGN.md), Open). For accounts of the workspace's own: an organization requiring the second step, the list of where a person is signed in and the notice of a new device, open registration and joining by a domain, which need an address proved by mail ([modules/identity/DESIGN.md](../../modules/identity/DESIGN.md), Open). Synchronizing members from a directory by SCIM (P1); signing out at the provider; roles given to a group, and roles of one's own; apps that keep a secret of their own and act for people (confidential clients): only a service account has a secret. A service account as a member of a shared drive, and its name in the editors' version history, which both ask the directory of members ([modules/identity/DESIGN.md](../../modules/identity/DESIGN.md), Open).
+
+
+### A new member’s first visit
+
+An invitation link lets a new member choose a name and create their passkey or password. The next page names the organization and introduces the member’s own agent if the organization enabled Copilot with a model. **Enter workspace** opens the invited document or Chat space when it is shared with the member. Otherwise the member enters the organization home. The welcome can be reloaded after the invitation link is consumed. Programs can resolve their own current destination with `organization.invitation.arrival`.

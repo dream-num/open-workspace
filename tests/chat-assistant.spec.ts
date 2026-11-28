@@ -110,7 +110,11 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     await script([read(room.id), { text: reply }]);
     await panel.getByText("Draft a Chat reply for me to review", { exact: true }).click();
     const useReply = panel.getByRole("button", { name: "Use in Chat draft" });
-    await expect(useReply).toBeVisible();
+    await expect(useReply).toBeInViewport();
+    const panelBox = await panel.boundingBox(), insertBox = await useReply.boundingBox();
+    expect(panelBox?.width).toBeGreaterThan(280);
+    expect(insertBox?.height).toBeGreaterThanOrEqual(32);
+    await info.attach("desktop-chat-assistant-measures", { body: JSON.stringify({ panel: panelBox, insert: insertBox }), contentType: "application/json" });
     await useReply.click();
     await expect(draft).toHaveValue(original + "\n\n" + reply);
     await expect(myText).toHaveValue("");

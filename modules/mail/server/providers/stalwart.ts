@@ -779,6 +779,37 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       if (!members.length) return;
       await admin([["x:Account/set", { update: Object.fromEntries(members.map((entry) => [entry.id, { [`memberGroupIds/${group.id}`]: null }])) }, "u"]]);
     },
+    /** File a first-day message directly in a verified local recipient's Inbox when no outbound route is configured. */
+    async welcomeLocal(address: string, id: string, message: { subject: string; text: string; language: string }, retry = false) {
+      const where = await reach({ address });
+      const { accountId } = where;
+      const { inbox } = await folders(where);
+      if (!inbox) throw unavailable("The personal mailbox has no Inbox.");
+      const messageId = `first-day-${id}@${domainOf(address)}`;
+      // The state precedes the lookup. Concurrent workers and a lost reply cannot create another email on retry.
+      const check = result(await jmap(where, [["Email/get", { accountId, ids: [], properties: ["id"] }, "v"]]), "v");
+      if (retry) {
+        // Stalwart indexes header searches asynchronously. Its account listing already contains the durable email.
+        // Read only IDs on an ambiguous retry, including messages moved out of the Inbox.
+        for (let position = 0; ; position += 100) {
+          const replies = await jmap(where, [
+            ["Email/query", { accountId, position, limit: 100 }, "q"],
+            ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: ["id", "messageId"] }, "g"],
+          ]);
+          const page = result(replies, "g", "Email/get") as { state: string; list: JmapEmail[] };
+          if (page.state !== check.state) throw unavailable("The mailbox changed while its first welcome was being reconciled.");
+          if (page.list.some(email => email.messageId?.some(value => bareId(value) === messageId))) return;
+          if ((result(replies, "q").ids as string[]).length < 100) break;
+        }
+      }
+      if (typeof check.state !== "string") throw unavailable("The mail server did not provide a state for the personal mailbox.");
+      const resultSet = result(await jmap(where, [["Email/set", { accountId, ifInState: check.state, create: { welcome: {
+        mailboxIds: { [inbox]: true }, keywords: {}, messageId: [messageId],
+        from: [{ name: "Workspace Agent", email: `postmaster@${domainOf(address)}` }], to: [{ email: address }], subject: message.subject,
+        textBody: [{ partId: "welcome", type: "text/plain", language: [message.language] }], bodyValues: { welcome: { value: message.text } },
+      } } }, "w"]]), "w", "Email/set") as { created?: { welcome?: { id?: string } } };
+      if (!resultSet.created?.welcome?.id) throw unavailable("The local mailbox did not accept its first-day welcome.");
+    },
     /**
      * Submits one message the workspace sends of its own accord (K3's route through the organization's own mail
      * server; modules/mail/DESIGN.md, "Workspace mail through Stalwart"). It is sent from the account at the sender's

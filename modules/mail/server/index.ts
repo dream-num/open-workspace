@@ -3,6 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -45,7 +46,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, TASKS],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -79,8 +80,11 @@ export const mail: ServerModule = {
     });
     const capabilities = mailCapabilities(service, accounts);
     const sender = services.find(OUTBOUND_MAIL);
-    if (context.config.url && events && memberships && sender) {
-      welcomeNewMailboxes(events, { page: origin(), memberships, repository, settings, sender, localize: services.find(LOCALIZATION)?.resolve });
+    const tasks = services.find(TASKS);
+    if (context.config.url && events && memberships && tasks) {
+      welcomeNewMailboxes(events, { page: origin(), memberships, repository, settings, tasks, sender, localize: services.find(LOCALIZATION)?.resolve,
+        deliverLocal: async (workspace, address, id, message, retry) => (await provider.client(workspace)).welcomeLocal(address, id, message, retry),
+      });
     }
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this

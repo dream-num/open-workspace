@@ -47,3 +47,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - The provider holds the mail; the workspace keeps no copy of a mail store
 - Credentials are sealed on the server and never reach the browser or a log
 - Mail keeps its own meaning of access, checked on the server for each call
+
+The first-day welcome (FR3, SET-021) goes to an active member’s personal Stalwart Inbox. A local-only installation can deliver it without a relay. The [acceptance](../../apps/api/src/workspace-mail-stalwart.test.ts) reads it in the member’s language and checks its workspace links and retry behavior.

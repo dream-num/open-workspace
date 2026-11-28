@@ -212,6 +212,9 @@ export function serveSignaling(server: ServerContext, options: SignalingOptions)
         case "session.sync": {
           const { since } = message.payload as SignalingPayloads["session.sync"]["request"];
           const state = await media.state(session.workspace, session.call);
+          if (state.over) throw new SignalingFailure("not_found", "This call is over.", "stale_session");
+          if (state.endpoints.get(session.endpoint) !== session.connectionEpoch)
+            throw new SignalingFailure("forbidden", "This device left or opened a newer session.", "stale_session");
           if (since !== undefined && state.mediaEpoch === epoch && since <= state.mediaVersion) {
             const changed = await media.changesAfter(session.workspace, session.call, since, state);
             const changes = changed(session.endpoint, since, session.known);

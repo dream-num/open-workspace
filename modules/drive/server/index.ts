@@ -16,7 +16,7 @@ import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
-import { callOf, ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
+import { callOf, ConfirmedActChanged, confirmedActOf, contextFor, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -215,7 +215,7 @@ export const files: ServerModule = {
      * Changes one entry by the catalog's rules and stores the outcome, after asking what each field needs: a star
      * and an opening are the caller's own marks, a name is editing, a new folder is moving there, Trash is trashing.
      */
-    async function change(caller: Caller, id: string, patch: FilePatch, hold?: Parameters<typeof prepareMove>[5]) {
+    async function change(caller: Caller, id: string, patch: FilePatch, hold?: Parameters<typeof prepareMove>[5], checkMark?: (store: FilesRepository) => Promise<void>) {
       const { workspace, user } = caller;
       const { starred, openedAt, ...fields } = patch;
       const marking = "starred" in patch || "openedAt" in patch;
@@ -229,6 +229,7 @@ export const files: ServerModule = {
         required.push("edit");
       }
       await repository.atomically(async (store) => {
+        if (checkMark) await checkMark(store);
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
         await changeEntry(store, caller, id, fields, required, move);
@@ -670,8 +671,21 @@ export const files: ServerModule = {
         },
       };
     };
+    const starOnly = (input: Record<string, unknown>) => input.starred !== undefined && input.name === undefined && input.folder === undefined && input.content === undefined;
+    const starAct = async (input: Record<string, unknown>, caller: Caller, store: FilesRepository) => {
+      const id = String(input.id);
+      const catalog = await store.catalog(caller.workspace, [id]);
+      const file = catalog.find(entry => entry.id === id);
+      if (!file) throw new WorkspaceError("not_found", "There is no such file.");
+      const act = await updateAct(input, caller.workspace, file, undefined, []);
+      return { ...act, bound: { ...act.bound, owner: file.owner, drive: driveIdOf(catalog, id) ?? null, trashed: isTrashed(catalog, file) } };
+    };
     const resolvedUpdate = async (input: Record<string, unknown>, context: ExecutionContext): Promise<ConfirmedAct> => {
       const caller = callerOf(context);
+      if (starOnly(input)) {
+        await access.check(caller, String(input.id), "read");
+        return starAct(input, caller, repository);
+      }
       const file = await allowed(caller, String(input.id), "read");
       const folder = input.folder === undefined ? undefined : input.folder === null ? null : await allowed(caller, String(input.folder), "read");
       const gains = folder === undefined ? [] : await gained(context, file.id, folder?.id ?? null);
@@ -830,7 +844,8 @@ export const files: ServerModule = {
             if (JSON.stringify(boundGains(now)) !== JSON.stringify(decided)) throw new MoveGivesOtherwise(now);
           } : undefined;
         try {
-          return described(await change(caller, id, patch, hold));
+          const checkMark = confirmed && starOnly(input) ? async (store: FilesRepository) => holdToConfirmed(context, await starAct(input, caller, store)) : undefined;
+          return described(await change(caller, id, patch, hold, checkMark));
         } catch (error) {
           if (!(error instanceof MoveGivesOtherwise)) throw error;
           // Decided as a move that shares with nobody, it is now another act: the call made again is decided as that.

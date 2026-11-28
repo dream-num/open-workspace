@@ -1,25 +1,36 @@
 import { useState } from "react";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { SetupStepProps } from "@open-workspace/client-core/setup";
 import { setupCapabilities } from "@open-workspace/core/setup";
-import { useAgent } from "./agent-store";
+import type { AgentFace } from "@open-workspace/copilot-contracts";
+import { FaceControls } from "./FaceControls";
+import { changeAgent, loadAgent, useAgent } from "./agent-store";
 import { AgentFaceView } from "./face";
 import "./copilot.css";
 
 export default function SetupAgent({ step, done, later }: SetupStepProps) {
   const t = useT();
   const { agent, error } = useAgent();
+  const [draft, setDraft] = useState<{ face: AgentFace; version: number }>();
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
 
-  async function keep() {
+  const face = draft?.face ?? agent?.face;
+  const changed = draft && agent && (draft.face.shape !== agent.face.shape || draft.face.color !== agent.face.color || draft.face.eyes !== agent.face.eyes);
+
+  async function keep(saveFace: boolean) {
     setSaving(true);
     setFailure("");
     try {
+      if (saveFace && changed) await changeAgent({ face: draft.face }, draft.version);
       await callCapability(setupCapabilities.finishAgent.id, {});
       done();
     } catch (reason) {
+      if (reason instanceof CapabilityRefusal && reason.code === "conflict") {
+        setDraft(undefined);
+        await loadAgent(true);
+      }
       setFailure(reason instanceof Error ? reason.message : String(reason));
       setSaving(false);
     }
@@ -28,17 +39,21 @@ export default function SetupAgent({ step, done, later }: SetupStepProps) {
   return <section className="setup-step">
     <h1>{t("copilot.setup.agent.title")}</h1>
     <p className="setup-lead">{t("copilot.setup.agent.description")}</p>
-    {agent && <>
-      <AgentFaceView face={agent.face} seed={agent.id} size={96} label={agent.label} still={agent.state === "suspended"}/>
+    {agent && face && <>
       <h2>{agent.name}</h2>
       <p className="setup-note">{t("copilot.setup.agent.character", { persona: t(`copilot.persona.${agent.persona}`) })}</p>
+      <div className="cp-setup-appearance">
+        <AgentFaceView face={face} seed={agent.id} size={96} label={agent.label} still={agent.state === "suspended"}/>
+        <FaceControls face={face} first={agent.firstFace} onChange={face => setDraft({ face, version: draft?.version ?? agent.version })} disabled={saving || agent.state === "suspended"}/>
+      </div>
     </>}
     {!agent && !error && <p role="status">{t("copilot.loading")}</p>}
     {step.waitingFor.length > 0 && <p className="setup-note">{t("copilot.setup.agent.waiting")}</p>}
     {(error || failure) && <p className="setup-error" role="alert">{error || failure}</p>}
     <div className="setup-actions">
       {later && <button type="button" onClick={later} disabled={saving}>{t("workspace.setup.later")}</button>}
-      <button type="button" className="primary" onClick={() => void keep()} disabled={!agent || saving}>{t("copilot.setup.agent.keep")}</button>
+      {changed && <button type="button" onClick={() => void keep(false)} disabled={saving}>{t("copilot.setup.agent.skipChanges")}</button>}
+      <button type="button" className="primary" onClick={() => void keep(true)} disabled={!agent || saving}>{t("copilot.setup.agent.keep")}</button>
     </div>
   </section>;
 }

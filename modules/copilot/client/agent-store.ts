@@ -29,9 +29,9 @@ export function useAgent() {
   return current;
 }
 
-export async function changeAgent(change: Omit<AgentChange, "expectedVersion">) {
-  if (!agent) throw new Error("The agent is not read yet.");
-  const next = await callCapability<AgentView>("copilot.agent.update", { ...change, expectedVersion: agent.version });
+export async function changeAgent(change: Omit<AgentChange, "expectedVersion">, expectedVersion = agent?.version) {
+  if (expectedVersion === undefined) throw new Error("The agent is not read yet.");
+  const next = await callCapability<AgentView>("copilot.agent.update", { ...change, expectedVersion });
   set(next);
   return next;
 }

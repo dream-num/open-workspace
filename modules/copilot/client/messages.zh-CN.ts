@@ -13,6 +13,7 @@ export default {
   "copilot.setup.agent.description": "这是你的智能体的名字、性格和外形。每位团队成员都有自己的智能体。",
   "copilot.setup.agent.character": "性格：{persona}",
   "copilot.setup.agent.waiting": "选择主模型后，即可与你的智能体交谈。",
+  "copilot.setup.agent.skipChanges": "跳过更改",
   "copilot.setup.agent.keep": "保留此身份并继续",
   "copilot.app.copilot.name": "智能助手",
   "copilot.app.copilot.panel": "询问智能助手",

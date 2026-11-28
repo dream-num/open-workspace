@@ -303,3 +303,7 @@
 .cp-setup-help { min-width: 0; }
 .cp-setup-help .cp-conversation { min-height: 320px; }
 .cp-ask-input { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+
+.cp-setup-appearance { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
+.cp-setup-appearance .cp-face-controls { min-width: 0; }
+@media (max-width: 600px) { .cp-setup-appearance { grid-template-columns: minmax(0, 1fr); } }

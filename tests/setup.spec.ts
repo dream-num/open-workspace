@@ -30,14 +30,14 @@ async function freePort() {
 }
 
 /** A workspace server nobody set up yet, serving the built page, and the link it printed. */
-async function freshServer(modules = WITH_AI) {
+async function freshServer(modules = WITH_AI, worker = "off") {
   const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_DATABASE_URL) : undefined;
   const data = await mkdtemp(join(tmpdir(), "workspace-setup-browser-"));
   const port = await freePort(), origin = `http://127.0.0.1:${port}`;
   const child: ChildProcess = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "apps/api/src/main.ts"], {
     env: {
       ...process.env, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: origin, WORKSPACE_AUTH: "accounts", WORKSPACE_WEB_ROOT: "dist",
-      WORKSPACE_MODULES: modules, WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+      WORKSPACE_MODULES: modules, WORKSPACE_WORKER: worker, WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
       ...(postgres && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database() }),
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -145,6 +145,42 @@ test("SUT-02: with only Drive and Office the workspace opens after the administr
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Open the workspace" }).click();
     await expect(page).toHaveURL(`${server.origin}/#/`);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("SUT-10: the first administrator creates the two samples without a model and opens both native editors", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const server = await freshServer(`${CORE},files,drive,office,exchange,covers,features`, "embedded");
+  try {
+    await page.goto(server.link, { waitUntil: "domcontentloaded" });
+    await makeAdministrator(page);
+    const samples = page.getByRole("region", { name: "Samples in My Drive" });
+    const create = samples.getByRole("button", { name: "Create sample files" });
+    await expect(create).toBeVisible();
+    await testInfo.attach("first-day-before", { body: await page.screenshot(), contentType: "image/png" });
+    await create.click();
+    const guide = samples.getByRole("link", { name: "Getting-started document" });
+    const checklist = samples.getByRole("link", { name: "Setup checklist sheet" });
+    await expect(guide).toBeVisible({ timeout: 30_000 });
+    const first = await guide.getAttribute("href"), second = await checklist.getAttribute("href");
+    expect(first).not.toEqual(second);
+    await testInfo.attach("first-day-samples", { body: await page.screenshot(), contentType: "image/png" });
+    const screen = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(checklist).toBeInViewport();
+    expect(await samples.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await testInfo.attach("first-day-phone", { body: await page.screenshot(), contentType: "image/png" });
+    if (screen) await page.setViewportSize(screen);
+    await guide.click();
+    await expect(page).toHaveTitle(/Getting started \(sample\)/);
+    await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    await page.goBack();
+    await expect(checklist).toHaveAttribute("href", second!);
+    await checklist.click();
+    await expect(page).toHaveTitle(/Setup checklist \(sample\)/);
+    await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
   } finally {
     await server.stop();
   }

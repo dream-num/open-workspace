@@ -21,7 +21,8 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
   const reads = ["access", "config", "organization"];
   const files = catalog(database, reads);
   const checklist = catalog(database, [...reads, "identity", "models", "setup"], true);
-  return { ...files, checklistTransaction: checklist.atomically };
+  const minutes = catalog(database, [...reads, "identity", "minutes", "recording", "transcription"], true);
+  return { ...files, checklistTransaction: checklist.atomically, minutesDocumentTransaction: minutes.atomically };
 }
 
 /** Only a checklist commit also holds the stores behind the registered setup probes, in the standard lock order. */
@@ -38,6 +39,13 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     },
     async withdrawFirstDay(on, workspace, user) {
       await on.query("INSERT INTO drive_first_day_withdrawals (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [workspace, user]);
+    },
+    async minutesDocument(on, workspace, user, summary, revision) {
+      return (await on.query<{ file_id: string }>("SELECT file_id FROM drive_minutes_documents WHERE workspace_id=$1 AND user_id=$2 AND summary_id=$3 AND revision=$4",
+        [workspace, user, summary, revision])).rows[0]?.file_id;
+    },
+    async rememberMinutesDocument(on, workspace, user, summary, revision, file) {
+      await on.query("INSERT INTO drive_minutes_documents (workspace_id,user_id,summary_id,revision,file_id) VALUES ($1,$2,$3,$4,$5)", [workspace, user, summary, revision, file]);
     },
     async firstDayPair(on, workspace, user) {
       return (await on.query<FirstDayPair>("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rows[0];
@@ -98,7 +106,7 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       return ((await on.query("UPDATE files SET owner = $1 WHERE workspace_id = $2 AND id = $3", [owner, workspace, id])).rowCount ?? 0) > 0;
     },
     async taken(on, ids) {
-      const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1) UNION ALL SELECT guide FROM drive_first_day_files WHERE guide = ANY($1) UNION ALL SELECT checklist FROM drive_first_day_files WHERE checklist = ANY($1)", [ids])).rows.map((row) => row.id));
+      const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1) UNION ALL SELECT guide FROM drive_first_day_files WHERE guide = ANY($1) UNION ALL SELECT checklist FROM drive_first_day_files WHERE checklist = ANY($1) UNION ALL SELECT file_id FROM drive_minutes_documents WHERE file_id = ANY($1)", [ids])).rows.map((row) => row.id));
       return ids.filter((id) => found.has(id));
     },
     // The content goes with its entry by the constraint between them.

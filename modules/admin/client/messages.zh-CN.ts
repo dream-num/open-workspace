@@ -1148,4 +1148,11 @@ export default {
   "admin.audit.taskOf": "任务 {id}",
   "admin.audit.operationOf": "操作 {id}",
   "admin.audit.grantOf": "授权 {id}",
+  "admin.setup.title": "设置你的工作区",
+  "admin.setup.lead": "剩余步骤：{count} 个。你已输入的内容都会保留。",
+  "admin.setup.todo": "待完成",
+  "admin.setup.later": "稍后处理",
+  "admin.setup.waitingFor": "等待：{steps}",
+  "admin.setup.dismiss": "忽略",
+  "admin.setup.continue": "继续",
 } satisfies Record<string, string>;

@@ -3,7 +3,7 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
-import type { MeetingSummary, RecordingView, Transcript, TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import { minutesDocumentCommand, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
 
 export function RecordingTime({ segment, recording, play }: {
@@ -22,6 +22,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(false), [id, setId] = useState<string>();
+  const [nativeEditor, setNativeEditor] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const [draft, setDraft] = useState<{ item: number; revision: number; text: string }>();
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
@@ -30,6 +31,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
     mounted.current = true;
     void serverStatus().then(async status => {
       if (!live || !status?.modules || !("minutes" in status.modules)) return;
+      setNativeEditor("exchange" in status.modules);
       const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id });
       if (live) { setId(found.summary); setAvailable(Boolean(found.summary || found.canGenerate)); }
     }).catch(() => { /* An unavailable optional module contributes no reader. */ });
@@ -49,6 +51,15 @@ export function RecordingMinutes({ transcript, recording, play }: {
     try {
       await callCapability("minutes.summary.edit", { summary: id, expectedRevision: draft.revision, item: draft.item, text: draft.text });
       if (mounted.current) setDraft(undefined);
+    } catch (error) { if (mounted.current) setProblem(errorText(error)); }
+    finally { if (mounted.current) { setPending(false); read.refresh(); } }
+  }
+  async function createDocument() {
+    const minutes = read.result;
+    if (!minutes?.you?.createDocument || pending) return;
+    setPending(true); setProblem(undefined);
+    try {
+      await callCapability(minutesDocumentCommand.id, { summary: minutes.id, expectedRevision: minutes.revision });
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) { setPending(false); read.refresh(); } }
   }
@@ -85,6 +96,8 @@ export function RecordingMinutes({ transcript, recording, play }: {
             return <RecordingTime key={cite.segmentId} segment={segment} recording={recording} play={play}/>;
           })}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
+      {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
+      {nativeEditor && minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
       {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}
     </>}
   </section>;

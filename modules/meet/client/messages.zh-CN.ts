@@ -168,6 +168,8 @@ export default {
   "meet.minutes.cancel": "取消",
   "meet.minutes.edited": "已编辑",
   "meet.minutes.unconfirmed": "负责人和截止日期待确认。",
+  "meet.minutes.createDoc": "创建私人文档",
+  "meet.minutes.openDoc": "打开会议纪要文档",
   "meet.minutes.download": "下载 Markdown",
   "meet.minutes.title": "会议纪要",
   "meet.minutes.destination": "工作区的文本模型将读取转写片段来起草会议纪要。",

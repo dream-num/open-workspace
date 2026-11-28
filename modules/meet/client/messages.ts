@@ -166,6 +166,8 @@ export default {
   "meet.minutes.cancel": "Cancel",
   "meet.minutes.edited": "Edited",
   "meet.minutes.unconfirmed": "Owner and due date await confirmation.",
+  "meet.minutes.createDoc": "Create private Doc",
+  "meet.minutes.openDoc": "Open minutes document",
   "meet.minutes.download": "Download Markdown",
   "meet.minutes.title": "Meeting minutes",
   "meet.minutes.destination": "Your workspace’s text model will receive the transcript passages to draft these minutes.",

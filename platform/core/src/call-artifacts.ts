@@ -64,7 +64,7 @@ export interface MeetingSummary {
   revision: number;
   structuredResult: SummaryItem[];
   documentRef?: ResourceRef;
-  you?: { edit: boolean; export: boolean };
+  you?: { edit: boolean; export: boolean; createDocument?: boolean };
 }
 
 const id = { type: "string", minLength: 1 };
@@ -73,6 +73,14 @@ const text = { type: "string" };
 function object(properties: Record<string, JsonSchema>, required: string[] = Object.keys(properties)): JsonSchema {
   return { type: "object", properties, required };
 }
+/** The native document is made from this checked source; no meeting text travels in a queued command. */
+export const minutesDocumentCommand = {
+  id: "office.minutes.create",
+  input: { type: "object", properties: { summary: { ...id, maxLength: 256 }, expectedRevision: { type: "integer", minimum: 1 } }, required: ["summary", "expectedRevision"], additionalProperties: false },
+  output: object({ file: id }),
+} as const;
+export type MinutesDocumentRequest = { summary: string; expectedRevision: number };
+
 const array = (items: JsonSchema) => ({ type: "array", items });
 const resource = object({ workspace: id, type: id, id, source: object({ connection: id, id }) }, ["workspace", "type", "id"]);
 const span = { startMs: number, endMs: number };
@@ -86,7 +94,7 @@ export const transcriptSchema = object({
   you: object({ export: { type: "boolean" } }),
 }, ["id", "recordingRef", "sourceRevision", "state", "language", "revision", "segments"]);
 export const summarySchema = object({
-  id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" } }),
+  id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" }, createDocument: { type: "boolean" } }, ["edit", "export"]),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     edited: object({ by: id, at: number }),

@@ -1,9 +1,11 @@
+import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { minutesDocumentTool } from "./minutes-document.ts";
 import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, DOCUMENTS, FIRST_DAY_FILES } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, FIRST_DAY_FILES, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -81,7 +83,7 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [MINUTES_DOCUMENTS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -294,6 +296,8 @@ export const office: ServerModule = {
     const reopen = firstDay && tasks ? liveChecklists({ files: firstDay, documents, collaboration: main, tasks, events, license,
       setup: () => services.find(SETUP), identity: () => services.find(IDENTITY) }) : undefined;
     const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, setup: () => services.find(SETUP), reopen }) : [];
-    return { capabilities: [...queued, ...own, ...review, ...samples] };
+    const minutes = services.find(MINUTES_DOCUMENTS);
+    const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
+    return { capabilities: [...queued, ...own, ...review, ...samples, ...meetingDocuments] };
   },
 };

@@ -81,6 +81,7 @@ async function seeded() {
   // A person already deleted the guide. Its enrollment still identifies the original sheet.
   await files.claimFirstDayPair("default", "u-ada", { guide: "deleted-guide", checklist: "sheet" });
   await files.withdrawFirstDay("default", "skipped-samples");
+  await files.rememberMinutesDocument("default", "u-ada", "meeting-notes", 4, "deleted-minutes-doc");
   const accounts = sqliteAccounts(database);
   const now = 1_795_178_678_700;
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
@@ -301,7 +302,7 @@ function expectedTables() {
     { table: "models_connections", rows: 1 }, { table: "models_models", rows: 1 }, { table: "models_defaults", rows: 1 }, { table: "models_uses", rows: 1 },
     { table: "models_usage", rows: 2 }, { table: "models_features", rows: 1 }, { table: "models_feature_arrivals", rows: 1 }, { table: "models_feature_moves", rows: 0 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
-    { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 },
+    { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 },
@@ -404,6 +405,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
+  assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
+  assert.equal(await moved.minutesDocument("other", "u-ada", "meeting-notes", 4), undefined);
+  assert.deepEqual(await moved.taken(["deleted-minutes-doc"]), ["deleted-minutes-doc"]);
   assert.deepEqual(await moved.firstDayPair("default", "u-ada"), { guide: "deleted-guide", checklist: "sheet" });
   assert.equal(await moved.firstDayWithdrawn("default", "skipped-samples"), true);
   assert.equal(await moved.claimFirstDayPair("default", "skipped-samples", { guide: "new-guide", checklist: "new-sheet" }), false);

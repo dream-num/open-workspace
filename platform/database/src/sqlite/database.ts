@@ -14,7 +14,8 @@ import type { Migration } from "../schema/migration.ts";
 
 export function openDatabase(directory: string, migrations: Migration[]) {
   mkdirSync(directory, { recursive: true });
-  const database = new Database(resolve(directory, "workspace.sqlite"));
+  // A separate worker can hold the writer during an API statement. Bound the native wait on this synchronous connection.
+  const database = new Database(resolve(directory, "workspace.sqlite"), { timeout: 250 });
   // Readers do not wait for the one writer, and a write survives a crash.
   database.pragma("journal_mode = WAL");
   database.pragma("foreign_keys = ON");

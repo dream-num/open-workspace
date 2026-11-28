@@ -159,7 +159,8 @@ export const usage = `Open Workspace from a terminal.
   setup <link> --name <name> --email <address> --organization <name> --password-stdin
                                   Make the first administrator from the link the server printed, as the set-up
                                   page does; this terminal then works as them until login or logout. Also
-                                  --ui-locale, --format-locale and --time-zone. setup alone lists what is left.
+                                  --ui-locale, --format-locale and --time-zone. setup alone lists what is left;
+                                  setup --password-stdin chooses the password again if it was refused.
   logout                          Take this terminal's access back.
   status | whoami [--json]        Where this terminal is signed in, as whom, with what, and until when you
                                   trust it, if you chose to when you confirmed its sign-in.
@@ -405,6 +406,14 @@ async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
  */
 async function setup(terminal: Terminal, args: string[], server: string, json: boolean) {
   const link = args[0] && !args[0].startsWith("--") ? args.shift()! : undefined;
+  if (!link && flag(args, "--password-stdin")) {
+    // Going on where a set-up stopped: the account is made, and its password is chosen on the session kept (SET-053).
+    const kept = await loadSetup(terminal);
+    if (!kept) throw usageError("No set-up is kept in this terminal. Give the link the server printed: setup <link> …");
+    await choosePassword(terminal, { server: kept.server, setup: kept }, (await terminal.stdin?.() ?? "").replace(/\r?\n$/, ""));
+    terminal.out(`The administrator's password is chosen. This terminal works as them at ${kept.server} until open-workspace login or logout.`);
+    return exitCodes.ok;
+  }
   if (!link) {
     const view = await run(terminal, await sessionOf(terminal, server), setupCapabilities.get.id, {}) as SetupView;
     if (json) { terminal.out(JSON.stringify(view, null, 2)); return exitCodes.ok; }
@@ -430,23 +439,27 @@ async function setup(terminal: Terminal, args: string[], server: string, json: b
   const cookie = opened.headers.getSetCookie().map((value) => value.split(";")[0]).find((value) => /^(__Host-)?ow_session=./.test(value));
   if (!cookie) throw new CliError("failed: The server started no session for the set-up.", exitCodes.failed);
   const session: Session = { server: origin, setup: { server: origin, cookie } };
+  // Kept at once, so that the set-up goes on from this terminal whatever refuses next: the link works only once.
+  await saveSetup(terminal, session.setup!);
   const made = await run(terminal, session, setupCapabilities.administrator.id, {
     name, email, organization,
     ...Object.fromEntries((["uiLocale", "formatLocale", "timeZone"] as const).map((field) => [field, argument(args, `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`)]).filter(([, value]) => value)),
   });
-  // The password as the sign-in page chooses one: a route, so that it is no capability's input.
-  const chosen = await send(terminal, session, accountPassword, { method: "PUT", body: JSON.stringify({ password }), headers: { "Content-Type": "application/json", Accept: "application/json" } });
-  if (!chosen.ok) {
-    const body = await json_(chosen) as { message?: string };
-    throw new CliError(`invalid_input: ${body.message ?? "The password was not taken."}`, exitCodes.invalid_input, { hint: "The account is made and has no way in yet: get a recovery link for it on the server's machine and choose a password there." });
-  }
-  // Saved only once it worked, and in place of no app's sign-in: `login` replaces it, `logout` removes it.
-  await saveSetup(terminal, session.setup!);
+  await choosePassword(terminal, session, password);
   if (json) terminal.out(JSON.stringify(made, null, 2));
   else terminal.out(`${email} administers ${(made as { organization: { name: string } }).organization.name} at ${origin}. This terminal works as them until open-workspace login or logout; open-workspace setup lists what is left.`);
   return exitCodes.ok;
 }
 const json_ = (response: Response) => response.json().catch(() => ({}));
+
+/** The administrator's password, as the sign-in page chooses one: a route, so that it is no capability's input. */
+async function choosePassword(terminal: Terminal, session: Session, password: string) {
+  const chosen = await send(terminal, session, accountPassword, { method: "PUT", body: JSON.stringify({ password }), headers: { "Content-Type": "application/json", Accept: "application/json" } });
+  if (chosen.ok) return;
+  const body = await json_(chosen) as { message?: string };
+  throw new CliError(`invalid_input: ${body.message ?? "The password was not taken."}`, exitCodes.invalid_input,
+    { hint: "The account is made and kept in this terminal: choose another password with open-workspace setup --password-stdin." });
+}
 
 /**
  * A refusal, with the exit code of its kind (X2), said as `code: message` with what to do next (AGF-019): the server's

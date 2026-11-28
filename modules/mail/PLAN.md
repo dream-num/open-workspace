@@ -81,7 +81,9 @@ Needs: E2, W14; E5 for the switch on the internet. [Decision 0046](../../docs/de
 3. The import's capabilities and events, the credential sealed and erased, the task on W14, counts per folder from the source's `STATUS` and the target's `Email/query`, failures without content, running again or retrying the failed only, the person told, the audit
 4. Admin › Apps › Mail › Bring mail in, and the guide for switching MX over
 
-Proves: MAT-11 to MAT-15.
+[The native qualification](../../services/mail-import/README.md) verifies the original bytes, folders, arrival, marks, interrupted export and a later incremental pass on Stalwart and Vandelay. The optional engine resolves identical folder entries by their stable IMAP object IDs. Per-folder task progress, target identity reconciliation, administration, cutover, and erasure are pending.
+
+Proves: MAT-11 to MAT-15 as the package is completed.
 
 ## E6 and E7: later
 

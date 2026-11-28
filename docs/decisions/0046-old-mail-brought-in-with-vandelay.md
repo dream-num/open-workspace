@@ -23,6 +23,10 @@ The alternatives:
 3. **The mail module owns the import.** Admin's page, the capabilities `mail.import.*` and their events, the credential sealed and erased at the end, the task on W14 that drives the runs, the counts per folder read from the source (`STATUS`) and the target (`Email/query`), the person told, the audit without content, the hold on what may be retried, and the end that erases the archive.
 4. **Calendars and contacts are not brought in through Stalwart.** They live in the workspace's own database (decision 0029, the contacts module) and get their own imports.
 
+## Qualification on 2026-11-28
+
+The official 1.0.8 macOS ARM64 binary, under MIT or Apache-2.0, passed the read-only source, MIME integrity, arrival date, mark retention and incremental copy checks against an actual Stalwart 1.2.0 IMAP source and JMAP target. A single source email in two folders produced two target email IDs with stock export. The [optional copy engine and repeatable qualification](../../services/mail-import/README.md) use each source's stable IMAP identity to assemble its target folders. A real kill after the first target commit resumed without a duplicate. Native report lines contain object-level counts; task-level per-folder progress and proving identity against pre-existing target mail remain open.
+
 ## Consequences
 
 - The roadmap gets package E8, after E2 for the target mailboxes and Web Mail; its switch-over scenario runs on E5's deployment with mail on the internet.

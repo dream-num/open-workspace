@@ -10,7 +10,7 @@ import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./c
 import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { editorTheme } from "./theme";
-import { capability, providerId } from "@open-workspace/client-core/surface";
+import { documentSurface } from "./doc-surface";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
@@ -80,18 +80,8 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     return {
       api: univerAPI, document, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
-      surface: saved => {
-        const provider = providerId("office", kind);
-        const range = selections.getActiveTextRange();
-        if (!range || range.startOffset === range.endOffset) {
-          return { providerId: provider, contentRefs: [capability("office.doc.read", { id: file.id }, "The text of the open document")] };
-        }
-        const selection = { start: range.startOffset, end: range.endOffset, ...(range.segmentId ? { segment: range.segmentId } : {}) };
-        const revision = together ? model?.getRev() : saved.revision;
-        return { providerId: provider, selection, contentRefs: saved.current && revision !== undefined
-          ? [capability("office.doc.read", { id: file.id, range: { ...selection, revision } }, "The selected document text")]
-          : [] };
-      },
+      // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
+      surface: saved => documentSurface(kind, file.id, selections.getActiveTextRange(), saved && together ? model?.getRev() : undefined),
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {
         const range = selections.getActiveTextRange();

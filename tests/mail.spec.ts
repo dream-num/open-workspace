@@ -4,6 +4,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import { vacationPage } from "./support/vacation-page";
 import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
 import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
@@ -712,16 +713,37 @@ test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a 
 test("MAT-16: a member schedules, reloads and ends their personal vacation reply", async ({ browser }) => {
   const accounts = await prepareAccounts(browser, "Ada Lovelace");
   const [owner, ada] = accounts;
+  let addedBinding: string | undefined;
+  let restorePreferences: (() => Promise<void>) | undefined;
   try {
     await setting(owner, "mail.stalwart.mode", "test");
     await setting(owner, "mail.stalwart.url", await startStandIn());
     await setting(owner, "mail.stalwart.secret", SECRET);
     const members = await call<{ userId: string; name: string }[]>(owner, "organization.member.list");
     const user = members.find(member => member.name === "Ada Lovelace")!.userId;
-    await call(owner, "mail.admin.binding.set", { user, address: ALICE, bound: true });
-    const preferences = await call<{ preferences: { timeZone: { own?: { version: number } }; followDevice: { own?: { version: number } } } }>(ada, "localization.preferences.get");
-    await call(ada, "localization.preferences.update", { changes: { timeZone: { value: "America/New_York", expectedVersion: preferences.preferences.timeZone.own?.version ?? 0 },
-      followDevice: { value: false, expectedVersion: preferences.preferences.followDevice.own?.version ?? 0 } } });
+    const overview = await call<{ bindings: { user: string; address: string }[] }>(owner, "mail.admin.overview.get");
+    if (!overview.bindings.some(binding => binding.user === user && binding.address === ALICE)) {
+      await call(owner, "mail.admin.binding.set", { user, address: ALICE, bound: true });
+      addedBinding = user;
+    }
+    const before = (await call<LocalizationPreferencesView>(ada, "localization.preferences.get")).preferences;
+    const saved = (await call<LocalizationPreferencesView>(ada, "localization.preferences.update", { changes: {
+      timeZone: { value: "America/New_York", expectedVersion: before.timeZone.version },
+      followDevice: { value: false, expectedVersion: before.followDevice.version },
+    } })).preferences;
+    restorePreferences = async () => {
+      for (const field of ["timeZone", "followDevice"] as const) {
+        const value = before[field].own, expectedVersion = saved[field].version;
+        if (value !== undefined) await call(ada, "localization.preferences.update", { changes: { [field]: { value, expectedVersion } } });
+        else await call(ada, "localization.preferences.reset", { expectedVersions: { [field]: expectedVersion } });
+      }
+    };
     await vacationPage(ada, PAGE, ALICE);
-  } finally { await setting(owner, "mail.stalwart.mode", "off"); await closeAccounts(accounts); }
+  } finally {
+    try { await restorePreferences?.(); } finally {
+      if (addedBinding) await call(owner, "mail.admin.binding.set", { user: addedBinding, address: ALICE, bound: false }).catch(() => undefined);
+      await setting(owner, "mail.stalwart.mode", "off").catch(() => undefined);
+      await closeAccounts(accounts);
+    }
+  }
 });

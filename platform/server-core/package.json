@@ -73,6 +73,7 @@
     "./models": "./src/models.ts",
     "./module": "./src/module.ts",
     "./setup": "./src/setup.ts",
+    "./setup-session": "./src/setup-session.ts",
     "./notifications": "./src/notifications.ts",
     "./operations/backup": "./src/operations/backup.ts",
     "./operations/journal": "./src/operations/journal.ts",

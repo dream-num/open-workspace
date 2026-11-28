@@ -21,6 +21,8 @@ import { digestOfConfirmed, fingerprintOfAct, refOf, refusalWith, type Requests 
 import type { Act, ConfirmedAct, RequestRef } from "@open-workspace/core/request";
 import { principalLocalization, token, turnedOffReason, type RequestPrincipal } from "./module.ts";
 import { principalBrowser, type WithBrowser } from "./browsers.ts";
+import { principalSetup, type WithSetup } from "./setup-session.ts";
+import { setupSessionCapabilities } from "@open-workspace/core/setup";
 import { subjectOf, type LocalizationResolver } from "./localization.ts";
 
 /*
@@ -275,13 +277,16 @@ export interface ExecutionRecord {
  * has none: an adapter answers it as refused (`NO_ORGANIZATION` in module.ts).
  */
 export function contextFor(principal: RequestPrincipal, channel: ExecutionContext["channel"], requestId: string = randomUUID()): ExecutionContext {
-  const { user, kind, scopes, workspace, via } = principal;
+  const { user, kind, scopes, via } = principal;
+  // A set-up session works in the organization it sets up, before its person belongs to it (FR1).
+  const setup = (principal as WithSetup)[principalSetup];
+  const workspace = principal.workspace ? { id: principal.workspace.id, role: principal.workspace.role } : setup ? { id: setup.workspace, role: undefined } : undefined;
   if (!workspace) throw new WorkspaceError("forbidden", "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.", { detail: { resolution: "ask_admin" } });
   const localization = principal[principalLocalization];
   // A browser's proof belongs to the page's own requests: a program's way in never carries one (EN2).
   const browser = (principal as WithBrowser)[principalBrowser];
-  return { workspace: workspace.id, role: workspace.role, actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
-    ...(via ? { delegation: via } : {}),
+  return { workspace: workspace.id, ...(workspace.role ? { role: workspace.role } : {}), actor: { id: user.id, name: user.name, kind }, scopes, channel, requestId,
+    ...(via ? { delegation: via } : {}), ...(setup ? { setup: true as const } : {}),
     ...(localization ? { localization } : {}), ...(browser && !via && channel === "page" ? { browser } : {}) };
 }
 
@@ -525,7 +530,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     definitions: () => [...entries.values()].map(({ definition }) => definition),
 
     async catalog(context) {
-      const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope)));
+      const allowed = [...entries.values()].filter(({ definition }) => definition.requires.scopes.every((scope) => context.scopes.includes(scope))
+        && (!context.setup || setupSessionCapabilities.includes(definition.id)));
       const [off, administration] = await Promise.all([offFor(context), opened(context)]);
       return Promise.all(allowed.map(async ({ capability, definition }) => {
         const channels = channelsFor(definition, administration);
@@ -746,6 +752,10 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     const entry = entries.get(id);
     if (!entry) throw new WorkspaceError("not_found", `There is no capability ${id}.`);
     const { capability, definition, input: validInput } = entry;
+    // A set-up session makes the administrator and nothing else, on every channel (FR1).
+    if (caller.setup && !setupSessionCapabilities.includes(id)) {
+      throw new WorkspaceError("forbidden", "The set-up's session makes the administrator and does nothing else until they can sign in.", { hint: "Make the administrator with identity.setup.administrator and add their password or passkey, then sign in." });
+    }
     // Each call is its own, also one a capability makes in turn with its caller's context.
     caller = Object.assign({ ...withinTask(caller) }, { [callKey]: {} });
     // What a queued task was admitted with, before this call's own reach takes its place below.

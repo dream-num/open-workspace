@@ -14,6 +14,7 @@ import type { Identity } from "./identity.ts";
 import type { LocalizationResolver } from "./localization.ts";
 import type { Capability } from "./capabilities.ts";
 import type { ModelFeatureDeclaration, ModelUseDeclaration } from "./models.ts";
+import { principalSetup, type WithSetup } from "./setup-session.ts";
 
 /*
  * The server is put together from modules: document conversion is one, file covers another, and a meeting
@@ -248,6 +249,9 @@ declare module "fastify" {
 /** What someone who signed in and belongs to no organization is told when they reach for one's content. */
 export const NO_ORGANIZATION = "You are not a member of an organization in this workspace yet. Ask an administrator to invite you.";
 
+/** What a set-up session is told on every route: it makes the administrator and nothing else (FR1). */
+export const SETUP_ONLY = "The set-up's session makes the administrator and does nothing else until they can sign in.";
+
 /** The size up to which a route that takes a whole file's content accepts a body. */
 export const WHOLE_FILE = 64 * 1024 * 1024;
 
@@ -270,6 +274,7 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
   const allow = (module?: string) => (scope: Scope, programs?: ProgramRoute): preHandlerAsyncHookHandler => async (request, reply) => {
     const principal = await identity().identify(request.raw);
     if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
+    if ((principal as WithSetup)[principalSetup]) return reply.code(403).send({ code: "forbidden", message: SETUP_ONLY });
     if (!principal.workspace) return reply.code(403).send({ code: "forbidden", message: NO_ORGANIZATION });
     if (!principal.scopes.includes(scope)) return reply.code(403).send({ message: `This needs permission to ${scope}.` });
     if (!await isOn(module, principal.workspace.id)) return reply.code(403).send({ code: "not_enabled", message: turnedOffReason(module!) });
@@ -305,6 +310,7 @@ export function createContext(config: Config, app: FastifyInstance, identity: ()
     signedIn: () => async (request, reply) => {
       const principal = await identity().identify(request.raw);
       if (!principal) return reply.code(401).send({ message: "Sign in to use the workspace." });
+      if ((principal as WithSetup)[principalSetup]) return reply.code(403).send({ code: "forbidden", message: SETUP_ONLY });
       request.principal = await localized(principal);
     },
     async directory(name) {

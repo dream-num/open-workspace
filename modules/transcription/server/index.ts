@@ -1,5 +1,5 @@
 import { processingStates, transcriptSchema } from "@open-workspace/core/call-artifacts";
-import { ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -17,7 +17,7 @@ const read = { module: "transcription", version: 1, channels, requires: { scopes
 
 export const transcription: ServerModule = {
   manifest: { id: "transcription", version: "0.1.0", platform: PLATFORM_API,
-    requires: [ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [REGION_POLICY],
+    requires: [ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, TRANSCRIPTS, EVENTS, MODELS, TASKS], optional: [REGION_POLICY], provides: [MEETING_TRANSCRIPT_SOURCE],
     models: [{ id: speechUse, kind: "transcription", label: "Meeting transcription", description: "Recognize speech on recorded microphones and return its timestamps.",
       priority: "batch", sends: ["recordings"] }],
     aiFeatures: [{ id: "transcription.meetings", name: "Transcribe meeting recordings", description: "Sends recorded microphone audio to the organization's chosen speech model when someone requests a transcript.",
@@ -30,6 +30,7 @@ export const transcription: ServerModule = {
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), services.get(RECORDING_SPEECH_SOURCE), services.get(ARTIFACT_PERMISSIONS), models, tasks, services.get(EVENTS), services.find(REGION_POLICY));
+    services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.get });
     tasks.defineQueue({ name: "transcription", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
       breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind: processKind, queue: "transcription", description: "Transcribe the authorized recording one microphone at a time.",

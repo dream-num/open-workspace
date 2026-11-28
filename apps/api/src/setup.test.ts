@@ -333,6 +333,18 @@ for (const engine of engines) {
       assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: "another lantern orchard river", current: PASSWORD }, signedIn)).status, 200);
     });
 
+  test(`${engine}: the first set-up session expires with its 24-hour window (FR1)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), DRIVE_OFFICE);
+      context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      const begun = await server.begin((await server.link())!);
+      const who = server.sessionOf(begun);
+      assert.match(String(begun.headers["set-cookie"]), /Max-Age=86400(?:;|$)/);
+      assert.ok(await server.whoIs(who));
+      context.mock.timers.setTime(Date.now() + 24 * 60 * 60 * 1000 + 1);
+      assert.equal(await server.whoIs(who), null);
+    });
+
   test(`${engine}: a refused password, a reload and a new link all go on with the administrator's account (FR1, SET-053)`,
     { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
       const server = await workspace(context, await place(context, engine), DRIVE_OFFICE);

@@ -94,7 +94,7 @@ export interface OwnAccountsOptions {
   holderOf(request: FastifyRequest["raw"]): Promise<(SessionHolder & { token: string }) | undefined>;
   principalOf(holder: SessionHolder): Promise<{ principal: Principal }>;
   /** Starts a session: answers its cookie and the session's id. */
-  startSession(userId: string, now: number): Promise<{ cookie: string; id: string }>;
+  startSession(userId: string, now: number, lifetime?: number): Promise<{ cookie: string; id: string }>;
   setSessionWorkspace(sessionId: string, workspace: string): Promise<void>;
   /** The id a session's token is kept under. */
   sessionId(token: string): string;
@@ -477,7 +477,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const taken = await repository.takeAccountLink(link.hash, now);
         if (!taken?.userId) throw USED();
         // The session only makes the administrator: it joins no organization, and the step makes them its owner.
-        const session = await options.startSession(taken.userId, now);
+        const session = await options.startSession(taken.userId, now, SETUP_LINK_LIFE);
         // One set-up session at a time: whoever opened an earlier link is out, with what they left (FR1).
         await repository.removeSessionsOf(taken.userId, session.id);
         await withdrawLeftovers(now);

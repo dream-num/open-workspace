@@ -470,10 +470,10 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
 
   /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
-  async function startSession(userId: string, now: number) {
+  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE) {
     const token = randomBytes(32).toString("base64url");
-    await repository.putSession(sessionId(token), userId, now, now + SESSION_LIFE);
-    return { cookie: cookie(sessionCookie, token, { seconds: SESSION_LIFE / 1000, secure }), id: sessionId(token) };
+    await repository.putSession(sessionId(token), userId, now, now + lifetime);
+    return { cookie: cookie(sessionCookie, token, { seconds: lifetime / 1000, secure }), id: sessionId(token) };
   }
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
   const selfKept = own ? ownAccounts({

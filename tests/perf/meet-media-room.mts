@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { test } from "node:test";
@@ -19,7 +19,13 @@ function workers() {
   const ticks = process.platform === "linux" ? Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" })) : 0;
   return execFileSync("ps", ["-Ao", "pid=,ppid=,time=,rss=,comm="], { encoding: "utf8" }).split("\n").flatMap(line => {
     const row = /^\s*(\d+)\s+(\d+)\s+([\d:.\-]+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (!row || Number(row[2]) !== process.pid || !row[5].endsWith("mediasoup-worker")) return [];
+    if (!row || Number(row[2]) !== process.pid) return [];
+    // Linux truncates ps comm to 15 bytes. Read the executable of this process’s children.
+    let executable = row[5];
+    if (process.platform === "linux") {
+      try { executable = readlinkSync(`/proc/${row[1]}/exe`); } catch { return []; }
+    }
+    if (!executable.endsWith("mediasoup-worker")) return [];
     let seconds = row[3].split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
     if (ticks) {
       const stat = readFileSync(`/proc/${row[1]}/stat`, "utf8");

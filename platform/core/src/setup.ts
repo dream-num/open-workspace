@@ -74,12 +74,13 @@ export interface SetupView {
 
 /** The first-day page and programs use the actual file ids in the caller's personal Drive. */
 export type FirstDaySamples =
-  | { state: "new" | "withdrawn"; guide?: never; checklist?: never; checklistUpdates?: never }
-  | { state: "active"; guide?: string; checklist?: string; checklistUpdates?: "snapshot" };
+  | { state: "new" | "withdrawn"; guide?: never; checklist?: never; checklistUpdates?: never; setupAvailable?: never }
+  | { state: "active"; guide?: string; checklist?: string; checklistUpdates?: "snapshot" | "paused"; setupAvailable?: true };
 
 const sampleInput = { type: "object", properties: {}, additionalProperties: false } as const;
 const sampleFields = {
-  checklistUpdates: { const: "snapshot", description: "The installed collaboration adapter cannot verify a private checklist and commit its new revision together. Read admin.setup.get for current steps." },
+  checklistUpdates: { enum: ["snapshot", "paused"], description: "Snapshot means this collaborative editor cannot guard its save. Paused means this caller’s sheet no longer qualifies for automatic updates." },
+  setupAvailable: { const: true, description: "The signed-in person can open Admin Setup for current steps when this sheet cannot update." },
   guide: { type: "string", minLength: 1, description: "The accessible getting-started document's id in personal Drive." },
   checklist: { type: "string", minLength: 1, description: "The accessible setup checklist sheet's id in personal Drive." },
 };
@@ -89,8 +90,8 @@ const withdrawnSamples = {
 const sampleView = (states: FirstDaySamples["state"][]): JsonSchema => ({
   type: "object", required: ["state"], additionalProperties: false, properties: { state: { enum: states }, ...sampleFields },
   if: { properties: { state: { enum: ["new", "withdrawn"] } } },
-  then: { properties: { guide: false, checklist: false, checklistUpdates: false } },
-  dependencies: { checklistUpdates: ["checklist"] },
+  then: { properties: { guide: false, checklist: false, checklistUpdates: false, setupAvailable: false } },
+  dependencies: { checklistUpdates: ["checklist"], setupAvailable: ["checklistUpdates"] },
 });
 const sampleOperation = {
   version: 1, module: "drive", execution: "inline", openWorld: false, idempotent: true,

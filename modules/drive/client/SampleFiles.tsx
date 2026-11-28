@@ -53,7 +53,8 @@ function PersonalSamples() {
   if (!view && !error) return null;
   return <section aria-label={t("drive.setup.samples")}>
     <h2>{t("drive.setup.samples")}</h2>
-    {view?.checklistUpdates === "snapshot" && <p>{t("drive.setup.sampleSnapshot")}</p>}
+    {view?.checklistUpdates && <p>{t(view.checklistUpdates === "snapshot" ? "drive.setup.sampleSnapshot" : "drive.setup.samplePaused")}
+      {view.setupAvailable && <> <a href="#/admin">{t("drive.setup.sampleAdminSteps")}</a></>}</p>}
     {error && <p role="alert" className="setup-error">{t(error)}</p>}
     <div className="setup-actions">
       {!view && <button onClick={() => { setError(""); setAttempt(value => value + 1); }}>{t("workspace.tryAgain")}</button>}

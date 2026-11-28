@@ -38,6 +38,9 @@ test("only active sets can return accessible sample ids, and withdrawal returns 
   assert.equal(await status("remove", { state: "withdrawn" }), 200);
   assert.equal(await status("remove", active), 400);
   assert.equal(await status("remove", { state: "withdrawn", guide: "old" }), 400);
+  assert.equal(await status("get", { state: "active", checklist: "s", checklistUpdates: "paused", setupAvailable: true }), 200);
+  assert.equal(await status("get", { state: "active", checklist: "s", setupAvailable: true }), 400);
+
 });
 
 test("only preparation reads administration and follows its channel policy", () => {

@@ -15,7 +15,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 
 interface ConversationView { id: string; kind: string; people: { id: string }[]; may: Record<string, { allowed: boolean; why?: string }> }
 interface Recipient { kind: string; id?: string; name: string; external?: boolean; conversationKind?: string }
-interface ChatMessage { id: string; text: string; thread?: string }
+interface ChatMessage { id: string; text: string; sender: { name: string }; thread?: string }
 
 const MATRIX_KEY = "chat-recipients-test-key";
 const support = (file: string) => fileURLToPath(new URL(`../../../tests/support/${file}`, import.meta.url));
@@ -83,12 +83,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(fromMcp.isError, false, fromMcp.text);
     assert.deepEqual(fromMcp.value, preview);
     assert.equal(await refused("chat.forward.preview", selection, grace), 404);
+    const send = { ...selection, operation: "forward-receipt-oneself", preview: preview.preview };
+    const forwarded = await ok<{ deliveries: { state: string; message: string }[] }>("chat.message.forward", send, ada);
+    assert.equal(forwarded.deliveries.length, 1);
+    assert.equal(forwarded.deliveries[0].state, "sent");
+    const replay = await tool<typeof forwarded>("chat_message_forward", send, ada);
+    assert.equal(replay.isError, false, replay.text);
+    assert.deepEqual(replay.value, forwarded);
+    const toGrace = { ...selection, recipients: [{ recipient: { kind: "member", id: "grace" } }] };
+    const gracePreview = await ok<typeof preview>("chat.forward.preview", toGrace, ada);
+    const partnerSend = await ok<typeof forwarded>("chat.message.forward", { ...toGrace, preview: gracePreview.preview, operation: "to-colleague-once" }, ada);
+    const directForReader = await ok<ConversationView>("chat.conversation.create", { kind: "direct", people: ["ada"] }, grace);
+    const shownTo = (actor: Headers) => ok<{ forwarded: { authorName: string; conversationName: string; sentAt: number; source?: unknown } }>("chat.message.get",
+      { conversation: directForReader.id, message: partnerSend.deliveries[0].message }, actor);
+    assert.equal((await shownTo(grace)).forwarded.authorName, note.sender.name);
+    assert.equal((await shownTo(grace)).forwarded.source, undefined);
+    assert.deepEqual((await shownTo(ada)).forwarded.source, { conversation: own.id, message: note.id });
+    const replacement = { ...selection, note: "Different note" };
+    const changed = await ok<typeof preview>("chat.forward.preview", replacement, ada);
+    assert.equal(await refused("chat.message.forward", { ...send, ...replacement, preview: changed.preview }, ada), 409);
     const reply = await tool<ChatMessage>("chat_message_send", { conversation: own.id, thread: note.id, text: "and the forecast" }, ada);
     assert.equal(reply.isError, false, reply.text);
     const listed = await ok<ConversationView[]>("chat.conversation.list", {}, ada);
     assert.equal(listed[0]?.id, own.id, "listed first once it holds anything");
     const found = await ok<{ results: ChatMessage[] }>("chat.message.search", { query: "quarterly" }, ada);
-    assert.deepEqual(found.results.map((entry) => entry.id), [note.id]);
+    assert.deepEqual(new Set(found.results.map((entry) => entry.id)), new Set([note.id, forwarded.deliveries[0].message, partnerSend.deliveries[0].message]));
 
     // Nobody else reads it, joins it, posts in it or is added to it, over either way in.
     assert.equal(await refused("chat.conversation.get", { conversation: own.id }, grace), 404);
@@ -104,7 +123,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await tool("chat_call_start", { conversation: own.id }, ada)).isError, true);
     assert.equal((await tool("chat_message_list", { conversation: own.id }, grace)).isError, true);
     assert.equal((await tool("chat_message_send", { conversation: own.id, text: "hi" }, grace)).isError, true);
-    assert.deepEqual((await ok<{ results: ChatMessage[] }>("chat.message.search", { query: "quarterly" }, grace)).results, []);
+    assert.deepEqual((await ok<{ results: ChatMessage[] }>("chat.message.search", { query: "quarterly" }, grace)).results.map(item => item.id), [partnerSend.deliveries[0].message]);
     assert.ok(!(await ok<ConversationView[]>("chat.conversation.list", {}, grace)).some((entry) => entry.id === own.id));
 
     // Recipients: Me first, then Ada's spaces and people of the organization; nothing outside before targets exist.

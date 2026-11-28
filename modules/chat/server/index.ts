@@ -110,7 +110,7 @@ export const chat: ServerModule = {
     const search = chatSearch(service, repository, provider);
     // Outside targets come from the identity module's connections once they have them (BR2); until then none.
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
-    const forward = chatForwarding({ chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url });
+    const forward = chatForwarding({ chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider));

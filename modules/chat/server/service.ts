@@ -276,6 +276,13 @@ export function createChat(deps: ChatDeps) {
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
     const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
     const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined);
+    const origins = await repository.forwardOrigins(context.workspace, readable.map(message => message.id));
+    const forwardSources = new Map(await Promise.all(origins.map(async ({ message, origin }) => {
+      const { conversationName, authorName, sentAt } = origin;
+      const link = { conversation: origin.conversation, message: origin.message };
+      const located = await service.locate(context, link);
+      return [message, { conversationName, authorName, sentAt, ...(located.message === "ok" ? { source: link } : {}) }] as const;
+    })));
     return stored.map((message): ChatMessage => {
       const record = contentOf(contents.get(message.editEvent ?? message.eventId));
       const thread = threads.find((entry) => entry.root === message.id);
@@ -292,6 +299,7 @@ export function createChat(deps: ChatDeps) {
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
         sender: authorOf(people, message), sentAt: message.sentAt,
+        ...(!removed && forwardSources.has(message.id) && { forwarded: forwardSources.get(message.id) }),
         ...(removed || !record ? { text: "", mentions: [] } : displayMentions(record.text, visibleMentions(message, record), people, names)),
         ...(!removed && message.app?.task && message.app.state ? { task: {
           task: message.app.task, state: message.app.state, requester: message.app.requester, ...(message.app.kept && { kept: message.app.kept }),
@@ -978,7 +986,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string }, forwardedAudience?: string[]) {
       // Every active member admitted by within() may post, including a guest in a space that allows them.
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
@@ -995,7 +1003,7 @@ export function createChat(deps: ChatDeps) {
         root = await oneMessage(context, conversation, member, input.thread);
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
-      const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context) };
+      const message: ProviderMessage = { id, ...draft, ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       const sent = await provider.send(context.workspace, room(conversation), context.actor.id, message, id);
       await projectOwn(context, conversation, sent);
       return service.message(context, { conversation: conversation.id, message: id });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ChatMessage, ForwardFile, ForwardInput, ForwardPreview, ForwardRefusal } from "@open-workspace/chat-contracts";
+import type { ChatMessage, ForwardFile, ForwardInput, ForwardPreview, ForwardRefusal, ForwardReceipt, ForwardSend } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { documentRoute } from "@open-workspace/core/navigation";
@@ -7,6 +7,9 @@ import { peopleCapabilities, type DirectoryEntry } from "@open-workspace/core/pe
 import { targetName, type ChatTarget, type RecipientRef } from "@open-workspace/core/recipient";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
+import type { Events } from "@open-workspace/server-core/events";
+import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
+import type { ForwardDelivery, ForwardOrigin } from "./repository.ts";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { directKey, selfKey } from "./rules.ts";
 import type { Chat } from "./service.ts";
@@ -28,6 +31,8 @@ export interface ForwardDeps {
   documents?: Documents;
   targets(): ChatTargets | undefined;
   origin?: string;
+  audit?: AuditRepository;
+  events?: Pick<Events, "publish">;
   copyAllowed?(workspace: string, target: string, size: number): Promise<boolean>;
 }
 export interface ForwardCopy { file: string; sha256: string; size: number }
@@ -142,10 +147,63 @@ export function chatForwarding(deps: ForwardDeps) {
       address: place.key, members: [...place.members].sort(), copies, pins, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
     })).sort((a, b) => a.address.localeCompare(b.address));
     const preview = createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
-    return { source, use, destinations, preview };
+    return { source, use, destinations, preview, conversation };
   }
 
-  return { plan, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+  async function send(context: ExecutionContext, input: ForwardSend): Promise<ForwardReceipt> {
+    const { source, use, destinations, preview, conversation } = await plan(context, input);
+    if (preview !== input.preview) throw new WorkspaceError("conflict", "The message, files or recipients changed. Preview this forward again.");
+    if (destinations.some(entry => entry.shown.refusal)) {
+      throw new WorkspaceError("forbidden", "A selected recipient or file is unavailable. Review the preview before forwarding.");
+    }
+    const user = context.actor.id, workspace = context.workspace;
+    const bound = await chat.repository.atomically(workspace, store => store.bindForward(workspace, user, input.operation, preview));
+    if (bound !== preview) throw new WorkspaceError("conflict", "That operation was already used for a different forward.");
+    const sourceRoom = await chat.conversation(context, conversation.id);
+    const origin: ForwardOrigin = { conversation: conversation.id, message: source.id, conversationName: sourceRoom.name || sourceRoom.people.map(person => person.name).join(", "),
+      authorName: source.sender.name, sentAt: source.sentAt };
+    const previous = await chat.repository.forwardDeliveries(workspace, user, input.operation);
+    const deliveries: ForwardReceipt["deliveries"] = [];
+    for (const { place, shown, pins } of destinations) {
+      let stored = previous.find(row => row.address === place.key);
+      const marker = createHash("sha256").update(JSON.stringify([workspace, user, input.operation, place.key])).digest("hex");
+      if (!stored) {
+        let delivered: ForwardDelivery;
+        if (place.target) {
+          const targets = deps.targets();
+          if (!targets) throw new WorkspaceError("unavailable", "That chat platform is unavailable.");
+          if (pins.length) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
+          const [queued] = await targets.send(context, [place.target.id], shown.text, { ...use, delivery: marker });
+          if (!queued) throw new WorkspaceError("forbidden", "That target is no longer available.");
+          delivered = { address: place.key, task: queued.task, origin };
+        } else {
+          let target: string;
+          if (place.ref.kind === "me") target = (await chat.self(context)).id;
+          else if (place.ref.kind === "member") target = (await chat.create(context, { kind: "direct", people: [place.ref.id] })).id;
+          else if (place.ref.kind === "conversation") target = place.ref.id;
+          else throw new WorkspaceError("invalid_input", "That recipient is not a Chat conversation.");
+          const message = await chat.send(context, { conversation: target, text: shown.text, id: marker }, place.members);
+          delivered = { address: place.key, message: message.id, origin };
+        }
+        await chat.repository.recordForward(workspace, user, input.operation, delivered);
+        stored = delivered;
+      }
+      const state = stored.message ? "sent" : "queued";
+      const outcome = { recipient: place.ref, state, ...(stored.message ? { message: stored.message } : {}), ...(stored.task ? { task: stored.task } : {}) } as const;
+      deliveries.push(outcome);
+      await deps.events?.publish(context, "chat.message.forwarded", { message: source.id, state }, { id: `chat-forward:${marker}`, subject: user });
+      if (deps.audit) await deps.audit.add({
+        id: `chat-forward:${marker}`, workspace, at: Date.now(), actor: context.actor, channel: context.channel, capability: "chat.message.forward", outcome: "done",
+        requestId: context.requestId, correlationId: context.correlationId, operationId: input.operation,
+        operation: { parent: { workspace, type: "chat.conversation", id: origin.conversation }, resource: { workspace, type: "chat.message", id: source.id },
+          recipients: [place.key], ending: state, forwardedFiles: shown.files.map(file => ({ id: file.id, mode: file.mode })), ...(stored.task && { queued: stored.task }) },
+      }, { ifAbsent: true });
+    }
+    noteAudit(context, { resource: { workspace, type: "chat.message", id: source.id }, recipients: destinations.map(entry => entry.place.key) });
+    return { deliveries };
+  }
+
+  return { plan, send, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
     const resolved = await plan(context, input);
     return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
   } };

@@ -445,8 +445,8 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       const queued: QueuedSend[] = [];
       for (const found of await allowed(context, ids, use)) {
-        const payload: QueuedText = { id: found.id, text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}) } };
-        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context)).id });
+        const payload: QueuedText = { id: found.id, text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery } : {}) } };
+        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `forward:${use.delivery}` } : {})).id });
       }
       return queued;
     },

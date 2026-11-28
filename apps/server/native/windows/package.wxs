@@ -15,7 +15,7 @@
             <File Id="Node" Name="node.exe" Source="node.exe" KeyPath="yes" />
             <File Id="Service" Name="service.mjs" Source="$(var.Scripts)\service.mjs" />
             <File Id="Command" Name="open-workspace.cmd" Source="$(var.Scripts)\open-workspace.cmd" />
-            <File Id="Payload" Name="application.tar" Source="application.tar" />
+            <File Id="Payload" Name="application.zip" Source="application.zip" />
           </Component>
         </Directory>
       </Directory>

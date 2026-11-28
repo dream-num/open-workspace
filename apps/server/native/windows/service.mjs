@@ -120,7 +120,11 @@ async function install() {
   await mkdir(join(dir, "bin"), { recursive: true });
   let switched = false, oldStopped = false;
   try {
-    run("tar.exe", ["-xf", join(app, "application.tar"), "-C", dir]);
+    const shell = join(system, "WindowsPowerShell/v1.0/powershell.exe");
+    execFileSync(shell, ["-NoProfile", "-NonInteractive", "-Command",
+      "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;" +
+      "[IO.Compression.ZipFile]::ExtractToDirectory($env:OW_ZIP_SOURCE,$env:OW_ZIP_TARGET)"],
+      { windowsHide: true, env: { ...process.env, OW_ZIP_SOURCE: join(app, "application.zip"), OW_ZIP_TARGET: dir } });
     await copyFile(process.execPath, join(dir, "bin/node.exe"));
     await writeFile(join(dir, "OpenWorkspaceService.xml"), definition(dir), { flag: "wx" });
     await writeFile(join(dir, "previous.json"), JSON.stringify(old ?? null), { flag: "wx" });

@@ -6,7 +6,7 @@ import { createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { packWindows, stageWindows } from "./build.mjs";
+import { archiveWindows, packWindows, stageWindows } from "./build.mjs";
 
 const [mode, source] = process.argv.slice(2);
 if (mode !== "--disposable" || !source || process.platform !== "win32") throw new Error("Run on a disposable Windows x64 machine with an elevated shell and an application tarball.");
@@ -110,6 +110,7 @@ try {
   await msi("/i", good);
   const approvedPath = offline("Disabled");
   await writeFile(join(stage, "runtime/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "process.exit(19);\n");
+  await archiveWindows(stage);
   const broken = await packWindows(stage, output, version, "3");
   await msi("/i", broken, false);
   assert.equal(offline("Disabled"), approvedPath);

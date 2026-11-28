@@ -27,7 +27,7 @@ async function signUp(partner: Page, link: string) {
 
 test("SUT-08: a new partner meets their own agent and opens the inviter's shared document", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
-  const server = await freshServer(`${CORE},files,drive,office,exchange,features,models,copilot`, "embedded");
+  const server = await freshServer(`${CORE},files,drive,office,exchange,features,models,copilot,todos`, "embedded");
   const model = await startModelStub();
   const partner = await browser.newPage();
   try {
@@ -38,7 +38,10 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     const connection = await call("models.connection.create", { preset: "openai-compatible", name: "Partner model", address: model.url, key: STUB_KEY });
     await call("models.connection.test", { id: connection.id });
     await call("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
-    await turnOnWithDefaults(call, ["copilot.assistant"]);
+    await call("models.default.set", { kind: "fast", model: { connection: connection.id, model: "gpt-4.1-mini" } });
+    await turnOnWithDefaults(call, ["copilot.assistant", "copilot.agentWork"]);
+    await call("copilot.agent.get");
+    await call("copilot.policy.update", { key: "copilot.agentProactive", value: true, expectedVersion: 0 });
     const doc = await call("office.document.create", { kind: "doc", name: "Partner brief" });
     await call("drive.access.grant", { id: doc.id, subject: { kind: "members" }, role: "editor" });
     const invite = await call("organization.invitation.create", { email: "bob@example.test", link: true, destination: { type: "drive.file", id: doc.id } });
@@ -74,6 +77,8 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     await (await delivered).finished();
     await expect(enter).toHaveCount(0);
     await expect(partner).toHaveURL(`${server.origin}/#/files`);
+    const invited = async () => (await call("workspace.request.list", { role: "decider" })).filter((item: { capability?: string }) => item.capability === "todos.item.create");
+    expect(await invited()).toHaveLength(0);
     await partner.goto(`${server.origin}/#/welcome/default`);
     await partner.getByRole("button", { name: "Enter workspace" }).click();
     await expect(partner).toHaveURL(address);
@@ -81,6 +86,17 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     await expect(partner.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
     await expect(page).toHaveURL(address);
     await expect(page.locator("canvas:visible").first()).toBeVisible();
+    await page.goto(server.origin + "/#/agent");
+    const proposal = page.locator(".ag-proposal[data-capability='todos.item.create']");
+    await expect(proposal).toContainText("Choose our first next step together", { timeout: 25_000 });
+    expect(await invited()).toHaveLength(1);
+    const memberCall = capabilities(partner, server.origin);
+    const shared = async () => (await memberCall("todos.item.list")).items.filter((item: { title: string }) => item.title === "Choose our first next step together");
+    expect(await shared()).toHaveLength(0);
+    await proposal.getByRole("link", { name: "Open the request" }).click();
+    await page.getByRole("button", { name: /^Allow this once/ }).click();
+    await expect.poll(async () => (await shared()).length, { timeout: 20_000 }).toBe(1);
+    expect((await shared())[0].source).toMatchObject({ type: "drive.file", id: doc.id, available: true });
   } finally {
     await partner.close();
     await model.close();
@@ -120,6 +136,8 @@ test("SUT-08, SUT-10: a member enters the invited Chat space only after it is sh
     await partner.getByRole("button", { name: "Enter workspace" }).click();
     await expect(partner).toHaveURL(`${server.origin}/#/chat/c/${room.id}`);
     await expect(partner.getByText("See you in our shared room.", { exact: true }).first()).toBeVisible();
+    await expect.poll(async () => (await call("admin.event.list", { type: "organization.invitation.entered", limit: 20 }))
+      .filter((event: { type: string; subject: string }) => event.type === "organization.invitation.entered" && event.subject === bob).length).toBe(1);
   } finally {
     await partner.close();
     await server.stop();

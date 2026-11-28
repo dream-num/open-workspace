@@ -104,3 +104,26 @@ Built on 2026-11-25 without a capture of Gmail: the screens the work package nam
 | Delivery | Under a sent message, "Delivery" in 500 12px `#444746`, then each recipient in 12px with its state (bounced in the error color, queued and retrying in `#8a5a00`), the time and the server's answer | Gmail shows no delivery per recipient; this is the workspace's own (MAIL-030) |
 | Admin › Apps › Mail › Delivery | The console's filters (sender, recipient, Message-ID, two dates) and table (sent, sender, recipient, state, the server's answer, last change) | The console's own pattern, as the audit log's |
 | A phone | Under 720px the body, cards and delivery lose their 56px indent and dialogs their large radius | Not compared |
+
+## Bring mail in
+
+Admin › Apps › Mail lets an administrator test a connected IMAP source and its existing Stalwart destination, review both full addresses, and then choose **Start import**. For an old mailbox with a separate login, **Use a sign-in for this import only** asks for the member and server, then opens the private password or OAuth token field. A successful check removes the credential field from the page. The migration keeps its folder counts and failure coordinates after a refresh. Ending a job opens a separate confirmation to erase its private working copy. The source and target mailboxes remain available.
+
+The published [Google Admin guide to importing IMAP email](https://knowledge.workspace.google.com/admin/migrate/import-email-from-an-imap-account) describes mapping a source account to a destination, starting the import, and running a later delta. A signed-in Google Admin screen was unavailable for a visual comparison. The figures below are measurements of Open Workspace in production Chrome on 2026-11-28 with real Stalwart, Vandelay, SQLite and PostgreSQL.
+
+| Viewport | Measured controls and report |
+| --- | --- |
+| 1280 × 850 CSS px | Start import measured 108.84 × 36 px. The folder report shows source, target, copied, already copied and failed counts in separate columns. |
+| 390 × 844 CSS px | End import measured 102.25 × 36 px. Each folder spans the row above a two-column list of labeled counts; the action fits within the viewport. |
+
+The [browser qualification](../../tests/support/mail-import-browser.ts) checks the mailbox pair using the keyboard, starts the copy, reads its results, cancels erasure, then ends the same import. The native test reads back the target mail after erasure.
+
+**Switch incoming mail to this server** opens a six-step [MX cutover checklist](../guides/mail-cutover.md). The disclosure uses the native keyboard interaction, with a 20 px line height and 12 px vertical padding. In the 390 × 844 px production Chrome viewport it measured 324 × 44 px on both SQLite and PostgreSQL; all six steps wrapped within the viewport. The browser test also opens and closes the checklist with Enter at 1280 × 850 px.
+
+### A member imports their own old mail
+
+The gear in Web Mail opens **Mail settings › Import old mail** for the selected personal Stalwart mailbox. The dialog names that destination and asks for the old mailbox login when personal imports are enabled. An existing import stays visible when the administrator disables new copies. Escape returns focus to the settings control.
+
+Gmail also starts the transfer of old messages from the destination account's settings. Its documented path passes through the Accounts and import tab. The personal Stalwart form uses the IMAP host and transport the organization permits. [Gmail Help](https://support.google.com/mail/answer/21289?hl=en)
+
+The [member browser qualification](../../tests/support/personal-mail-import-browser.ts) measured the dialog at 560 CSS px wide in a 1440 × 900 viewport and 356 CSS px wide at 390 × 844. At that phone width the Start import control measured 102.89 × 36 CSS px. Production Chrome opened the settings by keyboard, performed the private login, started and ended the actual worker, and returned focus to the gear on SQLite and PostgreSQL.

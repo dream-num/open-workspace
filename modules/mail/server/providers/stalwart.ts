@@ -396,12 +396,17 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
 
   /** The instance's accounts as the administrator sees them: people and groups. */
   async function registry() {
-    return result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
+    return result(await admin([["x:Account/get", { ids: null, properties: ["@type", "name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
       { id: string; "@type"?: string; name: string; emailAddress?: string; memberGroupIds?: Record<string, boolean> | string[] }[];
   }
   const groupIds = (value: Record<string, boolean> | string[] | undefined) => Array.isArray(value) ? value : Object.keys(value ?? {}).filter((key) => (value as Record<string, boolean>)[key]);
 
   return {
+    /** For the deployment's trusted import worker only. Resolve the primary JMAP account under the selected mailbox login. */
+    async importTarget(address: string) {
+      const current = await session(address);
+      return { url: base + "/.well-known/jmap", account: current.accountId, user: as(address), password: connection.secret };
+    },
     /** The domains the instance holds. */
     async domains(): Promise<{ id: string; name: string }[]> {
       const list = result(await admin([["x:Domain/get", { ids: null, properties: ["name"] }, "d"]]), "d").list as { id: string; name: string }[];

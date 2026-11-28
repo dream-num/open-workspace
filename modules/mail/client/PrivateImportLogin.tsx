@@ -1,0 +1,31 @@
+import { useState } from "react";
+import { mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
+import { useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+
+/** Entered directly by the person. Mailbox credentials never travel through an action request, the agent or a saved draft. */
+export function PrivateImportLogin({ item, personal, onReady }: { personal?: boolean; item: MailImportView; onReady(item: MailImportView): void }) {
+  const t = useT(), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  return <form className="ad-form" onSubmit={async event => {
+    event.preventDefault();
+    const form = event.currentTarget, fields = new FormData(form);
+    setBusy(true); setError("");
+    try {
+      const response = await fetch(personal ? mailPersonalImportPrivateSourceRoute : mailImportPrivateSourceRoute, { method: "POST", cache: "no-store",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ id: item.id, revision: item.revision,
+          login: fields.get("login"), authentication: fields.get("authentication"), credential: fields.get("credential") }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message ?? t("mail.import.signInFailed"));
+      form.reset();
+      onReady(result);
+    } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
+  }}>
+    <label className="ad-field">{t("mail.import.login")}<input required name="login" autoComplete="off" defaultValue={item.source}/></label>
+    <label className="ad-field">{t("mail.import.authentication")}<select name="authentication">
+      <option value="password">{t("mail.import.password")}</option><option value="oauth">{t("mail.import.oauth")}</option>
+    </select></label>
+    <label className="ad-field">{t("mail.import.credential")}<input required type="password" name="credential" autoComplete="new-password"/></label>
+    <button className="ad-button" disabled={busy}>{t("mail.import.test")}</button>
+    {error && <p role="alert" className="ad-error">{error}</p>}
+  </form>;
+}

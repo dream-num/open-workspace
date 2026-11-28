@@ -1,5 +1,5 @@
 import { mailEvents } from "@open-workspace/mail-contracts";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
@@ -11,11 +11,16 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
 import { welcomeNewMailboxes } from "./welcome.ts";
+import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, mailImportPrivateSourceSchema, mailImportViewSchema, type PrivateImportLogin } from "@open-workspace/core/mail-import";
+import { mailImports } from "./imports.ts";
+import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { stalwartOutbound } from "./outbound.ts";
 import { gmailProvider } from "./providers/gmail.ts";
@@ -46,7 +51,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, TASKS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -78,7 +83,6 @@ export const mail: ServerModule = {
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
-    const capabilities = mailCapabilities(service, accounts);
     const sender = services.find(OUTBOUND_MAIL);
     const tasks = services.find(TASKS);
     if (context.config.url && events && memberships && tasks) {
@@ -86,6 +90,25 @@ export const mail: ServerModule = {
         deliverLocal: async (workspace, address, id, message, retry) => (await provider.client(workspace)).welcomeLocal(address, id, message, retry),
       });
     }
+    const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed), tasks, events, services.find(NOTIFICATIONS),
+      memberships, settings.personalImports);
+    // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
+    for (const path of [mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute]) {
+      context.app.post<{ Body: PrivateImportLogin }>(path, {
+        preHandler: context.allow("write"), schema: { tags: ["mail"], summary: "Test a sign-in used only by this mail import",
+          body: mailImportPrivateSourceSchema, response: { 200: mailImportViewSchema } },
+      }, async (request, reply) => {
+        try { return await imports.privateLogin(contextFor(request.principal!, "http", request.id), request.body, path === mailPersonalImportPrivateSourceRoute); }
+        catch (failure) {
+          if (isWorkspaceError(failure)) {
+            const status: Partial<Record<typeof failure.code, number>> = { invalid_input: 400, forbidden: 403, not_found: 404, conflict: 409, precondition_failed: 412 };
+            return reply.code(status[failure.code] ?? 503).send(failure.toBody());
+          }
+          return reply.code(503).send({ code: "unavailable", message: "The private sign-in could not be checked." });
+        }
+      });
+    }
+    const capabilities = mailCapabilities(service, accounts, imports);
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
     // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.

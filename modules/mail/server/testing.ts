@@ -10,6 +10,19 @@ const send = (id: string, change: Partial<MailSendRecord> = {}): MailSendRecord 
 });
 
 export function mailRepositoryContract(name: string, make: () => MailRepository | Promise<MailRepository>) {
+  test(`${name}: migration records are scoped to their workspace and updates require the current revision`, async () => {
+    const store = await make();
+    const job = { id: "job", workspace: "default", archive: "private-job", createdBy: "owner", sourceOwner: "ada", source: "ada@old.test",
+      target: "ada@new.test", revision: 0, state: "ready" as const, folders: [], failures: [] };
+    assert.equal(await store.putImport(job, null), true);
+    assert.equal(await store.putImport(job, null), false);
+    assert.equal(await store.importRecord("other", job.id), undefined);
+    const next = { ...job, revision: 1, state: "running" as const };
+    assert.equal(await store.putImport(next, 0), true);
+    assert.equal(await store.putImport({ ...job, revision: 1, state: "ended" }, 0), false);
+    assert.deepEqual(await store.imports(job.workspace), [next]);
+    assert.deepEqual(await store.imports("other"), []);
+  });
   test(`${name}: people's mailboxes are kept per person and organization, oldest first, and removed`, async () => {
     const store = await make();
     await store.putBinding({ workspace: "default", user: "ada", address: "bob@openworkspace.test", provider: "stalwart", state: "active", createdAt: 200 });

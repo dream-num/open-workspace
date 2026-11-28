@@ -4,6 +4,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { MailConnectionTest, MailDelivery, MailOverview, SharedMailbox } from "@open-workspace/mail-contracts";
 import { mailApi } from "./api";
+import { MailImports } from "./MailImports";
 import { deliveryDetail } from "./delivery";
 
 /*
@@ -283,6 +284,9 @@ export default function AdminMail() {
           </Row>
           <Row id="shared" title={t("mail.admin.shared")} hint={t("mail.admin.sharedHint")}>
             <SharedMailboxes overview={overview} members={members}/>
+          </Row>
+          <Row id="import" title={t("mail.import.title")} hint={t("mail.import.hint")}>
+            <MailImports overview={overview} members={members}/>
           </Row>
           <Row id="delivery" title={t("mail.admin.delivery.title")} hint={t("mail.admin.delivery.hint")}>
             <DeliverySearch/>

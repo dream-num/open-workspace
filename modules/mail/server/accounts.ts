@@ -435,6 +435,7 @@ export function createAccounts(deps: AccountsDeps) {
 
   return {
     credentials,
+    allowed,
     options,
     redirectUri,
 

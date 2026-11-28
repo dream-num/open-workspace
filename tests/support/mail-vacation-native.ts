@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
-import { addMailTest, releaseUrl, STALWART, startMailTest } from "../../apps/server/bin/mail.mjs";
+import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
 import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts";
 
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";
@@ -45,7 +45,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a bound m
     assert.ok(child);
     const url = "http://127.0.0.1:" + local.port;
     const client = stalwartClient({ url, user: "admin", secret: local.secret });
-    await t.waitFor(async () => { assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test")); }, { timeout: 15_000 });
+    await waitForMailTest(child, local);
+    assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test"));
     await qualifyVacation(t, engine, { url, secret: local.secret,
       ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT) }), async observe(subject) {
       const message = "vacation-" + engine + "@openworkspace.test";

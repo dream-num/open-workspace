@@ -33,14 +33,14 @@ export function setupService(options: { repository: SetupRepository; modules: re
     .filter(({ declaration }) => !declaration.useKinds?.length || declaration.useKinds.some((kind) => kinds.has(kind)))
     .sort((left, right) => left.declaration.order - right.declaration.order || left.declaration.id.localeCompare(right.declaration.id));
   const ids = new Set(declared.map(({ declaration }) => declaration.id));
-  const known = (step: string) => {
-    const found = declared.find(({ declaration }) => declaration.id === step);
+  const known = (step: string, context?: ExecutionContext) => {
+    const found = declared.find(({ declaration }) => declaration.id === step && (!declaration.deployment || !context || context.scopes.includes("admin")));
     if (!found) throw new WorkspaceError("not_found", `There is no set-up step ${step} here. admin.setup.get lists the steps of the installed modules.`);
     return found;
   };
   const isDone = async (step: string, workspace: string) => (await options.probes?.of(step)?.(workspace).catch(() => false)) ?? false;
 
-  async function view(workspace: string): Promise<SetupView> {
+  async function view(workspace: string, deployment = true): Promise<SetupView> {
     const stored = new Map((await repository.steps(workspace)).map((entry) => [entry.step, entry]));
     const states = new Map<string, { state: SetupStepState; entry?: StoredSetupStep }>();
     for (const { declaration } of declared) {
@@ -48,7 +48,8 @@ export function setupService(options: { repository: SetupRepository; modules: re
       const state: SetupStepState = entry?.state === "dismissed" ? "dismissed" : await isDone(declaration.id, workspace) ? "done" : entry?.state ?? "todo";
       states.set(declaration.id, { state, ...(entry ? { entry } : {}) });
     }
-    const steps = declared.map(({ declaration, module }): SetupStepView => {
+    // A step that is the deployment's to decide is its administrators' alone: an organization's owner does not see it.
+    const steps = declared.filter(({ declaration }) => deployment || !declaration.deployment).map(({ declaration, module }): SetupStepView => {
       const { state, entry } = states.get(declaration.id)!;
       return {
         ...declaration, module, state,
@@ -77,21 +78,21 @@ export function setupService(options: { repository: SetupRepository; modules: re
   const capabilities: Capability[] = [
     capability<Record<string, never>>(setupCapabilities.get, async (_input, context) => {
       administering(context);
-      return view(context.workspace);
+      return view(context.workspace, context.scopes.includes("admin"));
     }),
     capability<{ step: string }>(setupCapabilities.defer, async ({ step }, context) => {
       administering(context);
-      if (known(step).declaration.required) throw new WorkspaceError("precondition_failed", "This step cannot wait: nobody gets into the workspace until it is done.");
+      if (known(step, context).declaration.required) throw new WorkspaceError("precondition_failed", "This step cannot wait: nobody gets into the workspace until it is done.");
       return change(context, step, "later");
     }),
     capability<{ step: string }>(setupCapabilities.dismiss, async ({ step }, context) => {
       administering(context);
-      if (known(step).declaration.required) throw new WorkspaceError("precondition_failed", "This step cannot be dismissed: nobody gets into the workspace until it is done.");
+      if (known(step, context).declaration.required) throw new WorkspaceError("precondition_failed", "This step cannot be dismissed: nobody gets into the workspace until it is done.");
       return change(context, step, "dismissed");
     }),
     capability<{ step: string }>(setupCapabilities.reopen, async ({ step }, context) => {
       administering(context);
-      known(step);
+      known(step, context);
       return change(context, step, undefined);
     }),
   ];
@@ -103,7 +104,7 @@ export function setupService(options: { repository: SetupRepository; modules: re
       if (there?.state === "dismissed" || there?.state === "done") return;
       await change(context, step, "done");
     },
-    view: (context) => view(context.workspace),
+    view: (context) => view(context.workspace, context.scopes.includes("admin")),
   };
 
   /** What a page is told before anyone signed in: whether the administrator exists, and until then the steps. */

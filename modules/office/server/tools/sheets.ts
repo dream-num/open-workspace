@@ -91,8 +91,11 @@ export interface SheetView {
 }
 
 /** The values of a block: the one asked for, or everything the sheet holds. */
-export function readSheet(workbook: Workbook, sheetName?: string, range?: string, includeSheets = true): SheetView {
-  const sheet = sheetNamed(workbook, sheetName, includeSheets);
+export function readSheet(workbook: Workbook, sheetName?: string, range?: string, { includeSheets = true, sheetId }: { includeSheets?: boolean; sheetId?: string } = {}): SheetView {
+  const sheet = sheetId === undefined ? sheetNamed(workbook, sheetName, includeSheets) : workbook.getSheetBySheetId(sheetId);
+  if (!sheet || (sheetId !== undefined && sheetName !== undefined && sheet.getSheetName() !== sheetName)) {
+    throw new SheetError("The selected worksheet changed or is no longer available.");
+  }
   const view: SheetView = { sheets: includeSheets ? listed(workbook) : [], sheet: sheet.getSheetName(), range: null, values: [] };
   const holds = extent(sheet);
   if (!range && !holds.rows) return view;

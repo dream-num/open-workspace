@@ -212,6 +212,33 @@ for (const [action, label] of [["explainSelection", "Explain the selected cells"
   });
 }
 
+test("a Sheets shortcut cannot follow a worksheet name to another tab", async ({ page, request }) => {
+  const id = await budget(request, page);
+  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+  await grid.click({ position: { x: 76, y: 35 } });
+  const captured = page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok());
+  const side = await openPanel(page);
+  const { selection } = await (await captured).json();
+  expect(selection.sheetId).toBeTruthy();
+  const replacement = "Never send the replacement tab";
+  await script([
+    { toolCalls: [{ name: "office_sheet_read", arguments: { id, sheet: selection.sheet, range: selection.range } }] },
+    { text: "The original selection is no longer available." },
+  ]);
+  // The native surface has already been captured. Rename its worksheet and create a different one with that name.
+  await page.route("**/capabilities/copilot.run.start", async route => {
+    await ok(request)("office.sheet.reshape", { id, change: "rename_sheet", sheet: selection.sheet, name: "Original worksheet" });
+    await ok(request)("office.sheet.write", { id, sheet: selection.sheet, cell: "A1", rows: [[replacement]] });
+    await route.continue();
+  }, { times: 1 });
+  await side.getByRole("listitem").filter({ hasText: "Explain the selected cells" }).click();
+  await expect(side.locator(".cp-text")).toHaveText("The original selection is no longer available.");
+  const exchanges = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+  expect(JSON.stringify(exchanges)).toContain("selected worksheet changed");
+  expect(JSON.stringify(exchanges)).not.toContain(replacement);
+  expect((await tool(request, "office_sheet_read", { id, sheet: selection.sheet, range: "A1" })).values).toEqual([[replacement]]);
+});
+
 test("in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09)", async ({ page, request }) => {
   const id = await budget(request, page);
   const side = await openPanel(page);

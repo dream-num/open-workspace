@@ -157,14 +157,14 @@ export const office: ServerModule = {
         const content = await initialContent(license, file, { rows, text });
         return documents.create(owner, file, content, (entry) => savedResult(entry.id, entry));
       }),
-      capability<{ id: string; sheet?: string; range?: string; includeSheets?: boolean }>({
+      capability<{ id: string; sheet?: string; range?: string; sheetId?: string; includeSheets?: boolean }>({
         ...query, id: "office.sheet.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
         description: "Reads cells of a spreadsheet: the range asked for, or everything the sheet holds. Answers with the workbook's sheets, the range read, its values row by row with formulas already worked out, and the formulas themselves by cell. Set includeSheets to false to omit the workbook inventory.",
-        input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." }, includeSheets: { type: "boolean", description: "Include worksheet names and dimensions. Defaults to true." } } },
+        input: { type: "object", required: ["id"], properties: { id, sheet, range: { type: "string", description: "The cells to read, such as A1:D20 or B2. Left out, it is all the sheet's content." }, sheetId: { type: "string", minLength: 1, description: "Stable native worksheet id. If a name is given, it must still belong to this id." }, includeSheets: { type: "boolean", description: "Include worksheet names and dimensions. Defaults to true." } } },
         output: sheetView,
-      }, ({ id: given, sheet: name, range, includeSheets }, context) => inWorkbook(context, given, undefined,
-        (_api, workbook) => readSheet(workbook, present(name), present(range), includeSheets))),
+      }, ({ id: given, sheet: name, range, sheetId, includeSheets }, context) => inWorkbook(context, given, undefined,
+        (_api, workbook) => readSheet(workbook, present(name), present(range), { sheetId, includeSheets }))),
       capability<{ id: string; sheet?: string; cell?: string; rows: unknown }>({
         ...command, id: "office.sheet.write", acts: [{ act: "edit", resource: "drive.file", target: "id" }], idempotent: true,
         description: "Writes rows of cells into a spreadsheet, starting at one cell and going right and down. A cell is text, a number, true or false, or null to empty it; text that starts with = is a formula. A sheet that is named and does not exist is added. Answers with the cells written, formulas worked out.",

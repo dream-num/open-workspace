@@ -85,12 +85,15 @@ export async function verifyLinuxPackage(packages) {
     cli(["setup", link, "--name", "Native Tester", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "installed lantern orchard river\n");
     const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Native installation", text: "Kept through upgrade" })));
     const key = await readFile(join(data, "secret.key"));
-    const verifyHttps = await enrollServiceHttps(data, port, args => run("runuser", ["-u", "open-workspace", "--", "/usr/bin/open-workspace", ...args]));
+    assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
+    const credentials = { email: "native@example.com", password: "installed lantern orchard river" };
+    const readDocument = await enrollServiceHttps({
+      data, port, credentials, cli: args => run("runuser", ["-u", "open-workspace", "--", "/usr/bin/open-workspace", ...args]),
+    });
     await writeFile(envFile, config);
     const retained = async (enabled = "enabled") => {
       await running(enabled);
-      await verifyHttps();
-      assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
+      assert.match(JSON.stringify(await readDocument(doc.id)), /Kept through upgrade/u);
       assert.deepEqual(await readFile(join(data, "secret.key")), key);
       assert.equal(await readFile(envFile, "utf8"), config);
       assert.equal((await stat(data)).mode & 0o077, 0);

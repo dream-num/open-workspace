@@ -88,12 +88,15 @@ try {
   cli(["setup", link, "--name", "Native Test", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "native lantern orchard river\n");
   const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Windows installation", text: "Retain my document" })));
   const key = await readFile(join(data, "secret.key"));
-  const verifyHttps = await enrollServiceHttps(data, 3010, args => cli(args));
+  assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Retain my document/u);
+  const credentials = { email: "native@example.com", password: "native lantern orchard river" };
+  const readDocument = await enrollServiceHttps({
+    data, port: 3010, credentials, cli: args => cli(args),
+  });
   const settings = "WORKSPACE_SERVICE_LAN_HTTPS=true\n";
   await writeFile(setting, settings);
   const retained = async () => {
-    await verifyHttps();
-    assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Retain my document/u);
+    assert.match(JSON.stringify(await readDocument(doc.id)), /Retain my document/u);
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
     assert.equal(await readFile(setting, "utf8"), settings);
     assert.equal(query().StartName.toLowerCase(), account);

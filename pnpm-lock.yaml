@@ -1557,6 +1557,9 @@ importers:
       '@open-workspace/organization-server':
         specifier: workspace:*
         version: link:../../modules/organization/server
+      '@open-workspace/transcription-server':
+        specifier: workspace:*
+        version: link:../../modules/transcription/server
       '@open-workspace/recording-server':
         specifier: workspace:*
         version: link:../../modules/recording/server

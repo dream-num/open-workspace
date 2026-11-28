@@ -35,6 +35,9 @@ import type { CollaborationStorage } from "@open-workspace/office-server/storage
 import type { ModelsRepository } from "@open-workspace/models-server/repository";
 import type { SitesRepository } from "@open-workspace/sites-server/repository";
 import type { TranslationRepository } from "@open-workspace/translation-server/repository";
+import type { TranscriptRepository } from "@open-workspace/transcription-server/repository";
+import { sqliteTranscripts } from "./sqlite/transcription.ts";
+import { postgresTranscripts } from "./postgres/transcription.ts";
 import type { RecordingRepository } from "@open-workspace/recording-server/repository";
 import type { OfficeRepository } from "@open-workspace/office-server/repository";
 import type { GlossaryRepository } from "@open-workspace/server-core/glossaries";
@@ -161,6 +164,7 @@ export interface WorkspaceDatabase {
   sites: SitesRepository;
   /** Translations of Chat messages kept for the next reader of the same language (A5). */
   translations: TranslationRepository;
+  transcripts: TranscriptRepository;
   recordings: RecordingRepository;
   /** A document's own locale and the context of each export (G6). */
   office: OfficeRepository;
@@ -223,7 +227,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
     });
     let collaboration: ReturnType<typeof postgresCollaboration> | undefined;
     return {
-      kind, platformGrants: postgresPlatformGrants(database), platformSchedules: postgresPlatformSchedules(database), chatPlatforms: postgresChatPlatforms(database), chatTargets: postgresChatTargets(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), setup: postgresSetup(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
+      kind, platformGrants: postgresPlatformGrants(database), platformSchedules: postgresPlatformSchedules(database), chatPlatforms: postgresChatPlatforms(database), chatTargets: postgresChatTargets(database), embedding: postgresEmbedding(database), meet: postgresMeet(database), knowledge: postgresKnowledge(database), glossaries: postgresGlossaries(database), setup: postgresSetup(database), languagePacks: postgresLanguagePacks(database), calendar: postgresCalendar(database), todos: postgresTodos(database), mail: postgresMail(database), region: postgresRegions(database), files: postgresFiles(database), accounts: Object.assign(postgresAccounts(database), { browsers: postgresBrowsers(database) }), apps: postgresApps(database), organization: postgresOrganization(database), automation: postgresAutomation(database), access: postgresAccess(database), models: postgresModels(database), chat: postgresChat(database), sites: postgresSites(database), translations: postgresTranslations(database), transcripts: postgresTranscripts(database), recordings: postgresRecordings(database), office: postgresOffice(database), copilot: postgresCopilot(database), notifications: postgresNotifications(database), rtc: postgresRtc(database), config: postgresConfig(database), cluster: postgresCluster(database),
       work: {
         tasks: postgresTasks(database), outbox: postgresOutbox(database), audit: postgresAudit(database), idempotency: postgresIdempotency(database),
         subscriptions: postgresSubscriptions(database), requests: postgresRequests(database),
@@ -243,7 +247,7 @@ export async function openWorkspaceDatabase(kind: DatabaseKind, options: {
   const database = openDatabase(options.directory, workspaceMigrations);
   let collaboration: ReturnType<typeof sqliteCollaboration> | undefined;
   return {
-    kind, platformGrants: sqlitePlatformGrants(database), platformSchedules: sqlitePlatformSchedules(database), chatPlatforms: sqliteChatPlatforms(database), chatTargets: sqliteChatTargets(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), setup: sqliteSetup(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
+    kind, platformGrants: sqlitePlatformGrants(database), platformSchedules: sqlitePlatformSchedules(database), chatPlatforms: sqliteChatPlatforms(database), chatTargets: sqliteChatTargets(database), embedding: sqliteEmbedding(database), meet: sqliteMeet(database), knowledge: sqliteKnowledge(database), glossaries: sqliteGlossaries(database), setup: sqliteSetup(database), languagePacks: sqliteLanguagePacks(database), calendar: sqliteCalendar(database), todos: sqliteTodos(database), mail: sqliteMail(database), region: sqliteRegions(database), files: sqliteFiles(database), accounts: Object.assign(sqliteAccounts(database), { browsers: sqliteBrowsers(database) }), apps: sqliteApps(database), organization: sqliteOrganization(database), automation: sqliteAutomation(database), access: sqliteAccess(database), models: sqliteModels(database), chat: sqliteChat(database), sites: sqliteSites(database), translations: sqliteTranslations(database), transcripts: sqliteTranscripts(database), recordings: sqliteRecordings(database), office: sqliteOffice(database), copilot: sqliteCopilot(database), notifications: sqliteNotifications(database), rtc: sqliteRtc(database), config: sqliteConfig(database), cluster: sqliteCluster(database),
     work: {
       tasks: sqliteTasks(database), outbox: sqliteOutbox(database), audit: sqliteAudit(database), idempotency: sqliteIdempotency(database),
       subscriptions: sqliteSubscriptions(database), requests: sqliteRequests(database),

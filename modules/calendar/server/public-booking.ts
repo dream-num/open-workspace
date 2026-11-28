@@ -26,7 +26,7 @@ interface PublicBookingOptions {
   time: ITimeService;
   memberships?: Memberships;
   busySources: readonly BusySource[];
-  isOn(workspace: string): Promise<boolean>;
+  isOn: ServerContext["isOn"];
   origin?: string;
   meetings(): AppointmentMeetings | undefined;
   mail(): OutboundMail | undefined;
@@ -100,6 +100,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
     const send = await sender.prepare(first.workspace).catch(() => { throw unavailable(); });
     return repository.atomically(async store => {
       const commit = async () => {
+        if (!await isOn(first.workspace, { fresh: true })) throw missing();
         const previous = await store.guestRequest(publicId, input.requestId);
         if (previous) return replay(previous, input);
         const { schedule, role } = await active(store, publicId);
@@ -137,7 +138,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
     if (!cancel || known.cancelled) return { ...receipt(known), cancelled: known.cancelled };
     return repository.atomically(async store => {
       const current = await store.managedBooking(hash);
-      if (!current) throw missing();
+      if (!current || !await isOn(current.workspace, { fresh: true })) throw missing();
       if (!current.cancelled) {
         const event = await store.event(current.workspace, current.event);
         if (event?.calendar === current.calendar) {

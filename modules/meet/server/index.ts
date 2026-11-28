@@ -73,7 +73,7 @@ export const meet: ServerModule = {
       },
     });
     services.provide(APPOINTMENT_MEETINGS, { async reserve(caller, input) {
-      if (!await context.isOn(caller.workspace)) throw new WorkspaceError("not_enabled", "Meet is turned off for this organization.");
+      if (!await context.isOn(caller.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meet is turned off for this organization.");
       return service.appointments.reserve(caller, input);
     } });
     for (const rules of service.rules) calls.origin(rules);

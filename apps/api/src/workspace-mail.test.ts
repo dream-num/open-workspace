@@ -123,11 +123,13 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
 
 for (const database of ["sqlite", "postgres"] as const) {
 test(database + ": racing anonymous booking pages commit one real meeting, private event and SMTP confirmation per slot", async t => {
-  let refuseQueue = false;
+  let refuseQueue = false, holdRoute = false;
+  const preparing = Promise.withResolvers<void>(), proceed = Promise.withResolvers<void>();
   const { call, ok, hedy, set, verify, database: store } = await workspace(t, database, ["calendar", "todos", "rtc", "meet"], port => {
     const prepare = port.prepare!.bind(port);
     t.mock.method(port, "prepare", async (workspace: string) => {
       const queue = await prepare(workspace);
+      if (holdRoute) { holdRoute = false; preparing.resolve(); await proceed.promise; }
       return async (message: Parameters<typeof queue>[0]) => {
         if (refuseQueue) throw new Error("The queue could not accept the message");
         await queue(message);
@@ -154,6 +156,15 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   const meetingsMade = async () => (await store.work.outbox.list({ workspace: "default", type: "meet.meeting.created", limit: 50 })).length;
   const createdEvents = async () => (await store.work.outbox.list({ workspace: "default", type: "calendar.event.created", limit: 50 })).length;
   const deliveries = async () => (await store.work.tasks.list({ workspace: "default", limit: 100 })).filter(task => task.kind === "outbound.message.send");
+  holdRoute = true;
+  const held = reserve(pages[0], requests[0]);
+  try {
+    await preparing.promise;
+    await ok("workspace.module.turn", { module: "calendar", on: false }, hedy);
+  } finally { proceed.resolve(); }
+  assert.equal((await held).status, 404);
+  await ok("workspace.module.turn", { module: "calendar", on: true }, hedy);
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [0, 0, 0]);
   refuseQueue = true;
   assert.equal((await reserve(pages[0], requests[0])).status, 503);
   refuseQueue = false;

@@ -52,7 +52,8 @@ try {
   install(prior);
   await running();
   const first = await release();
-  const journal = run("journalctl", ["--unit", unit, "--no-pager", "--output=cat"]);
+  const invocation = control("show", "-p", "InvocationID", "--value", unit);
+  const journal = run("journalctl", ["_SYSTEMD_INVOCATION_ID=" + invocation, "--no-pager", "--output=cat"]);
   const link = journal.match(/Set up the workspace: (http:\/\/[^\s]+)/u)?.[1];
   assert.ok(link && new URL(link).origin === origin, "The first service start provides its local setup link");
   cli(["setup", link, "--name", "Debian Tester", "--email", "debian@example.com", "--organization", "Debian acceptance", "--password-stdin"], "installed lantern orchard river\n");
@@ -64,6 +65,7 @@ try {
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
     assert.equal(await readFile(envFile, "utf8"), config);
     assert.equal((await stat(data)).mode & 0o077, 0);
+    assert.equal((await stat("/etc/open-workspace")).mode & 0o777, 0o750);
   };
   const unpacked = join(work, "unpacked");
   run("dpkg-deb", ["--raw-extract", prior, unpacked]);

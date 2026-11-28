@@ -44,7 +44,7 @@ try {
   await chmod(join(root, "usr/bin/open-workspace"), 0o755);
   await writeFile(join(root, "etc/open-workspace/server.env"), "# Optional workspace settings, read by the service's Node runtime.\n");
   await writeFile(join(root, "usr/lib/sysusers.d/open-workspace.conf"), 'u open-workspace - "Open Workspace" /var/lib/open-workspace /usr/sbin/nologin\n');
-  await writeFile(join(root, "usr/lib/tmpfiles.d/open-workspace.conf"), "d /var/lib/open-workspace 0700 open-workspace open-workspace -\n");
+  await writeFile(join(root, "usr/lib/tmpfiles.d/open-workspace.conf"), "d /etc/open-workspace 0750 root open-workspace -\nd /var/lib/open-workspace 0700 open-workspace open-workspace -\n");
   await writeFile(join(control, "control"), [
     "Package: open-workspace-server", "Version: " + version, "Architecture: " + architecture, "Section: web", "Priority: optional",
     "Maintainer: Open Workspace local build <root@localhost>", "Depends: systemd, libc6, libstdc++6, libgcc-s1",

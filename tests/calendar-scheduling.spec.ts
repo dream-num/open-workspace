@@ -4,7 +4,8 @@ import { freshServer, makeAdministrator, CORE } from "./support/first-run";
 import { startModelStub, STUB_KEY } from "./support/model-stub.mjs";
 
 test("the Calendar assistant suggests only a common opening and waits for the organizer to save", async ({ page, browser }, info) => {
-  test.setTimeout(150_000);
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(12_000);
   const server = await freshServer(CORE + ",files,drive,features,models,calendar", "embedded");
   const guest = await browser.newPage();
   const model = await startModelStub();
@@ -63,13 +64,34 @@ test("the Calendar assistant suggests only a common opening and waits for the or
     await dialog.getByLabel("Start date").fill(date);
     await dialog.getByLabel("Start time").fill("09:00");
     await dialog.getByLabel("End time").fill("10:00");
-    await dialog.getByLabel("Time zone", { exact: true }).selectOption("UTC");
+    await dialog.getByLabel("Time zone", { exact: true }).selectOption("Atlantic/Reykjavik");
     const add = dialog.getByLabel("Add guests");
     await add.fill("Grace Partner");
     await add.press("Enter");
     const suggest = dialog.getByRole("button", { name: "Suggest a time" });
     await expect(suggest).toBeVisible();
     expect(await requests()).toHaveLength(0);
+    let arrived!: () => void, deliver!: () => void, released!: () => void;
+    const captured = new Promise<void>(resolve => { arrived = resolve; });
+    const canDeliver = new Promise<void>(resolve => { deliver = resolve; });
+    const delivered = new Promise<void>(resolve => { released = resolve; });
+    await page.route("**/capabilities/calendar.scheduling.suggest", async route => {
+      const response = await route.fetch();
+      arrived();
+      await canDeliver;
+      await route.fulfill({ response });
+      released();
+    }, { times: 1 });
+    try {
+      await offer(at("11:00"));
+      await suggest.click();
+      await captured;
+      await dialog.getByLabel("End time").fill("09:30");
+    } finally { deliver(); }
+    await delivered;
+    await expect(dialog.getByRole("button", { name: "Use this time" })).toHaveCount(0);
+    await dialog.getByLabel("End time").fill("10:00");
+    await page.request.post(control + "reset");
     await offer(at("11:00"));
     await suggest.click();
     const apply = dialog.getByRole("button", { name: "Use this time" });
@@ -81,7 +103,13 @@ test("the Calendar assistant suggests only a common opening and waits for the or
     expect(prompt.openings).toEqual([{ start: at("11:00"), end: at("12:00") }]);
     for (const secret of ["Private orchard", "Private glacier", "Unsaved scheduling", "Grace Partner", other, organizer]) expect(JSON.stringify(prompt)).not.toContain(secret);
     expect(sent[0].tools).toEqual([]);
-    await info.attach("calendar-suggests-a-time", { body: await page.screenshot(), contentType: "image/png" });
+    const panel = await dialog.boundingBox(), button = await suggest.boundingBox();
+    expect(panel?.width).toBe(448);
+    expect(button?.height).toBeGreaterThanOrEqual(32);
+    await info.attach("scheduling-control-measures", { body: JSON.stringify({ viewport: page.viewportSize(), panel, button }), contentType: "application/json" });
+    const image = info.outputPath("two-person-scheduling.png");
+    await page.screenshot({ path: image });
+    await info.attach("calendar-suggests-a-time", { path: image, contentType: "image/png" });
     const day = { from: at("00:00"), to: at("23:59"), timeZone: "UTC" };
     const events = async () => (await call("calendar.event.list", day)).occurrences.map((row: { title: string }) => row.title);
     await apply.click();

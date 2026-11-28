@@ -45,6 +45,13 @@ export const platformSteps = {
   administrator: "identity.administrator", connection: "models.connection", speech: "models.speech", features: "models.features",
 } as const;
 
+/**
+ * What a session the set-up link started may call until the deployment has an administrator who can sign in (FR1):
+ * the administrator's step, its own account's ways in, and the list of steps. Everything else is refused for it, on
+ * every channel and every route, so that whoever held an earlier link keeps nothing of it.
+ */
+export const setupSessionCapabilities: readonly string[] = ["identity.setup.administrator", "identity.account.get", "admin.setup.get"];
+
 /** Where a step stands for an organization. `todo` is never stored: it is what a step is until it is changed. */
 export const setupStates = ["todo", "done", "later", "dismissed"] as const;
 export type SetupStepState = (typeof setupStates)[number];

@@ -24,7 +24,10 @@ function run(binary, args, options = {}) {
 const powershell = script => run(ps, ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';" + script]);
 const probe = () => powershell("Get-CimInstance Win32_Service -Filter \"Name='OpenWorkspace'\" | Select-Object StartName,PathName,ProcessId,State,StartMode | ConvertTo-Json -Compress");
 const query = () => JSON.parse(probe());
-const cli = (args, input) => run(join(app, "node.exe"), [join(app, "service.mjs"), "run", ...args], {
+// The installed command resolves its versioned Node and releases the MSI-owned bootstrap before an upgrade.
+const cli = (args, input) => run(join(system, "cmd.exe"), ["/d", "/s", "/c",
+  '"' + [join(app, "open-workspace.cmd"), ...args].map(arg => '"' + arg + '"').join(" ") + '"'], {
+  windowsVerbatimArguments: true, timeout: 270_000,
   env: { ...process.env, WORKSPACE_SERVER: "http://localhost:3010", XDG_CONFIG_HOME: join(work, "profile") }, input,
 });
 let installNumber = 0;
@@ -69,7 +72,7 @@ try {
   assert.equal(query().PathName.toLowerCase(), other.toLowerCase());
   await assert.rejects(access(root), { code: "ENOENT" });
   run(sc, ["delete", "OpenWorkspace"]);
-  await msi("/i", first);
+  run(process.execPath, [join(stage, "runtime/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "service", "install", "--msi", first], { timeout: 270_000 });
   const original = await running();
   const logName = (await readdir(join(root, "Logs"))).find(file => file.endsWith(".out.log"));
   assert.ok(logName);
@@ -110,7 +113,7 @@ try {
   };
   powershell("Stop-Service OpenWorkspace; Set-Service OpenWorkspace -StartupType Disabled");
   const good = await packWindows(stage, output, version, "2");
-  await msi("/i", good);
+  cli(["upgrade", "--msi", good]);
   const approvedPath = offline("Disabled");
   await writeFile(join(stage, "runtime/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "process.exit(19);\n");
   await archiveWindows(stage);

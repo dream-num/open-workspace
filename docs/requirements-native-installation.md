@@ -18,6 +18,17 @@ Version 1.0, proposed on 2026-11-28 from the Business Plus release plan. BP1 ext
 | NIT-03 | With a test domain, complete a DNS challenge against a staging ACME service. Renew, check the served chain and verify failed renewal preserves the working certificate. Inspect the installed firewall rules before and after disabling media. |
 | NIT-04 | Visit the real first-run screen over LAN HTTP, trusted HTTPS and local loopback. An insecure context explains why the browser will not offer the camera or microphone and identifies HTTPS as the remedy. A secure context omits that warning. The check never requests a camera or microphone or asserts the person granted access. |
 
+## Private native package qualification
+
+The four packages below use the [same server tarball](https://github.com/dream-num/open-workspace/actions/runs/46188767083). Each disposable system installed the package with its bundled Node 24, claimed its first administrator, wrote a private document and enabled LAN HTTPS through the service configuration. The same HTTPS session read that document after a native upgrade, failed activation and recovery, and removal and reinstallation. The client trusted only the installation’s public CA for these requests. The Windows test additionally exercised an intentionally stopped and disabled service. The Fedora VM used enforcing SELinux.
+
+| Native job | Service manager | Installed package SHA-256 |
+| --- | --- | --- |
+| [Ubuntu 24.04.5 LTS x64, Debian package](https://github.com/dream-num/open-workspace/actions/runs/46189544349/job/141116969853) | systemd | `c64a179398c8c4f6a447662f33f1b231334c46b758c22024774b54976fd6d1c8` |
+| [Fedora Cloud 44 x64, RPM](https://github.com/dream-num/open-workspace/actions/runs/46189544349/job/141116969885) | systemd | `f62c6fe814ce23248f6defcb2222a9f1b5d05a070b99efffff2877e5c9d620f5` |
+| [macOS 15.8.2 ARM64, PKG](https://github.com/dream-num/open-workspace/actions/runs/46189544349/job/141116969873) | launchd | `6e0eb177b01442cd9e763f5e359414b9cfe3bc9c3d69489c30a415824baa4b44` |
+| [Windows Server 2025 build 26100 x64, MSI](https://github.com/dream-num/open-workspace/actions/runs/46189544349/job/141116969646) | Service Control Manager | `9ee0317e1d237967a10632f78871150a57262eb4dfa51c00065d0e37175697a6` |
+
 ## Desktop Chrome on a private IPv4 address
 
 On 2026-11-28 the server package from [PR #592](https://github.com/dream-num/open-workspace/pull/592) was installed locally on macOS ARM64. Chrome 158 opened the production setup page on the Mac's Wi-Fi IPv4 address and port 3443 after its temporary profile trusted the installation's public root. The first administrator created an account. After certificate renewal and a server restart, the leaf fingerprint changed and a fresh browser session signed in as the same administrator under the original root.

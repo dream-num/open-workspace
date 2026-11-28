@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { loadLicense, saveLicense } from "./bin/license.mjs";
-import { manageService, serviceDefinition } from "./bin/service.mjs";
+import { installWindowsMsi, manageService, serviceDefinition } from "./bin/service.mjs";
 
 test("license set writes an owner-only complete pair, retains the original on bad input and respects deployment environment", async context => {
   const root = await mkdtemp(join(tmpdir(), "workspace-license-"));
@@ -140,4 +140,19 @@ test("an interrupted installer releases its lock for the next service operation"
   } finally { child.kill("SIGKILL"); await exited; }
   await manageService("install", { package: "fixture", data: directory }, host);
   assert.ok(await readlink(join(directory, "current")));
+});
+
+test("the Windows CLI hands one local MSI to Windows Installer and reports a required restart", async () => {
+  const path = "C:\\Operator files\\Workspace & Test.msi";
+  const calls: unknown[][] = [];
+  const host = { systemRoot: "C:\\Windows", resolve: async () => path, stat: async () => ({ isFile: () => true }),
+    async run(binary: string, args: string[]) { calls.push([binary, args]); } };
+  assert.equal(await installWindowsMsi(path, host), false);
+  assert.deepEqual(calls, [["C:\\Windows\\System32\\msiexec.exe", ["/i", path, "/passive", "/norestart"]]]);
+  await assert.rejects(installWindowsMsi(undefined, host), /--msi/);
+  await assert.rejects(installWindowsMsi("file.txt", host), /--msi/);
+  await assert.rejects(installWindowsMsi(path, { ...host, resolve: async () => "\\\\host\\share\\sample.msi" }), /local drive/);
+  const fail = (code: number) => async () => { throw Object.assign(new Error("Installer refused"), { code }); };
+  assert.equal(await installWindowsMsi(path, { ...host, run: fail(3010) }), true);
+  await assert.rejects(installWindowsMsi(path, { ...host, run: fail(1603) }), { code: 1603 });
 });

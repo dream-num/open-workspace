@@ -82,15 +82,18 @@ for (const database of ["sqlite", "postgres"] as const) {
         ? `CREATE FUNCTION hold_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state = 'done' AND OLD.kind IN ('exchange.file.export', 'office.doc.write') THEN RETURN NULL; END IF; RETURN NEW; END $$;
            CREATE TRIGGER hold_end BEFORE UPDATE OF state ON tasks FOR EACH ROW EXECUTE FUNCTION hold_end()`
         : "CREATE TRIGGER hold_end BEFORE UPDATE OF state ON tasks WHEN NEW.state='done' AND OLD.kind IN ('exchange.file.export', 'office.doc.write') BEGIN SELECT RAISE(IGNORE); END");
-      const firstWorker = await launch("worker");
-      const { taskID: conversion } = await post<{ taskID: string }>(`/universer-api/exchange/${UniverType.UNIVER_SHEET}/export`, { unitID: sheet.id, format: "xlsx" });
+      const exported = await post<{ taskID: string }>(`/universer-api/exchange/${UniverType.UNIVER_SHEET}/export`, { unitID: sheet.id, format: "xlsx" });
+      assert.ok(exported.taskID, JSON.stringify(exported));
+      const conversion = exported.taskID;
+      assert.equal((await row(conversion))?.state, "queued");
       const append = { id: doc.id, text: "Recorded once" };
       const writing = post("/workspace-api/capabilities/office.doc.write", append, "cl-10").catch(() => undefined);
       let edit: TaskView | undefined;
       for (const deadline = Date.now() + 60_000; !edit && Date.now() < deadline; await wait(25)) {
         edit = (await post<TaskView[]>("/workspace-api/capabilities/workspace.task.list", {})).find((entry) => entry.kind === "office.doc.write");
       }
-      assert.ok(edit, log);
+      assert.ok(edit && edit.state === "queued", log);
+      const firstWorker = await launch("worker");
       // Held: both stay running under the first worker, with their work done and their end not recorded.
       const unitRevision = async () => (await post<{ revision: number }>(`/workspace-api/files/${doc.id}/unit`, {})).revision;
       for (const deadline = Date.now() + 90_000; ; await wait(100)) {

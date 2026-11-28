@@ -31,7 +31,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
     mounted.current = true;
     void serverStatus().then(async status => {
       if (!live || !status?.modules || !("minutes" in status.modules)) return;
-      setNativeEditor("office" in status.modules && "exchange" in status.modules);
+      setNativeEditor("exchange" in status.modules);
       const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id });
       if (live) { setId(found.summary); setAvailable(Boolean(found.summary || found.canGenerate)); }
     }).catch(() => { /* An unavailable optional module contributes no reader. */ });

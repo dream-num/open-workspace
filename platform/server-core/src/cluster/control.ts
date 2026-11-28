@@ -299,11 +299,19 @@ export async function startMember(options: {
   const listener = options.listen ? await serveControl(cluster, identity, options.listen) : undefined;
   let stopped = false;
   let draining = false;
+  let closing: Promise<void> | undefined;
+  const publishing = new Set<Promise<void>>();
+  async function publish(state: "ready" | "draining") {
+    if (!serves?.entries.length || stopped) return;
+    const write = cluster.serve(identity.node, serves.process, serves.entries, state);
+    publishing.add(write);
+    try { await write; } finally { publishing.delete(write); }
+  }
   async function beat() {
     try {
       const node = await cluster.heartbeat(identity.node, { ...machineLoad(), ...options.load?.() });
       options.state?.(node.state);
-      if (serves?.entries.length && !stopped) await cluster.serve(identity.node, serves.process, serves.entries, draining || node.state === "draining" ? "draining" : "ready");
+      await publish(draining || node.state === "draining" ? "draining" : "ready");
     } catch (error) {
       if (error instanceof WorkspaceError && (error.code === "forbidden" || error.code === "not_found")) {
         await stop();
@@ -329,12 +337,17 @@ export async function startMember(options: {
     /** Nothing new is sent to this process from now on; what it serves stays listed as draining until it stops. */
     async drain() {
       draining = true;
-      if (serves?.entries.length && !stopped) await cluster.serve(identity.node, serves.process, serves.entries, "draining").catch((error: unknown) => options.onError?.(error));
+      // An earlier ready write must finish before the final draining state is published.
+      await Promise.allSettled(publishing);
+      await publish("draining").catch((error: unknown) => options.onError?.(error));
     },
-    async close() {
-      const listed = !stopped;
-      await stop();
-      if (listed && serves?.entries.length) await cluster.withdraw(identity.node, serves.process).catch((error: unknown) => options.onError?.(error));
+    close() {
+      return closing ??= (async () => {
+        const listed = !stopped;
+        await stop();
+        await Promise.allSettled(publishing);
+        if (listed && serves?.entries.length) await cluster.withdraw(identity.node, serves.process).catch((error: unknown) => options.onError?.(error));
+      })();
     },
   };
 }

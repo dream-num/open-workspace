@@ -35,9 +35,11 @@ export function sqliteRecordings(database: SqliteDatabase): RecordingRepository 
       return many(`SELECT * FROM recording_recordings WHERE workspace_id=? AND call_id IN (${calls.map(() => "?").join(",")}) AND deleted_at IS NULL
         ORDER BY requested_at DESC, id DESC LIMIT ?`, workspace, ...calls, limit);
     },
-    inStates(states, limit) {
+    inStates(states, limit, after) {
       if (!states.length) return [];
-      return many(`SELECT * FROM recording_recordings WHERE state IN (${states.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY updated_at LIMIT ?`, ...states, limit);
+      const cursor = after ? "AND (updated_at, workspace_id, id) > (?, ?, ?)" : "";
+      return many(`SELECT * FROM recording_recordings WHERE state IN (${states.map(() => "?").join(",")}) AND deleted_at IS NULL
+        ${cursor} ORDER BY updated_at, workspace_id, id LIMIT ?`, ...states, ...(after ? [after.updatedAt, after.workspace, after.id] : []), limit);
     },
     endedBefore(workspace, before, limit) {
       return many("SELECT * FROM recording_recordings WHERE workspace_id=? AND ended_at < ? AND deleted_at IS NULL ORDER BY ended_at LIMIT ?", workspace, before, limit);

@@ -278,3 +278,24 @@ test("work that goes on after a wait runs as the task it goes on from: the same 
   tasks.define(kind(async () => ({}), { kind: "test.other.do" }));
   await assert.rejects(tasks.enqueue("test.other.do", {}, ada, { like: first.id }), /no such task/);
 });
+
+test("a completed receipt continues only its exact target and result without revealing its input", async (t) => {
+  const { tasks, repository } = setup();
+  tasks.define(kind(async () => ({ state: "finished" })));
+  const input = { target: "r1" }, first = await tasks.enqueue("test.thing.do", input, ada);
+  const ahead = t.mock.method(repository, "ahead");
+  const receipt = () => tasks.completed(first.id, ada.workspace, first.kind, input);
+  assert.equal(await receipt(), undefined);
+  assert.equal(ahead.mock.callCount(), 0, "checking a waiting job does not count its queue position");
+  await tasks.tick();
+  await tasks.idle();
+  const done = await receipt();
+  assert.ok(done);
+  assert.equal("input" in done, false);
+  assert.equal(await tasks.completed(first.id, ada.workspace, first.kind, { target: "r2" }), undefined);
+  await assert.rejects(tasks.enqueue(first.kind, { target: "r2" }, ada, { like: done }), /no matching completed task/);
+  await assert.rejects(tasks.enqueue(first.kind, input, ada, { like: { ...done, output: false } }), /no matching completed task/);
+  assert.equal((await tasks.enqueue(first.kind, input, ada, { like: done })).state, "queued");
+  await repository.purge(Number.MAX_SAFE_INTEGER);
+  await assert.rejects(tasks.enqueue(first.kind, input, ada, { like: done }), /no matching completed task/);
+});

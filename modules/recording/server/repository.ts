@@ -79,6 +79,8 @@ export interface DriveFiling {
 
 export const inProgress: readonly RecordingState[] = ["requested", "starting", "recording"];
 
+export type RecordingCursor = Pick<RecordingRecord, "updatedAt" | "workspace" | "id">;
+
 export interface RecordingRepository {
   get(workspace: string, id: string): Promise<RecordingRecord | undefined>;
   /** Adds a recording, unless its call has one in progress: that one is answered instead. */
@@ -89,8 +91,8 @@ export interface RecordingRepository {
   current(workspace: string, call: string): Promise<RecordingRecord | undefined>;
   /** The recordings of these calls that are not deleted, newest first. */
   ofCalls(workspace: string, calls: string[], limit: number): Promise<RecordingRecord[]>;
-  /** Recordings in these states of every organization, the longest untouched first: what the sweep follows. */
-  inStates(states: readonly RecordingState[], limit: number): Promise<RecordingRecord[]>;
+  /** Recordings in these states, oldest update first with workspace and id breaking ties. A cursor continues a bounded sweep. */
+  inStates(states: readonly RecordingState[], limit: number, after?: RecordingCursor): Promise<RecordingRecord[]>;
   /** Recordings of one organization that ended before a time and are not deleted, oldest first: what retention removes. */
   endedBefore(workspace: string, before: number, limit: number): Promise<RecordingRecord[]>;
   /** The organizations with recordings that are not deleted, for the retention sweep. */
@@ -128,8 +130,10 @@ export function memoryRecordings(): RecordingRepository {
       return all().filter((row) => row.workspace === workspace && calls.includes(row.call) && row.deletedAt === undefined)
         .sort((a, b) => b.requestedAt - a.requestedAt || b.id.localeCompare(a.id)).slice(0, limit).map((row) => structuredClone(row));
     },
-    async inStates(states, limit) {
-      return all().filter((row) => states.includes(row.state) && row.deletedAt === undefined).sort((a, b) => a.updatedAt - b.updatedAt).slice(0, limit).map((row) => structuredClone(row));
+    async inStates(states, limit, after) {
+      const compare = (a: RecordingCursor, b: RecordingCursor) => a.updatedAt - b.updatedAt || a.workspace.localeCompare(b.workspace) || a.id.localeCompare(b.id);
+      return all().filter((row) => states.includes(row.state) && row.deletedAt === undefined && (!after || compare(row, after) > 0))
+        .sort(compare).slice(0, limit).map((row) => structuredClone(row));
     },
     async endedBefore(workspace, before, limit) {
       return all().filter((row) => row.workspace === workspace && row.endedAt !== undefined && row.endedAt < before && row.deletedAt === undefined)

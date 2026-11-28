@@ -1,6 +1,7 @@
 import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import type { Scope } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -112,9 +113,10 @@ export interface EnqueueOptions {
    * admitted to, its scopes and the grant of the app it came through. For work that goes on after a wait, where
    * whoever ends the wait is not whom the work is for: work an app started stays the app's (requirements for agent
    * permissions, section 13, item 3). The caller's context is then used only for the organization, or for all of it
-   * when the earlier task is no longer kept.
+   * when the earlier task is no longer kept. Passing a completed receipt instead of its id requires that receipt
+   * to still name the same task input, actor and completed result; a missing or changed receipt is refused.
    */
-  like?: string;
+  like?: string | Pick<TaskView, "id" | "actor" | "output">;
 }
 
 export interface QueueStats {
@@ -133,6 +135,8 @@ export interface Tasks {
   /** Adds a task to its queue, as the context's actor. Refused when the queue or the organization's share of it is full. */
   enqueue(kind: string, input: unknown, context: ExecutionContext, options?: EnqueueOptions): Promise<TaskView>;
   get(id: string): Promise<TaskView | undefined>;
+  /** A completion receipt for the owning module's exact input. Waiting work needs no queue-position lookup. */
+  completed(id: string, workspace: string, kind: string, input: unknown): Promise<TaskView | undefined>;
   /** An owning module can authorize access to a private result, for its original principal only. */
   ownedTask(id: string, caller: ExecutionContext, required?: Scope): Promise<{ kind: string; state: TaskView["state"]; checkpoint: unknown } | undefined>;
   list(filter: TaskFilter): Promise<TaskView[]>;
@@ -200,6 +204,10 @@ export interface TaskOptions {
 
 /** A pause that grows with each attempt, with jitter so that retries do not arrive together: 1 s, 2 s, 4 s … up to 5 min. */
 export const backoff = (attempt: number, random = Math.random) => Math.round(Math.min(300_000, 1000 * 2 ** Math.max(0, attempt - 1)) * (0.5 + random() / 2));
+
+function completedFor(task: TaskRecord | undefined, workspace: string, kind: string, input: unknown): task is TaskRecord {
+  return task?.state === "done" && task.workspace === workspace && task.kind === kind && isDeepStrictEqual(task.input, input);
+}
 
 export function viewOf(task: TaskRecord, position?: number): TaskView {
   return {
@@ -465,7 +473,12 @@ export function createTasks(options: TaskOptions): Tasks {
       // Modules enqueue outbox work for committed changes under the workspace's own scope-free identity.
       const systemEvent = kind.queue === "events" && caller.actor === SYSTEM_ACTOR && caller.channel === "automation"
         && !caller.scopes.length && !caller.delegation && caller.workspace === taskPrincipal.getStore()?.workspace;
-      const earlier = enqueueOptions.like !== undefined ? await repository.get(enqueueOptions.like) : undefined;
+      const like = enqueueOptions.like;
+      const earlier = like !== undefined ? await repository.get(typeof like === "string" ? like : like.id) : undefined;
+      if (typeof like === "object" && (!completedFor(earlier, caller.workspace, kindId, input) || earlier.actor.kind !== like.actor.kind
+        || earlier.actor.id !== like.actor.id || !isDeepStrictEqual(earlier.output, like.output))) {
+        throw new WorkspaceError("not_found", "There is no matching completed task to go on from.");
+      }
       // One no longer kept, its organization's retention past, leaves the work to the caller's context.
       if (earlier && (earlier.workspace !== caller.workspace || earlier.kind !== kindId)) throw new WorkspaceError("not_found", "There is no such task to go on from.");
       const context: GrantContext = systemEvent || earlier ? caller : withinTask(caller);
@@ -521,6 +534,10 @@ export function createTasks(options: TaskOptions): Tasks {
         }
         throw error;
       }
+    },
+    async completed(id, workspace, kind, input) {
+      const task = await repository.get(id);
+      return completedFor(task, workspace, kind, input) ? viewOf(task) : undefined;
     },
     async get(id) {
       const task = await repository.get(id);

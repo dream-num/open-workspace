@@ -119,7 +119,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`${engine}: unsigned booking pages disclose only published details and free slots, then disappear on withdrawal or owner removal`, async (t) => {
-    const { app, grace, http } = await start(t);
+    const { app, grace, ada, http } = await start(t);
     const date = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
     const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
     const calendar = "primary:grace", settings = { title: "Talk to us", description: "A short conversation", timeZone: "UTC", durationMinutes: 30,
@@ -134,6 +134,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(page.headers["cache-control"], "no-store");
     assert.deepEqual(page.body, { version: live.version, title: settings.title, description: settings.description, timeZone: "UTC", viewerTimeZone: TOKYO, date, durationMinutes: 30,
       slots: [{ start: `${date}T09:00:00.000Z`, end: `${date}T09:30:00.000Z` }, { start: `${date}T10:00:00.000Z`, end: `${date}T10:30:00.000Z` }] });
+    const read = kindGrant("calendar.bookingpage", "read");
+    const reader = await app.app("Read a published booking page", ada, { scope: "read", items: [{ ...read, resource: { ...read.resource, id: live.publicId } }] });
+    const wanted = { publicId: live.publicId, date, timeZone: TOKYO };
+    assert.deepEqual(await http("calendar.appointment.available", wanted, reader.headers), page.body);
+    const result = await app.mcp("tools/call", { name: "calendar_appointment_available", arguments: wanted }, reader.headers);
+    assert.deepEqual(JSON.parse(result.body.result.content[0].text), page.body);
+    assert.equal((await app.capability("calendar.appointment.list", { calendar }, reader.headers)).status, 403);
+    await app.organization("other-booking-org", "Other calendar organization");
+    const otherVisitor = await app.person("another-visitor", "member", "other-booking-org");
+    const outside = await app.app("Check a published page", otherVisitor, { scope: "read", items: [read] }, "other-booking-org");
+    assert.equal((await app.capability("calendar.appointment.available", wanted, outside.headers)).status, 404);
     assert.equal((await get(live.publicId, "Not/AZone")).status, 400);
     assert.equal((await get(id)).status, 404);
     await http("calendar.appointment.withdraw", { calendar, id, expectedVersion: live.version });
@@ -141,6 +152,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(deleted.status, 404);
     const again = await http<{ publicId: string }>("calendar.appointment.publish", { calendar, id, expectedVersion: live.version + 1 });
     assert.equal((await get(again.publicId)).status, 200);
+    assert.equal((await app.capability("calendar.appointment.available", { ...wanted, publicId: again.publicId }, reader.headers)).status, 403);
     await app.database.organization.putMember("default", "grace", "guest", "active", "test", Date.now());
     assert.deepEqual((await get(again.publicId)).body, deleted.body);
     assert.equal((await app.capability("calendar.appointment.list", { calendar }, grace)).status, 403);

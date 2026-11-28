@@ -1,6 +1,7 @@
 // The workspace's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.firstDay.findColleague": "Find a colleague",
   "workspace.firstDay.guide": "Getting started with Open Workspace",
   "workspace.firstDay.guideText": "Your files live in Drive. Open a file to work on it, or use Share to invite someone to that file. Open Agent to review its proposals. You decide which ones it carries out.",
   "workspace.firstDay.unavailable": "This link is unavailable in your workspace.",

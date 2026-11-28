@@ -1,6 +1,7 @@
 // The workspace's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "workspace.firstDay.findColleague": "查找同事",
   "workspace.firstDay.guide": "Open Workspace 入门指南",
   "workspace.firstDay.guideText": "你可以在云端硬盘中找到文件。打开文件即可编辑，点击“共享”即可邀请同事协作。打开智能体可查看建议，并决定让它执行哪些操作。",
   "workspace.firstDay.unavailable": "当前工作区无法打开此链接。",

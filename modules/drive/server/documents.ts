@@ -50,6 +50,12 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
   };
   return {
     find,
+    async metadata(caller, id) {
+      if (!await access.may(caller, id, "read")) return undefined;
+      const view = await access.view(caller, id, true);
+      if (!view) return undefined;
+      return { id: view.id, kind: view.kind, name: view.name, mine: view.owner.me, ...(view.driveId ? { driveId: view.driveId } : {}), ...(view.starred ? { starred: true } : {}) };
+    },
     read: async (caller, id) => {
       const file = await find(caller, id);
       if (!file) throw new CatalogError("The file is unavailable.");

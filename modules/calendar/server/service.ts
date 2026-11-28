@@ -11,6 +11,8 @@ import {
 import type { BusySource } from "@open-workspace/server-core/busy";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
+import type { ModelService } from "@open-workspace/server-core/models";
+import { schedulingCapability, type AvailabilityForScheduling } from "./scheduling.ts";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { atLeast, CALENDAR, DEFAULT_COLOR, FREE_BUSY, levelOfRole, primaryId, primaryOwner, roleOfLevel, type CalendarAccess } from "./access.ts";
 import { calendarEvents, eventOperations, type AccessLevel, type CalendarView, type EventView, type OccurrenceView } from "./definitions.ts";
@@ -77,6 +79,7 @@ export function eventCapabilities(options: {
   repository: CalendarRepository; access: CalendarAccess; events: Events; time: ITimeService; memberships?: Memberships;
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
+  models?: () => ModelService | undefined;
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
   invitations?: Invitations;
 }): Capability[] {
@@ -360,7 +363,58 @@ export function eventCapabilities(options: {
   }
 
   const ops = eventOperations;
+  async function readAvailability(context: ExecutionContext, id: string, from: number, to: number, viewerZone: TimeZoneId, complete: boolean) {
+    const calendar = await access.calendar(context.workspace, id);
+    if (!calendar || !await access.level(context, calendar)) return;
+    const person = primaryOwner(id), spans: [number, number][] = [];
+    const hosted = await repository.events(context.workspace, [id], from, to);
+    const invited = complete && person ? await repository.invitations(context.workspace, person, from, to) : [];
+    for (const record of [...hosted, ...invited.filter(item => item.calendar !== id)]) {
+      if (!record.busy) continue;
+      let occurrences: EventOccurrence[];
+      if (complete) {
+        // A suggestion needs a complete answer; the display can still show the first instance of an unsupported rule.
+        const window = { from: instant(from), to: instant(to), viewerZone, limit: 1000 };
+        try { occurrences = expandSeries(time, record.series, window); } catch { return; }
+        if (occurrences.length >= window.limit) return;
+      } else occurrences = occurrencesOf(record, from, to, viewerZone);
+      for (const occurrence of occurrences) {
+        if (record.calendar !== id && person && (!invitedTo(record, occurrence.recurrenceId).includes(person) || responseFor(record, person, occurrence.recurrenceId).response === "declined")) continue;
+        spans.push([Math.max(from, epochMilliseconds(occurrence.start)), Math.min(to, epochMilliseconds(occurrence.end))]);
+      }
+    }
+    if (person) {
+      for (const source of busySources) {
+        const found = await source.busy(context, [person], { from: instant(from), to: instant(to) }).catch(() => undefined);
+        if (!found && complete) return;
+        for (const span of found?.get(person) ?? []) spans.push([Math.max(from, epochMilliseconds(span.start)), Math.min(to, epochMilliseconds(span.end))]);
+      }
+    }
+    spans.sort((left, right) => left[0] - right[0]);
+    const busy: [number, number][] = [];
+    for (const span of spans) {
+      if (span[1] <= span[0]) continue;
+      const last = busy.at(-1);
+      if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+      else busy.push(span);
+    }
+    const hours = person ? await repository.businessCalendar(context.workspace, `person:${person}`) : undefined;
+    const rules = hours && await repository.businessCalendarVersion(context.workspace, hours.id, hours.version);
+    if (complete && hours && !rules) return;
+    return { busy, hours, rules };
+  }
   return [
+    schedulingCapability(time, options.models ?? (() => undefined), async (context, people, from, to, zone) => {
+      // A persisted personal calendar alone doesn't establish current membership in this organization.
+      if (!memberships || (await memberships.people(context.workspace, people)).length !== people.length) return;
+      const found: AvailabilityForScheduling[] = [];
+      for (const person of people) {
+        const data = await readAvailability(context, primaryId(person), from, to, zone, true);
+        if (!data) return;
+        found.push({ busy: data.busy, ...(data.rules && { rules: data.rules.rules }) });
+      }
+      return found;
+    }),
     capability<Record<string, never>>(ops.listCalendars, async (_input, context) => {
       const found = await reachable(context);
       const known = await names(context.workspace, found.map((entry) => entry.calendar.owner));
@@ -754,34 +808,10 @@ export function eventCapabilities(options: {
       if (!targets.length) invalid("Name the people or the calendars to ask about.");
       const answers = [];
       for (const id of targets) {
-        const calendar = await access.calendar(context.workspace, id);
-        const level = calendar && await access.level(context, calendar);
         const person = primaryOwner(id);
-        if (!calendar || !level) { answers.push({ calendar: id, ...(person ? { person } : {}), error: "unavailable" as const }); continue; }
-        // Only when, never what: titles, places, attendees and visibility stay behind (AT-36).
-        const spans: [number, number][] = [];
-        for (const record of await repository.events(context.workspace, [id], from, to)) {
-          if (!record.busy) continue;
-          for (const occurrence of occurrencesOf(record, from, to, viewerZone)) spans.push([Math.max(from, epochMilliseconds(occurrence.start)), Math.min(to, epochMilliseconds(occurrence.end))]);
-        }
-        // Busy time kept elsewhere counts for a person's own calendar: when, never what (CAL-023). A source that fails
-        // leaves its time out rather than the whole answer.
-        if (person) {
-          for (const source of busySources) {
-            const found = await source.busy(context, [person], { from: instant(from), to: instant(to) }).catch(() => undefined);
-            for (const span of found?.get(person) ?? []) spans.push([Math.max(from, epochMilliseconds(span.start)), Math.min(to, epochMilliseconds(span.end))]);
-          }
-        }
-        spans.sort((left, right) => left[0] - right[0]);
-        const merged: [number, number][] = [];
-        for (const span of spans) {
-          if (span[1] <= span[0]) continue;
-          const last = merged[merged.length - 1];
-          if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
-          else merged.push([...span]);
-        }
-        const hours = person ? await repository.businessCalendar(context.workspace, `person:${person}`) : undefined;
-        const rules = hours && await repository.businessCalendarVersion(context.workspace, hours.id, hours.version);
+        const data = await readAvailability(context, id, from, to, viewerZone, false);
+        if (!data) { answers.push({ calendar: id, ...(person ? { person } : {}), error: "unavailable" }); continue; }
+        const { busy: merged, hours, rules } = data;
         answers.push({
           calendar: id, ...(person ? { person } : {}), busy: merged.map(([start, end]) => ({ start: instant(start), end: instant(end) })),
           ...(hours && rules ? { workingHours: { calendar: hours.id, version: hours.version, timeZone: rules.rules.timeZone, workingDays: rules.rules.workingDays, hours: rules.rules.hours } } : {}),

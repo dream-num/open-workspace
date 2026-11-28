@@ -299,7 +299,7 @@ export function keptConnections(options: {
         } else if (mine && mine.fence === lease.takenAt && alive(mine)) {
           until(name, mine, deadline);
         } else {
-          // Taken anew, or taken back after it lapsed: a new holding, with a new fence, once any before it has closed.
+          // A fresh fence or a locally expired holding needs a new connection after the old source has closed.
           if (mine) await close(name, false);
           await closing.get(name);
           // A delayed round may still own the database lease after its local safety deadline.

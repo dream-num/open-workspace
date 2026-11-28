@@ -36,7 +36,7 @@ export function welcomeNewMailboxes(events: Events, options: {
         options.memberships.of(user).then(entries => entries.find(entry => entry.id === event.workspace)),
         options.repository.bindings(event.workspace, user),
       ]);
-      const own = bindings.find(binding => binding.provider === "stalwart" && binding.state === "active" && binding.kind !== "shared");
+      const own = bindings.find(binding => binding.provider === "stalwart" && binding.state === "active" && (!binding.kind || binding.kind === "personal"));
       if (!member || !own || await options.repository.sharedMailbox(event.workspace, own.address)) return;
       if (!await options.sender.ready?.(event.workspace)) return;
       const ui = await options.localize?.({ workspace: event.workspace, user });

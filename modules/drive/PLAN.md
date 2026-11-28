@@ -84,7 +84,8 @@ Proves: an upload broken off at half goes on from there, in `server/uploads.test
 - [x] Provision the marked native Docs guide and Sheets checklist without a model. The write rechecks the caller’s current access and the prepared source inside the same transaction. Both databases cover atomic retries, transfers and caller isolation.
 - [x] Withdraw the marked set through ordinary Drive Trash on both databases. A restored file stays in Drive without re-enrolling the pair.
 - [x] Guard the enrolled private sheet and reread its authorized setup source at commit, including inherited sharing and lost administrator authority on both databases.
-- [ ] Refresh the same sheet from the caller's current setup list. Exercise the installed browser and HTTP/MCP paths in SUT-10 with a real setup-state change.
+- [x] Refresh the same private sheet after a setup change with ordinary saves on either database and with native collaboration on SQLite. The [HTTP and MCP tests](../../apps/api/src/first-day-checklist-refresh.test.ts) exercise the separate persistence paths.
+- [ ] Protect the native PostgreSQL collaboration commit with the same source and destination checks. The [adapter follow-up](https://github.com/dream-num/open-workspace/issues/569) tracks this mode. The first-day page identifies its snapshot and links to current Setup.
 
 ## Every step
 

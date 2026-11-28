@@ -46,8 +46,8 @@ export async function downloadSnapshot(page: Page) {
 }
 
 /** Calls a tool of the workspace's MCP endpoint, as a program does, and answers what it gave back. */
-export async function tool(request: APIRequestContext, name: string, input: object) {
-  return JSON.parse((await (await request.post(`${SERVER}/workspace-api/mcp`, {
+export async function tool(request: APIRequestContext, name: string, input: object, server = SERVER) {
+  return JSON.parse((await (await request.post(`${server}/workspace-api/mcp`, {
     headers: { Accept: "application/json, text/event-stream" }, data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } },
   })).json()).result.content[0].text);
 }

@@ -41,7 +41,7 @@ export async function signaturePage(page: Page, origin: string, mailbox: string,
   } finally { release.resolve(); await page.unroute(signatureRoute); }
   await compose.click();
   await expect(body).toHaveValue("\n\n" + text);
-  // Pressing Enter again on Compose must retain the same edited draft.
+  // Reopening from Compose must retain exactly what was left in the draft.
   const edited = "A note without the saved footer.";
   await body.fill(edited);
   await draft.getByRole("button", { name: "Save & close" }).click();
@@ -85,6 +85,13 @@ export async function signaturePage(page: Page, origin: string, mailbox: string,
   }).toBe(1);
   const thread = await read("mail.thread.get", { mailbox, message: id });
   assert.equal(thread.messages.find((item: { id: string }) => item.id === id).text.replace(/\r\n/g, "\n").trimEnd(), message);
+  await page.goto(origin + "/#/mail/" + encodeURIComponent(mailbox) + "/sent/" + encodeURIComponent(id));
+  for (const action of ["Reply", "Forward"]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(body).toHaveValue("\n\n" + text);
+    await draft.getByRole("button", { name: "Discard draft" }).click();
+    await expect(draft).toHaveCount(0);
+  }
   await open();
   await dialog.getByLabel("Signature text").fill("");
   await dialog.getByRole("button", { name: "Save changes" }).click();

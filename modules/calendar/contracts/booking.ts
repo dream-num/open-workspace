@@ -1,6 +1,9 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { instantSchema, plainDateSchema, timeZoneSchema, type Instant, type PlainDate, type TimeZoneId, type WeekDay } from "@open-workspace/core/localization";
 
+/** Resource type shared by the appointment event writer and its attachment renderer. */
+export const appointmentMeetingType = "meet.meeting";
+
 /** Minutes since midnight in the organizer's zone. The exclusive end of 1440 means midnight the next day. */
 export interface BookingWindow { weekday: WeekDay; startMinute: number; endMinute: number }
 

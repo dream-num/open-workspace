@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { expect } from "@playwright/test";
 
 async function stopped(child: ChildProcess) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const ended = once(child, "exit");
   child.kill("SIGTERM");
   await ended;
@@ -21,8 +21,21 @@ export async function firstDayInbox() {
     const child = spawn(process.execPath, ["tests/support/jmap-server.mjs"], {
       env: { ...process.env, PORT: "0", JMAP_SEED: "1", STALWART_RECOVERY_ADMIN: `admin:${secret}` }, stdio: ["ignore", "pipe", "inherit"],
     });
-    const [line] = await once(createInterface({ input: child.stdout! }), "line");
-    return { url: /(http:\/\/\S+)/.exec(line)![1], secret, stop: () => stopped(child) };
+    const output = createInterface({ input: child.stdout! });
+    try {
+      const [line] = await Promise.race([
+        once(output, "line"),
+        once(child, "exit").then(() => { throw new Error("The JMAP fixture stopped before announcing its address."); }),
+      ]);
+      const url = /(http:\/\/\S+)/.exec(line)?.[1];
+      if (!url) throw new Error("The JMAP fixture did not announce its address.");
+      return { url, secret, stop: () => stopped(child) };
+    } catch (error) {
+      await stopped(child);
+      throw error;
+    } finally {
+      output.close();
+    }
   }
   const { addMailTest, releaseUrl, startMailTest, STALWART } = await import("../../apps/server/bin/mail.mjs");
   const data = await mkdtemp(join(tmpdir(), "workspace-browser-inbox-"));

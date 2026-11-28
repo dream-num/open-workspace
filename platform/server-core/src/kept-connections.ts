@@ -296,13 +296,14 @@ export function keptConnections(options: {
         if (lease.holder !== holder) {
           // Another process holds it: this one was cut off past its lease. It lets go without touching the lease.
           if (mine) void close(name, false);
-        } else if (mine && mine.fence === lease.takenAt) {
+        } else if (mine && mine.fence === lease.takenAt && alive(mine)) {
           until(name, mine, deadline);
         } else {
           // Taken anew, or taken back after it lapsed: a new holding, with a new fence, once any before it has closed.
           if (mine) await close(name, false);
           await closing.get(name);
-          if (stopped || held.has(name)) return;
+          // A delayed round may still own the database lease after its local safety deadline.
+          if (stopped || held.has(name) || clock() >= deadline) return;
           open(source, key, lease.takenAt, deadline);
         }
       } catch (error) {

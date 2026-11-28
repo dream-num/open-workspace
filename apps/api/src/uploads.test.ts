@@ -60,7 +60,8 @@ async function on(context: TestContext, engine: Engine, store: Store) {
   /** A request with bytes, answered with its headers and its body as bytes. */
   const send = async (method: "PATCH" | "HEAD" | "GET" | "DELETE", url: string, who: Headers, headers: Headers = {}, payload?: Buffer) => {
     const response = await server.server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...who, ...headers } });
-    return { status: response.statusCode, headers: response.headers, raw: response.rawPayload, body: response.body.startsWith("{") ? JSON.parse(response.body) : response.body };
+    const isJson = response.rawPayload.length > 0 && response.headers["content-type"]?.toString().split(";")[0] === "application/json";
+    return { status: response.statusCode, headers: response.headers, raw: response.rawPayload, body: isJson ? response.json() : response.body };
   };
   const part = (url: string, who: Headers, offset: number, bytes: Buffer) =>
     send("PATCH", url, who, { "content-type": "application/offset+octet-stream", "upload-offset": String(offset) }, bytes);
@@ -99,6 +100,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const ada = await person("ada", "member");
       const grace = await person("grace", "member");
       const bytes = randomBytes(2 * PART + 123_457);
+      bytes.write("{!", 0); // Binary content can begin with punctuation used by JSON.
 
       const started = await start(ada, { name: "Survey.mp4", mediaType: "video/mp4", size: bytes.length, sha256: sha256(bytes) });
       assert.equal(started.status, 201, JSON.stringify(started.body));

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { fileRef } from "@open-workspace/core/files";
 import { errorCodes, WorkspaceError } from "@open-workspace/core/errors";
 import { firstDaySampleCapabilities, setupCapabilities, type FirstDaySamples, type SetupView } from "@open-workspace/core/setup";
-import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { callOf, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type FirstDayFiles } from "@open-workspace/server-core/documents";
 import type { Setup } from "@open-workspace/server-core/setup";
 import type { Tasks } from "@open-workspace/server-core/tasks";
@@ -13,7 +14,7 @@ import { waitForTask } from "./queue.ts";
 
 const guideText = [
   "# Getting started", "Your files are in My Drive. Open a document to edit it, or choose New to make another file.",
-  "Open your Setup checklist sample in Sheets to see which setup steps were left for later. You can return to Setup in Admin to complete a step.",
+  "Open your Setup checklist sample in Sheets to see the remaining steps. Setup in Admin always shows the current list.",
 ].join("\n");
 
 export function firstDayTools({ files, registry, tasks, license, setup, reopen }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string; setup(): Setup | undefined;
@@ -31,6 +32,18 @@ export function firstDayTools({ files, registry, tasks, license, setup, reopen }
     if (state.state === "active" && state.checklist && !reopen) state.checklistUpdates = "snapshot";
     return state;
   };
+  const selections = new WeakMap<object, Promise<{ state: FirstDaySamples; edit?: string }>>();
+  function selection(context: ExecutionContext) {
+    const call = callOf(context);
+    const known = call && selections.get(call);
+    if (known) return known;
+    const chosen = read(context).then(state => {
+      const personal = context.actor.kind === "person" && !context.actor.agent && !context.delegation && !context.setup;
+      return { state, ...(personal && reopen && state.checklist ? { edit: state.checklist } : {}) };
+    });
+    if (call) selections.set(call, chosen);
+    return chosen;
+  }
   const checkCreate = async (context: ExecutionContext) => {
     const { refusal } = await registry.check("office.document.create", { kind: "doc", name: "Getting started (sample)" }, context);
     if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
@@ -64,13 +77,23 @@ export function firstDayTools({ files, registry, tasks, license, setup, reopen }
     run: (_input, context) => read(context),
   }, {
     definition: ensure,
+    async acts(_input, context) {
+      const { state, edit } = await selection(context);
+      if (state.state === "new") return [ensure.acts[0]];
+      return edit ? [ensure.acts[1]] : [];
+    },
+    async resources(_input, context) {
+      const { edit } = await selection(context);
+      return edit ? [{ resource: fileRef(context.workspace, edit), action: "edit" }] : [];
+    },
     async authorizeResult(_input, context, result) {
       if (!isDeepStrictEqual(result, await read(context))) throw new WorkspaceError("conflict", "The sample files changed. Read the current sample set.");
     },
     async run(_input, context): Promise<FirstDaySamples> {
+      const selected = await selection(context);
       const current = await read(context);
       if (current.state !== "new") {
-        const task = current.state === "active" && current.checklist && await reopen?.(context);
+        const task = selected.edit && current.checklist === selected.edit && await reopen?.(context);
         if (!task) return current;
         const ended = await waitForTask(tasks, task);
         if (ended.state !== "done") throw new WorkspaceError("unavailable", "The checklist could not be refreshed. Open Setup again.");

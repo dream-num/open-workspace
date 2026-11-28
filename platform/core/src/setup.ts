@@ -79,7 +79,7 @@ export type FirstDaySamples =
 
 const sampleInput = { type: "object", properties: {}, additionalProperties: false } as const;
 const sampleFields = {
-  checklistUpdates: { const: "snapshot", description: "This installation can show this sheet as a snapshot only. Read admin.setup.get for current setup steps." },
+  checklistUpdates: { const: "snapshot", description: "The installed collaboration adapter cannot verify a private checklist and commit its new revision together. Read admin.setup.get for current steps." },
   guide: { type: "string", minLength: 1, description: "The accessible getting-started document's id in personal Drive." },
   checklist: { type: "string", minLength: 1, description: "The accessible setup checklist sheet's id in personal Drive." },
 };
@@ -105,7 +105,7 @@ export const firstDaySampleCapabilities = {
     output: sampleView(["new", "active", "withdrawn"]),
   },
   ensure: {
-    ...sampleOperation, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, id: "drive.samples.ensure", kind: "command", effect: "write", acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }], requires: { scopes: ["write"] },
+    ...sampleOperation, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, id: "drive.samples.ensure", kind: "command", effect: "write", acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }, { act: "edit", resource: "drive.file" }], requires: { scopes: ["write"] },
     description: "Makes the caller's getting-started document and setup checklist in personal Drive once, using only setup steps the caller can read without a model. A retry recovers the same set. Opening the existing set as its person also reconciles private checklist rows where the editor supports a guarded save. Withdrawn samples stay withdrawn.",
     output: sampleView(["active", "withdrawn"]),
   },

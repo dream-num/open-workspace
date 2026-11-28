@@ -1040,6 +1040,9 @@ importers:
 
   modules/calendar/server:
     dependencies:
+      '@open-workspace/calendar-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core

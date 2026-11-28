@@ -19,6 +19,7 @@ import { accountsServer, type Headers } from "./testing.ts";
 const page = "https://workspace.example.test";
 const api = "https://api.dingtalk.com";
 const engines = ["sqlite", "postgres"] as const;
+const unreachable = "test-staff-unreachable";
 
 /** Everything that must stay inside the installation: the Client Secret and the access token DingTalk issues for it. */
 function noCredentials(value: unknown) {
@@ -62,9 +63,13 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
     if (path === "/v1.0/im/innerGroups/members/query") {
       members++;
       assert.equal(body.openConversationId, conversationId);
-      return { status: 200, body: JSON.stringify({ userIds: [staffId], hasMore: false }) };
+      return { status: 200, body: JSON.stringify({ userIds: [staffId, unreachable], hasMore: false }) };
     }
     requests.push({ path, body });
+    // A person the robot cannot write to alone is answered as DingTalk lists them.
+    if (path === "/v1.0/robot/oToMessages/batchSend" && body.userIds[0] === unreachable) {
+      return { status: 200, body: JSON.stringify({ processQueryKey: "test-refused-key", invalidStaffIdList: [unreachable], flowControlledStaffIdList: [] }) };
+    }
     if (path === "/v1.0/robot/oToMessages/batchSend") return { status: 200, body: JSON.stringify({ processQueryKey: "test-private-key", invalidStaffIdList: [], flowControlledStaffIdList: [] }) };
     return { status: 200, body: JSON.stringify({ processQueryKey: `test-group-key-${requests.length}` }) };
   };
@@ -261,6 +266,21 @@ for (const engine of engines) {
     assert.deepEqual([direct.path, direct.body.userIds, content(direct)], ["/v1.0/robot/oToMessages/batchSend", [staffId], "Only for you."]);
     // One access token served the identification, the private message and the four sends.
     assert.equal(ws.exchanges(), 1);
+    // Where the robot cannot write to an unlinked speaker alone, the group is told, in DingTalk's words, with no link in it.
+    const sentBefore = ws.requests.length;
+    assert.equal((await post(signed(message({ msgId: "msgunreachable", senderStaffId: unreachable, senderId: "$:LWCP_v1:$" + unreachable }), at()))).status, 200);
+    assert.equal((await saved("msgunreachable"))?.outcome, "not_linked");
+    const notice = await (async () => {
+      for (let tries = 0; tries < 100; tries++) {
+        const found = ws.requests.slice(sentBefore).find(sent => sent.path === "/v1.0/robot/groupMessages/send");
+        if (found) return found;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.fail("the group was not told that the robot could not write privately");
+    })();
+    assert.equal(notice.body.openConversationId, conversationId);
+    assert.match(content(notice), /DingTalk app is available to you/);
+    assert.doesNotMatch(content(notice), /platform-link/);
 
     // Over MCP an administrator's app sees the same installation and none of its secrets.
     assert.equal((await call("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 })).status, 200);

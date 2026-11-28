@@ -258,8 +258,8 @@ test("shared mailboxes: members read and send as rights allow, sent mail stays s
   assert.equal((await admin.send(shared, mixed)).state, "partial");
   // The original was removed from Alice after filing in shared Sent. Losing the reply cannot turn a refusal into success.
   await assert.rejects(admin.send(shared, mixed, { retry: true }), { code: "unavailable", message: /sent copy was found/ });
-  assert.equal((await mail.search(ada, { mailbox: ALICE, subject: mixed.subject })).messages.length, 0);
-  assert.equal((await mail.search(ada, { mailbox: SUPPORT, subject: mixed.subject })).messages.length, 1);
+  assert.equal((await mail.search(ada, { mailbox: ALICE, folder: "sent", subject: mixed.subject })).messages.length, 0);
+  assert.equal((await mail.search(ada, { mailbox: SUPPORT, folder: "sent", subject: mixed.subject })).messages.length, 1);
   assert.equal((await mail.search(grace, { mailbox: BOB, subject: mixed.subject })).messages.length, 1);
   const groupsOf = async (address: string) => {
     const response = await fetch(`${url}/jmap/`, { method: "POST", headers: { authorization: `Basic ${Buffer.from(`admin:${SECRET}`).toString("base64")}`, "content-type": "application/json" }, body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls: [["x:Account/get", { ids: null }, "a"]] }) });

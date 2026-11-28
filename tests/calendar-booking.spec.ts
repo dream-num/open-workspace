@@ -62,13 +62,14 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await info.attach("public-booking-hours", { body: await guest.screenshot(), contentType: "image/png" });
     await info.attach("public-booking-phone", { body: await phone.screenshot(), contentType: "image/png" });
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    for (const visitor of [guest, phone]) {
+    async function selectTime(visitor: typeof page, email: string) {
       await visitor.locator(".cb-slots button").focus();
       await visitor.keyboard.press("Enter");
       await expect(visitor.getByLabel("Your name")).toBeFocused();
       await visitor.getByLabel("Your name").fill("A guest");
-      await visitor.getByLabel("Email address").fill(visitor === guest ? "guest@example.test" : "second@example.test");
+      await visitor.getByLabel("Email address").fill(email);
     }
+    await selectTime(guest, "guest@example.test");
     const longer = { ...settings, durationMinutes: 60, windows: [{ weekday, startMinute: 540, endMinute: 600 }] };
     const changed = await call<{ version: number }>("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: version, settings: longer });
     await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
@@ -76,6 +77,10 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(guest.getByText("60 minutes")).toBeVisible();
     expect(relay.received.filter(mail => mail.to === "guest@example.test")).toHaveLength(0);
     await guest.locator(".cb-slots button").click();
+    await phone.reload();
+    await phone.getByLabel("Date", { exact: true }).fill(target);
+    await expect(phone.getByText("60 minutes")).toBeVisible();
+    await selectTime(phone, "second@example.test");
     const attempts: string[] = [];
     await guest.route(`${server.origin}/workspace-api/bookings/${publicId}`, async route => {
       if (route.request().method() === "POST") {
@@ -84,8 +89,6 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
           // Calendar accepted the appointment but the guest did not receive its HTTP response.
           const committed = await route.fetch();
           expect(committed.ok()).toBe(true);
-          // A subsequent organizer edit must not destroy the existing receipt for this already committed request.
-          await call("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: changed.version, settings: { ...longer, description: "Updated hours" } });
           await route.abort("failed");
           return;
         }
@@ -94,13 +97,15 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     });
     await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
     await expect(guest.getByRole("alert")).toHaveText(/Try again/);
+    await phone.getByRole("button", { name: "Book appointment", exact: true }).click();
+    await expect(phone.getByRole("alert")).toHaveText(/Choose an available time/);
+    await expect(phone.getByRole("status")).toHaveText(/No times are available/);
+    // A subsequent organizer edit must not destroy the existing receipt for this already committed request.
+    await call("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: changed.version, settings: { ...longer, description: "Updated hours" } });
     await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
     await expect(guest.getByRole("heading", { name: "Appointment booked" })).toBeVisible();
     expect(attempts).toHaveLength(2);
     expect(attempts[1]).toBe(attempts[0]);
-    await phone.getByRole("button", { name: "Book appointment", exact: true }).click();
-    await expect(phone.getByRole("alert")).toHaveText(/Choose an available time/);
-    await expect(phone.getByRole("status")).toHaveText(/No times are available/);
     await expect.poll(() => relay.received.filter(mail => mail.to === "guest@example.test").length).toBe(1);
     const plain = mailText(relay.received.find(mail => mail.to === "guest@example.test")!.data);
     expect(plain).toMatch(/#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);

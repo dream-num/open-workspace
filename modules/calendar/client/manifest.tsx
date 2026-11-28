@@ -16,4 +16,5 @@ export const calendar: AppManifest = {
   icon: CalendarDays,
   description: "Calendars, events, availability and invitations.",
   Page: lazy(() => import("./Calendar")),
+  publicPage: { path: "bookings", Page: lazy(() => import("./GuestBooking")) },
 };

@@ -50,3 +50,12 @@ export function ownTimeText(occurrence: { time: EventTime; start: Instant; end: 
   if (own.formatRange(start, end) === format(locale, { ...options, timeZone: zone }).formatRange(start, end)) return undefined;
   return format(locale, { ...options, timeZone: occurrence.time.timeZone, timeZoneName: "short" }).formatRange(start, end);
 }
+
+/** Show each UTC offset when an appointment crosses a clock change; a collapsed range can use the wrong start label. */
+export function appointmentTime(slot: { start: Instant; end: Instant }, zone: TimeZoneId, locale: string, date = false) {
+  const range = format(locale, { timeZone: zone, hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    ...(date && { month: "short", day: "numeric", year: "numeric" }) });
+  const start = new Date(slot.start), end = new Date(slot.end);
+  if (offsetLabel(zone, start) !== offsetLabel(zone, end)) return `${range.format(start)} – ${range.format(end)}`;
+  return range.formatRange(start, end);
+}

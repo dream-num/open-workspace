@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { CALENDAR_REPOSITORY, type CalendarRepository } from "@open-workspace/calendar-server/repository";
+import { installed } from "./modules.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 /*
  * Calendars and events on the workspace's own store, through HTTP and MCP against the composed server on both
@@ -16,9 +18,13 @@ interface Occurrence { id: string; event: string; calendar: string; recurrenceId
 interface EventView { id: string; calendar: string; uid: string; version: number; title: string; time: Record<string, unknown>; defaults?: string[]; exdates?: string[]; overrides?: { recurrenceId: string }[]; recurrence?: string; canEdit: boolean; invited?: boolean; hidden?: boolean; attachments: object[]; description?: string; location?: string }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  const start = async (t: Parameters<typeof accountsServer>[0]) => {
+  const start = async (t: Parameters<typeof accountsServer>[0], observe?: (repository: CalendarRepository) => void) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    const app = await accountsServer(t, { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) });
+    const app = await accountsServer(t, { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) },
+      observe && installed.map(module => module.manifest.id !== "calendar" ? module : { ...module, start(context, services) {
+        observe(services.get(CALENDAR_REPOSITORY));
+        return module.start(context, services);
+      } }));
     if (pg) t.after(() => pg.stop());
     const hedy = await app.person("hedy", "owner");
     const grace = await app.person("grace", "member");
@@ -46,6 +52,99 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const published = async (type: string) => (await app.database.work.outbox.list({ workspace: "default", type, limit: 50 })).map((event) => event.data as Record<string, unknown>).reverse();
     return { app, hedy, grace, ada, program, http, tool, mcp, list, published };
   };
+
+  test(`${engine}: the organizer publishes, updates and withdraws a versioned appointment schedule over HTTP and MCP`, async (t) => {
+    const { app, grace, ada, http, mcp, published } = await start(t);
+    const calendar = "primary:grace";
+    const settings = { title: "Office hours", timeZone: NEW_YORK, durationMinutes: 30, minimumLeadMinutes: 240,
+      advanceDays: 14, bufferMinutes: 10, dailyLimit: 2, windows: [{ weekday: 1, startMinute: 540, endMinute: 660 }] };
+    const created = await mcp<{ id: string; version: number; publicId?: string }>("calendar.appointment.create", { calendar, settings });
+    assert.equal(created.publicId, undefined);
+    assert.equal(created.version, 1);
+    const target = { calendar, id: created.id };
+    assert.deepEqual(await http("calendar.appointment.list", { calendar }), [created]);
+    assert.deepEqual(await mcp("calendar.appointment.get", target), created);
+    await http("calendar.access.share", { calendar, subject: { kind: "user", id: "ada" }, level: "manage" });
+    assert.equal((await app.capability("calendar.appointment.publish", { ...target, expectedVersion: 1 }, ada)).status, 403);
+    const draft = await http<{ version: number }>("calendar.appointment.update", { ...target, expectedVersion: 1, settings: { ...settings, title: "Public office hours" } });
+    const live = await mcp<{ publicId: string; version: number }>("calendar.appointment.publish", { ...target, expectedVersion: draft.version });
+    assert.match(live.publicId, /^[0-9a-f-]{36}$/);
+    const other = await http<{ id: string }>("calendar.calendar.create", { name: "Unrelated calendar", timeZone: NEW_YORK });
+    const grant = kindGrant("calendar.calendar", "read", "write_draft");
+    const editor = await app.app("Schedule editor", grace, { items: [{ ...grant, resource: { ...grant.resource, id: calendar } }] });
+    const edit = { ...target, expectedVersion: live.version, settings: { ...settings, description: "Bring your questions" } };
+    assert.equal((await app.capability("calendar.appointment.update", edit, editor.headers)).status, 403);
+    assert.equal((await app.capability("calendar.appointment.get", { ...target, calendar: other.id }, editor.headers)).status, 403);
+    assert.deepEqual(await http("calendar.appointment.get", target), live);
+    const updated = await mcp<{ version: number; publicId: string }>("calendar.appointment.update", edit);
+    assert.equal(updated.publicId, live.publicId);
+    assert.equal((await app.capability("calendar.appointment.withdraw", { ...target, expectedVersion: live.version }, grace)).status, 409);
+    const withdrawn = await http<{ version: number; publicId?: string }>("calendar.appointment.withdraw", { ...target, expectedVersion: updated.version });
+    assert.equal(withdrawn.publicId, undefined);
+    const again = await http<{ publicId: string }>("calendar.appointment.publish", { ...target, expectedVersion: withdrawn.version });
+    assert.notEqual(again.publicId, live.publicId);
+    assert.deepEqual(await published("calendar.appointment.changed"), ["create", "update", "publish", "update", "withdraw", "publish"]
+      .map((action, index) => ({ action, id: created.id, version: index + 1 })));
+  });
+
+  test(`${engine}: approval to edit a draft cannot cover a future published revision`, async t => {
+    let release!: () => void, reached!: () => void, hold = false;
+    const read = new Promise<void>(resolve => { reached = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
+    const { app, grace, http } = await start(t, repository => {
+      const find = repository.appointmentSchedule.bind(repository);
+      t.mock.method(repository, "appointmentSchedule", async (...args: Parameters<typeof find>) => {
+        const schedule = await find(...args);
+        if (hold) { hold = false; reached(); await released; }
+        return schedule;
+      });
+    });
+    const calendar = "primary:grace", settings = { title: "Office hours", timeZone: "UTC", durationMinutes: 30,
+      minimumLeadMinutes: 0, advanceDays: 7, bufferMinutes: 0, windows: [{ weekday: 5, startMinute: 540, endMinute: 660 }] };
+    const { id } = await http<{ id: string }>("calendar.appointment.create", { calendar, settings });
+    const grant = kindGrant("calendar.calendar", "write_draft");
+    const draftEditor = await app.app("Private draft editor", grace, { items: [{ ...grant, resource: { ...grant.resource, id: calendar } }] });
+    const authorizedDraft = await app.capability("calendar.appointment.update", { calendar, id, expectedVersion: 1, settings }, draftEditor.headers);
+    assert.equal(authorizedDraft.status, 200, JSON.stringify(authorizedDraft.body));
+    hold = true;
+    const update = app.capability("calendar.appointment.update", { calendar, id, expectedVersion: 3, settings: { ...settings, title: "Changed by app" } }, draftEditor.headers);
+    try {
+      await read;
+      await http("calendar.appointment.publish", { calendar, id, expectedVersion: 2 });
+    } finally { release(); }
+    const result = await update;
+    assert.deepEqual([result.status, result.body.code], [409, "conflict"]);
+    const live = await http<{ version: number; title: string }>("calendar.appointment.get", { calendar, id });
+    assert.deepEqual([live.version, live.title], [3, "Office hours"]);
+  });
+
+  test(`${engine}: unsigned booking pages disclose only published details and free slots, then disappear on withdrawal or owner removal`, async (t) => {
+    const { app, grace, http } = await start(t);
+    const date = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+    const calendar = "primary:grace", settings = { title: "Talk to us", description: "A short conversation", timeZone: "UTC", durationMinutes: 30,
+      minimumLeadMinutes: 0, advanceDays: 10, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 630 }] };
+    const { id } = await http<{ id: string }>("calendar.appointment.create", { calendar, settings });
+    const live = await http<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 });
+    await http("calendar.event.create", { calendar, title: "Private name and conversation", visibility: "private", busy: true,
+      time: { kind: "instant", start: `${date}T09:30:00Z`, end: `${date}T10:00:00Z` } });
+    const get = (key: string, zone = TOKYO) => app.call("GET", `/workspace-api/bookings/${key}?date=${date}&timeZone=${encodeURIComponent(zone)}`);
+    const page = await get(live.publicId);
+    assert.equal(page.status, 200, JSON.stringify(page.body));
+    assert.equal(page.headers["cache-control"], "no-store");
+    assert.deepEqual(page.body, { version: live.version, title: settings.title, description: settings.description, timeZone: "UTC", viewerTimeZone: TOKYO, date, durationMinutes: 30,
+      slots: [{ start: `${date}T09:00:00.000Z`, end: `${date}T09:30:00.000Z` }, { start: `${date}T10:00:00.000Z`, end: `${date}T10:30:00.000Z` }] });
+    assert.equal((await get(live.publicId, "Not/AZone")).status, 400);
+    assert.equal((await get(id)).status, 404);
+    await http("calendar.appointment.withdraw", { calendar, id, expectedVersion: live.version });
+    const deleted = await get(live.publicId);
+    assert.equal(deleted.status, 404);
+    const again = await http<{ publicId: string }>("calendar.appointment.publish", { calendar, id, expectedVersion: live.version + 1 });
+    assert.equal((await get(again.publicId)).status, 200);
+    await app.database.organization.putMember("default", "grace", "guest", "active", "test", Date.now());
+    assert.deepEqual((await get(again.publicId)).body, deleted.body);
+    assert.equal((await app.capability("calendar.appointment.list", { calendar }, grace)).status, 403);
+  });
 
   test(`${engine}: a person's calendar and its events are made, read, changed and deleted the same through HTTP and MCP, each change a declared event`, async (t) => {
     const { app, grace, hedy, http, mcp, list, published } = await start(t);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
-import type { BusinessCalendarRecord, BusinessCalendarVersion, CalendarRecord, CalendarRepository, EventRecord } from "./repository.ts";
+import type { AppointmentScheduleRecord, GuestAppointmentRecord, BusinessCalendarRecord, BusinessCalendarVersion, CalendarRecord, CalendarRepository, EventRecord } from "./repository.ts";
 
 /* What every store of business calendars does, run against each (memory here, both databases in platform/database). */
 
@@ -24,6 +24,39 @@ const event = (id: string, change: Partial<EventRecord> = {}): EventRecord => ({
 });
 
 export function calendarRepositoryContract(name: string, make: () => CalendarRepository | Promise<CalendarRepository>) {
+  test(`${name}: appointment publication, guest receipts and cancellation stay with their workspace and booking`, async () => {
+    const store = await make(), calendar = owned("booking-calendar");
+    await store.putCalendar(calendar);
+    const page: AppointmentScheduleRecord = { workspace: "default", owner: "ada", calendar: calendar.id, id: "page-one", title: "Office hours", timeZone: "UTC",
+      windows: [], durationMinutes: 30, minimumLeadMinutes: 0, advanceDays: 7, bufferMinutes: 5, version: 1 };
+    assert.equal(await store.putSchedule(page, null), true);
+    assert.equal(await store.putSchedule(page, null), false);
+    const published = { ...page, version: 2, publicId: "public-one" };
+    assert.equal(await store.putSchedule(published, 1), true);
+    assert.equal(await store.putSchedule({ ...page, version: 2 }, 1), false);
+    assert.deepEqual(await store.publishedSchedule("public-one"), published);
+    assert.equal(await store.appointmentSchedule("other", page.id), undefined);
+    assert.deepEqual(await store.appointmentSchedules(page.workspace, page.calendar), [published]);
+    const booking: GuestAppointmentRecord = { workspace: "default", calendar: calendar.id, schedule: page.id, scheduleVersion: published.version, id: "booking-one", requestId: "request-one",
+      publicId: published.publicId, manageHash: "digest-one", start: "2026-12-01T09:00:00Z", end: "2026-12-01T09:30:00Z",
+      title: page.title, timeZone: "UTC", name: "Example guest", email: "guest@example.test", bufferMinutes: 5,
+      event: "calendar-event", meeting: "held-meeting", meetingCode: "abc-defg-hij", cancelled: false };
+    await store.atomically(async inside => { await inside.putBooking(booking); });
+    assert.deepEqual(await store.guestRequest(booking.publicId, booking.requestId), booking);
+    assert.equal(await store.guestRequest("some-other-page", booking.requestId), undefined);
+    assert.deepEqual(await store.managedBooking(booking.manageHash), booking);
+    assert.deepEqual(await store.bookingsIn("other", page.calendar, Date.parse(booking.start), Date.parse(booking.end)), []);
+    assert.deepEqual(await store.bookingsIn("default", page.calendar, Date.parse(booking.start), Date.parse(booking.end)), [booking]);
+    const cancelled = { ...booking, cancelled: true };
+    await store.putBooking(cancelled);
+    assert.deepEqual(await store.bookingsIn("default", page.calendar, Date.parse(booking.start), Date.parse(booking.end)), []);
+    assert.equal(await store.putSchedule({ ...page, version: 3 }, 2), true);
+    assert.equal(await store.publishedSchedule(published.publicId), undefined);
+    assert.deepEqual(await store.managedBooking(cancelled.manageHash), cancelled);
+    await store.removeCalendar("default", calendar.id);
+    assert.equal(await store.appointmentSchedule("default", page.id), undefined);
+    assert.equal(await store.managedBooking(cancelled.manageHash), undefined);
+  });
   test(`${name}: a person's calendars are kept per organization, their own first, and changed whole`, async () => {
     const store = await make();
     await store.putCalendar(owned("work", { createdAt: 50 }));

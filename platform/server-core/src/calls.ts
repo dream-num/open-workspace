@@ -135,3 +135,9 @@ export interface OriginEvents {
 
 /** The calendar module provides it; the recording module names it under `optional`. */
 export const CALL_EVENTS = token<OriginEvents>("calls.events", "the calendar events a call's origin is held at, and what is attached to them");
+
+/** Calendar has checked the organizer and slot under its booking transaction. Meet creates its native meeting in that same transaction. */
+export interface AppointmentMeetings {
+  reserve(context: ExecutionContext, input: { title: string; start: number; end: number; timeZone: string }): Promise<{ id: string; code: string }>;
+}
+export const APPOINTMENT_MEETINGS = token<AppointmentMeetings>("meet.appointments", "native meetings created with confirmed Calendar bookings", "on-use");

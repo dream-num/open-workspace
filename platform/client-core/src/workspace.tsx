@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { linkRoute, sessionScope, useSession } from "./account";
-import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
+import { appById, appName, appOfKind, apps, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
@@ -39,10 +39,22 @@ const FILE_EVENTS = ["files.file.*"];
  * it to someone who has not signed in: they get the sign-in page, and come back to the address they asked for.
  */
 export function Workspace() {
+  const [route, setRoute] = useState(getRoute);
+  useEffect(() => {
+    const change = () => setRoute(getRoute());
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
+  const path = route.split("/", 2)[1] ?? "";
+  const Guest = apps().find(app => app.publicPage?.path === path)?.publicPage?.Page;
+  if (Guest) return <Suspense fallback={<main className="message" role="status"/>}><Guest key={route} route={route}/></Suspense>;
+  return <WorkspacePage route={route}/>;
+}
+
+function WorkspacePage({ route }: { route: string }) {
   const localized = Boolean(useLocalizationPreferences());
   const t = useT();
   const form = useFormFactor();
-  const [route, setRoute] = useState(getRoute);
   const [catalog, setCatalog] = useState<{ scope: string; files: WorkspaceFile[] }>();
   const [failure, setFailure] = useState<{ scope: string; reason: string }>();
   const who = useSession();
@@ -112,12 +124,6 @@ export function Workspace() {
   };
   useEffect(() => () => { window.clearTimeout(soon.current); soon.current = undefined; }, [scope]);
   useLiveEvents(known ? FILE_EVENTS : [], reloadSoon, reloadSoon);
-  useEffect(() => {
-    const change = () => setRoute(getRoute());
-    window.addEventListener("hashchange", change);
-    return () => window.removeEventListener("hashchange", change);
-  }, []);
-
   // A file opened from another app's page carries the way back in its address (CHAT-043).
   const { path, target: returnTo } = readReturn(route);
   const [, first = "", segment] = path.split("/");

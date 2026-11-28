@@ -135,6 +135,8 @@ export interface AppManifest {
   Mark?: ComponentType<{ size: number }>;
   /** The page at the app's addresses. */
   Page: ComponentType<AppPageProps>;
+  /** A separate address for people outside the workspace. The page receives only its route and calls public APIs itself. */
+  publicPage?: { path: string; Page: ComponentType<{ route: string }> };
   /**
    * How many things wait for the person in the app, shown on its tile in the launcher, as Google's counts unread
    * conversations of Chat (CHAT-031): asked each time the launcher opens. It loads what it needs itself, so the

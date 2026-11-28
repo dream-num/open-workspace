@@ -10,6 +10,12 @@ import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 /** Exercise the normal queue, capability registry, access checks and sealed source on an actual native mail server. */
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
@@ -20,7 +26,7 @@ export async function qualifyMigration(t: TestContext, options: {
   const { directory, token } = options;
   const key = randomBytes(32), pg = engine === "postgres" ? await startTestPostgres() : undefined;
   // Relay the real worker response so source staging can pause before the public database commits its choice.
-  let held: { staged: ReturnType<typeof Promise.withResolvers<void>>; release: ReturnType<typeof Promise.withResolvers<void>> } | undefined;
+  let held: { staged: ReturnType<typeof latch>; release: ReturnType<typeof latch> } | undefined;
   const relay = createServer(async (req, res) => {
     try {
       const path = req.url!, chunks: Buffer[] = [];
@@ -144,7 +150,7 @@ export async function qualifyMigration(t: TestContext, options: {
   const secretFile = folder + "/source-" + stored.sourceVersion + ".sealed";
   assert.equal((await stat(secretFile)).mode & 0o777, 0o600);
   assert.equal((await readFile(secretFile, "utf8")).includes(options.password), false);
-  const gate = { staged: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  const gate = { staged: latch(), release: latch() };
   held = gate;
   // This second, valid sign-in uses Stalwart's master login for just the chosen mailbox.
   const competing = call("POST", mailImportPrivateSourceRoute, { ...login, revision: replaced.body.revision,

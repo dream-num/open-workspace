@@ -203,7 +203,7 @@ export const chatMigrations: Migration[] = [
   { id: 114, name: "chat: keep a voice message's recording with its message", sqlite: voice, postgres: voice },
   { id: 235, name: "chat: index app posts and conversation encryption", sqlite: appMessages, postgres: appMessages },
   { id: 239, name: "chat: remember the latest task state sequence", sqlite: stateSequence, postgres: stateSequence },
-  { id: 287, name: "chat: record retry-safe forwards and their original message", sqlite: forwardReceipts, postgres: forwardReceipts },
+  { id: 288, name: "chat: record retry-safe forwards and their original message", sqlite: forwardReceipts, postgres: forwardReceipts },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */

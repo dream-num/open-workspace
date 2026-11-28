@@ -32,7 +32,7 @@ export interface Memberships {
   /** Invitations waiting for a person's verified address. */
   invitations(person: { user: User; emailVerified: boolean }, now: number): Promise<PendingInvitation[]>;
   /** Accepts or declines an invitation addressed to the person; answers with the organization joined, if any. */
-  answer(person: { user: User; emailVerified: boolean }, invitation: string, accept: boolean, now: number): Promise<WorkspaceSummary | undefined>;
+  answer(person: { user: User; emailVerified: boolean }, invitation: string, accept: boolean, now: number): Promise<(WorkspaceSummary & { invitationDestination?: InvitationDestination }) | undefined>;
   /** The caller's accepted destination in their active organization, only while they can open it. */
   arrival?(context: ExecutionContext): Promise<InvitationDestination | undefined>;
   /** The organization a deployment without accounts works in, with its one person as its owner. */

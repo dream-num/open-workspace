@@ -17,11 +17,11 @@ if (command === "start" || command.startsWith("--")) {
     args: command === "start" ? args.slice(1) : args,
     options: {
       data: { type: "string" }, port: { type: "string" }, roles: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" },
-      features: { type: "string" }, answers: { type: "string" }, yes: { type: "boolean", short: "y" },
+      "lan-https": { type: "boolean" }, features: { type: "string" }, answers: { type: "string" }, yes: { type: "boolean", short: "y" },
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -36,6 +36,7 @@ if (command === "start" || command.startsWith("--")) {
       port: values.port, env: process.env, catalog: featureCatalog, io: nodeIo(), locale: process.env.LANG ?? "",
       modules: installed.map(module => ({ id: module.manifest.id, feature: featureOf[module.manifest.id], testing: module.manifest.testing, planned: module.manifest.state === "planned" })),
     });
+    const configuredUrl = process.env.WORKSPACE_URL?.trim();
     Object.assign(process.env, prepared.variables);
     process.env.WORKSPACE_DATA = prepared.data;
     await loadLicense(process.env.WORKSPACE_DATA, process.env);
@@ -55,12 +56,35 @@ if (command === "start" || command.startsWith("--")) {
     secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
     // The local mail test, where `add mail --test` set it up, runs beside the server and is given to it as settings.
     await startMailTest(process.env.WORKSPACE_DATA, process.env);
+    let lan;
+    if (values["lan-https"]) {
+      const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+      const { prepareLanListener } = await import("../runtime/apps/api/src/lan-https.js");
+      lan = await prepareLanListener(readConfig(), configuredUrl);
+      process.env.WORKSPACE_URL = lan.origin;
+    }
     await import("../runtime/apps/api/src/main.js");
+    if (lan) {
+      await lan.listen();
+      console.log("Workspace LAN HTTPS is running at " + lan.origin);
+    }
     if (values.service) {
       const { realpath } = await import("node:fs/promises");
       const release = resolve(await realpath(root), "../../..");
       await announceReady(process.env.WORKSPACE_DATA, release, process.env.HOST ?? "127.0.0.1", Number(process.env.PORT ?? 3010));
     }
+  }
+} else if (command === "https" && ["init", "renew"].includes(args[1])) {
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, ...(args[1] === "init" ? { ip: { type: "string" } } : {}) } });
+  const data = dataPath(values.data);
+  const { initializeLanHttps, renewLanHttps } = await import("../runtime/platform/server-core/src/tls/lan.js");
+  if (args[1] === "init") {
+    if (!values.ip) throw new Error("Supply --ip with the workspace's private IPv4 address.");
+    const { directory, fingerprint } = await initializeLanHttps(data, values.ip);
+    console.log("Public certificate: " + join(directory, "root.pem") + "\nSHA-256: " + fingerprint + "\nServer certificate and key: " + join(directory, "server.pem"));
+  } else {
+    await renewLanHttps(data);
+    console.log("Local HTTPS certificate renewed. Reload the TLS listener to use it.");
   }
 } else if (command === "license" && args[1] === "set") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, file: { type: "string" } } });

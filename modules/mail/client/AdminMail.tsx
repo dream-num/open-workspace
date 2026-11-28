@@ -286,7 +286,7 @@ export default function AdminMail() {
             <SharedMailboxes overview={overview} members={members}/>
           </Row>
           <Row id="import" title={t("mail.import.title")} hint={t("mail.import.hint")}>
-            <MailImports overview={overview}/>
+            <MailImports overview={overview} members={members}/>
           </Row>
           <Row id="delivery" title={t("mail.admin.delivery.title")} hint={t("mail.admin.delivery.hint")}>
             <DeliverySearch/>

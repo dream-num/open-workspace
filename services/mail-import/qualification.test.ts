@@ -318,7 +318,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
           serverSecret: connection.secret,
           ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && { webRoot: process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT, webPort: await unusedPort(),
             browser: async (options: { origin: string; cookie: string }) => (await import("../../tests/support/mail-import-browser.ts")).migrationPage({
-              ...options, source: alice, target: bob, engine, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
+              ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
             }) }),
           beforeCopy: () => seed(marker, [second], true),
           async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker))).length, 1); } });

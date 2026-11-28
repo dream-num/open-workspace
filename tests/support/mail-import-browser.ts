@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 
 /** Optional native fixture: the page and its worker share the same isolated Stalwart and database as the HTTP and MCP checks. */
-export async function migrationPage(options: { origin: string; cookie: string; source: string; target: string; screenshots?: string; engine: string }) {
+export async function migrationPage(options: { origin: string; cookie: string; source: string; target: string; imapPort: number; privatePassword: string; screenshots?: string; engine: string }) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
@@ -24,7 +24,7 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     await listed.promise;
     await expect(check).toBeDisabled();
     show.resolve();
-    await expect(section.getByText("Ended", { exact: true })).toBeVisible();
+    await expect(section.getByText("Ended", { exact: true }).first()).toBeVisible();
     await expect(check).toBeEnabled();
     await check.focus();
     await page.keyboard.press("Enter");
@@ -58,6 +58,31 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     await end.click();
     await job.getByRole("button", { name: "Erase working copy and end" }).click();
     await expect(job).toContainText("Ended", { timeout: 30_000 });
+    await section.getByLabel("Source mailbox").selectOption("private");
+    await section.getByLabel("Member whose mail is being imported").selectOption("ada");
+    await section.getByLabel("Old email address").fill(options.source);
+    await section.getByLabel("IMAP host").fill("127.0.0.1");
+    await section.getByLabel("Connection security").selectOption("none");
+    await section.getByLabel("IMAP port").fill(String(options.imapPort));
+    await section.getByLabel("Target mailbox").fill(options.target);
+    await section.getByRole("button", { name: "Continue to private sign-in" }).click();
+    const awaiting = addresses.filter({ hasText: "Waiting for private sign-in" });
+    await expect(awaiting).toHaveCount(1);
+    const reserved = await awaiting.getAttribute("data-import-id");
+    assert.ok(reserved);
+    const one = section.locator('[data-import-id="' + reserved + '"]');
+    await expect(one.getByLabel("Source sign-in name")).toHaveValue(options.source);
+    const privateField = one.getByLabel("Private password or token");
+    await expect(privateField).toHaveAttribute("type", "password");
+    await privateField.fill(options.privatePassword);
+    await one.getByRole("button", { name: "Test both mailboxes" }).click();
+    await expect(one).toContainText("Both mailboxes checked");
+    await expect(privateField).toHaveCount(0);
+    await one.getByRole("button", { name: "Start import" }).click();
+    await expect(one).toContainText("Completed", { timeout: 35_000 });
+    await one.getByRole("button", { name: "End import" }).click();
+    await one.getByRole("button", { name: "Erase working copy and end" }).click();
+    await expect(one).toContainText("Ended", { timeout: 30_000 });
     console.log("Mail import controls (CSS px)", options.engine, { desktop: [desktop.width, desktop.height], phone: [phone.width, phone.height] });
   } finally { await browser.close(); }
 }

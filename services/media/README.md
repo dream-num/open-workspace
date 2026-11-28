@@ -16,6 +16,15 @@ WORKSPACE_RTC_MEDIA_SECRET=… WORKSPACE_RTC_ANNOUNCED_ADDRESS=media.example.com
 
 `pnpm install` fetches the worker prebuilt for the platform, by mediasoup's own install step, which this package allows (`pnpm.onlyBuiltDependencies`). Where upstream publishes no prebuilt worker, that step compiles one, which takes Python, a C++ toolchain and many minutes: use the container image, or a platform upstream builds for.
 
+To install it without the source checkout on the target machine, build the private package with Node 24 from the repository root:
+
+```sh
+node apps/server/build-service.mjs media
+npm pack ./services/media/dist
+```
+
+Copy the resulting tarball to the target. Run `npm install --prefix ./media ./open-workspace-media-service-<version>.tgz`, then launch `./media/node_modules/.bin/open-workspace-media` with the same environment as above. The package installs the pinned mediasoup dependency. An operator with a matching prebuilt worker can set `MEDIASOUP_WORKER_BIN` to its absolute path during installation and when starting the service.
+
 Start the workspace with the same secret and the service's private address:
 
 ```sh

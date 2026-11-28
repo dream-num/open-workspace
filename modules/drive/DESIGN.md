@@ -115,6 +115,32 @@ Follows Google Drive, measured: the side column, the list and grid, the file men
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 
+## First-day samples (FR3)
+
+[SET-023 and SET-026](../../docs/requirements-first-run.md#23-the-first-day) call for two marked files in the first administrator's personal Drive. A short getting-started document opens in Docs. A sheet opens in Sheets and shows what remains of setup. Both work when Drive and Office are installed and no model is configured. The browser also seeds ordinary [starter templates](../../apps/web/src/apps/samples.ts) on first use. Their names, template ids and contents are independent of this pair.
+
+### Ownership and removal
+
+Drive owns the association between the signed-in person, their organization and the actual file id for each purpose (guide or checklist). Record it durably on both database adapters. Drive uses this association for the sample mark, the links from the first day and the single action that removes the samples. A rename or move within personal Drive preserves it. A copy is an ordinary file. Existing files stay ordinary, including a person's own file with the same name or a browser-imported id beginning with `sample-`.
+
+The first-day entry can ask for the set more than once. Reserve each purpose once per organization and person, and make provisioning resumable after either file is created. The existing `office.document.create` creates native files from text or rows. Its result supplies the real file id. The durable association must survive a failure between creating the file and returning it. A retry must recover the original result even after an ordinary request receipt expires. Opening the workspace on two devices must lead to the same pair. A person who has withdrawn the set does not receive it again on the next visit.
+
+The removal action takes the current person and organization from the authenticated call. It resolves only the registered ids, checks that they still belong to this person in personal Drive and that current Drive permissions allow trashing them, and sends the eligible files to Trash through Drive's normal lifecycle. Record the withdrawal so a simultaneous refresh or provision cannot recreate them. Removal resumes safely when one file is already in Trash or has been deleted. A transferred file, another person's samples, ordinary copies and other items a person placed in the same folder are outside the removal. The normal Drive restore action remains available.
+
+### The checklist sheet
+
+The row source is the same authorized `admin.setup.get` view as the [setup page](../../platform/client-core/DESIGN.md#the-set-up-pages). Use the installed steps in their display order. Include the steps still to do or left for later, with the step title, state and any waiting dependency the caller can see. A completed or dismissed step leaves the list, a reopened one returns. A sheet with nothing outstanding shows the headers and no pending rows. Exclude actor identifiers, keys, configuration values and one-time links.
+
+Derive the initial sheet from the current view and reconcile on first-day reopening, including when the installed module set changed while the server was stopped. A handler for `admin.setup.step.changed` reads the current authorized view again and refreshes the managed rows of that same sheet. Replaying or delivering events out of order must converge to the current setup state. Use the normal Office write path, including its current revision or conflict handling, preserve unrelated sheets and cells, and remove stale trailing rows when the list shrinks. Before each write, resolve the canonical checklist id again from the durable association. Verify that its current owner is still the registered person, that it is still in that person's personal Drive, and that its effective audience is still private to them, including inherited grants and link access. A transfer, a move into shared storage, or broader sharing stops privileged updates to that sheet. Recheck both the source authorization and the destination's current access and content version at the point the write commits, using Drive and Office's conflict checks. If sharing or the source changes concurrently, discard the prepared rows and re-evaluate before retrying. Reading the administrator's list requires its ordinary authorization even when the refresh runs in a worker. Provisioning and refresh do not enable Copilot or call a model.
+
+### Delivery and evidence
+
+1. Specify the sample-set operations shared by the first-day page and programs before implementing them. The request carries no owner, workspace or file ids. Reuse Office and Drive for ordinary file operations.
+2. Exercise concurrent and interrupted provisioning, one-action withdrawal and ownership isolation through HTTP and MCP on SQLite and PostgreSQL, alongside an unrelated same-named file. Transfer the checklist and separately widen its audience while a refresh is pending; verify that neither sheet receives the new privileged rows.
+3. In the installed browser, skip models, open both files, defer and complete a setup step, reopen it and verify the rows in the same sheet. Remove the samples and reopen the workspace. The unrelated file remains usable, and no model receives a request.
+
+This design covers the missing samples in SUT-10. The welcome mail and partner arrival (SUT-08) and the first-hour proposal (SUT-09) have their own delivery and acceptance steps.
+
 ## Open
 
 - Asking for access (AP3). `drive.access.request` answers `not_found` for an id that names no file and makes a request for one that exists and is hidden from the caller, so a member who holds an id learns that a file exists by asking. Google Drive's "Request access" does the same. AUTH's rule that a refusal for want of any role says nothing of whether the resource exists would ask for the same answer to both, at the price of requests about nothing; this is not settled.

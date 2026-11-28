@@ -85,12 +85,13 @@ test("SUT-11 a script installs with a file and does every step as a capability f
   assert.equal(connected.greeting, "Hello from the stand-in.");
   await cli(["models", "setup", "main", "--input", "-"], JSON.stringify({ main: connected.proposal.main }));
   await cli(["admin", "setup", "step", "defer", "--step", "models.speech"]);
+  await cli(["copilot", "setup", "finish"]);
   const proposed = (JSON.parse(await cli(["models", "feature", "list"])) as { features: { id: string; proposed: boolean }[] }).features.filter((entry) => entry.proposed).map((entry) => entry.id);
   await cli(["models", "setup", "confirm", "--input", "-"], JSON.stringify({ features: proposed }));
 
   // The same workspace as by hand: every step's state, the organization, its administrator.
   const view = JSON.parse(await cli(["admin", "setup", "get"])) as SetupView;
-  assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "done"], ["models.speech", "later"], ["models.features", "done"]]);
+  assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "done"], ["models.speech", "later"], ["copilot.agent", "done"], ["models.features", "done"]]);
   assert.match(await cli(["setup"]), /later\s+models\.speech/);
   const organization = JSON.parse(await cli(["organization", "organization", "get"])) as { name: string };
   assert.equal(organization.name, "Analytical Engines");

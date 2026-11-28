@@ -603,6 +603,8 @@ export default {
   "workspace.draft.review": "查看",
   "workspace.draft.discard": "舍弃",
   "workspace.draft.copyName": "{name}（我的更改）",
+  "workspace.setup.tabSteps": "设置步骤",
+  "workspace.setup.tabHelp": "询问智能体",
   "workspace.setup.title": "设置 Open Workspace",
   "workspace.setup.steps": "设置步骤",
   "workspace.setup.insecureMedia": "浏览器在这个地址会阻止使用摄像头和麦克风。如需使用，请通过受信任的 HTTPS 地址打开工作区。",

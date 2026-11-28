@@ -50,7 +50,8 @@ let speaking: { stop(): void } | undefined;
 /** Raised by everything that starts or ends a reading, so that an answer still on its way to the voice is dropped. */
 let turn = 0;
 /** How many views show the conversation: nothing is read by itself to a person who is not looking at it. */
-let attending = 0;
+const attending = new Map<symbol, number>();
+let speakingFor: symbol | undefined;
 
 const synthesis = () => typeof speechSynthesis === "undefined" ? undefined : speechSynthesis;
 
@@ -100,12 +101,14 @@ export function stopReading() {
   turn += 1;
   speaking?.stop();
   speaking = undefined;
+  speakingFor = undefined;
   if (state.run) set({ available: state.available, choice: state.choice });
 }
 
 /** Reads one answer aloud: by the person's act, or by `answered` below for their saved choice. */
-export async function read(run: { id: string; answer: string }) {
+export async function read(run: { id: string; answer: string }, owner: symbol) {
   stopReading();
+  speakingFor = owner;
   const mine = ++turn;
   // What the workspace last said holds through a reading; only what is read changes.
   const kept = () => ({ available: state.available, choice: state.choice });
@@ -153,8 +156,8 @@ export async function read(run: { id: string; answer: string }) {
 }
 
 /** An answer arrived while its person follows the conversation: it is read if they chose to have answers read. */
-export function answered(run: { id: string; answer: string }) {
-  if (attending > 0 && state.choice?.readAloud && run.answer.trim()) void read(run);
+export function answered(run: { id: string; answer: string }, owner: symbol) {
+  if (attending.has(owner) && state.choice?.readAloud && run.answer.trim()) void read(run, owner);
 }
 
 /** Saves the person's choice of having each new answer read aloud; a choice turned off ends the reading. */
@@ -170,14 +173,18 @@ export async function chooseReading(readAloud: boolean) {
 }
 
 /** A view shows the conversation. What it returns is called when the view goes, which ends the reading. */
-export function attend(): () => void {
-  attending += 1;
+export function attend(owner: symbol): () => void {
+  attending.set(owner, (attending.get(owner) ?? 0) + 1);
   void refreshReading();
   const refresh = () => { void refreshReading(); };
   window.addEventListener("focus", refresh);
   return () => {
     window.removeEventListener("focus", refresh);
-    attending -= 1;
-    if (attending <= 0) stopReading();
+    const left = (attending.get(owner) ?? 1) - 1;
+    if (left) attending.set(owner, left);
+    else {
+      attending.delete(owner);
+      if (speakingFor === owner) stopReading();
+    }
   };
 }

@@ -64,6 +64,8 @@ SET-001 to SET-004, SET-010, SET-011, SET-013, SET-015, SET-027, SET-051 to SET-
 
 BP1-004. The setup page reads the browser’s secure-context verdict and explains that capture requires trusted HTTPS when the verdict is false. Checking the address requests no device access.
 
+An installed Admin page can contribute setup help. Once the main model answers, the frame shows Steps and Ask the agent as keyboard-accessible tabs. Switching tabs preserves the current step. The contributed page also opens directly from Admin.
+
 ## Interface
 
 The shell follows Google Workspace: the header with search, the launcher of nine dots and the account picture, measured on Google Drive. The editor shell follows Google's editors. Recorded in `docs/ui/editor.md` and `docs/ui/home.md`; the frames and stylesheets that draw them are the pack `google`'s, apart from those that load with a component's chunk.
@@ -74,7 +76,7 @@ Google's look is one interface pack among those there can be. This part defines 
 
 ## Open
 
-- **The agent's step** (SET-012) is FR2's: Copilot declares it in its manifest and draws it on its Admin page; until then the set-up shows the administrator, the models, speech and the features, and the agent's face is not on these pages (FR1).
+- **The agent's step** (SET-012) is FR2's: Copilot contributes the optional step between speech and features. Its page shows the administrator's own agent, including its face and a still image for reduced motion. Keeping its identity completes the existing checklist entry. At phone widths the rail wraps the installed steps into rows with room for their labels.
 - **Not measured.** The set-up pages have a look of their own and no Google page to follow (SET-027); their values come from the stylesheet and the pack's tokens and were not looked at in a browser by the batch that built them ([docs/ui/setup.md](../../docs/ui/setup.md)). The frame rate on a modest laptop (SUT-12) is not measured: only opacity and transform move.
 - EN1: three failed saves in a row count as saving that keeps failing, and a draft not yet kept is handed to the server again every ten seconds. Neither Google nor Microsoft publishes a number for either; they are constants of the shell, not settings, until someone needs to change them.
 

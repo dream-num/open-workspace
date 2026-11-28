@@ -1,3 +1,4 @@
+import { deviceVoices, voiceFixture } from "./support/device-voices";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
@@ -478,40 +479,6 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     await turnOnWithDefaults(ok(request), ["copilot.dictation"]);
   }
 
-  type Voice = { name: string; lang: string; localService: boolean; default?: boolean };
-  type Said = { text: string; voice?: string; local?: boolean; lang: string };
-  type VoiceFixture = { said: Said[]; speaking: boolean };
-  /**
-   * The device's voices: an object with the shape of the browser's speechSynthesis, which keeps what it is given to
-   * say. `localService` is how a browser says that a voice reads on the device; one without it is its maker's service.
-   */
-  async function deviceVoices(page: Page, voices: Voice[]) {
-    await page.addInitScript((voices) => {
-      type Utterance = { text: string; voice: { name: string; localService: boolean } | null; lang: string; onend: (() => void) | null; onerror: ((event: { error: string }) => void) | null };
-      const fixture: { said: Said[]; speaking: boolean; current?: Utterance } = { said: [], speaking: false };
-      const synthesis = {
-        get speaking() { return fixture.speaking; }, pending: false, paused: false,
-        getVoices: () => voices.map((voice) => ({ voiceURI: voice.name, default: false, ...voice })),
-        speak(utterance: Utterance) {
-          fixture.said.push({ text: utterance.text, voice: utterance.voice?.name, local: utterance.voice?.localService, lang: utterance.lang });
-          fixture.current = utterance;
-          fixture.speaking = true;
-        },
-        cancel() {
-          const utterance = fixture.current;
-          fixture.current = undefined;
-          fixture.speaking = false;
-          if (utterance) setTimeout(() => utterance.onerror?.({ error: "canceled" }), 0);
-        },
-        pause() {}, resume() {}, addEventListener() {}, removeEventListener() {},
-      };
-      class FixtureUtterance { text: string; voice = null; lang = ""; onend = null; onerror = null; constructor(text: string) { this.text = text; } }
-      Object.defineProperty(window, "speechSynthesis", { configurable: true, value: synthesis });
-      Object.defineProperty(window, "SpeechSynthesisUtterance", { configurable: true, writable: true, value: FixtureUtterance });
-      Object.defineProperty(window, "fixtureVoice", { value: fixture });
-    }, voices);
-  }
-  const voiceFixture = (page: Page) => page.evaluate(() => { const { said, speaking } = (window as unknown as { fixtureVoice: VoiceFixture }).fixtureVoice; return { said, speaking }; });
   const readButton = (page: Page, turn = 0) => panel(page).locator(".cp-turn").nth(turn).getByRole("button", { name: "Read aloud", exact: true });
   const stopButton = (page: Page, turn = 0) => panel(page).locator(".cp-turn").nth(turn).getByRole("button", { name: "Stop reading", exact: true });
   const readStatus = (page: Page, turn = 0) => panel(page).locator(".cp-turn").nth(turn).locator(".cp-read-status");

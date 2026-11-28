@@ -38,6 +38,8 @@ export interface AdminPage {
    * component for the step, and a step no page draws shows what it decides and the capabilities that do it.
    */
   setup?: SetupStepPage[];
+  /** This Admin page also offers help beside the first-run steps once a model has answered. */
+  setupHelp?: true;
 }
 
 /** What a set-up step's page is handed by the frame (platform/client-core/src/setup). */

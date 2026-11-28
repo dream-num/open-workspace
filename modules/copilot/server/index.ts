@@ -1,6 +1,6 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { runEventsRoute, COPILOT_RUNS, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
+import { runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
@@ -22,7 +22,9 @@ import { createTimeService } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { SETUP } from "@open-workspace/server-core/setup";
 import { SKILLS } from "@open-workspace/server-core/skills";
+import { agentStep, finishAgentSetup } from "./setup.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { copilotCapabilities } from "./capabilities.ts";
 import { createPolicy, policySettings } from "./policy.ts";
@@ -115,8 +117,8 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
-    configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -145,7 +147,7 @@ export const copilot: ServerModule = {
     // names the inside agent's line its calls are metered in (AGP-073): a person talking with their agent, or the
     // agent working on its own.
     aiFeatures: [{
-      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
+      id: COPILOT_FEATURE, name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
       description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
     }, {
       id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked", meter: "conversation",
@@ -325,7 +327,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

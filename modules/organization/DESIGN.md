@@ -23,6 +23,15 @@ interface Memberships {
 
 The store is `OrganizationRepository` (`server/repository.ts`), answered by both databases and by `server/memory.ts`, all held to `server/testing.ts`.
 
+## Partner invitations on the first day (FR3)
+
+[SET-022 and SUT-08](../../docs/requirements-first-run.md#23-the-first-day) require a partner who joins to arrive at the document or Chat space the inviter chose. Today `organization.invitation.create` accepts an address, role and optional one-use link. Accepting it opens the organization. The following contract precedes its implementation.
+
+- A caller can supply `destination` on `organization.invitation.create`. It names an opaque id and the resource type `drive.file` or `chat.conversation`. The invitation's organization supplies the workspace. The document or space must exist there, be the requested kind and be available to the inviter. The destination carries no title, external URL, access grant or join token.
+- The inviter explicitly chooses what to share. Drive sharing or Chat membership uses the owning module's usual permissions. The invitation alone changes membership of the organization. Direct messages and group conversations cannot serve as a space.
+- On acceptance, the recipient's session enters the joined organization. Only after the new member can read the destination may the first-run page receive the reference. If it is absent, inaccessible, removed or its module is disabled, joining still succeeds and opens the organization. Invitations shown before acceptance omit the reference. The one-use link still points to the ordinary join page.
+- The implementation must cover signing in with a verified address, accepting an invitation while already signed in, and consuming a join link. The destination must survive removal of the pending invitation until the short first run can use it. Multiple invitations must keep their destinations in their respective organizations. The SQLite and PostgreSQL tests must exercise all three paths, and SUT-08 must open the invited document in the browser. The welcome mail and the first proactive proposal are separate FR3 steps.
+
 ## Data
 
 In the workspace database, in both of its forms ([platform/database](../../platform/database/README.md), steps 5 to 7):

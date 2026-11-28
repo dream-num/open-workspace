@@ -77,6 +77,57 @@ export interface Invitation {
   expiresAt: number;
 }
 
+/** Where a partner should arrive after joining (FR3, SET-022). The invitation supplies the workspace. */
+const invitationResourceTypes = ["drive.file", "chat.conversation"] as const;
+export interface InvitationDestination {
+  type: (typeof invitationResourceTypes)[number];
+  id: string;
+}
+
+export const invitationDestinationSchema = {
+  type: "object", required: ["type", "id"], additionalProperties: false,
+  properties: {
+    type: { enum: invitationResourceTypes },
+    id: { type: "string", minLength: 1, maxLength: 200, description: "The document or Chat space in the organization being joined." },
+  },
+} as const;
+
+/** Input for a partner invitation. The ordinary invitation needs only the email address. */
+export interface CreateInvitationInput {
+  email: string;
+  role?: WorkspaceRole;
+  link?: boolean;
+  destination?: InvitationDestination;
+}
+
+export const createInvitationInput = {
+  type: "object", required: ["email"], additionalProperties: false,
+  properties: {
+    email: { type: "string" }, role: { enum: workspaceRoles },
+    link: { type: "boolean", description: "Answer a link to give the person, which works once and ends with the invitation." },
+    destination: invitationDestinationSchema,
+  },
+} as const;
+
+/** An accepted invitation can lead to a resource the member may now open. A decline has no destination. */
+export type InvitationAnswer =
+  | { workspace: WorkspaceSummary; destination?: InvitationDestination }
+  | { workspace: null; destination?: never };
+
+export const invitationAnswerSchema = {
+  type: "object", required: ["workspace"], additionalProperties: false,
+  properties: {
+    workspace: { anyOf: [
+      { type: "null" },
+      { type: "object", required: ["id", "name", "role"], additionalProperties: false,
+        properties: { id: { type: "string" }, name: { type: "string" }, role: { enum: workspaceRoles } } },
+    ] },
+    destination: invitationDestinationSchema,
+  },
+  if: { properties: { workspace: { type: "null" } } },
+  then: { properties: { destination: false } },
+} as const;
+
 /** An invitation as the invited person sees it, before they accept. */
 export interface PendingInvitation {
   id: string;

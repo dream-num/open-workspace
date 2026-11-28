@@ -5,7 +5,7 @@ import { describeSurface } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { SETUP_CONTEXT, runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
 /*
@@ -20,19 +20,13 @@ export type Part = { kind: "text"; message: string; text: string } | { kind: "st
 export interface Turn { run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
-let state: Conversation = { turns: [] };
-const listeners = new Set<() => void>();
-const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
-export const useConversation = () => useSyncExternalStore(subscribe, () => state);
-
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** What the person has open now, as the envelope the server checks. */
-export async function captureContext(): Promise<ContextEnvelope> {
+export async function captureContext(setup = false): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.randomUUID(), workspaceId, capturedAt: Date.now(), ...describeSurface() };
+  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now(), ...(setup ? { moduleId: "admin", surfaceId: "#/setup", providerId: SETUP_CONTEXT, resources: [] } : describeSurface()) };
 }
 
 /** A turn as it was kept, for a conversation opened from the history: its calls, then its answer. */
@@ -40,10 +34,6 @@ function keptTurn(run: RunView): Turn {
   const parts: Part[] = run.steps.map((step) => ({ kind: "step", step }));
   if (run.answer) parts.push({ kind: "text", message: `${run.id}-answer`, text: run.answer });
   return { run, parts, ...(run.ask ? { ask: run.ask } : {}), seq: 0 };
-}
-
-function update(runId: string, change: (turn: Turn) => Turn) {
-  set({ ...state, turns: state.turns.map((turn) => turn.run.id === runId ? change(turn) : turn) });
 }
 
 /** Applies one of the run's events to its turn. */
@@ -92,114 +82,133 @@ function apply(turn: Turn, event: RunEvent): Turn {
   return next;
 }
 
-const following = new Map<string, EventSource>();
-
-/** Follows a run's events from the last one the turn has, until it ends. */
-function follow(runId: string) {
-  if (following.has(runId)) return;
-  const turn = state.turns.find((each) => each.run.id === runId);
-  const source = new EventSource(`${runEventsRoute(runId)}?after=${turn?.seq ?? 0}`);
-  following.set(runId, source);
-  const stop = () => { source.close(); following.delete(runId); };
-  source.onmessage = (message) => {
-    const event = JSON.parse(message.data) as RunEvent;
-    update(runId, (current) => apply(current, event));
-    if (event.type !== "run.finished") return;
-    stop();
-    // An answer that arrived just now is read to a person who chose that, while they follow the conversation (V5).
-    const finished = state.turns.find((each) => each.run.id === runId)?.run;
-    if (finished && event.state === "done") answered(finished);
-  };
-  source.onerror = () => {
-    // The stream ended or broke: read the run as it is, and follow it again while it goes on.
-    stop();
-    void callCapability<{ run: RunView }>("copilot.run.read", { id: runId }).then(({ run }) => {
-      if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
-      update(runId, (current) => {
-        const { ask: _ask, ...rest } = current;
-        return { ...rest, run: { ...current.run, state: run.state, ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
-      });
-    }, () => undefined);
-  };
-}
-
 /** The run still going in this conversation, if one is. */
 export const running = (conversation: Conversation) => conversation.turns.find((turn) => !ended(turn.run));
 
-/**
- * Says something to Copilot: a new turn with what is open now, or, while a turn is going, something it takes in at
- * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
- * `input` only tells the conversation to show it as spoken.
- */
-export async function say(prompt: string, input: PromptInput = "text") {
-  const text = prompt.trim();
-  if (!text) return;
-  // A new prompt ends whatever answer is being read aloud, at once.
-  stopReading();
-  const current = running(state);
-  const how = input === "voice" ? { input } : {};
-  try {
-    if (current) {
-      await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
-      return;
+/** A setup conversation and the regular panel follow their own sessions, turns and decisions. */
+export function createConversationStore(mode: "regular" | "setup") {
+  const voiceOwner = Symbol(mode);
+  let state: Conversation = { turns: [] };
+  const listeners = new Set<() => void>();
+  const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
+  const subscribe = (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); };
+  const useConversation = () => useSyncExternalStore(subscribe, () => state);
+
+  function update(runId: string, change: (turn: Turn) => Turn) {
+    set({ ...state, turns: state.turns.map((turn) => turn.run.id === runId ? change(turn) : turn) });
+  }
+
+  const following = new Map<string, EventSource>();
+
+  /** Follows a run's events from the last one the turn has, until it ends. */
+  function follow(runId: string) {
+    if (following.has(runId)) return;
+    const turn = state.turns.find((each) => each.run.id === runId);
+    const source = new EventSource(`${runEventsRoute(runId)}?after=${turn?.seq ?? 0}`);
+    following.set(runId, source);
+    const stop = () => { source.close(); following.delete(runId); };
+    source.onmessage = (message) => {
+      const event = JSON.parse(message.data) as RunEvent;
+      update(runId, (current) => apply(current, event));
+      if (event.type !== "run.finished") return;
+      stop();
+      // An answer that arrived just now is read to a person who chose that, while they follow the conversation (V5).
+      const finished = state.turns.find((each) => each.run.id === runId)?.run;
+      if (finished && event.state === "done") answered(finished, voiceOwner);
+    };
+    source.onerror = () => {
+      // The stream ended or broke: read the run as it is, and follow it again while it goes on.
+      stop();
+      void callCapability<{ run: RunView }>("copilot.run.read", { id: runId }).then(({ run }) => {
+        if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
+        update(runId, (current) => {
+          const { ask: _ask, ...rest } = current;
+          return { ...rest, run: { ...current.run, state: run.state, ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
+        });
+      }, () => undefined);
+    };
+  }
+
+  /**
+   * Says something to Copilot: a new turn with what is open now, or, while a turn is going, something it takes in at
+   * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
+   * `input` only tells the conversation to show it as spoken.
+   */
+  async function say(prompt: string, input: PromptInput = "text") {
+    const text = prompt.trim();
+    if (!text) return;
+    // A new prompt ends whatever answer is being read aloud, at once.
+    stopReading();
+    const current = running(state);
+    const how = input === "voice" ? { input } : {};
+    try {
+      if (current) {
+        await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
+        return;
+      }
+      const setup = mode === "setup" || state.turns[0]?.run.context?.providerId === SETUP_CONTEXT;
+      const context = await captureContext(setup);
+      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...(state.session ? { session: state.session } : {}), context });
+      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0 }] });
+      follow(run.id);
+    } catch (error) {
+      set({ ...state, error: messageOf(error) });
     }
-    const context = await captureContext();
-    const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...(state.session ? { session: state.session } : {}), context });
-    set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0 }] });
-    follow(run.id);
-  } catch (error) {
-    set({ ...state, error: messageOf(error) });
   }
-}
 
-export async function answer(turn: Turn, allow: boolean) {
-  if (!turn.ask) return;
-  try {
-    // The question is a request for the confirmation of that act (AP3): it is decided as any request is, by its person.
-    await callCapability(requestOperations.decide.id, { id: turn.ask.id, decision: allow ? "approve" : "decline" });
-  } catch (error) {
-    if (!(error instanceof CapabilityRefusal && error.code === "conflict")) set({ ...state, error: messageOf(error) });
+  async function answer(turn: Turn, allow: boolean) {
+    if (!turn.ask) return;
+    try {
+      // The question is a request for the confirmation of that act (AP3): it is decided as any request is, by its person.
+      await callCapability(requestOperations.decide.id, { id: turn.ask.id, decision: allow ? "approve" : "decline" });
+    } catch (error) {
+      if (!(error instanceof CapabilityRefusal && error.code === "conflict")) set({ ...state, error: messageOf(error) });
+    }
   }
-}
 
-export async function stop() {
-  const current = running(state);
-  if (!current) return;
-  try {
-    const run = await callCapability<RunView>("copilot.run.cancel", { id: current.run.id });
-    update(run.id, (turn) => {
-      const { ask: _ask, ...rest } = turn;
-      return { ...rest, run: { ...turn.run, state: run.state } };
-    });
-  } catch (error) {
-    set({ ...state, error: messageOf(error) });
+  async function stop() {
+    const current = running(state);
+    if (!current) return;
+    try {
+      const run = await callCapability<RunView>("copilot.run.cancel", { id: current.run.id });
+      update(run.id, (turn) => {
+        const { ask: _ask, ...rest } = turn;
+        return { ...rest, run: { ...turn.run, state: run.state } };
+      });
+    } catch (error) {
+      set({ ...state, error: messageOf(error) });
+    }
   }
-}
 
-/** A new conversation. A run still going goes on, and stays in the history. */
-export function startOver() {
-  stopReading();
-  set({ turns: [] });
-}
-
-/** Opens a conversation from the history, and follows its turn still going. */
-export async function open(session: string) {
-  stopReading();
-  try {
-    const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
-    // A turn still going is replayed from its first event, so that its text is not shown twice.
-    set({ session: kept.id, turns: kept.turns.map((turn) => ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 }) });
-    for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
-  } catch (error) {
-    set({ ...state, error: messageOf(error) });
+  /** A new conversation. A run still going goes on, and stays in the history. */
+  function startOver() {
+    stopReading();
+    set({ turns: [] });
   }
+
+  /** Opens a conversation from the history, and follows its turn still going. */
+  async function open(session: string) {
+    stopReading();
+    try {
+      const kept = await callCapability<SessionView>("copilot.session.read", { id: session });
+      // A turn still going is replayed from its first event, so that its text is not shown twice.
+      set({ session: kept.id, turns: kept.turns.map((turn) => ended(turn) ? keptTurn(turn) : { run: turn, parts: [], seq: 0 }) });
+      for (const turn of kept.turns) if (!ended(turn)) follow(turn.id);
+    } catch (error) {
+      set({ ...state, error: messageOf(error) });
+    }
+  }
+
+  async function remove(session: string) {
+    await callCapability("copilot.session.remove", { id: session });
+    if (state.session !== session) return;
+    stopReading();
+    set({ turns: [] });
+  }
+
+  const dismissError = () => set({ ...state, error: undefined });
+  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, dismissError };
 }
 
-export async function remove(session: string) {
-  await callCapability("copilot.session.remove", { id: session });
-  if (state.session !== session) return;
-  stopReading();
-  set({ turns: [] });
-}
-
-export const dismissError = () => set({ ...state, error: undefined });
+export const conversationStore = createConversationStore("regular");
+export const { useConversation, say, stop, answer, startOver, open, remove, dismissError } = conversationStore;

@@ -23,7 +23,7 @@ const styles: Record<ProfileStyle, string> = {
 export interface AgentSelf { name: string; persona: AgentPersona; notes: string[] }
 
 /** The part that does not change between runs of the same person, so that it can be cached. */
-export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf, asked?: string, includePersonalInstructions = true): string {
+export function instructions(profile: ProfileInEffect, context: ExecutionContext, agent?: AgentSelf, asked?: string, includePersonalInstructions = true, setup = false): string {
   // A name the person wrote in their own agent.md stands, as C1 has it; otherwise the agent's own name, which its person
   // gives it (WSA-001), comes before a name the organization gave every assistant. Two places name it: DESIGN.md, Open.
   const name = (profile.items.name.source === "person" ? profile.items.name.value : undefined) ?? agent?.name ?? profile.items.name.value ?? "Copilot";
@@ -49,7 +49,9 @@ export function instructions(profile: ProfileInEffect, context: ExecutionContext
     "- Read before you change something. When a call is refused or reports a conflict, say so plainly and do not look for a way around it.",
     "- Steps that leave the workspace or cannot be undone are confirmed by the person before they run; if they decline, do not try again.",
     "- When you do not see what the person refers to, say what you see and ask, rather than guess.",
-    "- Do not install, turn on or configure anything for the person; say what is missing and who can set it up.",
+    setup
+      ? "- Propose each requested setup change by itself, explain its effect and use its tool to ask for confirmation. After a refusal, stop that change. Direct the person to Admin for confidential settings."
+      : "- Do not install, turn on or configure anything for the person; say what is missing and who can set it up.",
     `- ${style} ${language}`,
   ].join("\n"));
   if (agent?.notes.length) {

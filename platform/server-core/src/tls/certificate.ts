@@ -84,7 +84,7 @@ export function certificate(issue: Issue): string {
     // keyCertSign and cRLSign: bits 5 and 6.
     extension("2.5.29.15", bits(Buffer.from([0x06]), 1), true),
     extension("2.5.29.14", octets(subjectKey)),
-    ...(issue.permittedIp ? [ipConstraint(issue.permittedIp)] : []),
+    ...(issue.permittedIp ? [ipConstraint(issue.permittedIp), extension("2.5.29.37", sequence(oid("1.3.6.1.5.5.7.3.1")))] : []),
   ] : [
     extension("2.5.29.19", sequence(), true),
     // digitalSignature: bit 0.

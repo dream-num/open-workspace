@@ -35,6 +35,8 @@ test("NIT-02: one private IPv4 identity survives retries and renewal, with chain
   const read = (name: string) => readFile(join(one.directory, name), "utf8");
   const root = await read("root.pem"), issuer = await read("issuer.pem"), before = await read("server.pem");
   assert.equal(new X509Certificate(root).fingerprint256, one.fingerprint);
+  assert.deepEqual(new X509Certificate(root).keyUsage, ["1.3.6.1.5.5.7.3.1"]);
+  assert.deepEqual(new X509Certificate(issuer).keyUsage, ["1.3.6.1.5.5.7.3.1"]);
   assert.ok(!root.includes("PRIVATE KEY") && !issuer.includes("PRIVATE KEY"));
   assert.deepEqual((await readdir(one.directory)).sort(), ["ip", "issuer-key.pem", "issuer.pem", "root.pem", "server.pem"]);
   if (process.platform !== "win32") assert.equal((await stat(join(one.directory, "issuer-key.pem"))).mode & 0o777, 0o600);
@@ -51,6 +53,30 @@ test("NIT-02: one private IPv4 identity survives retries and renewal, with chain
       notBefore: new Date(Date.now() - 60000), notAfter: new Date(Date.now() + 86400000),
     }) + issuer + leaf.privateKey.export({ type: "pkcs8", format: "pem" });
     await assert.rejects(verify(other, root, name), /subtree violation/);
+  }
+
+  // A leaf with clientAuth and the correct IP still cannot authenticate a client through this TLS server issuer.
+  const clientPem = certificate({
+    serial: newSerial(), subject: { organization: "Test", common: "LAN client" }, issuer: { organization: "Open Workspace local HTTPS", common: `OWS issuer ${ip}` },
+    publicKey: leaf.publicKey, issuerPublicKey: new X509Certificate(issuer).publicKey, signer, authority: false, names: [ip],
+    notBefore: new Date(Date.now() - 60000), notAfter: new Date(Date.now() + 86400000),
+  }) + issuer + leaf.privateKey.export({ type: "pkcs8", format: "pem" });
+  const mtls = createServer({ cert: before, key: before, ca: root, requestCert: true, rejectUnauthorized: false });
+  mtls.listen(0, "127.0.0.1");
+  await once(mtls, "listening");
+  const address = mtls.address();
+  assert.ok(address && typeof address !== "string");
+  const handshake = once(mtls, "secureConnection");
+  const client = connect({ host: "127.0.0.1", port: address.port, key: clientPem, cert: clientPem, ca: root, checkServerIdentity: (_, cert) => checkServerIdentity(ip, cert) });
+  try {
+    await once(client, "secureConnect");
+    const [peer] = await handshake;
+    assert.equal(peer.authorized, false);
+    assert.match(String(peer.authorizationError), /INVALID_PURPOSE|unsuitable certificate purpose/i);
+    peer.end();
+  } finally {
+    client.destroy();
+    await new Promise<void>(resolve => mtls.close(() => resolve()));
   }
 
   await renewLanHttps(data);

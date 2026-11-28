@@ -28,6 +28,7 @@ try {
   for (const path of [control, join(bundle, "bin"), join(root, "usr/bin"), join(root, "etc/open-workspace"), join(root, "usr/lib/sysusers.d"), join(root, "usr/lib/tmpfiles.d"), output]) {
     await mkdir(path, { recursive: true });
   }
+  await chmod(join(root, "etc/open-workspace"), 0o750);
   await copyFile(process.execPath, join(bundle, "bin/node"));
   await chmod(join(bundle, "bin/node"), 0o755);
   await copyFile(join(nodeRoot, "LICENSE"), join(bundle, "NODE-LICENSE"));

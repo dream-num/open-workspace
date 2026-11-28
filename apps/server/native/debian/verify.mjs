@@ -32,9 +32,9 @@ const env = { ...process.env, DEBIAN_FRONTEND: "noninteractive", XDG_CONFIG_HOME
 const install = file => run("dpkg", ["--force-confold", "--install", file], { env });
 const cli = (args, input) => run("/usr/bin/open-workspace", args, { env, input });
 const release = () => readlink(current);
-const running = async () => {
+const running = async (enabled = "enabled") => {
   assert.equal(control("is-active", unit), "active");
-  assert.equal(control("is-enabled", unit), "enabled");
+  assert.equal(control("show", "-p", "UnitFileState", "--value", unit), enabled);
   assert.equal(control("show", "-p", "User", "--value", unit), "open-workspace");
   const pid = control("show", "-p", "MainPID", "--value", unit);
   assert.equal(await realpath("/proc/" + pid + "/exe"), join(await release(), "bin/node"));
@@ -59,8 +59,8 @@ try {
   cli(["setup", link, "--name", "Debian Tester", "--email", "debian@example.com", "--organization", "Debian acceptance", "--password-stdin"], "installed lantern orchard river\n");
   const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Native installation", text: "Kept through upgrade" })));
   const key = await readFile(join(data, "secret.key"));
-  const retained = async () => {
-    await running();
+  const retained = async (enabled = "enabled") => {
+    await running(enabled);
     assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
     assert.equal(await readFile(envFile, "utf8"), config);
@@ -78,10 +78,22 @@ try {
     return path;
   };
   const good = await candidate(2);
+  const unitFile = "/etc/systemd/system/" + unit;
+  const ownedUnit = await readFile(unitFile, "utf8");
+  const changedUnit = ownedUnit + "\n# Locally replaced unit\n";
+  await writeFile(unitFile, changedUnit);
+  control("daemon-reload");
+  assert.throws(() => install(good), /service definition has changed/u);
+  assert.equal(await readFile(unitFile, "utf8"), changedUnit);
+  assert.equal(await release(), first);
+  await writeFile(unitFile, ownedUnit);
+  control("daemon-reload");
+  control("disable", unit);
   install(good);
   const upgraded = await release();
   assert.notEqual(upgraded, first);
-  await retained();
+  await retained("disabled");
+  control("enable", unit);
   await writeFile(join(unpacked, "usr/lib/open-workspace-server/payload/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "#!/usr/bin/env node\nprocess.exit(19);\n");
   const bad = await candidate(3);
   assert.throws(() => install(bad), /dpkg failed/u);

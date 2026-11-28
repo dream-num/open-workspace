@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@open-workspace/core/api";
-import { setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
+import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
 import { setupStepPages } from "../admin";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
@@ -15,7 +15,7 @@ import "./setup.css";
  * each is drawn by its module's page, registered beside its Admin page, or else by what it declares.
  */
 
-const ADMINISTRATOR = "identity.administrator";
+const ADMINISTRATOR = platformSteps.administrator;
 
 /** The link from the address, which then no longer holds it (SET-051). */
 function takeLink(route: string): string | undefined {

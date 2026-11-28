@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { request, type RequestListener } from "node:http";
+import { createServer as httpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -30,13 +32,13 @@ async function freePort() {
 }
 
 /** A workspace server nobody set up yet, serving the built page, and the link it printed. */
-async function freshServer(modules = WITH_AI) {
+async function freshServer(modules = WITH_AI, distribution = "dist") {
   const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_DATABASE_URL) : undefined;
   const data = await mkdtemp(join(tmpdir(), "workspace-setup-browser-"));
   const port = await freePort(), origin = `http://127.0.0.1:${port}`;
   const child: ChildProcess = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "apps/api/src/main.ts"], {
     env: {
-      ...process.env, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: origin, WORKSPACE_AUTH: "accounts", WORKSPACE_WEB_ROOT: "dist",
+      ...process.env, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: origin, WORKSPACE_AUTH: "accounts", WORKSPACE_WEB_ROOT: distribution,
       WORKSPACE_MODULES: modules, WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
       ...(postgres && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database() }),
     },
@@ -225,5 +227,52 @@ test("NIT-04: first run explains unavailable capture on LAN HTTP, and asks for n
     }
   } finally {
     await server.stop();
+  }
+});
+
+test("NIT-04 real transport on the pre-change and integrated production pages", async ({ page }) => {
+  test.setTimeout(120_000);
+  const material = process.env.RUNNER_TEMP!;
+  await mkdir("transport-captures", { recursive: true });
+  for (const version of ["before", "after"]) {
+    const server = await freshServer(CORE, "dist-" + version);
+    const forward: RequestListener = (req, res) => {
+      const upstream = request(new URL(req.url!, server.origin), { method: req.method, headers: { ...req.headers, host: new URL(server.origin).host } }, (result) => {
+        res.writeHead(result.statusCode!, result.headers);
+        result.pipe(res);
+      });
+      upstream.on("error", error => res.destroy(error));
+      req.pipe(upstream);
+    };
+    const tls = httpsServer({ key: await readFile(join(material, "leaf.key")), cert: await readFile(join(material, "leaf.pem")) }, forward);
+    try {
+      tls.listen(0, "127.0.0.1");
+      await once(tls, "listening");
+      const address = tls.address();
+      if (!address || typeof address === "string") throw new Error("Fixture must bind a port");
+      const origins = [server.origin.replace("127.0.0.1", "first-run.test"), "https://first-run.test:" + address.port, server.origin];
+      for (const origin of origins) {
+        const response = await page.goto(origin + "/#/setup");
+        expect(response?.status()).toBe(200);
+        await expect(page.getByRole("navigation", { name: "Steps of the set-up" })).toBeVisible();
+        const secure = origin !== origins[0];
+        expect(await page.evaluate(() => isSecureContext)).toBe(secure);
+        const notice = page.getByRole("note").filter({ hasText: "camera and microphone" });
+        await expect(notice).toHaveCount(version === "after" && !secure ? 1 : 0);
+        if (origin.startsWith("https:")) {
+          expect((await response!.securityDetails())?.issuer).toBe("OWS transport fixture");
+        }
+        if (!secure) {
+          for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+            await page.setViewportSize(viewport);
+            await page.screenshot({ path: "transport-captures/" + version + "-" + viewport.width + ".png" });
+          }
+        }
+      }
+    } finally {
+      tls.closeAllConnections();
+      await new Promise<void>((resolve) => tls.close(() => resolve()));
+      await server.stop();
+    }
   }
 });

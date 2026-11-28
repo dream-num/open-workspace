@@ -1,0 +1,53 @@
+name: Qualify first-run browser transport
+on:
+  push:
+    branches: [verify/bp1-browser-transport-20261128]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46116035556
+          github-token: ${{ github.token }}
+          name: e2e-dist
+          path: dist-before
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46119291249
+          github-token: ${{ github.token }}
+          name: e2e-dist
+          path: dist-after
+      - name: Enroll the disposable browser in the fixture CA
+        run: |
+          command -v certutil || { sudo apt-get update -qq && sudo apt-get install -y libnss3-tools; }
+          umask 077
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=OWS transport fixture' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -addext 'nameConstraints=critical,permitted;DNS:first-run.test' -keyout root.key -out root.pem
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=first-run.test' -keyout leaf.key -out leaf.csr
+          echo 'subjectAltName=DNS:first-run.test' > leaf.ext
+          echo 'extendedKeyUsage=serverAuth' >> leaf.ext
+          echo 'basicConstraints=critical,CA:FALSE' >> leaf.ext
+          openssl x509 -req -in leaf.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile leaf.ext -out leaf.pem
+          for db in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
+            mkdir -p "$db"
+            test -f "$db/cert9.db" || certutil -d "sql:$db" -N --empty-password
+            certutil -d "sql:$db" -A -n 'OWS transport fixture' -t 'C,,' -i root.pem
+          done
+      - run: pnpm exec playwright test --config=.browser-qualification.mjs tests/setup.spec.ts --grep 'NIT-04 real transport'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-run-browser-evidence
+          path: transport-captures
+          if-no-files-found: error
+          retention-days: 30

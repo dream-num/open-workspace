@@ -94,8 +94,13 @@ export interface ChatForwardReview {
   conversation: string; message: string; recipient: RecipientRef; copies: string[]; note?: string; fingerprint: string; operation: string;
   files: { id: string; mode: "link" | "copy" }[];
 }
+export interface ChatForwardFile {
+  name: string; size: number; sha256: string;
+  /** Opens the exact immutable Drive object pinned by the preview. */
+  open(): Promise<AsyncIterable<Uint8Array>>;
+}
 export interface ChatForwardDispatch {
   /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
-  resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string } | undefined>;
+  resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string; files?: ChatForwardFile[] } | undefined>;
 }
 export const CHAT_FORWARD_DISPATCH = token<ChatForwardDispatch>("workspace.chat-forward-dispatch", "revalidate a reviewed outside forward before delivering it");

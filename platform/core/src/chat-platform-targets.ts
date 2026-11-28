@@ -118,7 +118,15 @@ export type PlatformConversations = { conversations: PlatformConversation[]; nex
  * conversation's name and listing conversations. Requests are built without credentials, as every other request of
  * the connector is (decision 0070). A platform whose connector declares none has no app targets.
  */
+/** Explicit copies for a conversation reached by an installed app. File ids and signed upload URLs stay private. */
+export interface ConversationFiles {
+  begin(name: string, size: number): PlatformRequest;
+  slot(response: PlatformResponse): { id: string; url: string } | PlatformFailure;
+  complete(conversation: string, files: { id: string; title: string }[], text: string): PlatformRequest;
+  completed(response: PlatformResponse): { sent: true } | PlatformFailure;
+}
 export interface ChatConversations {
+  files?: ConversationFiles;
   /** The platform's name, as people know it. */
   readonly name: string;
   /** What a target reached through this app can do, only what the connector implements and verified (BRG-003, AGP-090). */

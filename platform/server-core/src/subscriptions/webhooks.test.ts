@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage } from "node:http";
 import { Agent } from "node:https";
@@ -137,4 +138,29 @@ test("the outside port returns a bounded body and retry advice and leaves redire
   assert.equal((await sendPublic({ ...input, url: url + "/redirect" })).status, 302);
   await assert.rejects(sendPublic({ ...input, url: url + "/oversize" }), /bounded response/);
   assert.equal(count, 3);
+});
+
+test("a connector upload streams its approved bytes and rejects a changed digest or size", async t => {
+  const bodies: Buffer[] = [];
+  const fixture = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    try {
+      for await (const chunk of request) chunks.push(chunk);
+      bodies.push(Buffer.concat(chunks));
+      response.end("OK");
+    } catch { response.destroy(); }
+  });
+  await new Promise<void>(resolve => fixture.listen(0, "127.0.0.1", resolve));
+  t.after(() => { fixture.closeAllConnections(); fixture.close(); });
+  const port = (fixture.address() as AddressInfo).port;
+  t.mock.method(Agent.prototype, "createConnection", () => connect(port, "127.0.0.1"));
+  const bytes = Buffer.from([0, 255, 2, 5, 1]);
+  const input = { method: "POST", headers: { "content-type": "application/octet-stream" }, url: "https://93.184.215.14/staged", body: "", timeoutMs: 2000 };
+  async function* parts() { yield bytes.subarray(0, 2); yield bytes.subarray(2); }
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  assert.equal((await sendPublic({ ...input, upload: { bytes: parts(), size: bytes.length, sha256: digest } })).status, 200);
+  assert.deepEqual(bodies, [bytes]);
+  for (const [size, sha256] of [[bytes.length, "0".repeat(64)], [bytes.length - 1, digest], [bytes.length + 1, digest]] as const) {
+    await assert.rejects(sendPublic({ ...input, upload: { bytes: parts(), size, sha256 } }));
+  }
 });

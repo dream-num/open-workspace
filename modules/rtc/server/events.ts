@@ -15,6 +15,7 @@ export const rtcEvents: EventDefinition[] = [
   event("rtc.call.ended", "A call ended, for everyone: ended by a host, missed, declined, cancelled, left empty or failed.", {
     reason: { type: "string", enum: ["ended", "missed", "declined", "cancelled", "empty", "failed", "left"] }, endedAt: { type: "integer" },
   }),
+  event("rtc.call.attendance", "The organizer changed attendance tracking in this call.", { enabled: { type: "boolean" }, version: { type: "integer" } }),
   event("rtc.call.changed", "A call's rules changed: locked, or who may publish audio, video or a screen.", { policyRevision: { type: "integer" } }),
   event("rtc.call.media", "A call's media was placed at a media service, or placed again under a new epoch after its room there was lost: every device in the call sets its audio and video up again.", {
     mediaEpoch: { type: "integer", description: "The epoch the call's media is at now; rtc.call.get answers the same number." },

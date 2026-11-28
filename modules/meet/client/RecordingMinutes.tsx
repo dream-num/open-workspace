@@ -22,6 +22,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
 }) {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(false), [id, setId] = useState<string>();
+  const [nativeEditor, setNativeEditor] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const [draft, setDraft] = useState<{ item: number; revision: number; text: string }>();
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
@@ -30,6 +31,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
     mounted.current = true;
     void serverStatus().then(async status => {
       if (!live || !status?.modules || !("minutes" in status.modules)) return;
+      setNativeEditor("office" in status.modules && "exchange" in status.modules);
       const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id });
       if (live) { setId(found.summary); setAvailable(Boolean(found.summary || found.canGenerate)); }
     }).catch(() => { /* An unavailable optional module contributes no reader. */ });
@@ -94,8 +96,8 @@ export function RecordingMinutes({ transcript, recording, play }: {
             return <RecordingTime key={cite.segmentId} segment={segment} recording={recording} play={play}/>;
           })}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
-      {minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
-      {minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
+      {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}
+      {nativeEditor && minutes.you?.createDocument && <button type="button" disabled={pending} onClick={() => void createDocument()}>{t("meet.minutes.createDoc")}</button>}
       {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}
     </>}
   </section>;

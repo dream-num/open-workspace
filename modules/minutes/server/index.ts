@@ -57,7 +57,10 @@ export const minutes: ServerModule = {
         if (!native || !registry.definitions().some(definition => definition.id === minutesDocumentCommand.id)) return { ...result, you };
         const request = { summary, expectedRevision: result.revision };
         const linked = await native.find(callerOf(ctx), request);
-        if (linked.file) return { ...result, documentRef: fileRef(ctx.workspace, linked.file), you };
+        if (linked.file) {
+          const access = await registry.check("office.doc.read", { id: linked.file }, ctx);
+          return access.refusal ? { ...result, you } : { ...result, documentRef: fileRef(ctx.workspace, linked.file), you };
+        }
         if (linked.created || download.refusal) return { ...result, you };
         const available = await registry.check(minutesDocumentCommand.id, request, ctx);
         return { ...result, you: { ...you, createDocument: !available.refusal } };

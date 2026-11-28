@@ -30,6 +30,11 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
     if (allowed.refusal) throw new WorkspaceError(allowed.refusal.code, allowed.refusal.message, allowed.refusal);
     return current.read(context, request);
   }
+  async function visible(context: ExecutionContext, file?: string) {
+    if (!file || (await registry.check("office.doc.read", { id: file }, context)).refusal)
+      throw new WorkspaceError("not_found", "The document is unavailable.");
+    return { file };
+  }
   tasks.define({ kind: id, queue: "office-headless", description: "Create a personal editable document from the authorized minutes revision.",
     async run(input: MinutesDocumentRequest & { channel: ExecutionContext["channel"] }, run) {
       const context = { ...run.context, channel: input.channel }, request = { summary: input.summary, expectedRevision: input.expectedRevision };
@@ -42,9 +47,11 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
       }
       const draft = await verify();
       const file = { id: randomUUID(), name, kind: "doc" as const };
-      const content = await initialContent(license, file, { text: paragraphs(draft) });
+      const content = await initialContent(license, file, { text: paragraphs(draft) }).catch(() => {
+        throw new WorkspaceError("unavailable", "The minutes document could not be prepared.");
+      });
       const result = await files.publish(caller, request, { ...file, ...content, preview: "" }, async () => { await verify(); run.signal.throwIfAborted(); });
-      return { file: result };
+      return visible(context, result);
     },
   });
   return {
@@ -59,17 +66,13 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
       const request = { summary, expectedRevision };
       await read(context, request);
       const existing = await files.find(callerOf(context), request);
-      if (existing.created) {
-        if (!existing.file) throw new WorkspaceError("not_found", "The previous document is unavailable.");
-        return { file: existing.file };
-      }
+      if (existing.created) return visible(context, existing.file);
       const task = await tasks.enqueue(id, { ...request, channel: context.channel }, context);
       const ended = await waitForTask(tasks, task.id);
       if (ended.state === "failed") throw new WorkspaceError(errorCodes.find(code => code === ended.error?.code) ?? "unavailable", "The private minutes document could not be created.");
       await read(context, request);
       const current = await files.find(callerOf(context), request);
-      if (!current.file) throw new WorkspaceError("not_found", "The document is unavailable.");
-      return { file: current.file };
+      return visible(context, current.file);
     },
   };
 }

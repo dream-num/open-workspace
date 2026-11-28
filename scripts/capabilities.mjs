@@ -17,7 +17,7 @@
 // a SQLite database in a folder of its own, without listening and without its worker, and its registry is read. A
 // module makes its capabilities when it starts, often from shared parts, so reading the sources would miss some.
 //
-// Usage: node --experimental-strip-types scripts/capabilities.mjs [module …]
+// Usage: node --experimental-strip-types scripts/capabilities.mjs [--parity] [module …]
 // Each file named exports modules to add to the server's, to see what the check says about them.
 import { Ajv } from "ajv";
 import { actConditionProblems, actTargetProblems, capabilityActsSchema } from "../platform/core/src/capability.ts";
@@ -186,7 +186,7 @@ export async function loadCatalog(extra = [], removeDirectory = removeTestDirect
   }
 }
 
-export async function checkCapabilities(extra = [], removeDirectory = removeTestDirectory) {
+export async function checkCapabilities(extra = [], removeDirectory = removeTestDirectory, parity = false) {
   let exitCode = 0;
   let catalog;
   try {
@@ -218,11 +218,20 @@ export async function checkCapabilities(extra = [], removeDirectory = removeTest
     return 1;
   }
   console.log(`Every skill names capabilities and settings there are, and a runbook for administrators names every setting and administrative capability but ${Object.values(EXEMPTIONS).reduce((count, items) => count + Object.keys(items).length, 0)} exempted with their reasons: ${catalog.skills.length} skills, ${catalog.skills.filter((skill) => skill.audience === "administrators").length} of them for administrators.`);
+  if (parity) {
+    const { checkParity } = await import("./parity.mjs");
+    const problems = await checkParity(catalog.capabilities, loadCatalog);
+    if (problems.length) {
+      console.error(problems.join("\n"));
+      return 1;
+    }
+    console.log("Business Plus parity evidence resolves.");
+  }
   return exitCode;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const extra = [];
-  for (const file of process.argv.slice(2)) extra.push(...Object.values(await import(pathToFileURL(resolve(file)).href)).filter(isModule));
-  process.exitCode = await checkCapabilities(extra);
+  for (const file of process.argv.slice(2).filter(arg => arg !== "--parity")) extra.push(...Object.values(await import(pathToFileURL(resolve(file)).href)).filter(isModule));
+  process.exitCode = await checkCapabilities(extra, removeTestDirectory, process.argv.includes("--parity"));
 }

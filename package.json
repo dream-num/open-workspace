@@ -14,7 +14,7 @@
     "build:client": "node --experimental-strip-types scripts/build-client.ts",
     "build": "node scripts/modules.mjs && tsc --noEmit && node --max-old-space-size=8192 node_modules/vite/bin/vite.js build && node scripts/budget.mjs && node scripts/licenses.mjs --notices dist/third-party-licenses.txt",
     "build:render": "node --max-old-space-size=8192 node_modules/vite/bin/vite.js build -c vite.render.config.ts",
-    "check": "node scripts/modules.mjs && tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/capabilities.mjs && node scripts/docs.mjs && node scripts/licenses.mjs && node scripts/messages.mjs && node interfaces/tools/tokens.mjs",
+    "check": "node scripts/modules.mjs && tsc --noEmit && tsc -p tsconfig.server.json && node scripts/boundaries.mjs && node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/capabilities.mjs --parity && node scripts/docs.mjs && node scripts/licenses.mjs && node scripts/messages.mjs && node interfaces/tools/tokens.mjs",
     "verify": "pnpm check && pnpm test:unit && pnpm build && pnpm test:e2e",
     "preview": "vite preview",
     "test:client": "node --experimental-strip-types --test scripts/test-client.ts",

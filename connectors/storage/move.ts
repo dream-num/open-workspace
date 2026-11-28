@@ -19,8 +19,8 @@ async function digest(store: BlobStorage, key: string): Promise<BlobFacts> {
 }
 
 /** Copy committed bytes under their original keys. Read back every destination, including objects from an earlier run. */
-export async function moveBytes(area: "blobs" | "files", source: BlobStorage, target: BlobStorage) {
-  const report = { copied: 0, kept: 0, bytes: 0 };
+export async function moveBytes(area: string, source: BlobStorage, target: BlobStorage) {
+  const report = { copied: 0, kept: 0, bytes: 0, verifiedBytes: 0 };
   for await (const { key, size } of source.list()) {
     // Drive before N1 staged each PUT beside committed files as <file id>.<request UUID>.part.
     if (area === "blobs" && legacyDriveUpload.test(key)) continue;
@@ -41,6 +41,7 @@ export async function moveBytes(area: "blobs" | "files", source: BlobStorage, ta
     if (actual.size !== expected.size || actual.sha256 !== expected.sha256) {
       throw new Error(`Verification failed for destination blob ${key}. Check its contents before retrying.`);
     }
+    report.verifiedBytes += actual.size;
     if (existing) report.kept++;
     else {
       report.copied++;

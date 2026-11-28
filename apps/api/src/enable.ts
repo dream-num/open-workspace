@@ -7,6 +7,7 @@ import { CONTROL_PORT, clusterCapabilities, clusterEvents, type EnableCheck, typ
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { openBlobStores, localBlobStores, s3BlobStores } from "@open-workspace/connector-storage";
+import { moveBytes } from "@open-workspace/connector-storage/move";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { openPostgres } from "@open-workspace/database/postgres/database";
 import { moveToPostgres } from "@open-workspace/database/tools/move";
@@ -18,7 +19,6 @@ import { makeNodeKeys } from "@open-workspace/server-core/cluster/x509";
 import { busOf, readConfig, type Config } from "@open-workspace/server-core/config";
 import { sealer, secretKey, type Sealer } from "@open-workspace/server-core/config/secrets";
 import { createEvents, type Events } from "@open-workspace/server-core/events";
-import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { handOver } from "./cluster.ts";
 
@@ -229,29 +229,6 @@ export async function checkTarget(config: Config, environment: Record<string, st
 const refusal = (checks: EnableCheck[]) => new WorkspaceError("precondition_failed",
   `This installation cannot become a cluster's first machine yet: ${checks.filter((check) => !check.ok).map((check) => check.detail).join(" ")}`, { detail: { checks } });
 
-/** Copies every committed object of an area that is not there yet, and reads each back: a run that stopped goes on. */
-async function copyArea(source: BlobStorage, target: BlobStorage) {
-  const count = { files: 0, bytes: 0 };
-  for await (const { key, size } of source.list()) {
-    const there = await target.stat(key);
-    if (!there) {
-      const pending = await target.begin(key);
-      try {
-        await pending.write(await source.read(key), { final: true });
-        await pending.commit({ size });
-      } catch (error) {
-        await pending.abort().catch(() => undefined);
-        throw error;
-      }
-    } else if (there.size !== size) {
-      throw new Error(`The object store holds ${key} with other bytes than this machine. Move into an empty bucket or prefix.`);
-    }
-    count.files += 1;
-    count.bytes += size;
-  }
-  return count;
-}
-
 export interface EnableOptions {
   version: string;
   features: string[];
@@ -282,10 +259,11 @@ export async function enableCluster(config: Config, target: EnableTarget, option
     const sdk = s3BlobStores({ ...opened.objects!, prefix: [opened.objects!.prefix, "univer"].filter(Boolean).join("/") });
     try {
       for (const [area, into] of [...AREAS.map((area) => [area, opened.stores] as const), ...SDK_AREAS.map((area) => [area, sdk] as const)]) {
-        const copied = await copyArea(source.area(area), into.area(area));
-        moved.files += copied.files;
-        moved.bytes += copied.bytes;
-        if (copied.files) log(`Files of ${area}: ${copied.files} (${copied.bytes} bytes) in the object store.`);
+        const { copied, kept, verifiedBytes } = await moveBytes(area, source.area(area), into.area(area));
+        const files = copied + kept;
+        moved.files += files;
+        moved.bytes += verifiedBytes;
+        if (files) log(`Files of ${area}: ${files} (${verifiedBytes} bytes) in the object store.`);
       }
     } finally {
       await opened.stores.close();

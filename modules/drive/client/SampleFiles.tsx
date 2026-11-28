@@ -27,7 +27,7 @@ function PersonalSamples() {
         if (current) setView(result);
         if (current && result.state === "active" && result.checklist && !result.checklistUpdates) {
           const refreshed = await callCapability<FirstDaySamples>(samples.ensure.id, {});
-          if (current) setView(refreshed);
+          if (current) setView(previous => previous?.state === "withdrawn" ? previous : refreshed);
         }
       }
     }

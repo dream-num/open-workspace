@@ -83,6 +83,9 @@ test("SUT-08: first-day mail links open the personal guide, the invitation direc
     const card = directory.locator(".pc-card");
     await expect(card.getByText("Ada Lovelace", { exact: true })).toBeVisible();
     await expect(card.getByText("ada@example.com", { exact: true })).toBeVisible();
+    const bounds = await picker.boundingBox();
+    expect(bounds?.height).toBe(40);
+    expect(await directory.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await info.attach("member-directory-from-welcome-mail", { body: await directory.screenshot(), contentType: "image/png" });
   } finally {
     try {

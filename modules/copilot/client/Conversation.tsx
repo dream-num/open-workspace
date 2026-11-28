@@ -108,7 +108,7 @@ function Step({ step }: { step: RunStep }) {
  * The button under an answer that reads it aloud, and stops the reading (VOI-022). Where nothing may read, it is
  * shown disabled with the reason. While it reads, it says what is reading: a speech model, or this device's voice.
  */
-function ReadAloud({ run }: { run: RunView }) {
+function ReadAloud({ run, owner }: { run: RunView; owner: symbol }) {
   const t = useT();
   const reading = useReading();
   const mine = reading.run === run.id;
@@ -121,7 +121,7 @@ function ReadAloud({ run }: { run: RunView }) {
       : reading.problem ? reading.reason ?? t(`copilot.read.${reading.problem}`) : "";
   return <p className="cp-read" data-reading={active ? reading.phase : undefined} data-engine={active ? reading.engine : undefined}>
     <button type="button" className="cp-icon cp-read-button" aria-label={label} aria-pressed={active} aria-disabled={!active && Boolean(unavailable)} title={!active && unavailable ? unavailable : label}
-      onClick={() => { if (active) stopReading(); else if (!unavailable) void read(run); }}>
+      onClick={() => { if (active) stopReading(); else if (!unavailable) void read(run, owner); }}>
       {active ? <Stop size={20} aria-hidden="true"/> : <Volume2 size={20} aria-hidden="true"/>}
     </button>
     <span className="cp-read-status" role="status">{status}</span>
@@ -147,11 +147,11 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
     <UsedSkills run={run}/>
-    {!working && run.answer.trim() && <ReadAloud run={run}/>}
+    {!working && run.answer.trim() && <ReadAloud run={run} owner={store.voiceOwner}/>}
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what"><code>{turn.ask.capability}</code></p>
-      <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : turn.ask.capability === "organization.invitation.create" ? "copilot.ask.invitation" : turn.ask.effect === "write" ? "copilot.ask.write" : "copilot.ask.external")}</p>
+      <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : turn.ask.capability === capability("organization.invitation.create") ? "copilot.ask.invitation" : turn.ask.effect === "write" ? "copilot.ask.write" : "copilot.ask.external")}</p>
       {turn.run.context?.providerId === SETUP_CONTEXT && turn.ask.input !== undefined && <pre className="cp-ask-input">{JSON.stringify(turn.ask.input, null, 2)}</pre>}
       <div className="cp-ask-actions">
         <button type="button" className="secondary" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</button>
@@ -191,7 +191,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const settled = useRef(0);
   const reading = useReading();
   // While this view shows the conversation, a new answer may be read aloud; when it goes, the reading ends.
-  useEffect(() => attend(), []);
+  useEffect(() => attend(store.voiceOwner), [store]);
   const end = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const going = running(conversation);

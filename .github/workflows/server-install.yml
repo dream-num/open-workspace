@@ -76,6 +76,25 @@ jobs:
           node apps/server/native/macos/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/mac-packages"
           sudo "$(command -v node)" apps/server/native/macos/verify.mjs --disposable "$RUNNER_TEMP"/mac-packages/*.pkg
 
+  windows-native-install:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          path: ${{ runner.temp }}/server
+      - name: Install, restart, upgrade and remove the local MSI
+        shell: pwsh
+        run: |
+          $bundle = (Get-ChildItem "$env:RUNNER_TEMP/server/*.tgz").FullName
+          node apps/server/native/windows/verify.mjs --disposable $bundle
+
   windows-install:
     needs: package
     runs-on: windows-2025

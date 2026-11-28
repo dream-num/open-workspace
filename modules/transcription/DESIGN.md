@@ -4,6 +4,8 @@ Selecting Transcription installs Recording and AI models. The transcript belongs
 
 The install-time dependency list is in [module.json](module.json). Its [server manifest](server/index.ts) is discovered by the API entry. Leaving the feature out removes its manifest from the generated module list.
 
-Speech recognition will use the speech model selected through the models service.
+The worker uses the organization's selected `transcription.speech` model. The private transcript belongs to the person who requested it. Each read also checks the source recording. The worker retains the W14 task's actor and grant and validates the exact recording revision before protected bytes are opened and again inside each model slot. A checkpoint contains the completed microphone IDs; private speech stays in the transcript table. After an interrupted provider response the unfinished track may be sent again. A saved track is never appended twice.
+
+A microphone must be complete and continuous, and its Ogg/Opus object must match its recorded digest and byte length. The first valid packet anchors the returned provider times; the endpoint is a microphone, without asserting a person's identity. Silent audio may have zero segments. If there is speech with no usable segment timestamps, no invented timestamps are saved. This implementation supports one microphone object up to 25 MB per request, the hosted endpoint's [speech input limit](https://developers.openai.com/api/docs/guides/speech-to-text).
 
 The product contracts are in [Calls, Meet and meeting records](../../docs/requirements-rtc-meet.md).

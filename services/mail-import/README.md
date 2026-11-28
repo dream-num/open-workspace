@@ -38,3 +38,11 @@ The native qualification uses a temporary workspace to call HTTP and MCP, tests 
 ## Remaining acceptance
 
 The first administrative flow uses a personal connection already sealed in Mail. Import-only credentials and personal self-service remain separate steps. A public MX cutover depends on the deployment's domain, a functioning internet mail route and independent inbound and outbound acceptance under E5.
+
+## Import-only credentials
+
+In **Admin › Apps › Mail › Bring mail in**, choose **Use a sign-in for this import only**. Select the member, old address, IMAP host, transport and the destination. The current IMAP provider policy, residency and host allowlist apply. The deployment operator must place the private worker in the organization's approved storage location.
+
+**Continue to private sign-in** reserves the import. The signed-in administrator then supplies the application password or OAuth access token on the dedicated form. Where the old server supports a master login, enter its provider-specific user name and password for the source mailbox. The form tests that actual IMAP login and the Stalwart destination. An agent can prepare the metadata and run or end a confirmed import; the private credential field is only available to a person in their session.
+
+The worker uses its private 0600 key and AES-256-GCM to seal the credential in the import directory. The workspace database stores the allowed host, port, transport and archive id. Starting the native process passes the password in `VANDELAY_PASSWORD` or the OAuth access token in `VANDELAY_TOKEN`. Ending or expiring the import deletes the encrypted sign-in with that directory. A token that expires can be replaced in the same import; do not revoke a personal connection to end a separate one-off job.

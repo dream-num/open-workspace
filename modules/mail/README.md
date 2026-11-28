@@ -47,3 +47,6 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - The provider holds the mail; the workspace keeps no copy of a mail store
 - Credentials are sealed on the server and never reach the browser or a log
 - Mail keeps its own meaning of access, checked on the server for each call
+
+
+For a mailbox without an existing binding, an administrator can reserve the source and destination and enter an import-only sign-in directly. The private worker seals it independently of workspace data. Read [the worker instructions](../../services/mail-import/README.md#import-only-credentials) for the two authentication choices, access checks and erasure.

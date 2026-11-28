@@ -115,3 +115,5 @@ The published [Google Admin guide to importing IMAP email](https://knowledge.wor
 | 390 × 844 CSS px | End import measured 102.25 × 36 px. Each folder spans the row above a two-column list of labeled counts; the action fits within the viewport. |
 
 The [browser qualification](../../tests/support/mail-import-browser.ts) checks the mailbox pair using the keyboard, starts the copy, reads its results, cancels erasure, then ends the same import. The native test reads back the target mail after erasure.
+
+**Switch incoming mail to this server** opens a six-step [MX cutover checklist](../guides/mail-cutover.md). The disclosure uses the native keyboard interaction, with a 20 px line height and 12 px vertical padding. In the 390 × 844 px production Chrome viewport it measured 324 × 44 px on both SQLite and PostgreSQL; all six steps wrapped within the viewport. The browser test also opens and closes the checklist with Enter at 1280 × 850 px.

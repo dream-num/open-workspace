@@ -294,6 +294,7 @@ function expectedTables() {
     { table: "chat_upload_folders", rows: 0 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
+    { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 },

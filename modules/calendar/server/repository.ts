@@ -1,3 +1,4 @@
+import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
 import type { CalendarComponent, CalendarProperty } from "@open-workspace/intl/icalendar";
@@ -109,6 +110,14 @@ export interface EventResponseRecord { person: string; recurrenceId?: string; re
 export const inviteesOf = (event: Pick<EventRecord, "attendees" | "occurrences">): string[] =>
   [...new Set([...event.attendees, ...(event.occurrences ?? []).flatMap((entry) => entry.attendees)])];
 
+export interface AppointmentScheduleRecord extends AppointmentSchedule { workspace: string; owner: string }
+/** A request and private guest link both select one booking. The secret sent by mail is stored only as a digest here. */
+export interface GuestAppointmentRecord {
+  id: string; workspace: string; calendar: string; schedule: string; publicId: string; requestId: string; manageHash: string;
+  start: string; end: string; title: string; timeZone: string; name: string; email: string; bufferMinutes: number;
+  event: string; meeting: string; meetingCode: string; cancelled: boolean;
+}
+
 export interface CalendarRepository {
   /** The calendars a person owns, their own first, then by when they were made. */
   calendars(workspace: string, owner: string): Promise<CalendarRecord[]>;
@@ -136,6 +145,14 @@ export interface CalendarRepository {
   businessCalendarVersion(workspace: string, calendar: string, version: number): Promise<BusinessCalendarVersion | undefined>;
   /** A calendar's versions, newest first. */
   businessCalendarVersions(workspace: string, calendar: string): Promise<BusinessCalendarVersion[]>;
+  appointmentSchedules(workspace: string, calendar: string): Promise<AppointmentScheduleRecord[]>;
+  appointmentSchedule(workspace: string, id: string): Promise<AppointmentScheduleRecord | undefined>;
+  publishedSchedule(publicId: string): Promise<AppointmentScheduleRecord | undefined>;
+  putSchedule(schedule: AppointmentScheduleRecord, expectedVersion: number | null): Promise<boolean>;
+  guestRequest(publicId: string, requestId: string): Promise<GuestAppointmentRecord | undefined>;
+  managedBooking(manageHash: string): Promise<GuestAppointmentRecord | undefined>;
+  bookingsIn(workspace: string, calendar: string, from: number, to: number): Promise<GuestAppointmentRecord[]>;
+  putBooking(booking: GuestAppointmentRecord): Promise<void>;
   atomically<T>(change: (store: CalendarRepository) => Promise<T>): Promise<T>;
 }
 

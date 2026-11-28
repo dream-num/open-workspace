@@ -2,7 +2,7 @@
 
 This package assembles the API process, CLI and browser assets for an installation with Node.js and npm. The package is built from the checkout. It uses the same modules and configuration as the source and container entry points.
 
-**Today.** The local Debian and RPM packages include Node 24 and register a dedicated systemd service. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
+**Today.** The local Debian, RPM and macOS packages include Node 24. They register a dedicated systemd service or launch daemon. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
 
 When the owner publishes a GitHub release, the [installation workflow](../../.github/workflows/server-install.yml) tests the server tarball against SQLite and PostgreSQL, including upgrades and recovery. After both pass, it attaches that tarball to the release. Download the `open-workspace-server-<version>.tgz` asset and install it on a machine with Node 24 and npm:
 
@@ -57,6 +57,20 @@ sudo journalctl -u open-workspace.service
 ```
 
 RPM uses the same `open-workspace` account, service, configuration directory and data directory as Debian. Both package managers check for a foreign systemd unit before unpacking the application or changing directory ownership. A new install creates the private configuration when it is absent. RPM removal keeps it for the next install. To upgrade, install the next local RPM with `dnf`. If service activation fails, the package script reports the failure and restores the previous running release. RPM can still record the new package version. Install the known good RPM to bring the package database and service back into agreement. Locally built packages are unsigned.
+
+## Local macOS package
+
+Build the package on a Mac of the target architecture with the official Node 24 distribution. The build uses Apple's `pkgbuild`. Install the local package with Installer. The following commands use the ARM64 package:
+
+```sh
+node apps/server/native/macos/build.mjs --tarball ./open-workspace-server-0.1.0.tgz --output ./packages
+sudo installer -pkg ./packages/open-workspace-server-0.1.0-1-arm64.pkg -target /
+sudo launchctl print system/org.open-workspace.server
+```
+
+The `_openworkspace` account runs the daemon. Its private setup log, `service.log`, is under `/Library/Application Support/Open Workspace Server` beside `Data` and `server.env`. An operator can set ordinary deployment settings in that file. Install the next package to upgrade. Failed activation restores the prior healthy release. A local installation can be removed with `sudo open-workspace service remove`. It keeps the data, settings and service account for a subsequent installation.
+
+The unsigned package passed the [native installation test on macOS 15.8.2 ARM64](https://github.com/dream-num/open-workspace/actions/runs/46143419218/job/140974846131). Signing and notarization for distribution are separate release work.
 
 ## Local Windows installer
 

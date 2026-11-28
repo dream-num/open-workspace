@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -80,6 +80,15 @@ try {
   const root = join(unpacked, "Payload");
   const first = await release();
   const good = await packMac(root, work, version, "2");
+  const original = await readlink(command);
+  await rm(command);
+  await writeFile(command, "local command", { mode: 0o755 });
+  assert.throws(() => install(good));
+  assert.equal(await readFile(command, "utf8"), "local command");
+  assert.equal(await release(), first);
+  await rm(command);
+  assert.throws(() => install(good));
+  await symlink(original, command);
   install(good);
   const upgraded = await release();
   assert.notEqual(upgraded, first);
@@ -97,6 +106,7 @@ try {
   assert.deepEqual(await readFile(join(data, "secret.key")), key);
   install(good);
   await retained();
+  run("/bin/launchctl", ["bootout", domain]);
   cli(["service", "remove"]);
   console.log("Native macOS installation, launchd identity, private setup, upgrade, rollback, removal and reinstall passed.");
 } finally { await rm(work, { recursive: true, force: true }); }

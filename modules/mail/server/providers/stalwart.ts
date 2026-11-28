@@ -80,6 +80,25 @@ export function deliveryOf(entry: JmapDelivery | undefined, local: boolean): { s
   return { status: "accepted" };
 }
 
+/** Read the RCPT replies for this submission in the same JMAP request. The set response need only contain its ID. */
+const readNewSubmission = (accountId: string): Invocation => ["EmailSubmission/get", {
+  accountId, ids: ["#submission"], properties: ["id", "deliveryStatus"],
+}, "recipientReplies"];
+
+function submissionOutcome(recipients: string[], local: Set<string>, statuses?: Record<string, JmapDelivery>, refusal?: string) {
+  const outcomes: RecipientOutcome[] = recipients.map((address) => {
+    if (refusal) return { address, state: "refused", reply: refusal, status: "bounced" };
+    const entry = statuses?.[address];
+    const delivery = deliveryOf(entry, local.has(domainOf(address)));
+    const reply = entry?.smtpReply?.trim();
+    return { address, state: delivery?.status === "bounced" ? "refused" : "accepted",
+      ...(reply ? { reply } : {}), ...(delivery ? { status: delivery.status } : {}) };
+  });
+  const accepted = outcomes.filter((entry) => entry.state === "accepted").length;
+  const state: SendOutcome["state"] = accepted === outcomes.length ? "submitted" : accepted ? "partial" : "refused";
+  return { state, recipients: outcomes };
+}
+
 /**
  * One recipient of a message in Stalwart's queue (`x:QueuedMessage`, its Community edition's management object; the
  * delivery history, `x:Trace`, is its Enterprise edition's). A status is a variant, named by `@type`.
@@ -180,7 +199,9 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     if (!response.ok) throw unavailable(`The mail server answered ${response.status} to a JMAP request.`);
     const answer = await response.json() as { methodResponses?: Invocation[] };
     const responses = answer.methodResponses ?? [];
-    const failed = responses.find(([name]) => name === "error");
+    // A refused create has no #submission for its dependent read. Keep the original refusal for the sender.
+    const declined = responses.some(([method, value]) => method === "EmailSubmission/set" && (value.notCreated as Record<string, unknown> | undefined)?.submission);
+    const failed = responses.find(([name, value, id]) => name === "error" && !(declined && id === "recipientReplies" && value.type === "invalidResultReference"));
     if (failed) throw unavailable(`The mail server refused ${methodCalls.find(([, , id]) => id === failed[2])?.[0] ?? "a request"}: ${String(failed[1].type)}${failed[1].description ? ` (${String(failed[1].description)})` : ""}.`);
     return responses;
   }
@@ -189,6 +210,13 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     if (!found) throw unavailable(`The mail server gave no answer to ${id}.`);
     return found[1];
   };
+
+  function recipientReplies(responses: Invocation[], id: string) {
+    const read = result(responses, "recipientReplies", "EmailSubmission/get").list as { id: string; deliveryStatus?: Record<string, JmapDelivery> }[];
+    const found = read.find((entry) => entry.id === id);
+    if (!found) throw unavailable("The mail server did not return the submission it just created.");
+    return found.deliveryStatus;
+  }
 
   /** The account's JMAP session. Its apiUrl names Stalwart's public address; the path is taken, the address is ours. */
   async function session(address: string): Promise<Session> {
@@ -600,16 +628,16 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         if (submitted) {
           // The first attempt went out; a copy still in the member's account is filed where the shared mailbox keeps it.
           const first = await submissionOf(own, mine.find((email) => !email.draft)?.id);
+          if (!first?.deliveryStatus || recipients.some((address) => !first.deliveryStatus?.[address])) {
+            throw unavailable("The sent copy was found. The server no longer reports each recipient’s reply. The message was not sent again.");
+          }
           if (shared && !filed.length) await fileInShared(where, submitted.id);
           const local = await localDomains();
           // The first attempt's own envelope id, where it gave one: the queue knows the message by that.
           const firstEnvId = first?.envelope?.mailFrom?.parameters?.ENVID;
           return {
-            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), ...(firstEnvId ? { envId: firstEnvId } : {}), state: "submitted", found: true,
-            recipients: recipients.map((address) => {
-              const delivery = deliveryOf(first?.deliveryStatus?.[address], local.has(domainOf(address)));
-              return { address, state: "accepted" as const, ...(first?.deliveryStatus?.[address]?.smtpReply ? { reply: first.deliveryStatus[address].smtpReply } : {}), ...(delivery ? { status: delivery.status } : {}) };
-            }),
+            send: message.send, messageId: message.messageId, ...(first ? { submission: first.id } : {}), ...(firstEnvId ? { envId: firstEnvId } : {}), found: true,
+            ...submissionOutcome(recipients, local, first?.deliveryStatus),
           };
         }
         const unsent = mine.filter((email) => email.draft).map((email) => email.id);
@@ -651,6 +679,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           } },
           onSuccessUpdateEmail: { "#submission": { [`mailboxIds/${drafts}`]: null, ...(sent ? { [`mailboxIds/${sent}`]: true } : {}), "keywords/$draft": null } },
         }, "s"],
+        readNewSubmission(where.own),
       ], [MAIL, SUBMISSION]);
       const draft = result(responses, "e", "Email/set") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
       if (draft.notCreated?.draft) throw unavailable(`The mail server would not keep the message: ${draft.notCreated.draft.description ?? draft.notCreated.draft.type}.`);
@@ -661,21 +690,11 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const created = submitted.created?.submission;
       if (created && shared && draft.created?.draft) await fileInShared(where, draft.created.draft.id);
       const local = await localDomains();
-      const outcomes: RecipientOutcome[] = recipients.map((recipient) => {
-        if (!created) {
-          const reply = submitted.notCreated?.submission?.description ?? submitted.notCreated?.submission?.type;
-          return { address: recipient, state: "refused", ...(reply ? { reply } : {}), status: "bounced" };
-        }
-        const reply = created.deliveryStatus?.[recipient]?.smtpReply;
-        const delivery = deliveryOf(created.deliveryStatus?.[recipient], local.has(domainOf(recipient)));
-        // No answer for a recipient means the instance took the submission without saying more: it was accepted. A
-        // temporary refusal stays in the instance's queue: taken, and retried (E4).
-        return { address: recipient, state: !reply || reply.startsWith("2") || reply.startsWith("4") ? "accepted" : "refused", ...(reply ? { reply } : {}), ...(delivery ? { status: delivery.status } : {}) };
-      });
-      const accepted = outcomes.filter((outcome) => outcome.state === "accepted").length;
+      const refusal = submitted.notCreated?.submission;
       return {
         send: message.send, messageId: message.messageId, ...(created ? { submission: created.id, envId } : {}),
-        state: accepted === outcomes.length ? "submitted" : accepted ? "partial" : "refused", recipients: outcomes,
+        ...submissionOutcome(recipients, local, created ? recipientReplies(responses, created.id) : undefined,
+          created ? undefined : refusal?.description ?? refusal?.type ?? "The mail server refused the submission."),
       };
     },
     /**
@@ -760,6 +779,37 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       if (!members.length) return;
       await admin([["x:Account/set", { update: Object.fromEntries(members.map((entry) => [entry.id, { [`memberGroupIds/${group.id}`]: null }])) }, "u"]]);
     },
+    /** File a first-day message directly in a verified local recipient's Inbox when no outbound route is configured. */
+    async welcomeLocal(address: string, id: string, message: { subject: string; text: string; language: string }, retry = false) {
+      const where = await reach({ address });
+      const { accountId } = where;
+      const { inbox } = await folders(where);
+      if (!inbox) throw unavailable("The personal mailbox has no Inbox.");
+      const messageId = `first-day-${id}@${domainOf(address)}`;
+      // The state precedes the lookup. Concurrent workers and a lost reply cannot create another email on retry.
+      const check = result(await jmap(where, [["Email/get", { accountId, ids: [], properties: ["id"] }, "v"]]), "v");
+      if (retry) {
+        // Stalwart indexes header searches asynchronously. Its account listing already contains the durable email.
+        // Read only IDs on an ambiguous retry, including messages moved out of the Inbox.
+        for (let position = 0; ; position += 100) {
+          const replies = await jmap(where, [
+            ["Email/query", { accountId, position, limit: 100 }, "q"],
+            ["Email/get", { accountId, "#ids": { resultOf: "q", name: "Email/query", path: "/ids" }, properties: ["id", "messageId"] }, "g"],
+          ]);
+          const page = result(replies, "g", "Email/get") as { state: string; list: JmapEmail[] };
+          if (page.state !== check.state) throw unavailable("The mailbox changed while its first welcome was being reconciled.");
+          if (page.list.some(email => email.messageId?.some(value => bareId(value) === messageId))) return;
+          if ((result(replies, "q").ids as string[]).length < 100) break;
+        }
+      }
+      if (typeof check.state !== "string") throw unavailable("The mail server did not provide a state for the personal mailbox.");
+      const resultSet = result(await jmap(where, [["Email/set", { accountId, ifInState: check.state, create: { welcome: {
+        mailboxIds: { [inbox]: true }, keywords: {}, messageId: [messageId],
+        from: [{ name: "Workspace Agent", email: `postmaster@${domainOf(address)}` }], to: [{ email: address }], subject: message.subject,
+        textBody: [{ partId: "welcome", type: "text/plain", language: [message.language] }], bodyValues: { welcome: { value: message.text } },
+      } } }, "w"]]), "w", "Email/set") as { created?: { welcome?: { id?: string } } };
+      if (!resultSet.created?.welcome?.id) throw unavailable("The local mailbox did not accept its first-day welcome.");
+    },
     /**
      * Submits one message the workspace sends of its own accord (K3's route through the organization's own mail
      * server; modules/mail/DESIGN.md, "Workspace mail through Stalwart"). It is sent from the account at the sender's
@@ -807,6 +857,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           } },
           onSuccessDestroyEmail: ["#submission"],
         }, "s"],
+        readNewSubmission(where.own),
       ], [MAIL, SUBMISSION]);
       const draft = result(responses, "e", "Email/set") as { created?: Record<string, { id: string }>; notCreated?: Record<string, { type: string; description?: string }> };
       if (draft.notCreated?.own) throw new WorkspaceError("precondition_failed", `The mail server would not take the message: ${draft.notCreated.own.description ?? draft.notCreated.own.type}.`);
@@ -825,7 +876,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         throw new WorkspaceError("precondition_failed", why);
       }
       // A recipient refused at once is refused for good; one refused for now waits in the instance's queue, which tries again.
-      const status = Object.entries(created.deliveryStatus ?? {}).find(([address]) => address.toLowerCase() === to)?.[1];
+      const status = Object.entries(recipientReplies(responses, created.id) ?? {}).find(([address]) => address.toLowerCase() === to)?.[1];
       const reply = status?.smtpReply;
       if (reply?.startsWith("5") || status?.delivered === "no") throw new WorkspaceError("precondition_failed", `The mail server refused ${to}: ${reply ?? "not delivered"}.`);
       return { submission: created.id, envId };

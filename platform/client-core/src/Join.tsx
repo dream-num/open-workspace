@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { accountRoutes, type AccountStep, type LinkSummary, type PasskeyCreation } from "@open-workspace/core/accounts";
 import type { User } from "@open-workspace/core/api";
+import type { WorkspaceSummary } from "@open-workspace/core/organization";
 import { useT } from "./i18n";
 import { accountStep, createPasskey, failureText, passkeysHere, RESET_TICKET } from "./own-account";
 import { SignInCard, SignInField } from "./SignInCard";
@@ -52,7 +53,11 @@ export default function Join({ token, user }: { token: string; user?: User }) {
   const lead = summary.kind === "invitation" ? t("workspace.account.invitedLead", { name: summary.invitedByName }) : t("workspace.account.setupLead");
 
   if (user) {
-    const join = () => attempt(async () => { await accountStep(accountRoutes.join, { token }); home(); });
+    const join = () => attempt(async () => {
+      const { workspace } = await accountStep<{ workspace: WorkspaceSummary }>(accountRoutes.join, { token });
+      window.history.replaceState(null, "", window.location.pathname + "#/welcome/" + encodeURIComponent(workspace.id));
+      window.location.reload();
+    });
     return <SignInCard title={title} lead={lead} person={user.email ?? user.name} error={error}>
       {summary.kind === "invitation" && <button type="button" className="primary" disabled={busy} onClick={() => void join()}>{t("workspace.join")}</button>}
       {summary.kind === "setup" && <p>{t("workspace.account.signedInAlready")}</p>}
@@ -64,7 +69,13 @@ export default function Join({ token, user }: { token: string; user?: User }) {
     </SignInCard>;
   }
 
-  const created = (answer: AccountStep) => { if (answer.step === "done") home(); };
+  const created = (answer: AccountStep) => {
+    if (answer.step !== "done") return;
+    if (!answer.joinedWorkspace) return home();
+    // Reload in the joined organization without leaving the consumed one-use link in history.
+    window.history.replaceState(null, "", window.location.pathname + "#/welcome/" + encodeURIComponent(answer.joinedWorkspace));
+    window.location.reload();
+  };
   const withPasskey = () => attempt(async () => {
     if (!name.trim()) { setError("workspace.account.enterName"); return; }
     const options = await accountStep<PasskeyCreation>(accountRoutes.passkeyCreation, { token, name: name.trim() });

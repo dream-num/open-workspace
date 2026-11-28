@@ -93,6 +93,7 @@
     "./cluster/node-file": "./src/cluster/node-file.ts",
     "./cluster/repository": "./src/cluster/repository.ts",
     "./cluster/testing": "./src/cluster/testing.ts",
+    "./tls/lan": "./src/tls/lan.ts",
     "./cluster/x509": "./src/cluster/x509.ts",
     "./subscriptions": "./src/subscriptions/service.ts",
     "./subscriptions/capabilities": "./src/subscriptions/capabilities.ts",

@@ -1,4 +1,5 @@
 import { chatRoute, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel } from "@open-workspace/chat-contracts";
+import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -257,6 +258,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
         const found = await chatApi.conversation(id);
         if (!live) return;
         setView(found);
+        if (found.kind === "space") void openedPartnerPlace({ type: "chat.conversation", id });
         readFrom.current = found.readPosition;
         let target = message;
         let threadToOpen = thread;

@@ -16,6 +16,11 @@ export interface MembershipOf { workspace: string; name: string; role: Workspace
 /** An invitation with what its invited person is shown of it. */
 export interface InvitationFor extends Invitation { destination?: InvitationDestination; workspaceName: string; invitedByName: string }
 
+/** The enrollment stores the invitation provenance privately. Earlier memberships may hold only their destination. */
+export interface AcceptedDestination extends InvitationDestination { inviter?: string; receipt?: string }
+export const publicDestination = (accepted?: AcceptedDestination): InvitationDestination | undefined =>
+  accepted && { type: accepted.type, id: accepted.id };
+
 export type ActiveMemberRole = Pick<Member, "userId" | "role">;
 
 export interface OrganizationRepository {
@@ -40,9 +45,10 @@ export interface OrganizationRepository {
   /** Only the active roles of the requested users. Callers look them up by user ID. */
   activeRoles(workspace: string, userIds: string[]): Promise<ActiveMemberRole[]>;
   /** Makes a person a member, or changes their role and state; the date they joined stays. */
-  putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number, destination?: InvitationDestination): Promise<void>;
+  putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number, destination?: AcceptedDestination): Promise<void>;
   /** The accepted invitation's private reference, only on the active membership created by that invitation. */
   arrival(workspace: string, userId: string): Promise<InvitationDestination | undefined>;
+  acceptedDestination(workspace: string, userId: string): Promise<AcceptedDestination | undefined>;
   removeMember(workspace: string, userId: string): Promise<void>;
   /** Sets or, with `undefined`, removes how a member's name is read. Answers whether they are a member. */
   setReading(workspace: string, userId: string, reading: string | undefined): Promise<boolean>;

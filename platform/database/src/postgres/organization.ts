@@ -1,9 +1,16 @@
 import type { GroupMember } from "@open-workspace/core/organization";
+import { publicDestination } from "@open-workspace/organization-server/repository";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
-import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
+import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
+
+async function acceptedDestination(on: Queryable, workspace: string, userId: string) {
+  const { rows } = await on.query<{ invitation_destination: string | null }>(
+    "SELECT invitation_destination FROM memberships WHERE workspace_id = $1 AND user_id = $2 AND state = 'active'", [workspace, userId]);
+  return destinationOf(rows[0]?.invitation_destination ?? null);
+}
 
 const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at
   FROM memberships JOIN users ON users.id = memberships.user_id`;
@@ -60,11 +67,8 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
       `, [workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null]);
     },
-    async arrival(on, workspace, userId) {
-      const { rows } = await on.query<{ invitation_destination: string | null }>(
-        "SELECT invitation_destination FROM memberships WHERE workspace_id = $1 AND user_id = $2 AND state = 'active'", [workspace, userId]);
-      return destinationOf(rows[0]?.invitation_destination ?? null);
-    },
+    acceptedDestination,
+    arrival: async (on, workspace, userId) => publicDestination(await acceptedDestination(on, workspace, userId)),
     setReading: async (on, workspace, userId, reading) =>
       ((await on.query("UPDATE memberships SET reading = $1 WHERE workspace_id = $2 AND user_id = $3", [reading ?? null, workspace, userId])).rowCount ?? 0) > 0,
     async removeMember(on, workspace, userId) { await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]); },

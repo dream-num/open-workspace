@@ -18,8 +18,9 @@ export interface OutboundMail {
   /**
    * Sends one message to one address. `text` is plain text. A message may carry a single-use link, so neither the
    * provider nor whoever calls logs its body. A provider may queue it and answer once it is queued.
+   * A workspace-scoped key lets an outbox subscriber reserve the same delivery across event replay.
    */
-  send(message: OutboundMessage): Promise<void>;
+  send(message: OutboundMessage, options?: { idempotencyKey: string }): Promise<void>;
   /**
    * Whether mail leaves now: the organization's when `workspace` is given, otherwise mail that belongs to no
    * organization. A provider without it sends whenever it is present. Added by K3.

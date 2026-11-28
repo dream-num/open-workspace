@@ -168,6 +168,8 @@ export interface AppManifest {
    * first app in the launcher's order that names an address has it. It loads what it needs itself.
    */
   landing?: () => Promise<string | undefined>;
+  /** A module’s introduction to a newly joined member, loaded only on their short welcome. */
+  memberWelcome?: ComponentType;
   /**
    * The organization's brand, when this app is where it is kept (brand.ts): its name, marks, color, font, shape and
    * links, which the frame writes over the interface pack for every app. Asked once who is signed in is known, and

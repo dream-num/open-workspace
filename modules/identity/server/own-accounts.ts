@@ -616,7 +616,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const session = await options.startSession(id, now);
         if (workspace) await options.setSessionWorkspace(session.id, workspace);
         reply.header("Set-Cookie", session.cookie);
-        return { step: "done" } satisfies AccountStep;
+        return { step: "done", ...(link.invitation && workspace ? { joinedWorkspace: workspace } : {}) } satisfies AccountStep;
       });
 
     route<{ token?: unknown }>("POST", accountRoutes.join, "Join by an invitation link",

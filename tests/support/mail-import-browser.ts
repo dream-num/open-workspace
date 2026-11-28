@@ -16,7 +16,12 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     const check = section.getByRole("button", { name: "Test both mailboxes" });
     await check.focus();
     await page.keyboard.press("Enter");
-    const job = section.getByRole("region", { name: options.source + " → " + options.target }).last();
+    const addresses = section.getByRole("region", { name: options.source + " → " + options.target });
+    const ready = addresses.filter({ has: page.getByRole("button", { name: "Start import" }) });
+    await expect(ready).toHaveCount(1);
+    const id = await ready.getAttribute("data-import-id");
+    assert.match(id ?? "", /^[0-9a-f-]{36}$/u);
+    const job = section.locator('[data-import-id="' + id + '"]');
     await expect(job).toContainText("Both mailboxes checked", { timeout: 15_000 });
     const start = job.getByRole("button", { name: "Start import" });
     const desktop = await start.boundingBox();

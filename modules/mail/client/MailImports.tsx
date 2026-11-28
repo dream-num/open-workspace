@@ -35,6 +35,10 @@ export function MailImports({ overview }: { overview: MailOverview }) {
       const item = await callCapability<MailImportView>("mail.import." + operation, input);
       generation.current++;
       setImports(rows => [...rows.filter(row => row.id !== item.id), item].sort((a, b) => a.id.localeCompare(b.id)));
+      if (operation === "create") {
+        creation.current = undefined;
+        setTarget("");
+      }
       setConfirm(undefined);
     } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
   }
@@ -58,7 +62,7 @@ export function MailImports({ overview }: { overview: MailOverview }) {
     </form>
     {!sources.length && <p className="ad-hint">{t("mail.import.noSource")}</p>}
     {error && <p role="alert" className="ad-error">{error}</p>}
-    {imports.map(item => <section key={item.id} aria-label={item.source + " → " + item.target}>
+    {imports.map(item => <section key={item.id} data-import-id={item.id} aria-label={item.source + " → " + item.target}>
       <h3>{item.source} → {item.target}</h3>
       <p role="status">{t("mail.import.state." + item.state)}{item.pending && " · " + t("mail.import.pending." + item.pending)}{item.reason && " · " + t("mail.import.reason." + item.reason)}</p>
       {item.folders.length > 0 && <table className="ad-table mail-import-counts"><thead><tr>

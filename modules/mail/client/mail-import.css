@@ -18,7 +18,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     padding: 8px 12px;
   }
-  .mail-import-counts tbody tr + tr { border-top: 1px solid var(--ow-outline-variant, #dadce0); }
+  .mail-import-counts tbody tr + tr { border-top: 1px solid var(--ow-color-outline-variant); }
   .ad-table.mail-import-counts tbody th,
   .ad-table.mail-import-counts tbody td {
     width: auto;

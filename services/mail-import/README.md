@@ -19,6 +19,22 @@ The test compares the source and target MIME bytes, folder membership, arrival d
 
 The internal `copyMailbox` entry point expects a server-selected Vandelay executable, a dedicated archive on a private volume, a source account and a target account. Export creates a temporary snapshot beside the read-only checkpoint and removes it in a finally block. Reserve disk space for both. A hard kill of the supervising Node process requires cleanup of its abandoned snapshot before retry or erasure. Neither account secret goes in process arguments. Only numeric object totals from the child are returned.
 
+## Connect the private worker
+
+Build the optional Linux image from the repository root with `docker build -f services/mail-import/Dockerfile -t open-workspace-mail-import .`. It bundles the checksum-pinned Vandelay release for x86-64 or ARM64. The workspace server itself gains no native mail binary.
+
+Give the worker a private volume at `/var/lib/open-workspace-mail-import` and set `WORKSPACE_MAIL_IMPORT_SECRET` through the deployment's secret store. Configure the workspace's deployment settings `mail.import.url` and `mail.import.secret` with the worker's address and the same secret. Only the workspace server should reach this endpoint. Use HTTPS outside loopback. The worker needs outbound access to the selected IMAP source and the organization's Stalwart server.
+
+The worker reads the source using the existing personal connection's sealed application password. The native IMAP archive, per-message delivery receipts and temporary export snapshots stay on its private volume. On each verified copy the worker uses Vandelay for reading mail and preparing target folders, and JMAP for email reconciliation. It matches bytes, arrival time, folders and the number of actual deliveries. Independent messages that reuse a Message-ID are retained. A folder's UID validity changing stops reconciliation because its old positions no longer identify the same messages.
+
+The workspace task refreshes a running copy's lease. A stopped worker resumes its original archive. An explicit end drains the child and erases the directory. Unattended complete copies expire after 60 days, and stopped or failed copies after 90 days. The deployment can set `WORKSPACE_MAIL_IMPORT_RETENTION_DAYS` on the worker to use a single shorter or longer period. These defaults follow [Exchange Online migration batch retention](https://learn.microsoft.com/en-us/exchange/mailbox-migration/manage-migration-batches).
+
+## Public acceptance
+
+`mail.import.create` tests a selected personal IMAP connection and an existing Stalwart target. `mail.import.list` and `mail.import.get` return the addresses, state, pending action, task ID and folder counts. `mail.import.run`, `mail.import.retry`, `mail.import.stop` and `mail.import.end` require the current revision. Only the organization's administrators may use them. The standard administration setting must also allow MCP before programs can use them there.
+
+The native qualification uses a temporary workspace to call HTTP and MCP, tests the same task on SQLite and PostgreSQL, reads the delivered bytes at the target, repeats with zero copies, and erases the working directory. Set `WORKSPACE_TEST_DATABASE_URL` to an expendable PostgreSQL host to run its adapter case. The target-quota case refuses one Email/import between real reads and uploads. Retrying its failed position leaves mail received in the meantime for the next full run.
+
 ## Remaining acceptance
 
-The workspace task, administrator permissions and page, sealed job credentials, continuous per-folder progress, retrying failed messages individually, and final erasure are still open. The stock exporter indexes existing target messages by Message-ID, or by a fallback when the ID is missing. It cannot safely establish whether a later different delivery with a reused Message-ID is already present. Reconciliation against actual target email identities is required before enabling migrations on ordinary company mailboxes. A real internet MX switch requires the configured deployment in E5.
+The first administrative flow uses a personal connection already sealed in Mail. Import-only credentials and personal self-service remain separate steps. A public MX cutover depends on the deployment's domain, a functioning internet mail route and independent inbound and outbound acceptance under E5.

@@ -114,7 +114,9 @@ test("the native anchors follow rows and columns inserted before the checklist a
 
 test("growth past dense cells and a tall merge uses bounded native lookups and respects the sheet limit", async t => {
   const { snapshot } = await initialContent(license, file, { firstDayChecklist: true, rows: [checklistHeaders, first] });
+  assert.ok("sheetOrder" in snapshot);
   const native = snapshot.sheets[snapshot.sheetOrder[0]];
+  assert.ok(native?.cellData);
   native.rowCount = MOST_ROWS;
   for (let row = 2; row < 258; row++) native.cellData[row] = { 0: { v: "My notes" } };
   native.mergeData = [{ startRow: 258, endRow: 8191, startColumn: 1, endColumn: 1 }];

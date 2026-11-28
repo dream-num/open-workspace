@@ -65,4 +65,4 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 ## Native editor language packs
 
-The per-editor and collaboration loaders use the installed en-US, zh-CN and ja-JP SDK exports when a client requests one of these languages. Other native editor language requests fall back to en-US. The workspace’s language catalog and picker are qualified separately. [Measured Sheets downloads](../../docs/ui/editor.md#native-editor-language-downloads) and the [release inventory](../../docs/parity/release-languages.md) give the exact scope.
+The per-editor and collaboration loaders use the installed en-US, zh-CN, zh-TW, ja-JP, ko-KR, fr-FR and es-ES SDK exports when a client requests one of these languages. Other native editor language requests fall back to en-US. The workspace’s language catalog and picker are qualified separately. [Measured Sheets downloads](../../docs/ui/editor.md#native-editor-language-downloads) and the [release inventory](../../docs/parity/release-languages.md) give the exact scope.

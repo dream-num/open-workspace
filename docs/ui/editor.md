@@ -220,8 +220,13 @@ The production Sheets mount was opened at 1440 × 900 in a fresh installed Chrom
 
 | Editor language requested | Native SDK language | Locale bytes before opening | Selected pack files | Selected pack bytes | Decoded bytes | Other locale bytes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| English | English | 0 | 13 | 131,689 | 667,909 | 0 |
+| English | English | 0 | 13 | 131,683 | 667,909 | 0 |
+| Simplified Chinese | Simplified Chinese | 0 | 13 | 144,353 | 613,067 | 0 |
 | Japanese | Japanese | 0 | 13 | 148,700 | 750,847 | 0 |
-| German | English fallback | 0 | 13 | 131,689 | 667,909 | 0 |
+| Traditional Chinese | Traditional Chinese | 0 | 13 | 138,650 | 581,555 | 0 |
+| Korean | Korean | 0 | 13 | 148,782 | 732,419 | 0 |
+| French | French | 0 | 13 | 169,504 | 899,641 | 0 |
+| Spanish | Spanish | 0 | 13 | 135,790 | 721,035 | 0 |
+| German | English fallback | 0 | 13 | 131,683 | 667,909 | 0 |
 
 Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles the real Sheets product, opens the mounted worksheet, reads its native toolbar dictionary and checks every dedicated language file the browser requested. This measures the native Office mount independently of the [workspace language inventory and release gate](../parity/release-languages.md).

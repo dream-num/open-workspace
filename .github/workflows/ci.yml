@@ -37,6 +37,7 @@ jobs:
       image: ${{ steps.decide.outputs.image }}
       parity_only: ${{ steps.decide.outputs.parity_only }}
       native_mail: ${{ steps.decide.outputs.native_mail }}
+      booking_mail: ${{ steps.decide.outputs.booking_mail }}
       # Only repository branches can use machines with a persistent dependency store.
       local_unit: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
     steps:
@@ -64,7 +65,7 @@ jobs:
             fi
           fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; echo "booking_mail=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
           code=false; image=false
@@ -72,6 +73,7 @@ jobs:
           echo "$changed" | grep -Eq '^(compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
           if [ "$code" = false ] && echo "$changed" | grep -Fxq docs/parity/business-plus.md; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^(services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|shared|signature|vacation)\.ts$|tests/support/(deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/outbound/|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/workspace-mail-stalwart\.test\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
@@ -219,12 +221,11 @@ jobs:
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
 
-      # Both suites use the prepared services and report their own results on the same runner.
-      - name: Real Stalwart mail settings, delivery and Vandelay migration
-        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && needs.changes.outputs.native_mail == 'true' }}
+      - name: Prepare native mail archives
+        id: mail_archives
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && (needs.changes.outputs.native_mail == 'true' || needs.changes.outputs.booking_mail == 'true') }}
         env:
-          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
-          WORKSPACE_TEST_STALWART: "1"
+          NEED_VANDELAY: ${{ needs.changes.outputs.native_mail }}
         run: |
           # A partial download cannot poison the persistent cache. Both fixtures check the same release before execution.
           cache="$RUNNER_TOOL_CACHE/open-workspace-mail-archives"
@@ -239,11 +240,36 @@ jobs:
             fi
             echo "$cache/$file-$tag"
           }
-          WORKSPACE_TEST_STALWART_ARCHIVE=$(fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8)
-          WORKSPACE_TEST_VANDELAY_ARCHIVE=$(fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0)
-          export WORKSPACE_TEST_STALWART_ARCHIVE WORKSPACE_TEST_VANDELAY_ARCHIVE
+          stalwart=$(fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8)
+          echo "stalwart=$stalwart" >> "$GITHUB_OUTPUT"
+          if [ "$NEED_VANDELAY" = "true" ]; then
+            vandelay=$(fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0)
+            echo "vandelay=$vandelay" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Run independently after machine and archive preparation, even if an earlier test failed.
+      - name: Real Stalwart mail settings, delivery and Vandelay migration
+        if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.native_mail == 'true' }}
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_STALWART: "1"
+          WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
+          WORKSPACE_TEST_VANDELAY_ARCHIVE: ${{ steps.mail_archives.outputs.vandelay }}
+        run: |
           pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile --prefer-offline
           node --test --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts
+
+      - name: Deliver a guest booking to its real Stalwart recipient
+        if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.booking_mail == 'true' }}
+        shell: bash
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_STALWART: "1"
+          WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
+        run: |
+          node --test --test-reporter=tap --test-concurrency=1 --test-name-pattern='APT-04 a guest receives' apps/api/src/workspace-mail-stalwart.test.ts | tee "$RUNNER_TEMP/booking-mail.tap"
+          grep -Fx '# pass 2' "$RUNNER_TEMP/booking-mail.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/booking-mail.tap"
 
   # Keep the required check's name stable and fail it if the static checks or any unit shard failed.
   check:

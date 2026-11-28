@@ -81,6 +81,34 @@ for (const engine of ["sqlite", "postgres"] as const) {
       .map((action, index) => ({ action, id: created.id, version: index + 1 })));
   });
 
+  test(`${engine}: unsigned booking pages disclose only published details and free slots, then disappear on withdrawal or owner removal`, async (t) => {
+    const { app, grace, http } = await start(t);
+    const date = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
+    const calendar = "primary:grace", settings = { title: "Talk to us", description: "A short conversation", timeZone: "UTC", durationMinutes: 30,
+      minimumLeadMinutes: 0, advanceDays: 10, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 630 }] };
+    const { id } = await http<{ id: string }>("calendar.appointment.create", { calendar, settings });
+    const live = await http<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 });
+    await http("calendar.event.create", { calendar, title: "Private name and conversation", visibility: "private", busy: true,
+      time: { kind: "instant", start: `${date}T09:30:00Z`, end: `${date}T10:00:00Z` } });
+    const get = (key: string, zone = TOKYO) => app.call("GET", `/workspace-api/bookings/${key}?date=${date}&timeZone=${encodeURIComponent(zone)}`);
+    const page = await get(live.publicId);
+    assert.equal(page.status, 200, JSON.stringify(page.body));
+    assert.equal(page.headers["cache-control"], "no-store");
+    assert.deepEqual(page.body, { title: settings.title, description: settings.description, timeZone: "UTC", viewerTimeZone: TOKYO, date, durationMinutes: 30,
+      slots: [{ start: `${date}T09:00:00.000Z`, end: `${date}T09:30:00.000Z` }, { start: `${date}T10:00:00.000Z`, end: `${date}T10:30:00.000Z` }] });
+    assert.equal((await get(live.publicId, "Not/AZone")).status, 400);
+    assert.equal((await get(id)).status, 404);
+    await http("calendar.appointment.withdraw", { calendar, id, expectedVersion: live.version });
+    const deleted = await get(live.publicId);
+    assert.equal(deleted.status, 404);
+    const again = await http<{ publicId: string }>("calendar.appointment.publish", { calendar, id, expectedVersion: live.version + 1 });
+    assert.equal((await get(again.publicId)).status, 200);
+    await app.database.organization.putMember("default", "grace", "guest", "active", "test", Date.now());
+    assert.deepEqual((await get(again.publicId)).body, deleted.body);
+    assert.equal((await app.capability("calendar.appointment.list", { calendar }, grace)).status, 403);
+  });
+
   test(`${engine}: a person's calendar and its events are made, read, changed and deleted the same through HTTP and MCP, each change a declared event`, async (t) => {
     const { app, grace, hedy, http, mcp, list, published } = await start(t);
     // Everyone has their own calendar, before anything is in it; it is kept once something is.

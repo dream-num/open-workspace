@@ -7,6 +7,13 @@ const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", SUPPOR
 
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 interface Summary { id: string; from: string; subject: string; unread: boolean; hasAttachment?: boolean }
+interface Delivery {
+  available: boolean;
+  mailbox: string;
+  messageId: string;
+  user: string;
+  recipients: { recipient: string; status: string; reason?: string }[];
+}
 
 export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
@@ -144,11 +151,45 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     assert.deepEqual(await ids({ folder: "all" }), [id]);
   });
 
+  let sharedReceipt: string | undefined;
+  await t.test("MAT-03: a shared sender, reader and administrator can trace a mixed local delivery", async () => {
+    const missing = "nobody@openworkspace.test";
+    const subject = "Local delivery receipt";
+    const body = "Only Bob has a mailbox.";
+    const sent = await tool<{ messageId: string; state: string; recipients: { address: string; state: string; status: string }[] }>("mail_message_send", { mailbox: SUPPORT, to: [BOB, missing], subject, text: body }, ada);
+    assert.equal(sent.state, "partial");
+    assert.deepEqual(sent.recipients.map(row => [row.address, row.state]), [[BOB, "accepted"], [missing, "refused"]]);
+    assert.equal(sent.recipients[1].status, "bounced");
+    const arrived = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, subject }, grace));
+    assert.deepEqual(arrived.map(message => [message.from, message.subject]), [[SUPPORT, subject]]);
+    const [copy] = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: SUPPORT, folder: "sent", subject }, ada));
+    sharedReceipt = copy.id;
+    const target = { mailbox: SUPPORT, message: copy.id };
+    await t.waitFor(async () => {
+      const trace = await ok<Delivery>("mail.delivery.get", target, ada);
+      assert.equal(trace.recipients.find(row => row.recipient === BOB)?.status, "delivered");
+    }, { timeout: 12_000, interval: 150 });
+    const senderTrace = await ok<Delivery>("mail.delivery.get", target, ada);
+    assert.equal(senderTrace.available, true);
+    assert.deepEqual([senderTrace.mailbox, senderTrace.messageId, senderTrace.user], [SUPPORT, sent.messageId, "ada"]);
+    assert.deepEqual(senderTrace.recipients.map(row => [row.recipient, row.status]), [[BOB, "delivered"], [missing, "bounced"]]);
+    assert.match(senderTrace.recipients[1].reason ?? "", /^550 /);
+    assert.deepEqual(await tool<Delivery>("mail_delivery_get", target, grace), senderTrace);
+    const matches = await ok<{ sends: Delivery[] }>("mail.admin.delivery.search", { recipient: missing, from: SUPPORT });
+    assert.equal(matches.sends.length, 1);
+    assert.deepEqual(matches.sends[0].recipients, senderTrace.recipients);
+    assert.equal(matches.sends[0].messageId, sent.messageId);
+    assert.ok(!JSON.stringify(matches.sends).includes(body));
+    assert.equal((await capability("mail.admin.delivery.search", { recipient: missing }, grace)).status, 403);
+  });
+
   // Grace is taken off: after a refresh her list has no support@, and opening it directly is refused.
   await ok("mail.shared.member.set", { mailbox: SUPPORT, user: "grace", read: false, sendAs: false, manage: false });
   assert.deepEqual((await ok<{ mailboxes: { address: string }[] }>("mail.mailbox.list", {}, grace)).mailboxes.map((mailbox) => mailbox.address), [BOB]);
   assert.equal((await capability("mail.message.search", { mailbox: SUPPORT }, grace)).status, 403);
   assert.ok(await refusedTool("mail_thread_get", { mailbox: SUPPORT, message: found[0].id }, grace));
+  assert.ok(sharedReceipt);
+  assert.ok(await refusedTool("mail_delivery_get", { mailbox: SUPPORT, message: sharedReceipt }, grace));
   // Nobody reaches another's personal mailbox.
   assert.equal((await capability("mail.message.search", { mailbox: ALICE }, grace)).status, 403);
 

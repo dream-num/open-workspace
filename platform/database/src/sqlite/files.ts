@@ -53,7 +53,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       return database.prepare("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = ? AND user_id = ?").get(workspace, user) as FirstDayPair | undefined;
     },
     claimFirstDayPair(workspace, user, { guide, checklist }) {
-      const result = database.prepare("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = ?1 AND user_id = ?2) ON CONFLICT (workspace_id, user_id) DO NOTHING").run(workspace, user, guide, checklist);
+      const result = database.prepare("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = ? AND user_id = ?) ON CONFLICT (workspace_id, user_id) DO NOTHING").run(workspace, user, guide, checklist, workspace, user);
       return result.changes === 1;
     },
     createTeamDrive(workspace, id, creator) {

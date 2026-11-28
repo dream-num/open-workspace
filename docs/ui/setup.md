@@ -24,6 +24,7 @@ SET-027 gives first-run pages their own design. Google Workspace has no self-hos
 | Motion | A step turns into the next: the coming page fades in from 8px below, 240ms, `cubic-bezier(0.2, 0, 0, 1)` unless the pack names `--ow-motion-easing`; only opacity and transform move | The same |
 | Reduced motion | No transition, no drift, the words there whole | The same |
 | First-day samples | In the completed setup card, the two native editor links measure 212×42 and 184×42, side by side with an 8px gap. The first label names the document and the second names the sheet. | The same links wrap onto two rows with an 8px gap in the 358px-wide card. |
+| Removing the samples | The completed card offers one action after the editor links, “Move samples to Trash”. After the action it reports how to restore files in Drive. The sample section stays hidden on later visits. | At 390×844 the button measures 195.4×40px and wraps with the links inside the 358px card. It can be activated with Enter. |
 | Admin's list | Above the home cards, 24px below the lead: a card 1040px wide at most, white, outlined `#dadce0`, radius 8px, 20px × 24px padding; title 16/24 medium; a row per step left, 12px high padding and a line above, its title 14/20 medium, its state and what it keeps absent 12/16 in `#444746`; "Dismiss" as a text button and "Continue" as Admin's outlined button, 36px high | Radius 12px; the buttons under the text |
 
 ## Browser measurements (SUT-12)

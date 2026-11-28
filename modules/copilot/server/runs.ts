@@ -293,6 +293,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     emit(live, { type: "state", state });
   }
 
+  /**
+   * A task's run with the person's own tools (an `own-` session) may rest on their data, and its answer is kept for
+   * them in person (section 11 item 28): their agent and an app acting for them do not see it, as the platform task's
+   * own page does not show it to them.
+   */
+  const inPersonOnly = (context: ExecutionContext) => context.actor.kind === "person" && !agentCall(context);
+
   // Automation owns the projection of the task. A state-only view does not authorize a prompt, an answer or a call.
   async function requireMentionAccess(task: string, context: ExecutionContext, active = false) {
     if (context.actor.kind !== "person" || agentCall(context)) throw new WorkspaceError("forbidden", "Only the author may access this mention run.");
@@ -309,6 +316,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const record = await repository.run(context.workspace, run);
     if (!record || record.workspace !== context.workspace || record.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such run of yours.");
     if (record.session.startsWith("mention-")) await requireMentionAccess(run, context, active);
+    if (record.session.startsWith("own-") && !inPersonOnly(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
     return { record: live?.record ?? record, stored: record, ...(live ? { live } : {}) };
   }
 
@@ -1062,7 +1070,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       for (let count = limit + 1; ; count *= 2) {
         const found = await repository.sessions(context.workspace, context.actor.id, count);
         for (const session of found) {
-          if (checked.has(session.id) || isWorkSession(session.id)) continue;
+          if (checked.has(session.id) || isWorkSession(session.id) || (session.id.startsWith("own-") && !inPersonOnly(context))) continue;
           checked.add(session.id);
           const turns = await repository.runs(context.workspace, session.id, context.actor.id);
           if (session.id.startsWith("mention-")) {
@@ -1079,7 +1087,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
     async session(id: string, context: ExecutionContext): Promise<SessionView> {
       const session = await repository.session(context.workspace, id);
-      if (!session || session.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
+      if (!session || session.user !== context.actor.id || (id.startsWith("own-") && !inPersonOnly(context))) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
       const stored = await repository.runs(context.workspace, id, context.actor.id);
       if (id.startsWith("mention-")) {
         if (!stored.length) throw new WorkspaceError("not_found", "There is no such mention task.");

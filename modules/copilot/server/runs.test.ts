@@ -533,6 +533,13 @@ test("a mention whose speaker the platform does not prove asks before each chang
       asked.push({ capability: event.ask.capability, input: event.ask.input });
       await runs.answer(started.id, event.ask.id, true, ada);
     }
+    // The task's run, which may rest on her data, is hers in person: not her agent's, nor an app's acting for her.
+    const record = await runs.read(started.id, ada);
+    for (const other of [{ ...ada, actor: { ...ada.actor, agent: { id: "agent-ada", name: "Mochi" } } }, { ...ada, delegation: { client: "app", grant: "g1" } }] as ExecutionContext[]) {
+      await assert.rejects(runs.read(started.id, other), /no such run/);
+      await assert.rejects(runs.session(record.session, other), /no such conversation/);
+      assert.equal((await runs.sessions(other, 10)).some((session) => session.id === record.session), false);
+    }
     runs.close();
     return { asked, made, answers };
   }

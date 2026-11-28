@@ -45,6 +45,7 @@ export interface Transcript {
   language: string;
   revision: number;
   segments: TranscriptSegment[];
+  you?: { export: boolean };
 }
 /** A summary item cites the exact source revision and time span of the supporting speech. */
 export interface SummaryItem {
@@ -82,7 +83,8 @@ export const recordingSchema = object({
 export const transcriptSchema = object({
   id, recordingRef: resource, sourceRevision: number, state: { enum: processingStates }, language: id, revision: number,
   segments: array(object({ segmentId: id, sourceTrack: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id })),
-});
+  you: object({ export: { type: "boolean" } }),
+}, ["id", "recordingRef", "sourceRevision", "state", "language", "revision", "segments"]);
 export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" } }),
   structuredResult: array(object({

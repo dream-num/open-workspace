@@ -58,3 +58,5 @@ Proves: PAT-11 (`apps/api/src/group-card.test.ts` over HTTP and MCP on SQLite an
 3. The account panel and the page for a person without an organization open the authorized destination from the acceptance response in the freshly loaded membership. The signed-in browser case opens the inviter’s shared native document and falls back to the organization home for a private document. A new partner making an account from a link supplies their name, sees their own agent where enabled and can enter the shared document or space. Browser tests cover a document open in both sessions and a Chat space shared after the welcome opens. The native editor shows the inviter to the new partner and the partner to the inviter until they leave.
 
 4. A native document or Chat space confirms the accepted destination after mounting. Organization emits one member-only arrival event for that invitation. The inviter’s agent can obtain its private source reference only while both members can still open it.
+
+

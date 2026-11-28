@@ -1,6 +1,6 @@
 ---
 name: admin-groups
-description: Administering an organization's groups and, for the deployment's administrators, its organizations - making, renaming and deleting groups, adding and removing people and groups, naming a group's own administrators, listing the deployment's organizations and making a new one with its first owner. For an administrator's agent; read it before changing a group or making an organization.
+description: Administering an organization's groups and, for the deployment's administrators, its organizations - making, renaming and deleting groups, adding and removing people and groups, naming a group's own administrators, listing the deployment's organizations, making a new one with its first owner and customizing the welcome for new members. For an administrator's agent; read it before changing a group or making an organization.
 metadata:
   version: "{{version}}"
   audience: administrators
@@ -32,6 +32,8 @@ Open Workspace {{version}}. Use this when an administrator wants people gathered
 3. **A group's own administrators**: `capability:organization.group.admin.add` with the `groupId` and an active member's `userId`; `capability:organization.group.admin.remove` takes it back. A group administrator sets the group's own rules where the organization left room (skill `admin-agent-rules`), and administers nothing else.
 4. **Deleting a group**: `capability:organization.group.delete`. Its members stay members of the organization; what was shared with the group is no longer theirs through it. Ask first, and say what was shared with it, from `capability:authorization.grant.list` with the group as the subject.
 5. **A new organization**, for the deployment's administrators: `capability:organization.organization.create` with its `name` and, to invite someone as an owner besides the caller, their address in `owner`. A new organization lets in only those it invites until its administrators verify a domain (skill `admin-sign-in`).
+
+- **The member welcome.** Read `setting:organization.welcomeLine` and `setting:organization.welcomeSkills` with `capability:admin.setting.list`. Ask which line and published skills to use. Read names and IDs with `capability:copilot.skill.list`, preview with `capability:admin.setting.preview`, and save confirmed changes with `capability:admin.setting.change` and each setting's version. Verify with `capability:organization.welcome.get` as the member. Omitted, unpublished or personally disabled skills do not appear. Clear a setting to remove the customization.
 
 ## Outside the workspace
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { get as getHttps } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -23,6 +24,8 @@ const data = join(root, "service data");
 let child;
 let consoleOutput = "";
 let cookie;
+const lanIp = process.env.WORKSPACE_FIXTURE_SERVICE_LAN_IP;
+const settings = join(root, "service.env");
 let exit;
 async function shutdown() {
   if (!child) return;
@@ -77,10 +80,20 @@ async function principal(sessionCookie) {
   assert.equal(response.status, 200);
   return (await response.json()).principal;
 }
+async function lanSession(rootCa) {
+  const response = await new Promise((resolve, reject) => getHttps({ hostname: lanIp, port, path: "/workspace-api/session",
+    headers: { cookie }, ca: rootCa, agent: false, signal: AbortSignal.timeout(5000) }, resolve).on("error", reject));
+  const fingerprint = response.socket.getPeerCertificate().fingerprint256;
+  assert.equal(response.statusCode, 200);
+  let body = "";
+  for await (const chunk of response) body += chunk;
+  return { user: JSON.parse(body).principal?.user.id, fingerprint };
+}
 try {
   const spec = process.argv[2] ? resolve(process.argv[2]) : "@open-workspace/server@latest";
   const previous = process.env.WORKSPACE_FIXTURE_SERVICE_PREVIOUS;
-  await manageService("install", { package: previous ?? spec, port, data }, host);
+  await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=false\n", { mode: 0o600 });
+  await manageService("install", { package: previous ?? spec, port, data, envFile: settings }, host);
   assert.deepEqual(actions, ["daemon-reload", "enable", "restart"]);
   const notice = /Set up the workspace: (http:\/\/[^\s]+)/u.exec(consoleOutput);
   assert.ok(notice, "The new service must print its set-up link.");
@@ -112,6 +125,21 @@ try {
   await boot();
   await checkService(host, data, first);
   await checkData();
+  let authority, originalLeaf;
+  if (lanIp) {
+    const cli = join(first, "node_modules/@open-workspace/server/bin/open-workspace.mjs");
+    await execute(process.execPath, [cli, "https", "init", "--ip", lanIp, "--data", data]);
+    authority = await readFile(join(data, "lan-https/root.pem"));
+    await assert.rejects(lanSession(authority), { code: "ECONNREFUSED" });
+    await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=true\n");
+    await boot();
+    await checkService(host, data, first);
+    const active = await lanSession(authority);
+    assert.equal(active.user, owner.user.id);
+    originalLeaf = active.fingerprint;
+    await execute(process.execPath, [cli, "https", "renew", "--data", data]);
+    if (!previous) { await boot(); await checkService(host, data, first); }
+  }
   let working = first;
   if (previous) {
     const oldVersion = await runningVersion(first);
@@ -124,6 +152,12 @@ try {
     console.log("Staged service upgraded from " + oldVersion + " to " + newVersion + " and retained its signed-in session, file and secret key.");
   }
   // A replacement whose manager accepted the restart but whose process exits before /ready.
+  let renewed;
+  if (lanIp) {
+    renewed = await lanSession(authority);
+    assert.equal(renewed.user, owner.user.id);
+    assert.notEqual(renewed.fingerprint, originalLeaf);
+  }
   const broken = join(root, "bad-release");
   await mkdir(join(broken, "bin"), { recursive: true });
   await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { "open-workspace": "bin/open-workspace.mjs" } }));
@@ -133,6 +167,15 @@ try {
   assert.equal(await readlink(join(host.directory, "current")), working);
   if (previous) await runningVersion(working);
   await checkData();
+  if (lanIp) {
+    assert.deepEqual(await lanSession(authority), renewed);
+    await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=false\n");
+    await boot();
+    await checkService(host, data, working);
+    await assert.rejects(lanSession(authority), { code: "ECONNREFUSED" });
+    await checkData();
+    console.log("The service's LAN HTTPS opt-in, renewal, upgrade, rollback and opt-out passed without changing system trust.");
+  }
   console.log("The real staged service resumed its data after reboot and after a replacement exited during startup.");
 } finally {
   await shutdown();

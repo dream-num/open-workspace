@@ -59,13 +59,17 @@ for (const { database, exchange } of [
   await ok(setupCapabilities.defer.id, { step: step.id });
   if (database === "postgres" && exchange) {
     assert.equal(first.checklistUpdates, "snapshot");
+    assert.equal(first.setupAvailable, true);
     const response = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, ada);
-    assert.deepEqual(JSON.parse(response.body.result.content[0].text), first);
+    assert.deepEqual(JSON.parse(response.body.result.content[0].text), { state: "active", guide: first.guide, checklist: first.checklist, checklistUpdates: "paused" });
+    await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });
+    const authorized = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, ada);
+    assert.deepEqual(JSON.parse(authorized.body.result.content[0].text), first);
     assert.deepEqual(await ok("drive.samples.ensure", {}), first);
     assert.equal(await state(first.checklist), "todo");
     await ok("drive.access.grant", { id: second.checklist, subject: { kind: "members" }, role: "viewer" }, grace);
     await ok(setupCapabilities.dismiss.id, { step: step.id });
-    assert.deepEqual(await ok("drive.samples.ensure", {}, grace), second);
+    assert.deepEqual(await ok("drive.samples.ensure", {}, grace), { ...second, checklistUpdates: "paused", setupAvailable: true });
     assert.equal(await state(second.checklist, grace), "todo");
     assert.equal((await server.database.work.tasks.list({ workspace: "default", limit: 100 })).some(task => task.kind.startsWith("office.checklist.")), false);
     await ok("drive.admin.file.transfer", { id: first.checklist, to: "grace" });
@@ -95,7 +99,7 @@ for (const { database, exchange } of [
     await ok("drive.access.grant", { id: second.checklist, subject: { kind: "members" }, role: "viewer" }, grace);
   } finally { sharing.resume(); }
   await eventually(first.checklist, undefined);
-  await ok("drive.samples.ensure", {}, grace);
+  assert.deepEqual(await ok("drive.samples.ensure", {}, grace), { ...second, checklistUpdates: "paused", setupAvailable: true });
   assert.equal(await state(second.checklist, grace), "later", "reopen must not update the now-shared sheet");
   const losingAuthority = beforeCommit(first.checklist);
   await ok(setupCapabilities.reopen.id, { step: step.id });
@@ -104,7 +108,7 @@ for (const { database, exchange } of [
     await server.database.organization.atomically(store => store.putMember("default", "ada", "member", "active", "test", Date.now()));
     await ok(setupCapabilities.defer.id, { step: step.id }, grace);
   } finally { losingAuthority.resume(); }
-  await ok("drive.samples.ensure", {});
+  assert.deepEqual(await ok("drive.samples.ensure", {}), { ...first, checklistUpdates: "paused" });
   assert.equal(await state(first.checklist), undefined, "a demoted owner cannot publish the rows prepared from the earlier source");
   await server.database.organization.atomically(store => store.putMember("default", "ada", "owner", "active", "test", Date.now()));
   const reopened = await ok("drive.samples.ensure", {});

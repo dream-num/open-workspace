@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileRef } from "@open-workspace/core/files";
-import { errorCodes, WorkspaceError } from "@open-workspace/core/errors";
+import { errorCodes, isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { firstDaySampleCapabilities, setupCapabilities, type FirstDaySamples, type SetupView } from "@open-workspace/core/setup";
 import { callOf, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type FirstDayFiles } from "@open-workspace/server-core/documents";
@@ -21,6 +21,17 @@ export function firstDayTools({ files, registry, tasks, license, setup, reopen }
   reopen?: (context: ExecutionContext) => Promise<string | undefined> }): Capability[] {
   const { get, ensure } = firstDaySampleCapabilities;
   const readRows = async (context: ExecutionContext) => checklistRows(await registry.execute(setupCapabilities.get.id, {}, context) as SetupView);
+  async function canOpenSetup(context: ExecutionContext) {
+    const source = setup();
+    if (!source || (await registry.check(setupCapabilities.get.id, {}, context)).refusal) return false;
+    try {
+      await source.checklist(context);
+      return true;
+    } catch (error) {
+      if (isWorkspaceError(error) && error.code === "forbidden") return false;
+      throw error;
+    }
+  }
   const read = async (context: ExecutionContext) => {
     const state = await files.get(callerOf(context));
     if (state.state === "active") {
@@ -29,7 +40,16 @@ export function firstDayTools({ files, registry, tasks, license, setup, reopen }
         if (id && (await registry.check("drive.file.read", { id }, context)).refusal) delete state[purpose];
       }
     }
-    if (state.state === "active" && state.checklist && !reopen) state.checklistUpdates = "snapshot";
+    if (state.state === "active" && state.checklist) {
+      const personal = context.actor.kind === "person" && !context.actor.agent && !context.delegation && !context.setup;
+      if (personal && context.scopes.includes("write")) {
+        const source = await canOpenSetup(context);
+        const privateSheet = source && await files.withPrivateChecklist(callerOf(context), state.checklist, async () => {});
+        if (!privateSheet) state.checklistUpdates = "paused";
+        else if (!reopen) state.checklistUpdates = "snapshot";
+        if (source && state.checklistUpdates) state.setupAvailable = true;
+      } else if (!reopen) state.checklistUpdates = "snapshot";
+    }
     return state;
   };
   const selections = new WeakMap<object, Promise<{ state: FirstDaySamples; edit?: string }>>();
@@ -39,7 +59,7 @@ export function firstDayTools({ files, registry, tasks, license, setup, reopen }
     if (known) return known;
     const chosen = read(context).then(state => {
       const personal = context.actor.kind === "person" && !context.actor.agent && !context.delegation && !context.setup;
-      return { state, ...(personal && reopen && state.checklist ? { edit: state.checklist } : {}) };
+      return { state, ...(personal && reopen && state.checklist && !state.checklistUpdates ? { edit: state.checklist } : {}) };
     });
     if (call) selections.set(call, chosen);
     return chosen;

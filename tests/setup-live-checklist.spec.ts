@@ -32,6 +32,12 @@ test("SUT-10: an open native checklist follows Admin, or identifies its snapshot
       await testInfo.attach("snapshot-note-phone", { body: await samples.screenshot(), contentType: "image/png" });
       await testInfo.attach("snapshot-note-size", { body: JSON.stringify({ desktop, phone }), contentType: "application/json" });
       await page.setViewportSize(viewport);
+      const openAdmin = samples.getByRole("link", { name: "See the current steps in Admin" });
+      await openAdmin.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("region", { name: "Set up your workspace" })).toBeVisible();
+      await page.goBack();
+      await expect(checklist).toHaveAttribute("href", href);
     } else await expect(note).toHaveCount(0);
     const rows = async (): Promise<string[][]> => {
       const result = await page.request.post(server.origin + routes.capability("office.sheet.read"), { headers: { origin: server.origin }, data: { id } });
@@ -77,6 +83,14 @@ test("SUT-10: an open native checklist follows Admin, or identifies its snapshot
     await expect(checklist).toHaveAttribute("href", href);
     if (snapshot) await expect(note).toBeVisible();
     expect((await rows())[1][0]).toBe(snapshot ? initial : next);
+    const share = await page.request.post(server.origin + routes.capability("drive.access.grant"), {
+      headers: { origin: server.origin }, data: { id, subject: { kind: "members" }, role: "viewer" },
+    });
+    expect(share.ok()).toBe(true);
+    await page.reload();
+    await expect(samples.getByText("Automatic updates are paused for this checklist.")).toBeVisible();
+    await expect(checklist).toHaveAttribute("href", href);
+    await expect(samples.getByRole("link", { name: "See the current steps in Admin" })).toHaveAttribute("href", "#/admin");
   } finally {
     await server.stop();
   }

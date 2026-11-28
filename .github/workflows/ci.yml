@@ -177,15 +177,21 @@ jobs:
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
       - name: The machine the tests share
+        id: machine
         env:
           POSTGRES: ${{ job.services.postgres.id }}
+          # Each local shard shares its runner with database services, recorders and background workers.
+          FILE_LIMIT: ${{ runner.environment == 'self-hosted' && 4 || 12 }}
         run: |
-          echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) files at once"
+          processors=$(nproc)
+          workers=$(( processors > 1 ? processors - 1 : 1 ))
+          if (( workers > FILE_LIMIT )); then workers=$FILE_LIMIT; fi
+          echo "workers=$workers" >> "$GITHUB_OUTPUT"
+          echo "$processors processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $workers files at once"
           docker exec "$POSTGRES" sh -ec 'df -hT "$PGDATA"'
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        # At most 12 files at once: more, on a machine with many processors, starves the tests that measure time and load.
         run: >-
-          node --experimental-strip-types --test --test-concurrency=$(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+          node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333

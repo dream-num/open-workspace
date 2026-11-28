@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hostService, manageService, serviceDefinition } from "./payload/node_modules/@open-workspace/server/bin/service.mjs";
 
-const host = { ...hostService(), directory: "/opt/open-workspace-debian" };
+const host = { ...hostService(), directory: "/opt/open-workspace-native" };
 const bundle = join(dirname(fileURLToPath(import.meta.url)), "payload");
 const current = join(host.directory, "current");
 const user = "open-workspace", data = "/var/lib/open-workspace", envFile = "/etc/open-workspace/server.env";

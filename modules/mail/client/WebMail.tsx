@@ -22,6 +22,7 @@ import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import "./mail.css";
 
+const SignatureDialog = lazy(() => import("./SignatureDialog.tsx"));
 const VacationDialog = lazy(() => import("./VacationDialog.tsx"));
 const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
 
@@ -353,10 +354,11 @@ export default function WebMail({ app, route }: AppPageProps) {
   // On a phone the navigation opens over the list, so it starts closed there.
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth > 720);
   const [draft, setDraft] = useState<Draft>();
+  const openingDraft = useRef(0);
   const [notice, setNotice] = useState("");
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
-  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation"; mailbox: string }>();
+  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature"; mailbox: string }>();
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
@@ -379,6 +381,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 
+  useEffect(() => () => { openingDraft.current++; }, [address]);
   useEffect(() => {
     if (!place.mailbox && address && mailboxes) location.replace(routeOf({ ...place, mailbox: address }));
   }, [place.mailbox, address, mailboxes]);
@@ -449,15 +452,27 @@ export default function WebMail({ app, route }: AppPageProps) {
   };
   const canAdd = Boolean(status?.connect?.some((option) => option.available));
   const choose = (mailbox: Mailbox) => {
+    openingDraft.current++;
     if (draft) { drafts.put(draft); setDraft(undefined); }
     setOptions(false);
     setSettingsDialog(undefined);
     go({ mailbox: mailbox.address, view: "inbox", query: "" });
   };
-  const compose = (next?: Partial<Draft>) => {
+  const compose = async (next?: Partial<Draft>) => {
     if (!current) return;
+    const request = ++openingDraft.current;
     const kept = next ? undefined : drafts.get(current.address);
-    setDraft(kept ?? { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next });
+    if (kept) { setDraft(kept); return; }
+    const fresh: Draft = { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next };
+    if (current.provider === "stalwart" && current.kind === "personal") {
+      try {
+        const signature = await mailApi.signature(current.address);
+        if (signature.text) fresh.text = "\n\n" + signature.text;
+      } catch (failure) {
+        if (request === openingDraft.current) setNotice(t("mail.signature.missing", { reason: errorText(failure) }));
+      }
+    }
+    if (request === openingDraft.current) setDraft(fresh);
   };
   const reply = (message: MailMessage, all: boolean) => {
     if (!current) return;
@@ -514,13 +529,15 @@ export default function WebMail({ app, route }: AppPageProps) {
   /** A draft in the Drafts opened again in the composer, as Gmail opens one, from the mailbox it is in. */
   const openDraft = (id: string) => {
     if (!current) return;
+    const request = ++openingDraft.current;
     void mailApi.draft(current.address, id).then(({ draft: kept }) => {
+      if (request !== openingDraft.current) return;
       if (draft) drafts.put(draft);
       setDraft({
         send: newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
-    }, (failure) => setNotice(errorText(failure)));
+    }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });
   };
   const keepsDrafts = Boolean(current?.abilities?.some((entry) => entry.ability === "drafts" && entry.available));
   // The counts shown are the mailbox in use's only.
@@ -543,6 +560,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     </div>
     <div className="ph-bar-end">
       {current?.provider === "stalwart" && current.kind === "personal" && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
+        <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
         <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
         <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
       </Popover>}
@@ -562,6 +580,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
       ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
+      : settingsDialog.type === "signature" ? <SignatureDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
       : <PersonalImportDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>}</Suspense>
     : adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;

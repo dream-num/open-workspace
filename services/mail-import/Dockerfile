@@ -13,11 +13,14 @@ RUN case "$TARGETARCH" in \
 FROM node:24-bookworm-slim
 WORKDIR /workspace/services/mail-import
 COPY --from=binary /usr/local/bin/vandelay /usr/local/bin/vandelay
+COPY platform/server-core/package.json /workspace/platform/server-core/
+COPY platform/server-core/src/config/sealer.ts /workspace/platform/server-core/src/config/
 COPY modules/mail/server/package.json modules/mail/server/import-identities.ts /workspace/modules/mail/server/
 COPY modules/mail/server/providers/imap-client.ts /workspace/modules/mail/server/providers/
 COPY services/mail-import/package.json services/mail-import/main.ts services/mail-import/server.ts services/mail-import/copy.ts services/mail-import/export-archive.ts services/mail-import/verified-export.ts ./
 RUN mkdir -p node_modules/@open-workspace /var/lib/open-workspace-mail-import && \
     ln -s /workspace/modules/mail/server node_modules/@open-workspace/mail-server && \
+    ln -s /workspace/platform/server-core node_modules/@open-workspace/server-core && \
     chown node:node /var/lib/open-workspace-mail-import && chmod 0700 /var/lib/open-workspace-mail-import
 ENV WORKSPACE_MAIL_IMPORT_HOST=0.0.0.0 PORT=8091
 USER node

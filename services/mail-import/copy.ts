@@ -7,19 +7,18 @@ import { createInterface } from "node:readline";
 import { ImportSourceError, withImportIdentities } from "@open-workspace/mail-server/import-identities";
 import { withExportArchive } from "./export-archive.ts";
 
-interface Source {
+type Source = {
   server: { host: string; port: number; security: "tls" | "starttls" | "none" };
   user: string;
-  password: string;
-}
+} & ({ password: string; token?: never } | { token: string; password?: never });
 interface Target { url: string; account: string; user: string; password: string }
 interface Counts { created: number; fetched: number; updated: number; deleted: number; skipped: number; failed: number }
 
 const loopback = (host: string) => ["127.0.0.1", "::1", "[::1]"].includes(host);
 
 /** Only documented count lines leave the process. Errors and verbose upstream output can contain private mail. */
-async function vandelay(binary: string, args: string[], password: string, signal?: AbortSignal) {
-  const child = spawn(binary, args, { env: { PATH: process.env.PATH, VANDELAY_PASSWORD: password }, stdio: ["ignore", "pipe", "pipe"] });
+async function vandelay(binary: string, args: string[], login: { password: string } | { token: string }, signal?: AbortSignal) {
+  const child = spawn(binary, args, { env: { PATH: process.env.PATH, ...("token" in login ? { VANDELAY_TOKEN: login.token } : { VANDELAY_PASSWORD: login.password }) }, stdio: ["ignore", "pipe", "pipe"] });
   const stopped = once(child, "close");
   let kill: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => {
@@ -72,15 +71,17 @@ export async function copyMailbox(options: {
   if (security === "none" && !loopback(host)) throw new Error("The IMAP source requires TLS outside the loopback interface.");
   const sourceHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   const url = `${security === "tls" ? "imaps" : "imap"}://${sourceHost}:${port}`;
+  const secret = source.token ? { token: source.token } : source.password!;
+  const auth = typeof secret === "string" ? ["--auth-basic", source.user] : ["--auth-bearer", "--auth-user", source.user];
   const reads = await vandelay(binary, [
-    "import", "imap", archive, "--url", url, "--auth-basic", source.user, "--threads", "1",
+    "import", "imap", archive, "--url", url, ...auth, "--threads", "1",
     ...(security === "none" ? ["--allow-cleartext"] : []), ...(options.include ?? []).flatMap((folder) => ["--include", folder]),
-  ], source.password, signal).catch(async (error: unknown) => {
+  ], source, signal).catch(async (error: unknown) => {
     signal?.throwIfAborted();
     // The native tool gives a private text diagnostic. Test the same sign-in through the typed IMAP client
     // to distinguish revoked credentials from connectivity without retaining or returning that diagnostic.
     if (options.verified) {
-      await withImportIdentities(source.server, source.user, source.password, async () => {});
+      await withImportIdentities(source.server, source.user, secret, async () => {});
       if ((error as NodeJS.ErrnoException)?.code !== "ENOSPC") throw new ImportSourceError("source_unavailable");
     }
     throw error;
@@ -88,11 +89,11 @@ export async function copyMailbox(options: {
   signal?.throwIfAborted();
   let progress: Progress | undefined;
   const targetSession = options.verified ? await verifiedDestination(target, signal) : undefined;
-  const writes = await withImportIdentities(source.server, source.user, source.password, (identify, count) =>
+  const writes = await withImportIdentities(source.server, source.user, secret, (identify, count) =>
     withExportArchive(archive, identify, async (snapshot) => {
       const result = await vandelay(binary, [
       "export", snapshot, "--url", target.url, "--account-id", target.account, "--auth-basic", target.user, "--objects", options.verified ? "Mailbox" : "Mailbox,Email", "--threads", "1",
-      ], target.password, signal);
+      ], target, signal);
       if (targetSession) progress = await deliverArchive({ snapshot, receipts: join(dirname(archive), "receipts.sqlite"), target: targetSession, count,
         signal, retryOnly: options.verified?.retryOnly, progress: options.verified?.progress });
       return result;

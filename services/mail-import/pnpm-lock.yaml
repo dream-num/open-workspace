@@ -11,3 +11,6 @@ importers:
       '@open-workspace/mail-server':
         specifier: link:../../modules/mail/server
         version: link:../../modules/mail/server
+      '@open-workspace/server-core':
+        specifier: link:../../platform/server-core
+        version: link:../../platform/server-core

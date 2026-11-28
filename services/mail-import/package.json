@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
-  "dependencies": { "@open-workspace/mail-server": "link:../../modules/mail/server" }
+  "dependencies": { "@open-workspace/mail-server": "link:../../modules/mail/server", "@open-workspace/server-core": "link:../../platform/server-core" }
 }

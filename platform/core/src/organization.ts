@@ -102,6 +102,27 @@ export const invitationArrival = {
   output: { type: "object", required: ["workspace"], additionalProperties: false, properties: { workspace: { type: "string" }, destination: invitationDestinationSchema } },
 } as const;
 
+/** The organization's welcome for the current member. Skill instructions and unpublished selections stay private. */
+export interface MemberWelcomeView {
+  workspace: string;
+  line?: string;
+  skills: { id: string; name: string; description: string }[];
+}
+export const memberWelcome = {
+  id: "organization.welcome.get",
+  description: "Read this organization's optional welcome line and the published skills selected for the signed-in member's introduction. Returns only skills available to this caller.",
+  input: { type: "object", additionalProperties: false, properties: {} },
+  output: {
+    type: "object", required: ["workspace", "skills"], additionalProperties: false,
+    properties: {
+      workspace: { type: "string" }, line: { type: "string" },
+      skills: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "name", "description"],
+        properties: { id: { type: "string" }, name: { type: "string" }, description: { type: "string" } } } },
+    },
+  },
+} as const;
+export const memberWelcomeSettings = { line: "organization.welcomeLine", skills: "organization.welcomeSkills" } as const;
+
 /** Input for a partner invitation. The ordinary invitation needs only the email address. */
 export interface CreateInvitationInput {
   email: string;

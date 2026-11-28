@@ -3,14 +3,16 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
+import { audit, list, notices } from "../../scripts/licenses.mjs";
 import { readManifest } from "../../scripts/workspace.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const core = createRequire(new URL("../../platform/core/package.json", import.meta.url));
 
 /** Package the selected optional service without the source checkout's workspace links. */
-export async function buildService(kind, output) {
+export async function buildService(kind, output, standalone = false) {
   if (kind !== "media" && kind !== "recorder") throw new Error("Choose media or recorder.");
+  if (standalone && kind !== "media") throw new Error("Only media has a separate native worker.");
   const service = join(root, "services", kind);
   const outDir = output ?? join(service, "dist");
   const protocols = kind === "media" ? ["call", "media-service"] : ["recorder-service"];
@@ -25,18 +27,27 @@ export async function buildService(kind, output) {
   await build({
     root: service, configFile: false, envFile: false, publicDir: false,
     resolve: { alias },
-    ssr: { external: Object.keys(dependencies) },
+    ssr: standalone ? { noExternal: true } : { external: Object.keys(dependencies) },
     build: {
       ssr: join(service, "main.ts"), target: "node24", outDir, emptyOutDir: true,
-      rollupOptions: { output: { entryFileNames: entry, banner: "#!/usr/bin/env node" } },
+      rollupOptions: { output: { entryFileNames: entry, ...(standalone && { format: "es", inlineDynamicImports: true }), banner: "#!/usr/bin/env node" } },
     },
   });
+  if (standalone) {
+    const listing = list(service, true, true);
+    const refused = audit(listing);
+    if (refused.length) throw new Error("Unsupported media package licenses: " + refused.join(", "));
+    if (!Object.values(listing).flat().some(pkg => pkg.name === "mediasoup" && pkg.versions.includes(dependencies.mediasoup))) throw new Error("Install the pinned media dependencies before packaging.");
+    await writeFile(join(outDir, "third-party-licenses.txt"), notices(listing));
+  }
   const { version, engines, license } = readManifest(root, ".");
   await chmod(join(outDir, entry), 0o755);
+  const distribution = standalone ? { openWorkspace: { mediaWorkerVersion: dependencies.mediasoup } } : {};
+  if (!standalone && Object.keys(dependencies).length) distribution.dependencies = dependencies;
   await writeFile(join(outDir, "package.json"), JSON.stringify({
     name: manifest.name, version, engines, license, type: "module", bin: { ["open-workspace-" + kind]: "./" + entry },
-    ...(Object.keys(dependencies).length ? { dependencies } : {}),
+    ...distribution,
   }, null, 2) + "\n");
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await buildService(process.argv[2]);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await buildService(process.argv[2], undefined, process.argv.includes("--standalone"));

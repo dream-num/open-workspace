@@ -6,7 +6,7 @@ import test from "node:test";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { nodeFilePath, readNodeFile } from "@open-workspace/server-core/cluster/node-file";
-import { enrollLocalRecorder, localRecorderMembership, runCluster } from "./cluster-cli.ts";
+import { enrollLocalService, localServiceMembership, runCluster } from "./cluster-cli.ts";
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`N0: the private recorder uses one role-limited cluster admission, and removal stops it (${engine})`, async t => {
@@ -18,11 +18,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const config = readConfig(env);
     const directory = join(data, "services", "recorder");
     await mkdir(directory, { recursive: true });
-    const add = () => enrollLocalRecorder(config, directory, 3040);
-    assert.equal(await localRecorderMembership(config, directory), undefined);
-    await assert.rejects(enrollLocalRecorder(config, directory, config.port), /different from the workspace API port/);
+    const add = () => enrollLocalService(config, "recorder", 3040);
+    assert.equal(await localServiceMembership(config, "recorder"), undefined);
+    await assert.rejects(enrollLocalService(config, "recorder", config.port), /different from the workspace API port/);
     await add();
-    await assert.rejects(localRecorderMembership({ ...config, port: 3040 }, directory), /API now uses the enrolled recorder port/);
+    await assert.rejects(localServiceMembership({ ...config, port: 3040 }, "recorder"), /API now uses the enrolled recorder port/);
     const original = readNodeFile(directory)!;
     assert.deepEqual(original.roles, ["recorder"]);
     assert.deepEqual(original.environment, {});
@@ -33,23 +33,36 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await runCluster(["token", "list"], env, terminal), 0);
     assert.equal(output.length, 1);
     assert.match(output[0], /used\s+recorder/);
-    const admitted = await localRecorderMembership(config, directory);
+    const admitted = await localServiceMembership(config, "recorder");
     assert.ok(admitted);
     t.after(admitted.close);
     assert.equal(await admitted.heartbeat(), true);
     assert.equal(await runCluster(["node", "remove", original.node], env, terminal), 0);
     assert.equal(await admitted.heartbeat(), false);
-    assert.equal(await localRecorderMembership(config, directory), undefined);
+    assert.equal(await localServiceMembership(config, "recorder"), undefined);
     await add();
     assert.notEqual(readNodeFile(directory)?.node, original.node);
+    const media = join(data, "services", "media");
+    await mkdir(media, { recursive: true });
+    await assert.rejects(enrollLocalService(config, "media", 3040), /recorder already uses this port/);
     // Simulate an interrupted install after admission and before the node file reached disk.
     output.length = 0;
     await runCluster(["token", "list"], env, terminal);
     await rename(nodeFilePath(directory), nodeFilePath(directory) + ".lost");
     await writeFile(join(directory, "joining"), output[0].split(" ")[0]);
     await add();
-    const recovered = await localRecorderMembership(config, directory);
+    const recovered = await localServiceMembership(config, "recorder");
     assert.ok(recovered);
     try { assert.equal(await recovered.heartbeat(), true); } finally { await recovered.close(); }
+    await enrollLocalService(config, "media", 3030);
+    assert.deepEqual(readNodeFile(media)?.roles, ["media"]);
+    assert.deepEqual(readNodeFile(media)?.environment, {});
+    assert.notEqual(readNodeFile(media)?.node, recovered.file.node);
+    const mediaMember = await localServiceMembership(config, "media");
+    assert.ok(mediaMember);
+    try {
+      assert.equal(await runCluster(["node", "remove", recovered.file.node], env, terminal), 0);
+      assert.equal(await mediaMember.heartbeat(), true);
+    } finally { await mediaMember.close(); }
   });
 }

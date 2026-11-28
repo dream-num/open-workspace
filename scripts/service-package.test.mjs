@@ -2,8 +2,8 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { readConfig } from "../platform/server-core/src/config.ts";
 import { readNodeFile } from "../platform/server-core/src/cluster/node-file.ts";
-import { enrollLocalRecorder, localRecorderMembership, runCluster } from "../apps/api/src/cluster-cli.ts";
-import { installRecorder, startLocalRecorder } from "../apps/server/bin/recorder.mjs";
+import { enrollLocalService, localServiceMembership, runCluster } from "../apps/api/src/cluster-cli.ts";
+import { installLocalService, startLocalService } from "../apps/server/bin/local-service.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -17,16 +17,16 @@ import { buildService } from "../apps/server/build-service.mjs";
 import { mediaServiceClient } from "../modules/rtc/server/media-client.ts";
 import { recorderClient } from "../modules/recording/server/recorder-client.ts";
 
-async function installedService(t, kind, environment, verify) {
+async function installedService(t, kind, environment, verify, standalone = false) {
   const prefix = await mkdtemp(join(tmpdir(), "workspace-" + kind + "-install-"));
   t.after(() => rm(prefix, { recursive: true, force: true }));
   const dist = join(prefix, "dist");
-  await buildService(kind, dist);
+  await buildService(kind, dist, standalone);
   const windows = process.platform === "win32";
   // On Windows the npm command is a batch file. Run its bundled JavaScript with Node and keep arguments separate.
   const npmProgram = windows ? process.execPath : "npm";
   const npmCli = windows ? [join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")] : [];
-  const registry = kind === "recorder" ? ["--cache", join(prefix, "npm-cache"), "--offline"] : ["--prefer-offline"];
+  const registry = kind === "recorder" || standalone ? ["--cache", join(prefix, "npm-cache"), "--offline"] : ["--prefer-offline"];
   const npm = (...args) => execFileSync(npmProgram, [...npmCli, ...args, ...registry], { cwd: prefix, encoding: "utf8" });
   const [tarball] = JSON.parse(npm("pack", dist, "--ignore-scripts", "--json"));
   npm("install", "--prefix", prefix, "--no-audit", "--no-fund", join(prefix, tarball.filename));
@@ -67,8 +67,9 @@ test("the optional recorder installs offline and answers the workspace outside i
   });
   const data = join(prefix, "personal workspace");
   const directory = join(data, "services", "recorder");
-  await assert.rejects(installRecorder(data, archive, "0.0.0-wrong"), /for version/);
-  const [one, two] = await Promise.all([installRecorder(data, archive, manifest.version), installRecorder(data, archive, manifest.version)]);
+  await assert.rejects(installLocalService({ data, role: "recorder", archive, version: "0.0.0-wrong" }), /for version/);
+  const install = () => installLocalService({ data, role: "recorder", archive, version: manifest.version });
+  const [one, two] = await Promise.all([install(), install()]);
   assert.equal(one, two);
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -76,8 +77,8 @@ test("the optional recorder installs offline and answers the workspace outside i
   await new Promise(resolve => probe.close(resolve));
   const env = { WORKSPACE_DATA: data, PATH: process.env.PATH };
   const config = readConfig(env);
-  await enrollLocalRecorder(config, directory, port);
-  const launch = async () => startLocalRecorder({ data, version: manifest.version, env, membership: await localRecorderMembership(config, directory), heartbeatMs: 50 });
+  await enrollLocalService(config, "recorder", port);
+  const launch = async () => startLocalService({ data, role: "recorder", version: manifest.version, env, membership: await localServiceMembership(config, "recorder"), heartbeatMs: 50 });
   const other = createServer().listen(port, "127.0.0.1");
   await once(other, "listening");
   try {
@@ -117,4 +118,42 @@ test("the installed media service opens and closes a room on a native worker", {
     assert.ok(opened.routerRtpCapabilities.codecs.some(codec => codec.mimeType === "audio/opus"));
     assert.deepEqual(await media.call("room.close", { ...room, operationId: "close" }), { closed: true });
   });
+});
+
+test("the installed media package runs offline with its enrolled identity and stops on removal", {
+  timeout: 90_000, skip: !process.env.MEDIASOUP_WORKER_BIN && "run with the optional media worker installed",
+}, async t => {
+  const options = { WORKSPACE_RTC_WORKERS: "1", WORKSPACE_RTC_LISTEN_IP: "127.0.0.1", WORKSPACE_RTC_PORTS: "40000-40199" };
+  const { prefix, archive, manifest } = await installedService(t, "media", secret => ({ ...options, WORKSPACE_RTC_MEDIA_SECRET: secret }), async settings => {
+    assert.ok((await mediaServiceClient(settings).call("node.describe", {})).nodeId);
+  }, true);
+  const data = join(prefix, "workspace data");
+  const input = { data, role: "media", archive, version: manifest.version };
+  await assert.rejects(installLocalService(input), /--worker/);
+  await assert.rejects(installLocalService({ ...input, worker: archive }), /working mediasoup/);
+  const worker = process.env.MEDIASOUP_WORKER_BIN;
+  const entry = await installLocalService({ ...input, worker });
+  assert.match(await readFile(join(dirname(entry), "third-party-licenses.txt"), "utf8"), /mediasoup [\d.]+: ISC/);
+  assert.equal(await installLocalService({ ...input, worker }), entry);
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const env = { WORKSPACE_DATA: data, PATH: process.env.PATH, ...options };
+  const config = readConfig(env);
+  await enrollLocalService(config, "media", port);
+  const membership = await localServiceMembership(config, "media");
+  assert.ok(membership);
+  const running = await startLocalService({ data, role: "media", version: manifest.version, env, membership, heartbeatMs: 50 });
+  try {
+    const settings = { url: env.WORKSPACE_RTC_MEDIA_URL, secret: env.WORKSPACE_RTC_MEDIA_SECRET, timeoutMs: 5000 };
+    const media = mediaServiceClient(settings);
+    const room = { callId: "local-installation", epoch: 1 };
+    assert.equal((await media.call("node.describe", {})).nodeId, membership.file.node);
+    assert.ok((await media.call("room.create", { ...room, workspace: "test", operationId: "open" })).routerRtpCapabilities.codecs.length);
+    assert.deepEqual(await media.call("room.close", { ...room, operationId: "close" }), { closed: true });
+    assert.equal(await runCluster(["node", "remove", membership.file.node], env, { out() {}, err() {}, fetch }), 0);
+    await Promise.race([running.stopped, delay(5000, undefined, { ref: false }).then(() => assert.fail("The revoked local media service is still running"))]);
+    await assert.rejects(media.call("node.describe", {}));
+  } finally { running.stop(); await running.stopped; }
 });

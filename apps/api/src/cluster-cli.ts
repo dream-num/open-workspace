@@ -133,28 +133,37 @@ async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Pr
   return { node: body.node, cluster: body.cluster, given };
 }
 
-/** A recorder installed beside a one-machine workspace joins under a single-use, role-limited token. */
-export async function enrollLocalRecorder(config: Config, directory: string, port: number) {
-  if (config.node) throw new Usage("For a cluster, join the recorder machine with open-workspace join.");
-  if (port === config.port) throw new Usage("Choose a recorder port different from the workspace API port.");
+type LocalRole = "recorder" | "media";
+
+/** Each optional service beside a one-machine workspace joins under its own one-use token. */
+export async function enrollLocalService(config: Config, role: LocalRole, port: number) {
+  const name = "local-" + role;
+  const note = "Local " + role;
+  const directory = join(config.data, "services", role);
+  if (config.node) throw new Usage("For a cluster, join the " + role + " machine with open-workspace join.");
+  if (port === config.port) throw new Usage("Choose a " + role + " port different from the workspace API port.");
   const opened = await openCluster(config);
   const holder = randomUUID();
-  const lock = "install:local-recorder";
+  const lock = "install:local-services";
   const store = opened.database.cluster;
   try {
     const at = await store.now();
     const lease = await store.takeLease(lock, holder, at, at + UNREACHABLE_MS);
-    if (lease.holder !== holder) throw new Usage("Another operator is installing the local recorder. Retry when it finishes.");
+    if (lease.holder !== holder) throw new Usage("Another operator is installing a local service. Retry when it finishes.");
     const address = `127.0.0.1:${port}`;
+    const other = role === "recorder" ? "media" : "recorder";
+    if (readNodeFile(join(config.data, "services", other))?.address === address) {
+      throw new Usage("The local " + other + " already uses this port.");
+    }
     const member = readNodeFile(directory);
-    if (member && member.address !== address) throw new Usage("This recorder is already enrolled at " + member.address + ".");
+    if (member && member.address !== address) throw new Usage("This " + role + " service is already enrolled at " + member.address + ".");
     const pending = join(directory, "joining");
     if (member) {
       const certificate = new X509Certificate(member.certificate);
-      if (!certificate.checkPrivateKey(createPrivateKey(member.privateKey))) throw new Usage("The local recorder certificate and key do not match.");
+      if (!certificate.checkPrivateKey(createPrivateKey(member.privateKey))) throw new Usage("The local " + role + " certificate and key do not match.");
       const prior = await store.node(member.node);
-      if (prior?.certificate === member.certificate && prior.name === "local-recorder") {
-        if (prior.state === "draining") throw new Usage("The local recorder is draining. Let it finish before enrolling it again.");
+      if (prior?.certificate === member.certificate && prior.name === name && prior.roles.length === 1 && prior.roles[0] === role) {
+        if (prior.state === "draining") throw new Usage("The local " + role + " is draining. Let it finish before enrolling it again.");
         if (prior.state === "active" && prior.expiresAt > at) {
           rmSync(pending, { force: true });
           return;
@@ -166,17 +175,17 @@ export async function enrollLocalRecorder(config: Config, directory: string, por
     if (existsSync(pending)) {
       const previous = readFileSync(pending, "utf8");
       const token = await store.token(previous);
-      if (token?.note !== "Local recorder" || token.roles.length !== 1 || token.roles[0] !== "recorder") {
-        throw new Usage("The pending enrollment does not belong to the local recorder.");
+      if (token?.note !== note || token.roles.length !== 1 || token.roles[0] !== role) {
+        throw new Usage("The pending enrollment does not belong to the local " + role + ".");
       }
-      const orphan = (await store.nodes()).find(node => node.token === previous && node.name === "local-recorder" && node.state === "active");
+      const orphan = (await store.nodes()).find(node => node.token === previous && node.name === name && node.state === "active");
       if (orphan) await opened.cluster.remove(operator(), orphan.id);
       await opened.cluster.revokeToken(operator(), previous);
     }
-    const { token, view } = await opened.cluster.createToken(operator(), { roles: ["recorder"], uses: 1, note: "Local recorder" });
+    const { token, view } = await opened.cluster.createToken(operator(), { roles: [role], uses: 1, note });
     writeFileSync(pending + ".tmp", view.id, { mode: 0o600 });
     renameSync(pending + ".tmp", pending);
-    await joinWith({ url: `http://127.0.0.1:${config.port}`, token, name: "local-recorder", address, roles: ["recorder"],
+    await joinWith({ url: `http://127.0.0.1:${config.port}`, token, name, address, roles: [role],
       version, features: features(), data: directory }, request => opened.cluster.join(request, "127.0.0.1"));
     rmSync(pending, { force: true });
   } finally {
@@ -185,16 +194,16 @@ export async function enrollLocalRecorder(config: Config, directory: string, por
 }
 
 /** The host vouches for its supervised local process only while its enrolled identity is still admitted. */
-export async function localRecorderMembership(config: Config, directory: string) {
-  const file = readNodeFile(directory);
+export async function localServiceMembership(config: Config, role: LocalRole) {
+  const file = readNodeFile(join(config.data, "services", role));
   if (!file || config.node || config.worker === "only" || !config.roles.includes("api")) return undefined;
-  if (file.address === `127.0.0.1:${config.port}`) throw new Usage("The workspace API now uses the enrolled recorder port.");
+  if (file.address === `127.0.0.1:${config.port}`) throw new Usage("The workspace API now uses the enrolled " + role + " port.");
   const certificate = new X509Certificate(file.certificate);
-  if (!certificate.checkPrivateKey(createPrivateKey(file.privateKey))) throw new Usage("The local recorder certificate and key do not match.");
+  if (!certificate.checkPrivateKey(createPrivateKey(file.privateKey))) throw new Usage("The local " + role + " certificate and key do not match.");
   const opened = await openCluster(config);
   const admitted = () => opened.cluster.authenticate(certificate.serialNumber);
   const allowed = (node: Awaited<ReturnType<typeof admitted>>) => node?.id === file.node && node.certificate === file.certificate &&
-    node.name === "local-recorder" && node.address === file.address && node.roles.length === 1 && node.roles[0] === "recorder" && node.state === "active";
+    node.name === "local-" + role && node.address === file.address && node.roles.length === 1 && node.roles[0] === role && node.state === "active";
   try {
     if (!allowed(await admitted())) {
       await opened.close();

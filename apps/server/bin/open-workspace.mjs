@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { localServices, installLocalService, startLocalService } from "./local-service.mjs";
+import { createHmac } from "node:crypto";
 import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { loadLicense, saveLicense } from "./license.mjs";
@@ -21,7 +23,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace add recorder --package FILE.tgz [--port PORT] [--data DIRECTORY]\nopen-workspace add media --package FILE.tgz --worker FILE [--port PORT] [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -53,29 +55,29 @@ if (command === "start" || command.startsWith("--")) {
       process.env.WORKSPACE_EXCHANGE_UNIT_RUNTIME ??= "in-process";
     }
     const { secretKey } = await import("../runtime/platform/server-core/src/config/secrets.js");
-    secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
+    const installationKey = secretKey(process.env.WORKSPACE_SECRET_KEY, join(process.env.WORKSPACE_DATA, "secret.key"));
     // The local mail test, where `add mail --test` set it up, runs beside the server and is given to it as settings.
     await startMailTest(process.env.WORKSPACE_DATA, process.env);
-    if (!settings?.["recording.recorderUrl"] && !settings?.["recording.recorderSecret"] && !process.env.WORKSPACE_RECORDING_URL && !process.env.WORKSPACE_RECORDING_SECRET) {
+    const { readNodeFile } = await import("../runtime/platform/server-core/src/cluster/node-file.js");
+    const { readConfig, serviceLanHttps } = await import("../runtime/platform/server-core/src/config.js");
+    for (const [role, service] of Object.entries(localServices)) {
+      if (settings?.[service.url] || settings?.[service.secret] || process.env[service.prefix + "_URL"] || process.env[service.prefix + "_SECRET"]) continue;
       try {
-        const { readNodeFile } = await import("../runtime/platform/server-core/src/cluster/node-file.js");
-        const recorderDir = join(prepared.data, "services", "recorder");
-        if (readNodeFile(recorderDir)) {
-          const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
-          const { localRecorderMembership } = await import("../runtime/apps/api/src/cluster-cli.js");
-          const { startLocalRecorder } = await import("./recorder.mjs");
-          const { HEARTBEAT_MS } = await import("../runtime/platform/core/src/cluster.js");
-          const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-          const membership = await localRecorderMembership(readConfig(), recorderDir);
-          if (membership) {
-            const running = await startLocalRecorder({ data: prepared.data, version, membership, heartbeatMs: HEARTBEAT_MS, env: process.env });
-            void running.stopped.catch(error => console.error("The local recorder could not close: " + error.message));
+        if (!readNodeFile(join(prepared.data, "services", role))) continue;
+        const { localServiceMembership } = await import("../runtime/apps/api/src/cluster-cli.js");
+        const { HEARTBEAT_MS } = await import("../runtime/platform/core/src/cluster.js");
+        const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+        const membership = await localServiceMembership(readConfig(), role);
+        if (membership) {
+          const running = await startLocalService({ data: prepared.data, role, version, membership, heartbeatMs: HEARTBEAT_MS, env: process.env });
+          void running.stopped.catch(error => console.error("The local " + role + " could not close: " + error.message));
+          if (role === "media" && !settings?.["rtc.grantKey"] && !process.env.WORKSPACE_RTC_GRANT_KEY) {
+            process.env.WORKSPACE_RTC_GRANT_KEY = createHmac("sha256", installationKey).update("Open Workspace local RTC join grants").digest("base64url");
           }
         }
-      } catch (error) { console.error("Recording is unavailable: " + error.message); }
+      } catch (error) { console.error("The local " + role + " is unavailable: " + error.message); }
     }
     let lan;
-    const { readConfig, serviceLanHttps } = await import("../runtime/platform/server-core/src/config.js");
     const serviceHttps = values.service && serviceLanHttps(process.env, settings);
     if (values["lan-https"] || serviceHttps) {
       const { prepareLanListener } = await import("../runtime/apps/api/src/lan-https.js");
@@ -126,19 +128,21 @@ if (command === "start" || command.startsWith("--")) {
     envFile: values["env-file"] && resolve(values["env-file"]),
   });
   console.log("Open Workspace service installed.");
-} else if (command === "add" && args[1] === "recorder") {
-  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, package: { type: "string" }, port: { type: "string" } } });
-  const port = Number(values.port ?? 3040);
-  if ((values.port && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("The recorder port must be between 1 and 65535.");
+} else if (command === "add" && Object.hasOwn(localServices, args[1])) {
+  const role = args[1];
+  const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, package: { type: "string" }, port: { type: "string" },
+    ...(role === "media" && { worker: { type: "string" } }),
+  } });
+  const port = Number(values.port ?? localServices[role].port);
+  if ((values.port && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("The " + role + " port must be between 1 and 65535.");
   const data = dataPath(values.data);
   const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  const { installRecorder } = await import("./recorder.mjs");
   const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
-  const { enrollLocalRecorder } = await import("../runtime/apps/api/src/cluster-cli.js");
+  const { enrollLocalService } = await import("../runtime/apps/api/src/cluster-cli.js");
   await loadLicense(data, process.env);
-  await installRecorder(data, values.package, version);
-  await enrollLocalRecorder(readConfig({ ...process.env, WORKSPACE_DATA: data }), join(data, "services", "recorder"), port);
-  console.log("The recorder is installed and enrolled. Start or restart the workspace to run it.");
+  await installLocalService({ data, role, archive: values.package, version, worker: values.worker });
+  await enrollLocalService(readConfig({ ...process.env, WORKSPACE_DATA: data }), role, port);
+  console.log("The " + role + " service is installed and enrolled. Start or restart the workspace to run it.");
 } else if (command === "add" && args[1] === "mail") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, test: { type: "boolean" } } });
   if (!values.test) throw new Error("Only the local test can be added on this machine for now: open-workspace add mail --test. Connect a mail server of your own in Admin › Apps › Mail.");

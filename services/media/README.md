@@ -47,6 +47,10 @@ The control endpoint belongs on a private network: nothing but the workspace sho
 
 In a container, from the repository root: `docker build -f services/media/Dockerfile -t open-workspace-media .`, then run it with the secret and the announced address, the control port on the private network and `44000-44003` published for UDP and TCP, or with host networking.
 
+### Package media for a one-machine installation
+
+On the build host, install this service's pinned dependencies with `pnpm --dir services/media install --ignore-workspace --frozen-lockfile`. From the repository root run `node apps/server/build-service.mjs media --standalone` and `npm pack ./services/media/dist`. The private archive contains the JavaScript control process and third-party notices. Bring the worker from the corresponding upstream mediasoup release for the target OS and architecture (`node_modules/mediasoup/worker/out/Release/mediasoup-worker` on Unix, `mediasoup-worker.exe` on Windows). The current pin is in this service's package manifest. The [installed command](../../apps/server/README.md) copies both into the workspace data directory and supervises them. No package manager is needed on the target.
+
 ## Protocol
 
 The contract is [`platform/core/src/media-service.ts`](../../platform/core/src/media-service.ts), version 1.

@@ -22,6 +22,8 @@ test("the organizer tracks two people in a call and downloads its final attendan
     await member.getByLabel("Create a password").fill("harbor lantern afternoon orchard");
     await member.getByLabel("Confirm", { exact: true }).fill("harbor lantern afternoon orchard");
     await member.getByRole("button", { name: "Create account" }).click();
+    await expect(member.getByRole("heading", { name: "Welcome, Grace Hopper" })).toBeVisible();
+    await member.getByRole("button", { name: "Enter workspace" }).click();
     await expect(member.getByRole("button", { name: /^Account: Grace Hopper/ })).toBeVisible();
     const { meeting } = await capability("meet.meeting.create", { title: "Attendance drill" });
     const link = new URL(meeting.link, server.origin).href;

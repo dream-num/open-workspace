@@ -1,5 +1,6 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { instantSchema } from "@open-workspace/core/localization";
 
 /** Stalwart's automatic reply. A missing start means now and a missing end means until the owner ends it. */
 export interface VacationMessage { start?: string; end?: string; subject?: string; text?: string }
@@ -13,10 +14,9 @@ export interface VacationUpdate { mailbox: string; expectedState: string; enable
 
 const mailbox = { type: "string", minLength: 1, maxLength: 254 };
 const state = { type: "string", minLength: 1, maxLength: 256 };
-const date = { type: "string", format: "date-time" };
-const fields = { start: date, end: date, subject: { type: "string", maxLength: 511 }, text: { type: "string", maxLength: 2047 } };
+const fields = { start: instantSchema, end: instantSchema, subject: { type: "string", maxLength: 511 }, text: { type: "string", maxLength: 2047 } };
 const object = (properties: Record<string, JsonSchema>, required: string[]) =>
-  ({ type: "object", properties, required, additionalProperties: false });
+  ({ type: "object" as const, properties, required, additionalProperties: false });
 const output = object({ mailbox, state, enabled: { type: "boolean" }, ...fields,
   restriction: { type: "string", enum: ["active_filter", "rich_text"] } }, ["mailbox", "state", "enabled"]);
 const base = { module: "mail", version: 1, channels: ["http", "mcp", "cli", "automation"], execution: "inline", idempotent: true } as const;
@@ -31,7 +31,7 @@ export const vacationCapabilities = {
     ...base, id: "mail.vacation.update", kind: "command", effect: "external", openWorld: true, requires: { scopes: ["write"] },
     description: "Enable, schedule or end automatic replies from your own Stalwart mailbox. Use the state from mail.vacation.get. An enabled reply can reach future outside senders. Supply message to replace its plain text and optional time window, or omit it to keep existing content. End with enabled false.",
     input: object({ mailbox, expectedState: state, enabled: { type: "boolean" }, message: object(fields, []) }, ["mailbox", "expectedState", "enabled"]),
-    output, acts: [{ ...target, act: "edit", reaches: ["outside"] }, { ...target, act: "send_as", reaches: ["outside"], when: "enabled" }],
+    output, acts: [{ ...target, act: "change", reaches: ["outside"] }],
   },
 } satisfies Record<string, CapabilityDefinition>;
 

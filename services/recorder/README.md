@@ -4,6 +4,24 @@ The optional service that writes calls' recordings ([requirements](../../docs/re
 
 The workspace decides who may record, which tracks, and where they may be sent ([modules/recording](../../modules/recording/DESIGN.md)); it keeps the recording's manifest and copies the finished files into its own store. This service keeps nothing once the workspace discarded a session.
 
+## Install from a tarball
+
+From a checkout with the workspace's development dependencies installed, build the recorder package on its own:
+
+```sh
+node apps/server/build-recorder.mjs
+npm pack ./services/recorder/dist
+```
+
+Copy the resulting `open-workspace-recorder-service-<version>.tgz` to the recorder machine. With Node 24 and the FFmpeg and ffprobe executables described below installed, install and start it from the directory containing the downloaded tarball:
+
+```sh
+npm install --global ./open-workspace-recorder-service-*.tgz
+open-workspace-recorder
+```
+
+Set `WORKSPACE_RECORDING_SECRET` to the secret configured in the workspace before starting the command. The tarball contains the recorder and its shared protocol. It can be installed offline and carries no FFmpeg binaries.
+
 ## What it needs
 
 - Node.js 22 or later, and nothing from npm but the workspace's own `@open-workspace/core`, linked.

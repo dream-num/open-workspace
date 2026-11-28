@@ -65,7 +65,7 @@ after(() => objectStore?.stop());
 
 const openObjects = () => openBlobStores({
   kind: "s3",
-  s3: { ...objectStore, region: "us-east-1", prefix: "contract", pathStyle: true },
+  s3: { ...objectStore, region: "us-east-1", prefix: process.env.CLOUD_S3_TEST_PREFIX ?? "contract", pathStyle: true },
 }, "");
 
 blobStorageContract("object store", async () => ({ stores: openObjects().stores }));

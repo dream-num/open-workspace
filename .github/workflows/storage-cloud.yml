@@ -1,6 +1,6 @@
 name: Cloud store qualification
 # N1's last run: the storage contract and every test that needs an object store, against a real cloud bucket instead of
-# CI's SeaweedFS. It is started by hand, once the repository holds the bucket's address and a key pair as secrets:
+# CI's SeaweedFS. Start it by hand on main. The cloud-storage-ci environment supplies these secrets:
 # CLOUD_S3_ENDPOINT, CLOUD_S3_BUCKET, CLOUD_S3_ACCESS_KEY_ID and CLOUD_S3_SECRET_ACCESS_KEY. The tests address the
 # store in path style with the region us-east-1, which Amazon S3 in that region and Cloudflare R2 both accept. They
 # write under prefixes of their own and remove what they wrote; use a bucket kept for tests.
@@ -10,6 +10,8 @@ permissions:
   contents: read
 jobs:
   store:
+    if: github.ref == 'refs/heads/main'
+    environment: cloud-storage-ci
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -24,17 +26,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
     env:
-      WORKSPACE_TEST_S3_ENDPOINT: ${{ secrets.CLOUD_S3_ENDPOINT }}
-      WORKSPACE_TEST_S3_BUCKET: ${{ secrets.CLOUD_S3_BUCKET }}
-      WORKSPACE_TEST_S3_ACCESS_KEY_ID: ${{ secrets.CLOUD_S3_ACCESS_KEY_ID }}
-      WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: ${{ secrets.CLOUD_S3_SECRET_ACCESS_KEY }}
+      CLOUD_S3_TEST_PREFIX: open-workspace-ci/${{ github.run_id }}/${{ github.run_attempt }}
     steps:
-      - name: Refuse to run without the bucket
-        run: |
-          if [ -z "$WORKSPACE_TEST_S3_ENDPOINT" ] || [ -z "$WORKSPACE_TEST_S3_BUCKET" ] || [ -z "$WORKSPACE_TEST_S3_ACCESS_KEY_ID" ] || [ -z "$WORKSPACE_TEST_S3_SECRET_ACCESS_KEY" ]; then
-            echo "::error::Set the secrets CLOUD_S3_ENDPOINT, CLOUD_S3_BUCKET, CLOUD_S3_ACCESS_KEY_ID and CLOUD_S3_SECRET_ACCESS_KEY first."
-            exit 1
-          fi
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -42,9 +35,30 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: The storage contract on the cloud store
-        run: node --experimental-strip-types --no-warnings=ExperimentalWarning --test connectors/storage/storage.test.ts platform/database/src/objects.test.ts
-      - name: Every unit test, with the cloud store as the object store
+      - name: Drive, storage and Office on the cloud bucket
+        env:
+          WORKSPACE_TEST_S3_ENDPOINT: ${{ secrets.CLOUD_S3_ENDPOINT }}
+          WORKSPACE_TEST_S3_BUCKET: ${{ secrets.CLOUD_S3_BUCKET }}
+          WORKSPACE_TEST_S3_ACCESS_KEY_ID: ${{ secrets.CLOUD_S3_ACCESS_KEY_ID }}
+          WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: ${{ secrets.CLOUD_S3_SECRET_ACCESS_KEY }}
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+        run: |
+          : "${WORKSPACE_TEST_S3_ENDPOINT:?Missing endpoint}" "${WORKSPACE_TEST_S3_BUCKET:?Missing bucket}"
+          : "${WORKSPACE_TEST_S3_ACCESS_KEY_ID:?Missing access key}" "${WORKSPACE_TEST_S3_SECRET_ACCESS_KEY:?Missing secret key}"
+          node --experimental-strip-types --disable-warning=ExperimentalWarning --test apps/api/src/storage.test.ts connectors/storage/storage.test.ts platform/database/src/objects.test.ts
+      - name: Remove this run's test objects
+        if: always()
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUD_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUD_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+          ENDPOINT: ${{ secrets.CLOUD_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.CLOUD_S3_BUCKET }}
+        run: |
+          [[ "$CLOUD_S3_TEST_PREFIX" =~ ^open-workspace-ci/[0-9]+/[0-9]+$ ]]
+          aws --endpoint-url "$ENDPOINT" s3 rm "s3://$BUCKET/$CLOUD_S3_TEST_PREFIX/" --recursive --only-show-errors
+          test "$(aws --endpoint-url "$ENDPOINT" s3api list-objects-v2 --bucket "$BUCKET" --prefix "$CLOUD_S3_TEST_PREFIX/" --no-paginate --max-keys 1 --query KeyCount --output text)" = 0
+      - name: Every unit test
         run: pnpm test:unit
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres

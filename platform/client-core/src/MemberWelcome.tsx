@@ -10,15 +10,18 @@ import { SignInCard } from "./SignInCard";
 export default function MemberWelcome({ workspace, name, scope, servicesOff }: { workspace: WorkspaceSummary; name: string; scope: string; servicesOff?: readonly string[] }) {
   const t = useT();
   const [opening, setOpening] = useState(false);
-  const mounted = useRef(false);
+  const visit = useRef(0);
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
+    // A pending lazy route can hide this screen before React unmounts it. Changing the address still ends the visit.
+    const leave = () => { visit.current++; setOpening(false); };
+    window.addEventListener("hashchange", leave);
+    return () => { visit.current++; window.removeEventListener("hashchange", leave); };
   }, []);
   async function enter() {
+    const current = ++visit.current;
     setOpening(true);
     const arrival = await callCapability<InvitationArrival>(invitationArrival.id).catch(() => undefined);
-    const here = () => mounted.current && window.location.hash === "#/welcome/" + encodeURIComponent(workspace.id);
+    const here = () => visit.current === current && window.location.hash === "#/welcome/" + encodeURIComponent(workspace.id);
     if (!here()) return;
     // The request can outlive a navigation or a sign-in in another tab. Only this same welcome may navigate.
     const fresh = await sessionEnded();

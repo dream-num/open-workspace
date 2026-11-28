@@ -485,10 +485,14 @@ export function chatTargets(chat: ChatTargetServices) {
   async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
     if (context.role === "guest") return [];
     const groups = groupsOf(context);
-    const found: ChatTarget[] = [];
+    const found: (ChatTarget & { routingVersion: string })[] = [];
     for (const id of new Set(ids)) {
       const row = await targets.get(context.workspace, id);
-      if (row && await mayUse(context, row, use, groups) && await usable(row)) found.push(target(row));
+      if (row && await mayUse(context, row, use, groups) && await usable(row)) {
+        // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
+        const routingVersion = digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
+        found.push({ ...target(row), routingVersion });
+      }
     }
     return found;
   }

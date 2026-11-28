@@ -297,6 +297,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const final = forwardAudit.filter(row => row.operationId === approved.operation && row.operation?.ending === "sent");
       assert.equal(new Set(final.flatMap(row => row.operation?.recipients ?? [])).size, 4);
       assert.ok(final.every(row => row.operation!.forwardedFiles?.[0].mode === "link"));
+      const webhookInput = { ...input, recipients: [outsideRef("Feishu · Sales")] };
+      const previousTarget = await ok<ForwardPreview>("chat.forward.preview", webhookInput, grace);
+      const rerouted = await ok<ForwardReceipt>("chat.message.forward", { ...webhookInput, preview: previousTarget.preview, operation: "replaced-target" }, grace);
+      const originalAddress = webhookAddresses.feishu;
+      await ok(ops.update.id, { id: made.feishu.id, address: originalAddress.replace(/.$/, last => last === "1" ? "2" : "1") });
+      await flush();
+      assert.equal(((await tasks.get(rerouted.deliveries[0].task!))?.output as { why: string }).why, "not_allowed",
+        "replacing a webhook with the same displayed target cannot redirect an already approved send");
+      await ok(ops.update.id, { id: made.feishu.id, address: originalAddress });
       // If the original is removed while delivery waits, the worker never sends its old text.
       const changed = { ...input, recipients: [outsideRef("Univer Slack · #sales")] };
       const held = await ok<ForwardPreview>("chat.forward.preview", changed, grace);

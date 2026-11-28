@@ -22,6 +22,7 @@ interface Destination {
   name: string;
   members: string[];
   target?: ChatTarget;
+  routingVersion?: string;
   refusal?: ForwardRefusal;
 }
 export interface ForwardDeps {
@@ -81,7 +82,7 @@ export function chatForwarding(deps: ForwardDeps) {
       : (await targets.get(context, [id], use)).find(entry => entry.id === id);
     if (!found || (ref.kind === "outsidePerson" && !("target" in found)) || (ref.kind === "target" && "target" in found)) return blocked("unavailable");
     const target = "target" in found ? found.target : found;
-    return { key: `outside:${target.id}`, ref, name: "target" in found ? found.name : targetName(target.display), target, members: [],
+    return { key: `outside:${target.id}`, ref, ...("routingVersion" in found && typeof found.routingVersion === "string" && { routingVersion: found.routingVersion }), name: "target" in found ? found.name : targetName(target.display), target, members: [],
       ...(encrypted ? { refusal: "encrypted" } : {}) };
   }
 
@@ -145,7 +146,7 @@ export function chatForwarding(deps: ForwardDeps) {
     }
     function fingerprint(entries: typeof destinations) {
       const canonical = entries.map(({ place, copies, pins, shown }) => ({
-        address: place.key, members: [...place.members].sort(), copies, pins, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
+        address: place.key, routingVersion: place.routingVersion, members: [...place.members].sort(), copies, pins, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
       })).sort((a, b) => a.address.localeCompare(b.address));
       return createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
     }

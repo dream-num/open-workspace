@@ -68,7 +68,7 @@ export interface ChatTargets {
    * The targets and outside people of these ids the caller may send to for this use now, as sending checks them
    * again (BR3): an id the caller may not use, or that is gone, is left out, as an unknown one is.
    */
-  get(context: ExecutionContext, ids: string[], use: ChatTargetUse): Promise<(ChatTarget | OutsidePerson)[]>;
+  get(context: ExecutionContext, ids: string[], use: ChatTargetUse): Promise<((ChatTarget | OutsidePerson) & { routingVersion?: string })[]>;
   /**
    * Queues a text for each of these targets the caller may send to for this use now, as `get` answers them; the
    * others are left out. Each send is checked again when it runs (who sends, the audience, the connection), and waits

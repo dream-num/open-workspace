@@ -26,7 +26,7 @@ export default function AdminChat() {
   }, []);
   useEffect(load, [load]);
   const act = (work: Promise<unknown>) => void work.then(load, (failure) => setError(errorText(failure)));
-  const kind = (value: string) => value === "space" ? t("chat.adminSpace") : value === "group" ? t("chat.adminGroup") : t("chat.adminDirect");
+  const kind = (value: string) => value === "space" ? t("chat.adminSpace") : value === "group" ? t("chat.adminGroup") : value === "self" ? t("chat.adminSelf") : t("chat.adminDirect");
   return <>
     <h1>{t("chat.adminTitle")}</h1>
     <p className="ad-lead">{t("chat.adminLead")}</p>
@@ -49,7 +49,7 @@ export default function AdminChat() {
         <td><ul className="ch-admin-members">{entry.members.map((member) => <li key={member.id}>
           {member.name}{member.role === "manager" ? ` (${t("chat.manager")})` : ""}{member.external ? ` · ${t("chat.external")}` : ""}
           {entry.kind === "space" && member.role !== "manager" && !member.external && <button type="button" className="ad-button" onClick={() => act(callCapability("chat.admin.manager.add", { conversation: entry.id, user: member.id }))}>{t("chat.makeManager")}</button>}
-          {entry.kind !== "direct" && <button type="button" className="ad-button" onClick={() => act(callCapability("chat.admin.member.remove", { conversation: entry.id, user: member.id }))}>{t("chat.removeFromSpace")}</button>}
+          {entry.kind !== "direct" && entry.kind !== "self" && <button type="button" className="ad-button" onClick={() => act(callCapability("chat.admin.member.remove", { conversation: entry.id, user: member.id }))}>{t("chat.removeFromSpace")}</button>}
         </li>)}</ul></td>
         <td>{formatWhen(entry.lastActivityAt, locale)}</td>
         <td>{entry.kind === "space" && <button type="button" className="ad-button" onClick={() => act(callCapability("chat.admin.conversation.delete", { conversation: entry.id }))}>{t("chat.deleteSpace")}</button>}</td>

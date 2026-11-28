@@ -10,7 +10,7 @@ export function slackManifest({ appName, requestUrl }: PlatformManifestOptions) 
   return {
     display_information: { name: appName },
     features: { bot_user: { display_name: appName } },
-    oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write"] } },
+    oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write", "channels:read", "groups:read"] } },
     settings: { event_subscriptions: { request_url: requestUrl, bot_events: ["app_mention"] } },
   };
 }

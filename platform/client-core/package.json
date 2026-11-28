@@ -41,6 +41,7 @@
     "./people/directory": "./src/people/directory.ts",
     "./people/mentions": "./src/people/mentions.ts",
     "./people/PeoplePicker": "./src/people/PeoplePicker.tsx",
+    "./people/RecipientPicker": "./src/people/RecipientPicker.tsx",
     "./people/PersonCard": "./src/people/PersonCard.tsx",
     "./people/GroupCard": "./src/people/GroupCard.tsx",
     "./server": "./src/server.ts",

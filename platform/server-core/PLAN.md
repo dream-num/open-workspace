@@ -121,6 +121,11 @@ Proves: CL-12 and CL-01's routing in `cluster/gateway.test.ts` and `apps/api/src
 
 Leaves to: N4 (collaboration's pub/sub, so that a unit may move between `collab` processes with its sessions), N7 (metrics as signals to scale, upgrades one machine at a time, the gateway's own pair and certificates).
 
+## BR6: Kept connections
+
+- [x] `keptConnections` with leases of the cluster's, rounds, backoff, a clean stop that gives every lease back; its tests with two and three holders, a stop and a lapse (`src/kept-connections.test.ts`).
+- [x] `keep` on the chat platform registry, with the session a connector holds; `OUTSIDE_SOCKET`.
+
 ## W16 group limits
 
 A narrowing definition opts in through `scopes: ["organization", "group", "user"]`. For a member, the service resolves current group membership through the directory, combines all group limits, then applies any group lock before the personal layer. A number takes its minimum, a boolean can be turned off, lists intersect and a narrowing enum follows its declared strictest-first order. A frozen settings snapshot also freezes the membership used to resolve it. When a module adds this scope to an existing setting, the same person inherits their previous global value, version and history. New writes and resets branch into the active organization and inherit its ceilings. WA1 can add further Copilot rules using the same definition shape.

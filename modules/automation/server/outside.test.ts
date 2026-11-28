@@ -85,7 +85,7 @@ test("an answer that is not a success stops the step with what to do, or waits t
   for (const status of [401, 403]) {
     const refusal = refusalOf(erp, create, answer(status)) as WorkspaceError;
     assert.deepEqual([refusal.code, refusal.message], ["not_configured", `ERP refused the workspace's proof (${status}).`]);
-    assert.match(refusal.toBody().hint ?? "", /Admin › Apps › Connections/);
+    assert.match(refusal.toBody().hint ?? "", /Admin › Apps › Connections for flows/);
   }
   assert.equal((refusalOf(erp, create, answer(422)) as WorkspaceError).code, "invalid_input");
   assert.equal((refusalOf(erp, create, answer(302)) as WorkspaceError).code, "precondition_failed");

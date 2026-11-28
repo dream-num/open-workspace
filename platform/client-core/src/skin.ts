@@ -43,7 +43,7 @@ export const skinClasses: readonly string[] = [
   "ph-thumb-doc", "ph-thumb-plain", "ph-thumb-sheet", "ph-thumb-slide", "ph-thumb-tabs", "ph-width", "phone-drawer",
   "phone-drawer-head", "placed", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar",
   "pp-detail", "pp-end", "pp-field", "pp-heading", "pp-list", "pp-mentions", "pp-name", "pp-option", "pp-popup",
-  "pp-who", "primary", "product-icon", "save-status", "secondary", "setup", "setup-actions", "setup-alive",
+  "pp-who", "primary", "product-icon", "rp-box", "rp-chip", "rp-disabled", "rp-field", "rp-space", "save-status", "secondary", "setup", "setup-actions", "setup-alive",
   "setup-capabilities", "setup-done", "setup-error", "setup-facts", "setup-field", "setup-fold", "setup-frame",
   "setup-lead", "setup-list", "setup-note", "setup-page", "setup-product", "setup-rail", "setup-step", "setup-step-form", "setup-text", "setup-typed",
   "setup-typed-rest", "sh-add", "sh-avatar", "sh-check", "sh-chip",

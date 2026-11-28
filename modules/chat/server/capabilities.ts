@@ -5,6 +5,7 @@ import {
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
+import { recipientCapabilities, type RecipientSearchInput, type RecipientSearchResult } from "@open-workspace/core/recipient";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -102,7 +103,8 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
 type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
-export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
+export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
+  recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
   // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
   const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
@@ -183,7 +185,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({
       id: "chat.conversation.list",
       acts: [{ act: "read", resource: "chat.conversation" }],
-      description: "Lists the caller's direct messages, group conversations and spaces, most recent first, each with its people, unread counts, mentions, followed threads with unread replies, and what the caller may do there.",
+      description: "Lists the caller's direct messages, group conversations and spaces, most recent first after the caller's conversation with themselves once it holds anything, each with its people, unread counts, mentions, followed threads with unread replies, and what the caller may do there.",
       input: object({ kind: { type: "string", enum: [...conversationKinds] }, unread: { type: "boolean", description: "Only conversations with something unread." }, starred: { type: "boolean", description: "Only starred conversations." } }),
       output: { type: "array", items: conversation },
     }, (input, context) => chat.conversations(context, input as { kind?: ConversationKind; unread?: boolean; starred?: boolean })),
@@ -204,7 +206,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "create", resource: "chat.conversation", reaches: ["people"] }, { act: "add_member", resource: "chat.conversation", reaches: ["people"], when: "people" }],
       description: "Starts a conversation: a direct message with one person (the existing one if there is one), a group conversation with two or more, or a named space whose maker manages it. A space may allow the organization's guests, chosen now. People are user ids from organization.member.list.",
       input: object({
-        kind: { type: "string", enum: [...conversationKinds] }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
+        kind: { type: "string", enum: conversationKinds.filter((kind) => kind !== "self") }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
         name: { type: "string", description: "A space's name." }, description: { type: "string", description: "What a space is for." },
         allowsGuests: { type: "boolean", description: "Whether a space admits the organization's guests. Only chosen when it is made." },
         discoverable: { type: "boolean", description: "Whether members of the organization can find and join the space. Not with guests." },
@@ -212,6 +214,16 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["kind", "people"]),
       output: conversation,
     }, (input, context) => chat.create(context, input as never)),
+    // Defined in the core, where the client core's recipient picker reads it from (BRG-011). It answers where Chat has
+    // no message server too: outside targets do not need one, and Chat's own places are then left out.
+    { definition: recipientCapabilities.search, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
+    command({
+      id: "chat.conversation.self", idempotent: true,
+      // Making it adds nobody but the caller, and reading it afterwards asks for the conversation like any other.
+      acts: [{ act: "create", resource: "chat.conversation" }],
+      description: "Opens the caller's conversation with themselves, made the first time: a place of their own to send notes and forwarded messages to, which they reply in, search and forward from like any conversation. Nobody else can read or join it. Answers the conversation; post in it with chat.message.send.",
+      input: object({}), output: conversation,
+    }, (_input, context) => chat.self(context)),
     command({
       id: "chat.conversation.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],

@@ -46,8 +46,10 @@ import { ACCOUNTS_REPOSITORY } from "@open-workspace/identity-server/repository"
 import { APPS_REPOSITORY } from "@open-workspace/identity-server/apps-repository";
 import { PLATFORM_GRANT_REPOSITORY } from "@open-workspace/identity-server/chat-platform-grants-repository";
 import { PLATFORM_SCHEDULE_REPOSITORY } from "@open-workspace/identity-server/chat-platform-schedules-repository";
+import { CHAT_TARGET_REPOSITORY } from "@open-workspace/identity-server/chat-targets-repository";
 import { CHAT_PLATFORM_REPOSITORY, purgeChatDeliveries } from "@open-workspace/identity-server/chat-platform-repository";
 import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
+import { guardOutsideSocket, KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
 import { sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
@@ -151,7 +153,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
    * main.ts makes as WORKSPACE_LOG describes: none unless given, so that a server the tests put together is quiet (N7).
    * `accounts` lets a test that stands in for a port of Identity's take it from Identity's own modules.
    */
-  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[] } = {}): Promise<WorkspaceServer> {
+  machine: { bus?: Bus; version?: string; log?: Logger; outsideTransport?: GuardedOutsideTransport; accounts?: (modules: ServerModule[]) => ServerModule[];
+    /** How outside WebSockets are opened, and how fast kept connections change hands: the tests' stand-ins. */
+    outsideSocket?: OpenOutsideSocket; keptConnections?: { leaseMs?: number; intervalMs?: number } } = {}): Promise<WorkspaceServer> {
   const release = machine.version ?? version;
   const log = machine.log ?? silent;
   // What this process measures (N7): served to Prometheus only where WORKSPACE_METRICS says, counted all the same.
@@ -324,6 +328,10 @@ export async function compose(config: Config, available: ServerModule[] = instal
       return there && { ...context, role: there.role };
     },
   });
+  // Connections the workers keep open, one process holding each by a lease of the cluster's (BRG-061). The holder is
+  // this process, so that two processes of one machine never share a lease.
+  const keptOpen = keptConnections({ leases: database.cluster, holder: `${node}/${randomUUID()}`, ...machine.keptConnections,
+    onError: (error) => log.error("A kept connection failed.", errorFields(error)) });
   const events: Events = createEvents({ outbox: database.work.outbox, tasks, modulesOff, bus: { bus: machines, node, log: (error) => log.error("An event could not be relayed between machines.", errorFields(error)) } });
   bus = events;
   // The kinds of event every loaded module declares, before any of them publishes one, and the workspace's own.
@@ -449,12 +457,15 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(CAPABILITIES, registry)
     .bind(FILES_REPOSITORY, database.files)
     .bind(OUTSIDE_TRANSPORT, outside)
+    .bind(KEPT_CONNECTIONS, keptOpen)
+    .bind(OUTSIDE_SOCKET, machine.outsideSocket ? guardOutsideSocket(machine.outsideSocket) : openPublicSocket)
     .bind(CHAT_PLATFORMS, platforms)
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
     .bind(PLATFORM_GRANT_REPOSITORY, database.platformGrants)
     .bind(PLATFORM_SCHEDULE_REPOSITORY, database.platformSchedules)
     .bind(CHAT_PLATFORM_REPOSITORY, database.chatPlatforms)
+    .bind(CHAT_TARGET_REPOSITORY, database.chatTargets)
     .bind(ORGANIZATION_REPOSITORY, database.organization)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
@@ -809,7 +820,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
         await purgeChatDeliveries(database.chatPlatforms, configuration, now);
       },
     });
-  startWork = () => { if (!worker && config.worker !== "off") worker = runWorker(); };
+  startWork = () => {
+    if (!worker && config.worker !== "off") {
+      worker = runWorker();
+      keptOpen.start();
+    }
+  };
   if (!hold.held()) startWork();
   // Another machine may release the hold: each looks again now and then, and starts its work once it is released.
   const holding = hold.held() ? setInterval(() => void hold.load().then(() => { if (!hold.held()) { clearInterval(holding); startWork(); } }).catch(() => undefined), 15_000) : undefined;
@@ -829,10 +845,16 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const member = await joinRoster(config, cluster, () => {
     removedFromCluster = true;
     closing = true;
+    void keptOpen.stop();
     void worker?.stop();
     log.warn("This machine was removed from the cluster: it stopped serving and running tasks.");
-  }, (error) => log.error("The machine's heartbeat failed.", errorFields(error)), (state) => { machineDraining = state === "draining"; }, measures).catch(async (error: unknown) => {
+  }, (error) => log.error("The machine's heartbeat failed.", errorFields(error)), (state) => {
+    machineDraining = state === "draining";
+    // A machine that leaves its cluster hands its kept connections over at once, as a clean stop does.
+    if (machineDraining) void keptOpen.stop();
+  }, measures).catch(async (error: unknown) => {
     await live.close();
+    await keptOpen.stop();
     await worker?.stop();
     await host.close();
     await closeData();
@@ -864,6 +886,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     processGauges.stop();
     await member?.close();
     await live.close();
+    await keptOpen.stop();
     await worker?.stop();
     await host.close();
     await closeData();
@@ -891,6 +914,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
       // What the worker started ends before the modules it runs for close; what does not end in time goes back to the
       // queues for another worker, at once rather than when its lease runs out.
       clearInterval(holding);
+      // Kept connections close and give their leases back first, so that another worker takes them over at once and
+      // resumes where they stopped.
+      await keptOpen.stop();
       await worker?.drain(left());
       // Out of the roster only now: until here it was a machine whose tasks were in hand.
       await member?.close();

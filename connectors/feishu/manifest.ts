@@ -1,8 +1,9 @@
 import type { PlatformManifestOptions } from "@open-workspace/core/chat-platform";
 import { feishuHosts, type FeishuPlatform } from "./hosts.ts";
 
-/** What the bot needs and no more: mentions in groups, messages written to it, and sending, replying and updating as the bot. */
-export const feishuScopes = ["im:message.group_at_msg:readonly", "im:message.p2p_msg:readonly", "im:message:send_as_bot"] as const;
+/** What the bot needs and no more: mentions in groups, messages written to it, sending, replying and updating as the bot, and
+ * reading the groups it is in, so that an administrator can add one as a target by its link or name (BRG-002). */
+export const feishuScopes = ["im:message.group_at_msg:readonly", "im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:chat:readonly"] as const;
 export const feishuEvents = ["im.message.receive_v1"] as const;
 
 /**

@@ -82,6 +82,8 @@ export interface PreparedFirstDayFile extends SavedContent { id: string; name: s
 export interface FirstDayFiles {
   /** Returns only canonical files the person can still reach in their own personal Drive. */
   get(caller: Caller): Promise<FirstDaySamples>;
+  /** One page of enrolled people in this organization, ordered by the opaque user id after the cursor. */
+  owners(workspace: string, after?: string): Promise<string[]>;
   /** Publishes a new private Docs guide and Sheets checklist together, or returns the existing enrollment. */
   publish(caller: Caller, files: { guide: PreparedFirstDayFile; checklist: PreparedFirstDayFile }): Promise<FirstDaySamples>;
   /**

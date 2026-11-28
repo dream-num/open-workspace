@@ -172,6 +172,7 @@ const resourceKindFlags = {
   "copilot.activity": true, // A recorded act in an agent's activity history.
   "copilot.skill": true, // An assistant skill, its template and its publication state.
   "admin.setting": true, // A named deployment, organization or group setting and its history.
+  "admin.setup": true, // The steps of the first set-up and what is left of them for an organization.
   "admin.brand": true, // The organization's brand, images and launcher settings.
   "admin.audit": true, // The organization's audit records, including exportable history.
   "admin.indexing": true, // An indexing control for one module or place.

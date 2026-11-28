@@ -9,6 +9,8 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { SETUP, SETUP_PROBES } from "@open-workspace/server-core/setup";
+import { deriveSteps, setupCapabilitiesOf, setupSteps } from "./setup.ts";
 import { modelCapabilitiesOf, modelEvents } from "./admin.ts";
 import { createCalls, type DeclaredUse } from "./calls.ts";
 import { createFeatures, declaredFeatures, featureEvents, featureSettings } from "./features.ts";
@@ -31,12 +33,14 @@ import { serveVoice } from "./voice.ts";
 export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY, SERVER_SKILLS], provides: [MODELS],
+    requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG], optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES], provides: [MODELS],
     events: [...modelEvents, ...policyEvents, ...featureEvents],
     configuration: [...voiceSettings, ...policySettings, ...featureSettings],
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
     models: [tidyUse],
     aiFeatures: [tidyFeature],
+    // Its steps of the first set-up (FR1): a model that works, one for speech where something listens, the features.
+    setup: setupSteps,
   },
   start(context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -75,7 +79,8 @@ export const models: ServerModule = {
     })));
     const events = services.find(EVENTS);
     if (events) tellPolicyChanges(configuration, events);
-    const features = createFeatures({ repository, uses, features: declaredFeatures(modules), configuration, calls, audit, events });
+    const features = createFeatures({ repository, uses, features: declaredFeatures(modules), configuration, calls, audit, events, setup: () => services.find(SETUP) });
+    deriveSteps(services.find(SETUP_PROBES), repository);
     featureRefusal = features.refusal;
     const tidy = tidying({ models: calls.service, uses, configuration });
     const speech = reading({ models: calls.service, uses, configuration });
@@ -85,7 +90,7 @@ export const models: ServerModule = {
     // Features are introduced before anything is served: those that arrived, and what an upgraded organization used.
     const ready = repository.connections().then((connections) => { for (const connection of connections) calls.queue(connection); }).then(() => features.introduce());
     return ready.then(() => ({
-      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf }), ...features.capabilities, ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
+      capabilities: [...modelCapabilitiesOf({ repository, secrets, events, calls, uses, featureOf: features.featureOf }), ...features.capabilities, ...setupCapabilitiesOf({ repository, secrets, calls, ...(events ? { events } : {}) }), ...voice.capabilities, ...tidy.capabilities, ...speech.capabilities,
         ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy })],
       close: () => voice.close(),
     }));

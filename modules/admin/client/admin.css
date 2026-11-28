@@ -124,3 +124,16 @@
 /* Why can or cannot (EN3): each reason on a line of its own, its kind as a chip as in the reports' tables. */
 .ad-reasons { margin: 0; padding: 0; list-style: none; }
 .ad-reasons li { margin: 0 0 4px; line-height: 20px; }
+
+/* What is left of the first set-up, at the top of Home (FR1), drawn with the cards' measures (docs/ui/admin.md). */
+.ad-setup { margin-block-start: 24px; max-width: 1040px; padding: 20px 24px; background: #fff; border: 1px solid #dadce0; border-radius: 8px; }
+.ad-setup h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
+.ad-setup ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.ad-setup li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-block: 12px; border-block-start: 1px solid #dadce0; }
+.ad-setup li > div:first-child { display: grid; gap: 2px; min-width: 0; }
+.ad-setup li strong { font-size: 14px; line-height: 20px; font-weight: 500; }
+.ad-setup li span, .ad-setup li small { font-size: 12px; line-height: 16px; color: #444746; }
+.ad-setup-actions { display: flex; align-items: center; gap: 8px; }
+.ad-text-button { height: 36px; padding: 0 12px; border: 0; border-radius: 18px; background: none; color: #0b57d0; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.ad-text-button:hover { background: rgba(11, 87, 208, 0.08); }
+@media (max-width: 600px) { .ad-setup { border-radius: 12px; } .ad-setup li { align-items: flex-start; } }

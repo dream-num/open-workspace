@@ -51,6 +51,20 @@ A person's activity in My agents (`modules/identity`) and the organization's aud
 
 `admin.access.explain` (`server/access.ts`, ENT-045) asks the authorization service, as the person would be asked, for open, change, download and share, and adds what other modules register with `ACCESS_REASONS`. The authorization module registers the protection above a file, with its setting, and the person's browsers approved for it, waiting, or none (`modules/authorization/server/protection.ts`). A reason of the kinds `protection` and `browser` that refuses holds back open, change and download, never share: protection only adds where content may be opened from to what sharing allows (AUTH-12, decision 0044). Backup and restore shows what a restore invalidated, browsers' approvals for protected files and credentials bound to their keys among it (decision 0045).
 
+## The set-up and what is left of it (FR1)
+
+SET-002 to SET-004 and SET-053 of [the first run](../../docs/requirements-first-run.md). Admin provides `SETUP` (platform/server-core, "Set-up steps") and keeps each organization's state of each step.
+
+- **The steps** are those the loaded modules declare (`ModuleManifest.setup`), in their order, less those whose `useKinds` no loaded module declares a use of: no speech model without a module that listens (SET-002).
+- **Kept** in `setup_steps` (migration 280): the organization, the step, its state (`done`, `later`, `dismissed`), who changed it and when. No row is `todo`. A derived fact a module registers says `done` over what is stored, except `dismissed`.
+- **Capabilities**, administrative like the rest of Admin (served over HTTP and the command line, over MCP where the organization opened administration, not a step of flows), for the organization's owners and administrators and the deployment's:
+  - `admin.setup.get`: every step with its module, title, description, order, the capabilities that do it, whether it is required, its state, who changed it and when, the steps it waits for (`waitingFor`), and for one left for later what is absent meanwhile (`meanwhile`); and `left`, the steps neither done nor dismissed.
+  - `admin.setup.step.defer`: "Later". Refused for a required step.
+  - `admin.setup.step.dismiss`: the step leaves the list; undone by `admin.setup.step.reopen`, which puts it back as it was before.
+- **Event** `admin.setup.step.changed` with the step and its state, published with each change of a stored state, so that a flow, the page's live channel and FR3's living sheet follow the list.
+- **Before anyone is signed in** the server answers `GET /workspace-api/setup` (`setupRoutes.state`), for the pages the terminal's link opens: whether the first administrator exists and, until then, the steps without their states. Once there is one it answers only that.
+- **The list at the top of Admin** (`client/setup-list.tsx`, on Home). One line per step neither done nor dismissed, as Google Admin's set-up lists show what is left: the title, the state (To do, Later, Waiting for …), what is absent meanwhile, "Continue" to `#/setup?step=<id>` and "Dismiss". It is gone once every step is done or dismissed.
+
 ## Interface
 
 The Admin page contribution point is `AdminPage` in `platform/client-core/src/admin.ts`. Modules register their pages there. The shell in `modules/admin/client/Admin.tsx` selects the registered page and passes its route suffix to both the page and its optional `fullPage` function. For a full-page task the function supplies the title message id and the return route within the contribution. The shell renders its back link and title above the task, including on a direct visit. Connections uses this for Change audience and preserves whether the administrator came from the catalog or connector details.

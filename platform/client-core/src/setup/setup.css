@@ -1,0 +1,97 @@
+/*
+ * The set-up pages (FR1, SET-027): a look of their own, quieter than the workspace's, from the interface pack's tokens.
+ * Only opacity and transform move, so the browser drops frames before it drops effects; with reduced motion nothing
+ * moves and every step is complete. Measures are recorded in docs/ui/setup.md.
+ */
+.setup {
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 48px 24px;
+  background: var(--ow-color-page);
+  color: var(--ow-color-on-surface);
+  font-family: var(--ow-font-family-body);
+  position: relative;
+  isolation: isolate;
+}
+.setup::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0;
+  background: radial-gradient(60% 50% at 20% 10%, var(--ow-color-primary-container), transparent 70%),
+    radial-gradient(50% 40% at 85% 90%, var(--ow-color-surface-container), transparent 70%);
+  transition: opacity 1.2s ease-out;
+}
+/* The moment a model answers, the still page comes alive. */
+.setup-alive::before { opacity: 1; animation: setup-drift 18s ease-in-out infinite alternate; }
+@keyframes setup-drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(0, -2%, 0) scale(1.06); } }
+
+.setup-frame { display: grid; grid-template-columns: 240px minmax(0, 560px); gap: 48px; justify-content: center; }
+.setup-rail { position: sticky; inset-block-start: 48px; align-self: start; }
+.setup-product { margin: 0 0 24px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.setup-rail ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.setup-rail li { display: grid; gap: 2px; padding: 8px 12px; border-radius: var(--ow-radius-8); border-inline-start: 3px solid transparent; }
+.setup-rail li[aria-current="step"] { border-inline-start-color: var(--ow-color-primary); background: var(--ow-color-surface); }
+.setup-rail li button { all: unset; cursor: pointer; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.setup-rail li button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; border-radius: var(--ow-radius-4); }
+.setup-rail li span { font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.setup-rail small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+.setup-rail .setup-done small { color: var(--ow-color-primary); }
+
+.setup-page { animation: setup-turn 240ms var(--ow-motion-easing, cubic-bezier(0.2, 0, 0, 1)) both; }
+@keyframes setup-turn { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
+
+.setup-step { display: grid; gap: 16px; padding: 32px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.setup-step-form { display: grid; gap: 16px; }
+.setup-step h1 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display); }
+.setup-step h2 { margin: 8px 0 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.setup-lead { margin: 0; font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); color: var(--ow-color-on-surface-variant); }
+.setup-note { margin: 0; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+.setup-error { margin: 0; color: var(--ow-color-error); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.setup-facts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.setup-facts div { padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.setup-facts dt { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+.setup-facts dd { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); overflow-wrap: anywhere; }
+.setup-text { justify-self: start; padding: 0; border: 0; background: none; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
+.setup-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-block-start: 8px; }
+.setup-actions button, .setup-actions a {
+  min-height: var(--ow-control-height-40); padding: 0 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20);
+  background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+  display: inline-flex; align-items: center; text-decoration: none; cursor: pointer;
+}
+.setup-actions .primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.setup-actions button:disabled { opacity: 0.38; cursor: default; }
+.setup-capabilities { margin: 0; padding-inline-start: 20px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+
+/* The agent's first words. */
+.setup-typed { margin: 0; padding: 16px 20px; border-radius: var(--ow-radius-16); background: var(--ow-color-primary-container); font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); min-height: var(--ow-font-line-24); }
+.setup-typed-rest { visibility: hidden; }
+
+/* A choice folded under one line: what it is for, and that it can wait. */
+.setup-fold { border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); padding: 12px 16px; }
+.setup-fold summary { cursor: pointer; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.setup-fold[open] summary { margin-block-end: 12px; }
+.setup-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.setup-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: start; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16); }
+.setup-list li small { grid-column: 2; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
+.setup-list label { display: contents; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+.setup-list input { margin-block-start: 3px; inline-size: 18px; block-size: 18px; accent-color: var(--ow-color-primary); }
+.setup-field { display: grid; gap: 4px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface-variant); }
+.setup-field select { box-sizing: border-box; width: 100%; height: 52px; padding: 0 14px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-16); }
+
+@media (max-width: 720px) {
+  .setup { padding: 16px; }
+  .setup-frame { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .setup-rail { position: static; }
+  .setup-rail ol { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow-x: auto; }
+  .setup-rail li { border-inline-start: 0; border-block-end: 3px solid transparent; padding: 4px 8px; }
+  .setup-rail li[aria-current="step"] { border-block-end-color: var(--ow-color-primary); }
+  .setup-step { padding: 24px 16px; border-radius: var(--ow-radius-16); }
+  .setup-facts { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup::before, .setup-alive::before { transition: none; animation: none; }
+  .setup-page { animation: none; }
+}

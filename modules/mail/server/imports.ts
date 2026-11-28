@@ -71,7 +71,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       if (item.revision !== revision || item.task !== task.id || !item.pending) return;
       try {
         authorize(context, true);
-        let remote = await worker.apply(item, item.pending);
+        let remote = await worker.apply(item, item.pending, context);
         while (remote.state === "running" || remote.state === "ending") {
           signal.throwIfAborted();
           if ((await record(context.workspace, id)).revision !== revision) return;
@@ -111,7 +111,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
         archive: randomUUID(), createdBy: context.actor.id, revision: 0, state: "ready", folders: [], failures: [] };
       const previous = await repository.importRecord(context.workspace, input.id);
       if (!previous) {
-        await worker.check(item);
+        await worker.check(item, context);
         const added = await repository.atomically(async (store) => {
           if (!await store.putImport(item, null)) return false;
           await announce(context, item);

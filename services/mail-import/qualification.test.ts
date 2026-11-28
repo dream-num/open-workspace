@@ -8,6 +8,7 @@ import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { addMailTest, releaseUrl, startMailTest, STALWART } from "../../apps/server/bin/mail.mjs";
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
@@ -110,12 +111,13 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     } }, "boxes"]]);
     const first = boxes.created.first.id, second = boxes.created.second.id;
     const arrival = "2021-03-08T12:34:56Z";
-    async function seed(id: string, folders: string[], seen: boolean, bytes = message(id)) {
-      const uploadUrl = source.uploadUrl.replace("{accountId}", sourceId);
-      const uploaded = await fetch(uploadUrl, { method: "POST", headers: { ...headers(alice), "content-type": "message/rfc822" }, body: bytes });
+    async function seed(id: string, folders: string[], seen: boolean, bytes = message(id), recipient = alice) {
+      const account = recipient === alice ? sourceId : targetId;
+      const uploadUrl = source.uploadUrl.replace("{accountId}", account);
+      const uploaded = await fetch(uploadUrl, { method: "POST", headers: { ...headers(recipient), "content-type": "message/rfc822" }, body: bytes });
       assert.ok(uploaded.ok);
       const { blobId } = await uploaded.json();
-      await jmap(alice, [["Email/import", { accountId: sourceId, emails: { item: {
+      await jmap(recipient, [["Email/import", { accountId: account, emails: { item: {
         blobId, mailboxIds: Object.fromEntries(folders.map((id) => [id, true])), keywords: seen ? { $seen: true, $answered: true } : { $flagged: true }, receivedAt: arrival,
       } } }, "import"]]);
     }
@@ -234,6 +236,27 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     const repeated = await copyMailbox(verified);
     assert.equal(repeated.progress!.folders.reduce((sum, row) => sum + row.copied, 0), 0);
     assert.deepEqual(await snapshot(bob, targetId), afterCopy);
+    // With no source receipt, bytes and date alone cannot adopt unrelated mail with a different mark or an extra folder.
+    const targetFolders = await jmap(bob, [["Mailbox/get", { accountId: targetId, ids: null, properties: ["id", "name", "parentId"] }, "boxes"]]);
+    const targetParent = targetFolders.boxes.list.find((box: { name: string }) => box.name === "Migration").id;
+    const targetBox = (name: string) => targetFolders.boxes.list.find((box: { name: string; parentId: string }) => box.name === name && box.parentId === targetParent).id;
+    await seed("lost-receipt", [first], true);
+    await seed("lost-receipt", [targetBox("Archive")], false, message("lost-receipt"), bob);
+    await seed("lost-receipt", [targetBox("Archive"), targetBox("Receipts")], true, message("lost-receipt"), bob);
+    const candidates = (await snapshot(bob, targetId)).filter(row => row.message === "lost-receipt@" + domain);
+    assert.equal(candidates.length, 2);
+    const marked = await copyMailbox(verified);
+    assert.equal(marked.progress!.folders.find(folder => folder.folder === "Migration/Archive")!.copied, 1);
+    const matched = (await snapshot(bob, targetId)).filter(row => row.message === "lost-receipt@" + domain);
+    assert.equal(matched.length, 3);
+    assert.deepEqual(matched.filter(row => candidates.some(old => old.id === row.id)), candidates);
+    // A process that lost its receipt after the real target commit must find that third, exact match.
+    const ledger = new DatabaseSync(join(directory, "receipts.sqlite"));
+    try { ledger.prepare("DELETE FROM receipts WHERE target=?").run(matched.find(row => !candidates.some(old => row.id === old.id))!.id); }
+    finally { ledger.close(); }
+    const reconciled = await copyMailbox(verified);
+    assert.equal(reconciled.progress!.folders.reduce((sum, row) => sum + row.copied, 0), 0);
+    assert.deepEqual((await snapshot(bob, targetId)).filter(row => row.message === "lost-receipt@" + domain), matched);
     // Refuse one actual Email/import while continuing to forward reads, folder setup and MIME upload to Stalwart.
     const limited = createHttpServer(async (request, response) => {
       try {

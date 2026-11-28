@@ -79,7 +79,7 @@ export const mail: ServerModule = {
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
-    const imports = mailImports(repository, importWorker(settings, accounts.credentials), services.find(TASKS), events, services.find(NOTIFICATIONS));
+    const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed), services.find(TASKS), events, services.find(NOTIFICATIONS));
     const capabilities = mailCapabilities(service, accounts, imports);
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this

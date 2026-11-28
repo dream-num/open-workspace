@@ -24,6 +24,7 @@ test("a revision starts one copy, a stop drains the child and ending removes the
     return { read: {}, written: {} };
   } };
   let worker = await createImportWorker(options);
+  for (const name of ["worker.lock", "jobs.sqlite"]) assert.equal((await stat(join(directory, name))).mode & 0o777, 0o600);
   async function listen() {
     worker.server.listen(0, "127.0.0.1");
     await once(worker.server, "listening");

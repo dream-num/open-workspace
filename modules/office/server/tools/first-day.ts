@@ -27,6 +27,7 @@ export function firstDayTools({ files, registry, tasks, license, reopen }: { fil
         if (id && (await registry.check("drive.file.read", { id }, context)).refusal) delete state[purpose];
       }
     }
+    if (state.state === "active" && state.checklist && !reopen) state.checklistUpdates = "snapshot";
     return state;
   };
   const checkCreate = async (context: ExecutionContext) => {

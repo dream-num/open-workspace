@@ -5,6 +5,7 @@ export default {
   "drive.setup.samplesCreate": "创建示例文件",
   "drive.setup.samplesCreating": "正在创建文件…",
   "drive.setup.sampleGuide": "入门文档",
+  "drive.setup.sampleSnapshot": "此清单是快照。请前往管理后台的设置页面查看最新步骤。",
   "drive.setup.sampleChecklist": "设置清单表格",
   "drive.setup.samplesRemove": "将示例文件移至回收站",
   "drive.setup.samplesRemoved": "已从设置中移除示例文件。你可以在云端硬盘的回收站中恢复文件。",

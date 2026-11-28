@@ -141,5 +141,9 @@ test("service LAN HTTPS requires an explicit valid opt-in", () => {
   assert.equal(serviceLanHttps({}), false);
   assert.equal(serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "false" }), false);
   assert.equal(serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "true" }), true);
-  assert.throws(() => serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "enabled" }), /must be true or false/u);
+  const file = { "workspace.service.lanHttps": true };
+  assert.equal(serviceLanHttps({}, file), true);
+  assert.equal(serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "off" }, file), false);
+  assert.throws(() => serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "enabled" }), /write true or false/u);
+  assert.throws(() => serviceLanHttps({}, { "workspace.service.lanHttps": "true" }), /true or false/u);
 });

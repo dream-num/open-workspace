@@ -25,12 +25,13 @@ async function freePort() {
 export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" = "off") {
   const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_DATABASE_URL) : undefined;
   const data = await mkdtemp(join(tmpdir(), "workspace-setup-browser-"));
+  const databaseUrl = await postgres?.database();
   const port = await freePort(), origin = `http://127.0.0.1:${port}`;
   const child: ChildProcess = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "apps/api/src/main.ts"], {
     env: {
       ...process.env, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: origin, WORKSPACE_AUTH: "accounts", WORKSPACE_WEB_ROOT: "dist",
       WORKSPACE_MODULES: modules, WORKSPACE_WORKER: worker, WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
-      ...(postgres && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database() }),
+      ...(postgres && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: databaseUrl }),
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -39,7 +40,7 @@ export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" 
   const link = () => /Set up the workspace: (http:\/\/\S+)/u.exec(output)?.[1];
   await expect.poll(() => Boolean(link()), { timeout: 90_000 }).toBe(true);
   return {
-    origin, link: link()!,
+    origin, link: link()!, data, databaseUrl,
     async stop() {
       child.kill("SIGTERM");
       await once(child, "exit");

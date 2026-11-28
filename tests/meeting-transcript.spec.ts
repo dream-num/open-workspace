@@ -1,0 +1,41 @@
+import { test, expect } from "@playwright/test";
+import { configureSpeech, finishedRecording } from "../apps/api/src/transcription.testing.ts";
+import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
+import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
+import { startModelStub } from "./support/model-stub.mjs";
+
+test("a recording owner requests a private transcript and jumps to the recorded microphone on its timeline", async ({ page }) => {
+  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models", "embedded");
+  const stub = await startModelStub();
+  const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.user.id)).toBe(true);
+    const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
+    const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const capability = async (id: string, data: object) => {
+      const res = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data, headers: { origin: server.origin } });
+      return { status: res.status(), body: await res.json() };
+    };
+    await configureSpeech(capability, stub);
+    await page.goto(server.origin + "/#/file/" + id);
+    const panel = page.getByRole("region", { name: "Transcript" });
+    await expect(panel.getByRole("button", { name: "Generate transcript" })).toBeVisible();
+    const requests = async () => (await (await page.request.get(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string }[])
+      .filter(entry => entry.path === "/v1/audio/transcriptions");
+    expect(await requests()).toHaveLength(0);
+    await panel.getByRole("button", { name: "Generate transcript" }).click();
+    await expect(panel.getByText("Transcription complete")).toBeVisible();
+    await expect(panel.getByText("Microphone room-mic")).toBeVisible();
+    await expect(panel.getByText("A short meeting.")).toHaveAttribute("lang", "en");
+    const seek = panel.getByRole("button", { name: "0:01", exact: true });
+    await seek.click();
+    const player = page.getByLabel("Play the recording");
+    await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.009);
+    await page.reload();
+    await expect(panel.getByText("A short meeting.")).toBeVisible();
+    expect(await requests()).toHaveLength(1);
+    await test.info().attach("recording-transcript-desktop", { body: await panel.screenshot(), contentType: "image/png" });
+  } finally { await db.close(); await stub.close(); await server.stop(); }
+});

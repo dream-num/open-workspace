@@ -184,3 +184,34 @@ test.describe("on a phone", () => {
     }
   });
 });
+
+test("NIT-04: first run explains unavailable capture on LAN HTTP, and asks for no device", async ({ page }) => {
+  test.setTimeout(90_000);
+  const server = await freshServer(CORE);
+  try {
+    // Serve the same production page at two test origins. Chromium evaluates the security of each origin.
+    await page.route(/^https?:\/\/first-run\.test\//, async (route) => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: server.origin + url.pathname + url.search });
+      await route.fulfill({ response });
+    });
+    await page.addInitScript(() => {
+      if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => {
+        document.documentElement.dataset.captureRequested = "true";
+        throw new Error("Setup must not request a camera or microphone.");
+      };
+    });
+    for (const origin of ["http://first-run.test", "https://first-run.test", server.origin]) {
+      await page.goto(origin + "/#/setup");
+      await expect(page.getByRole("navigation", { name: "Steps of the set-up" })).toBeVisible();
+      const secure = origin !== "http://first-run.test";
+      expect(await page.evaluate(() => window.isSecureContext)).toBe(secure);
+      const notice = page.getByRole("note").filter({ hasText: "camera and microphone" });
+      if (secure) await expect(notice).toHaveCount(0);
+      else await expect(notice).toContainText("trusted HTTPS");
+      await expect(page.locator("html")).not.toHaveAttribute("data-capture-requested", "true");
+    }
+  } finally {
+    await server.stop();
+  }
+});

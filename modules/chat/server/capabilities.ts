@@ -300,6 +300,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         { act: "read", resource: "chat.thread", target: "thread", when: "thread" },
       ],
       input: object({
+        forAssistant: { type: "boolean", description: "Refuse encrypted conversations when reading messages for a model." },
         conversation: conversationId, thread: threadRoot("The thread's root message, to read the thread."), before: { type: "integer", description: "Messages before this position." },
         after: { type: "integer", description: "Messages after this position." }, around: string("A message to read around."), limit: { type: "integer", minimum: 1, maximum: 200 },
       }, ["conversation"]),

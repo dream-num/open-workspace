@@ -19,6 +19,7 @@ export function mailConversation(action: MailAction, context?: ResolvedContext) 
         : draft && id === "mail.draft.save" && input.reply === message && input.draft === undefined &&
           input.attachments === undefined && input.keep === undefined;
       if (!sameThread || input.mailbox !== mailbox) throw new WorkspaceError("forbidden", "This action works only on the selected mail conversation.");
+      return input;
     },
   };
 }

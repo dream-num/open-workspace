@@ -1,6 +1,7 @@
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
+import { principalSetup } from "@open-workspace/server-core/setup-session";
 import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
@@ -433,8 +434,16 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
 
   // Apps and programs sign in with tokens the workspace gives them (apps.ts); a request that carries one is the app's.
+  /**
+   * The person a request's session is, for every route but the set-up's own: a session the set-up link started is
+   * no one there until the administrator can sign in, so it approves no app and keeps no browser (FR1).
+   */
+  async function personOf(request: IncomingMessage | undefined) {
+    const holder = await holderOf(request);
+    return holder && await selfKept?.setupSession(holder) ? undefined : holder;
+  }
   const apps = extra.apps && appsServer({
-    page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf,
+    page, catalog: extra.catalog, repository: extra.apps, accounts: repository, memberships, configuration: extra.configuration, events: extra.events, audit: extra.audit, holderOf: personOf,
     secrets: extra.secrets, readTask: extra.readTask, mentionable: extra.mentionable, authorization: extra.authorization,
     taskKey: () => secretKey(config.secretKey, join(config.data, "secret.key")),
     // A tool signing the person out ends this browser's session, as signing out on the page does (K8).
@@ -469,7 +478,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
   const selfKept = own ? ownAccounts({
     page, repository, apps: extra.apps!, memberships, configuration: extra.configuration, secrets: extra.secrets, mail: extra.mail, events: extra.events, audit: extra.audit,
-    providerName: providers[0]?.name, catalog: extra.catalog, issuesSetupLinks: config.worker !== "only", holderOf, principalOf, startSession, sessionId,
+    providerName: providers[0]?.name, catalog: extra.catalog, issuesSetupLinks: config.worker !== "only" && config.roles.includes("api"), holderOf, principalOf, startSession, sessionId,
     setSessionWorkspace: (id, workspace) => repository.setSessionWorkspace(id, workspace),
   }) : undefined;
 
@@ -478,7 +487,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
 
   // Approved browsers (EN2, decision 0044): keys, WebAuthn, proofs and revoking from another browser (browsers.ts).
   const browserSide = repository.browsers && !installation ? browsersServer({
-    page, repository, browsers: repository.browsers, memberships, holderOf, events: extra.events, audit: extra.audit, configuration: extra.configuration,
+    page, repository, browsers: repository.browsers, memberships, holderOf: personOf, events: extra.events, audit: extra.audit, configuration: extra.configuration,
   }) : undefined;
 
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
@@ -492,6 +501,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const holder = await holderOf(request);
       if (!holder) return undefined;
       const { principal } = await principalOf(holder);
+      // A set-up session makes the administrator and nothing else: the pipeline and every route hold it to that (FR1).
+      if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE } });
       // A session's request may carry a proof by one of its person's browser keys; a program's never does.
       const browser = request && browserSide ? await browserSide.browserOf(request, holder.user.id) : undefined;
       return browser ? { ...principal, [principalBrowser]: browser } : principal;

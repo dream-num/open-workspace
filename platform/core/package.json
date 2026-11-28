@@ -65,6 +65,7 @@
     "./ontology": "./src/ontology.ts",
     "./translation": "./src/translation.ts",
     "./team-drives": "./src/team-drives.ts",
-    "./voice": "./src/voice.ts"
+    "./voice": "./src/voice.ts",
+    "./setup": "./src/setup.ts"
   }
 }

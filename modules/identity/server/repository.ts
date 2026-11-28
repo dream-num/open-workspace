@@ -61,7 +61,8 @@ export interface StoredSecondStep { secret: string; confirmedAt?: number; lastSt
 /** A link that signs in or makes an account once, kept by the SHA-256 of its token. */
 export interface StoredLink {
   id: string;
-  kind: "setup" | "recovery";
+  /** `install`: the set-up link the server prints while the deployment has no administrator (FR1), for the local person. */
+  kind: "setup" | "recovery" | "install";
   /** The account a recovery link is for. */
   userId?: string;
   /** The address a set-up link makes an account for. */
@@ -131,6 +132,10 @@ export interface AccountsRepository {
   ownAccountOf(userId: string): Promise<string | undefined>;
   /** Gives a user an address to sign in with. Answers false when the address is someone else's already. */
   createOwnAccount(email: string, userId: string, now: number): Promise<boolean>;
+  /** Moves an account of the workspace's own to another address; false when the address is another account's (FR1). */
+  readdressOwnAccount(userId: string, email: string): Promise<boolean>;
+  /** Takes an address off the deployment's administrators (FR1: the set-up's address replaced before it could sign in). */
+  removeAdministrator(email: string): Promise<void>;
   /** The identities a provider vouches for that are bound to this user. */
   identitiesOf(userId: string): Promise<{ issuer: string; subject: string }[]>;
   /** Removes a user and everything that hangs on them: for an account whose making could not be finished. */

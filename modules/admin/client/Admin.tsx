@@ -13,6 +13,7 @@ import { translate, translateText, useLocale, useT } from "@open-workspace/clien
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, House, Lock, Menu } from "@open-workspace/client-core/ui/icons";
 import { entries, entryName, Overview, overview, Planned, sectionName, settingsModuleOf } from "./console";
+import { SetupList } from "./setup-list";
 import Indexing from "./indexing";
 import "./admin.css";
 
@@ -318,6 +319,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
     {!module && !words && settings && <>
       <h1>{t("admin.welcome")}</h1>
       <p className="ad-lead">{t("admin.lead")}</p>
+      <SetupList/>
       <div className="ad-cards">
         {adminSections.map((section) => <section key={section} className="ad-card">
           <h2>{sectionName(section)}</h2>

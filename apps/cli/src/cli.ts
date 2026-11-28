@@ -3,6 +3,10 @@ import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "no
 import { basename, extname, join, relative, sep } from "node:path";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
 import { hintFor, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
+import { accountRoutes } from "@open-workspace/core/accounts";
+import { setupCapabilities, setupRoutes, type SetupView } from "@open-workspace/core/setup";
+
+const accountPassword = accountRoutes.setPassword;
 
 /*
  * The workspace from a terminal (W9, X2). It has no implementation of its own: it signs in as an app does, with the
@@ -48,8 +52,14 @@ export interface Stored {
   organization?: string;
 }
 
-/** Who the commands call as: a signed-in person, or the local person of a workspace of one's own. */
-type Session = { server: string; stored?: Stored };
+/**
+ * The session the set-up link started (FR1), kept as the terminal's sign-in until `login` or `logout`: the page's
+ * cookie, sent with the page's origin, as the workspace's own page sends it.
+ */
+interface SetupSession { server: string; cookie: string }
+
+/** Who the commands call as: a signed-in person, the set-up's administrator, or the local person of a workspace of one's own. */
+type Session = { server: string; stored?: Stored; setup?: SetupSession };
 
 interface Metadata {
   token_endpoint: string;
@@ -146,6 +156,11 @@ export const usage = `Open Workspace from a terminal.
   login [--server <address>] [--scope "read write"] [--authorization-details <json>]
                                   Sign in: confirm the code it shows in your browser. Add administer to the scope
                                   to administer, if you may. A workspace of one's own needs no login.
+  setup <link> --name <name> --email <address> --organization <name> --password-stdin
+                                  Make the first administrator from the link the server printed, as the set-up
+                                  page does; this terminal then works as them until login or logout. Also
+                                  --ui-locale, --format-locale and --time-zone. setup alone lists what is left;
+                                  setup --password-stdin chooses the password again if it was refused.
   logout                          Take this terminal's access back.
   status | whoami [--json]        Where this terminal is signed in, as whom, with what, and until when you
                                   trust it, if you chose to when you confirmed its sign-in.
@@ -168,6 +183,19 @@ Exit codes: 0 done, 1 failed, 2 not understood, 3 not signed in, 4 not allowed, 
 approval, 17 declined or taken back, 18 lapsed with nobody deciding.`;
 
 const where = (terminal: Terminal) => join(terminal.configDirectory, "open-workspace", "cli.json");
+const setupWhere = (terminal: Terminal) => join(terminal.configDirectory, "open-workspace", "setup.json");
+
+async function loadSetup(terminal: Terminal): Promise<SetupSession | undefined> {
+  const text = await readFile(setupWhere(terminal), "utf8").catch(() => undefined);
+  return text ? JSON.parse(text) as SetupSession : undefined;
+}
+async function saveSetup(terminal: Terminal, session: SetupSession) {
+  const file = setupWhere(terminal);
+  await mkdir(join(terminal.configDirectory, "open-workspace"), { recursive: true, mode: 0o700 });
+  // The cookie is the administrator's session: nobody else on the machine reads it.
+  await writeFile(file, JSON.stringify(session, null, 2), { mode: 0o600 });
+  await chmod(file, 0o600);
+}
 
 async function load(terminal: Terminal): Promise<Stored | undefined> {
   const text = await readFile(where(terminal), "utf8").catch(() => undefined);
@@ -307,7 +335,10 @@ async function send(terminal: Terminal, session: Session, path: string, init: { 
   const { stored } = session;
   const attempt = () => terminal.fetch(new URL(path, session.server), {
     method: init.method ?? "GET", body: init.body,
-    headers: { "X-Workspace-Client": "cli", ...(stored ? { Authorization: `Bearer ${stored.accessToken}` } : {}), ...init.headers },
+    headers: {
+      "X-Workspace-Client": "cli", ...(stored ? { Authorization: `Bearer ${stored.accessToken}` } : {}),
+      ...(!stored && session.setup ? { Cookie: session.setup.cookie, Origin: new URL(session.setup.server).origin } : {}), ...init.headers,
+    },
   }).catch((error: unknown) => {
     const hint = "Check the address (WORKSPACE_SERVER or login --server) and that the server runs, then run it again.";
     throw new CliError(`unavailable: ${session.server} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable, {
@@ -363,7 +394,71 @@ async function status(terminal: Terminal, session: Session, json: boolean) {
 
 async function sessionOf(terminal: Terminal, server: string): Promise<Session> {
   const stored = await load(terminal);
-  return stored ? { server: stored.server, stored } : { server };
+  if (stored) return { server: stored.server, stored };
+  const setup = await loadSetup(terminal);
+  return setup ? { server: setup.server, setup } : { server };
+}
+
+/**
+ * `setup <link> --name … --email … --organization …`: opens the set-up link the server printed and makes the first
+ * administrator, as the set-up page does (FR1, SET-004); the terminal then works as that administrator until `login`
+ * or `logout`. `setup` alone prints the steps of the set-up with their states.
+ */
+async function setup(terminal: Terminal, args: string[], server: string, json: boolean) {
+  const link = args[0] && !args[0].startsWith("--") ? args.shift()! : undefined;
+  if (!link && flag(args, "--password-stdin")) {
+    // Going on where a set-up stopped: the account is made, and its password is chosen on the session kept (SET-053).
+    const kept = await loadSetup(terminal);
+    if (!kept) throw usageError("No set-up is kept in this terminal. Give the link the server printed: setup <link> …");
+    await choosePassword(terminal, { server: kept.server, setup: kept }, (await terminal.stdin?.() ?? "").replace(/\r?\n$/, ""));
+    terminal.out(`The administrator's password is chosen. This terminal works as them at ${kept.server} until open-workspace login or logout.`);
+    return exitCodes.ok;
+  }
+  if (!link) {
+    const view = await run(terminal, await sessionOf(terminal, server), setupCapabilities.get.id, {}) as SetupView;
+    if (json) { terminal.out(JSON.stringify(view, null, 2)); return exitCodes.ok; }
+    for (const step of view.steps) terminal.out(`${step.state.padEnd(10)} ${step.id.padEnd(24)} ${step.title}${step.waitingFor.length ? ` (waits for ${step.waitingFor.join(", ")})` : ""}`);
+    terminal.out(view.left ? `${view.left} left. Each step's capabilities are named in admin setup get; "Later" is admin setup step defer --step <id>.` : "Nothing is left.");
+    return exitCodes.ok;
+  }
+  const match = /^(https?:\/\/[^#]+?)\/?#\/setup\/([\w-]{20,100})$/.exec(link);
+  if (!match) throw usageError("Give the link the server printed, such as http://127.0.0.1:3010/#/setup/<link>.");
+  const origin = new URL(match[1]).origin;
+  const name = argument(args, "--name"), email = argument(args, "--email"), organization = argument(args, "--organization");
+  if (!name || !email || !organization) throw usageError("setup <link> needs --name, --email and --organization.");
+  if (!flag(args, "--password-stdin")) throw usageError("Give the password on standard input with --password-stdin: it is never an argument, which other people on the machine could read.");
+  const password = (await terminal.stdin?.() ?? "").replace(/\r?\n$/, "");
+  const opened = await terminal.fetch(new URL(setupRoutes.begin, origin), {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", Origin: origin, "X-Workspace-Client": "cli" }, body: JSON.stringify({ token: match[2] }),
+  }).catch((error: unknown) => { throw new CliError(`unavailable: ${origin} does not answer: ${error instanceof Error ? error.message : String(error)}`, exitCodes.unavailable); });
+  if (!opened.ok) {
+    const body = await json_(opened);
+    throw new CliError(`${opened.status === 404 ? "not_found" : "failed"}: ${(body as { message?: string }).message ?? "The link was not taken."}`, opened.status === 404 ? exitCodes.not_found : exitCodes.failed,
+      { hint: "A link works once. Start the server again on its machine for a new one." });
+  }
+  const cookie = opened.headers.getSetCookie().map((value) => value.split(";")[0]).find((value) => /^(__Host-)?ow_session=./.test(value));
+  if (!cookie) throw new CliError("failed: The server started no session for the set-up.", exitCodes.failed);
+  const session: Session = { server: origin, setup: { server: origin, cookie } };
+  // Kept at once, so that the set-up goes on from this terminal whatever refuses next: the link works only once.
+  await saveSetup(terminal, session.setup!);
+  const made = await run(terminal, session, setupCapabilities.administrator.id, {
+    name, email, organization,
+    ...Object.fromEntries((["uiLocale", "formatLocale", "timeZone"] as const).map((field) => [field, argument(args, `--${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`)]).filter(([, value]) => value)),
+  });
+  await choosePassword(terminal, session, password);
+  if (json) terminal.out(JSON.stringify(made, null, 2));
+  else terminal.out(`${email} administers ${(made as { organization: { name: string } }).organization.name} at ${origin}. This terminal works as them until open-workspace login or logout; open-workspace setup lists what is left.`);
+  return exitCodes.ok;
+}
+const json_ = (response: Response) => response.json().catch(() => ({}));
+
+/** The administrator's password, as the sign-in page chooses one: a route, so that it is no capability's input. */
+async function choosePassword(terminal: Terminal, session: Session, password: string) {
+  const chosen = await send(terminal, session, accountPassword, { method: "PUT", body: JSON.stringify({ password }), headers: { "Content-Type": "application/json", Accept: "application/json" } });
+  if (chosen.ok) return;
+  const body = await json_(chosen) as { message?: string };
+  throw new CliError(`invalid_input: ${body.message ?? "The password was not taken."}`, exitCodes.invalid_input,
+    { hint: "The account is made and kept in this terminal: choose another password with open-workspace setup --password-stdin." });
 }
 
 /**
@@ -933,11 +1028,16 @@ export async function main(argv: string[], terminal: Terminal, env: Record<strin
     if (command === "backup" || command === "restore") return await (await import("./operations.ts")).operations(command, args, terminal, env);
     switch (command) {
       case "login":
+        await rm(setupWhere(terminal), { force: true });
         return await login(terminal, args, server);
+      case "setup":
+        return await setup(terminal, args, server, jsonErrors);
       case "logout": {
         const stored = await load(terminal);
+        const kept = await loadSetup(terminal);
+        await rm(setupWhere(terminal), { force: true });
         if (!stored) {
-          terminal.out("Not signed in.");
+          terminal.out(kept ? `Signed out of ${kept.server}.` : "Not signed in.");
           return exitCodes.ok;
         }
         // Revoking the refresh token ends the grant's tokens with it (RFC 7009).

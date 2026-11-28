@@ -33,6 +33,8 @@ The default client is a replica of Google Workspace, screen by screen. This page
 | [`modules/notifications`](../../modules/notifications/DESIGN.md) | The bell follows the round buttons of Google's header; its panel the notification panels of the Admin and Cloud consoles; desktop notifications Gmail's; the phones the devices of a Google account. | Built on the header's measured values; the panel is not measured ([notifications.md](notifications.md)) |
 | [`modules/media`](../../modules/media/DESIGN.md) | The video editor follows Google Vids; the image editor follows the editor of Google Photos. | Vids measured on 2026-11-23 in Business Plus ([media.md](media.md)); the Photos editor is not measured |
 
+The set-up pages (FR1) follow no Google product either: Google has none, and they have a look of their own ([SET-027](../requirements-first-run.md)); what they are made of is recorded in [setup.md](setup.md).
+
 Smart tables, the whiteboard and the PDF editor have no Google product to follow. They follow the common layout of such products and the SDK's own interface, as [README.md](README.md) says.
 
 ## What Google serves to a phone browser

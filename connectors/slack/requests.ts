@@ -1,7 +1,10 @@
 import type { PlatformAnswer, PlatformIdentified, PlatformFailure, PlatformSpeaker, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformState } from "@open-workspace/core/chat-platform";
 
+/** Every Web API method is under this origin, and nothing else is sent to. */
+export const slackOrigin = "https://slack.com";
+
 function post(method: string, body: object): PlatformRequest {
-  return { kind: "request", method: "POST", url: `https://slack.com/api/${method}`,
+  return { kind: "request", method: "POST", url: `${slackOrigin}/api/${method}`,
     authorization: "bearer", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
 }
 

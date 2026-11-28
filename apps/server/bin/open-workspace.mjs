@@ -15,15 +15,29 @@ const dataPath = value => resolve(value ?? process.env.WORKSPACE_DATA ?? join(ho
 if (command === "start" || command.startsWith("--")) {
   const { values } = parseArgs({
     args: command === "start" ? args.slice(1) : args,
-    options: { data: { type: "string" }, port: { type: "string" }, roles: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" } },
+    options: {
+      data: { type: "string" }, port: { type: "string" }, roles: { type: "string" }, service: { type: "boolean" }, "login-link": { type: "boolean" }, help: { type: "boolean", short: "h" },
+      features: { type: "string" }, answers: { type: "string" }, yes: { type: "boolean", short: "y" },
+    },
   });
   if (values.help) {
-    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--roles api,collab,worker | gateway] [--login-link]\nThe default address is http://127.0.0.1:3010 and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
-    if (!process.env.WORKSPACE_AUTH || (process.env.WORKSPACE_AUTH.trim() === "local" && values["login-link"])) {
+    // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
+    if (process.env.WORKSPACE_AUTH?.trim() === "local") {
       process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION = values["login-link"] ? "login" : "first";
     }
-    process.env.WORKSPACE_DATA = dataPath(values.data);
+    // The installer's choices (FR1): where data is kept and which features, asked the first time or given as flags or
+    // a file; then accounts of the workspace's own on the loopback address and the chosen features' modules.
+    const { prepareStart, nodeIo } = await import("../runtime/apps/cli/src/installer.js");
+    const { featureCatalog, featureOf, installed } = await import("../runtime/apps/api/src/modules.js");
+    const prepared = await prepareStart({
+      data: values.data, features: values.features, yes: values.yes, answers: values.answers,
+      port: values.port, env: process.env, catalog: featureCatalog, io: nodeIo(), locale: process.env.LANG ?? "",
+      modules: installed.map(module => ({ id: module.manifest.id, feature: featureOf[module.manifest.id], testing: module.manifest.testing, planned: module.manifest.state === "planned" })),
+    });
+    Object.assign(process.env, prepared.variables);
+    process.env.WORKSPACE_DATA = prepared.data;
     await loadLicense(process.env.WORKSPACE_DATA, process.env);
     if (values.port !== undefined) {
       if (!/^\d+$/.test(values.port) || Number(values.port) < 1 || Number(values.port) > 65535) throw new Error("Port must be between 1 and 65535.");

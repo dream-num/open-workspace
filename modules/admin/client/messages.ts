@@ -691,4 +691,11 @@ export default {
   "admin.audit.taskOf": "Task {id}",
   "admin.audit.operationOf": "Operation {id}",
   "admin.audit.grantOf": "Grant {id}",
+  "admin.setup.title": "Set up your workspace",
+  "admin.setup.lead": "Steps left: {count}. What you entered is kept.",
+  "admin.setup.todo": "To do",
+  "admin.setup.later": "Left for later",
+  "admin.setup.waitingFor": "Waits for {steps}",
+  "admin.setup.dismiss": "Dismiss",
+  "admin.setup.continue": "Continue",
 } satisfies Record<string, string>;

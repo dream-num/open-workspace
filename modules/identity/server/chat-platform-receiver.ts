@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
 import type { PlatformDelivery, PlatformFailure, PlatformMention, PlatformRequest } from "@open-workspace/core/chat-platform";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
@@ -15,6 +16,19 @@ import { publishedKeys } from "./chat-platform-keys.ts";
 
 // Same limit as the automation callback (modules/automation/server/connections.ts).
 const bodyLimit = 1024 * 1024;
+
+/**
+ * Ends a transaction that took a signature (DingTalk's) and must ask the platform whether the speaker is a member
+ * before it goes on: the signature is given back with everything else, so that the next transaction, with the answer,
+ * takes it for the delivery that makes something.
+ */
+class MembershipFirst extends Error {
+  readonly taken: Receipt & { check: PlatformMention };
+  constructor(taken: Receipt & { check: PlatformMention }) {
+    super("The speaker's membership is asked first.");
+    this.taken = taken;
+  }
+}
 
 /** Whether a platform that does not prove the speaker with the message says they are in the conversation. */
 export type MemberCheck = (row: StoredInstallation, mention: PlatformMention) => Promise<boolean | PlatformFailure>;
@@ -53,9 +67,9 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
   const published = reach.transport && publishedKeys(reach.transport, now);
   type Taken = Receipt & { refused?: true; check?: PlatformMention };
 
-  const take = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
+  const taken = (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
     alongside: ((store: ChatPlatformRepository) => Promise<void>) | undefined, keys: string | undefined, membership?: boolean): Promise<Taken> =>
-    repository.atomically(async store => {
+    repository.atomically<Taken>(async store => {
       const registered = platforms.get(platform);
       if (!registered) return { status: 404 };
       const row = await store.destination(platform, installation);
@@ -73,6 +87,13 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       const verified = connector.verify(received, credentials, at, keys);
       if (verified === "forbidden") return { status: 403 };
       if (!verified) return { status: 401, refused: true };
+      // Where the signature covers its time and not the body (DingTalk), it is taken with the first delivery that
+      // carries it: a second one under it makes nothing, so headers seen elsewhere cannot carry another body.
+      const signature = connector.signatureId?.(received);
+      if (connector.signatureId) {
+        if (!signature) return { status: 401 };
+        if (!await store.takeSignature(row.id, createHash("sha256").update(signature, "utf8").digest("hex"), at)) return { status: 200 };
+      }
       // A platform that encrypts its deliveries is read from the plain body the same credentials open.
       const delivery = connector.open ? connector.open(received, credentials) : received;
       if (!delivery) return { status: 401 };
@@ -83,6 +104,13 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
         if (row.state === "pending") return { status: 200 };
         return { status: deliveryId ? 404 : 400 };
       }
+      // Where a delivery names the platform's organization outside what its signature covers (DingTalk's robot's), the
+      // first one a verified delivery names is kept with the installation, and a delivery that names another is refused.
+      const tenant = event.kind === "challenge" ? undefined : connector.tenant?.(delivery);
+      if (tenant !== undefined && row.tenant !== undefined && tenant !== row.tenant) return { status: 403 };
+      const pinned = tenant !== undefined && row.tenant === undefined;
+      if (pinned) row.tenant = tenant;
+      if (pinned && row.verifiedAt !== undefined) await store.update(row);
       const context = { workspace: row.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: via.channel, requestId: via.requestId };
       if (row.verifiedAt === undefined) {
         row.verifiedAt = row.updatedAt = at;
@@ -106,7 +134,11 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       // outside this transaction; this one ends without a claim and runs again with the answer. A connector that
       // cannot ask is refused rather than trusted.
       if (!connector.speakerSigned && (!connector.membership || !connector.member)) return { status: 503 };
-      if (!connector.speakerSigned && membership === undefined) return { status: 0, row, check: mention };
+      if (!connector.speakerSigned && membership === undefined) {
+        // A signature taken here goes back with the transaction, to be taken by the one that has the answer.
+        if (signature) throw new MembershipFirst({ status: 0, row, check: mention });
+        return { status: 0, row, check: mention };
+      }
       if (membership === false) {
         await store.claim({ installationId: row.id, deliveryId, receivedAt: at, outcome: "not_a_member", state: "ignored" });
         await alongside?.(store);
@@ -131,6 +163,10 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
 
   return async (platform: string, installation: string, received: PlatformDelivery | undefined, via: { channel: "http" | "automation"; requestId: string },
     alongside?: (store: ChatPlatformRepository) => Promise<void>): Promise<Receipt> => {
+    const take = (...args: Parameters<typeof taken>): Promise<Taken> => taken(...args).catch((error: unknown) => {
+      if (error instanceof MembershipFirst) return error.taken;
+      throw error;
+    });
     const registered = platforms.get(platform);
     if (!registered) return { status: 404 };
     const signer = registered.connect();

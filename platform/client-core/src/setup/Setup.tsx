@@ -1,0 +1,147 @@
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import type { Session } from "@open-workspace/core/api";
+import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
+import { setupStepPages } from "../admin";
+import { callCapability } from "../capabilities";
+import { translateText, useT } from "../i18n";
+import { Administrator } from "./Administrator";
+import { stillness } from "./Typed";
+import "./setup.css";
+
+/*
+ * The set-up pages (FR1; platform/client-core/DESIGN.md, "The set-up pages"). `#/setup/<link>` is what the terminal
+ * printed: the link is taken out of the address at once and kept in memory until the administrator's step takes it.
+ * `#/setup` goes on where the organization stands, and `#/setup?step=<id>` opens one step. The steps are the server's;
+ * each is drawn by its module's page, registered beside its Admin page, or else by what it declares.
+ */
+
+const ADMINISTRATOR = platformSteps.administrator;
+
+/** The link from the address, which then no longer holds it (SET-051). */
+function takeLink(route: string): string | undefined {
+  const match = /^\/setup\/([\w-]{20,100})$/.exec(route);
+  if (!match) return undefined;
+  history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/setup`);
+  return match[1];
+}
+const asked = (route: string) => new URLSearchParams(route.split("?")[1] ?? "").get("step") ?? undefined;
+const titleOf = (step: Pick<SetupStepView, "id" | "title">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.title`, step.title);
+const describe = (step: Pick<SetupStepView, "id" | "description">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.description`, step.description);
+
+export default function Setup({ route, who }: { route: string; who: Session | null }) {
+  const t = useT();
+  const [token] = useState(() => takeLink(route));
+  const [state, setState] = useState<SetupState | null>();
+  const [view, setView] = useState<SetupView | null>();
+  const [current, setCurrent] = useState<string | undefined>(() => asked(route));
+  const [alive, setAlive] = useState(false);
+  const [turn, setTurn] = useState(0);
+  const pages = useMemo(() => setupStepPages(), []);
+  const principal = who?.principal ?? undefined;
+
+  const read = useCallback(async () => {
+    const answer = await fetch(setupRoutes.state, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<SetupState> : null, () => null);
+    setState(answer);
+    if (answer?.administrator && principal) setView(await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null));
+    return answer;
+  }, [principal]);
+  useEffect(() => { void read(); }, [read]);
+
+  const steps: SetupStepView[] = view?.steps ?? (state?.steps ?? []).map((step) => ({ ...step, capabilities: [], module: step.id.split(".")[0], state: "todo", waitingFor: [] }));
+  const open = current && steps.some((step) => step.id === current) ? current
+    : state && !state.administrator ? ADMINISTRATOR
+    : steps.find((step) => step.state === "todo" && !step.waitingFor.length)?.id;
+  const shown = steps.find((step) => step.id === open);
+
+  /** Turns to the next step: the leaving one fades, the coming one follows (SET-027); at once with reduced motion. */
+  const next = useCallback(async (after?: string) => {
+    const fresh = await read();
+    if (!fresh?.administrator) return;
+    const listed = (await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null))?.steps ?? [];
+    const from = listed.findIndex((step) => step.id === after);
+    const coming = listed.slice(from + 1).find((step) => step.state === "todo" && !step.waitingFor.length);
+    setCurrent(coming?.id ?? "");
+    setTurn((value) => value + 1);
+    if (!stillness()) window.scrollTo({ top: 0 });
+  }, [read]);
+  const finishAdministrator = useCallback(() => {
+    // Signed in as the administrator now: the page starts over with the session, where the set-up goes on.
+    window.location.replace(`${window.location.pathname}#/setup`);
+    window.location.reload();
+  }, []);
+  const later = (step: SetupStepView) => async () => {
+    await callCapability(setupCapabilities.defer.id, { step: step.id });
+    await next(step.id);
+  };
+
+  if (state === undefined) return <main className="setup" role="status">{t("workspace.setup.opening")}</main>;
+  if (state === null) return <main className="setup" role="alert">{t("workspace.setup.unavailable")}</main>;
+  // Before the administrator exists, only whoever opened the link has a session: that is who goes on (SET-002).
+  const holder = Boolean(principal && !state.administrator);
+  const openWorkspace = () => { window.location.assign(`${window.location.pathname}#/`); };
+
+  let body;
+  if (!state.administrator && !token && !holder) {
+    body = <section className="setup-step">
+      <h1>{t("workspace.setup.linkEnded")}</h1>
+      <p className="setup-lead">{t("workspace.setup.linkEndedLead")}</p>
+    </section>;
+  } else if (!state.administrator) {
+    body = <Administrator token={token} begun={holder} done={finishAdministrator}
+      known={{ ...(principal && principal.user.name !== "Set-up" ? { name: principal.user.name } : {}), ...(principal?.workspace?.name ? { organization: principal.workspace.name } : {}) }}/>;
+  } else if (!principal) {
+    body = <section className="setup-step">
+      <h1>{t("workspace.setup.signIn")}</h1>
+      <div className="setup-actions"><a className="primary" href="#/">{t("workspace.signIn")}</a></div>
+    </section>;
+  } else if (view === null || (view && !principal.scopes.includes("admin") && principal.workspace?.role !== "owner" && principal.workspace?.role !== "admin")) {
+    body = <section className="setup-step"><h1>{t("workspace.setup.notAdministrator")}</h1>
+      <div className="setup-actions"><button type="button" className="primary" onClick={openWorkspace}>{t("workspace.setup.open")}</button></div></section>;
+  } else if (!view) {
+    body = <p role="status">{t("workspace.setup.opening")}</p>;
+  } else if (!shown) {
+    const waiting = view.steps.filter((step) => step.state === "later" || step.state === "todo").length;
+    body = <section className="setup-step">
+      <h1>{t("workspace.setup.finishedTitle")}</h1>
+      <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
+      <div className="setup-actions"><button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button></div>
+    </section>;
+  } else {
+    const Step = pages.get(shown.id);
+    const deferrable = !shown.required;
+    body = Step
+      ? <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}>
+        <Step step={shown} done={() => void next(shown.id)} alive={() => setAlive(true)} {...(deferrable ? { later: () => void later(shown)() } : {})}/>
+      </Suspense>
+      : <section className="setup-step">
+        <h1>{titleOf(shown)}</h1>
+        <p className="setup-lead">{describe(shown)}</p>
+        <p>{t("workspace.setup.byCapabilities")}</p>
+        <ul className="setup-capabilities">{shown.capabilities.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
+        <div className="setup-actions">
+          {deferrable && <button type="button" onClick={() => void later(shown)()}>{t("workspace.setup.later")}</button>}
+          <button type="button" className="primary" onClick={() => void next(shown.id)}>{t("workspace.setup.next")}</button>
+        </div>
+      </section>;
+  }
+
+  const named = (step: SetupStepView) => step.id === ADMINISTRATOR ? t("workspace.setup.administrator.title") : titleOf(step);
+  const label = (step: SetupStepView) => step.state === "done" ? t("workspace.setup.state.done") : step.state === "later" ? t("workspace.setup.state.later")
+    : step.state === "dismissed" ? t("workspace.setup.state.dismissed") : step.waitingFor.length ? t("workspace.setup.state.waiting") : t("workspace.setup.state.todo");
+  return <main className={`setup${alive ? " setup-alive" : ""}`}>
+    <div className="setup-frame">
+      <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
+        <p className="setup-product">{t("workspace.setup.title")}</p>
+        <ol>
+          {steps.map((step) => <li key={step.id} className={step.state === "done" ? "setup-done" : undefined} aria-current={step.id === open ? "step" : undefined}>
+            {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
+              ? <button type="button" onClick={() => { setCurrent(step.id); setTurn((value) => value + 1); }}>{named(step)}</button>
+              : <span>{named(step)}</span>}
+            <small>{label(step)}</small>
+          </li>)}
+        </ol>
+      </nav>
+      <div className="setup-page" key={`${open ?? "end"}:${turn}`}>{body}</div>
+    </div>
+  </main>;
+}

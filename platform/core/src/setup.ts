@@ -1,0 +1,220 @@
+import { API } from "./api.ts";
+import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "./capability.ts";
+import type { EventDefinition } from "./event.ts";
+
+/*
+ * The first set-up (FR1; docs/requirements-first-run.md, decision 0057). The pages a person opens from the terminal's
+ * link show the steps of the modules that were installed and no others. A module declares its step in its manifest,
+ * as it declares its settings, so that a module installed later brings its step and no list is edited (SET-002).
+ * Each step is done by capabilities, so that a script or an outside agent can do the whole set-up without a page
+ * (SET-004). What is left of it stays listed at the top of Admin until each step is done or dismissed (SET-003).
+ *
+ * The page and the server meet here: the declaration, the states, the routes the pages call before anyone is signed
+ * in, and the capabilities the steps of the platform's own modules are made of.
+ */
+
+/** One step, as its module declares it in `ModuleManifest.setup`. */
+export interface SetupStepDeclaration {
+  /** `<module>.<name>`, the module's id first: `models.connection`. */
+  id: string;
+  /** Where it stands among the steps: 10 the administrator, 20 models, 30 the agent, 40 features. */
+  order: number;
+  /** English, for Admin's list and the terminal. The page says it in the module's messages, `<module>.setup.<name>`. */
+  title: string;
+  /** One sentence: what it decides, and for a step that can wait, that it can. */
+  description: string;
+  /** The capabilities that do it, in the order a program calls them. */
+  capabilities: string[];
+  /** The steps that must be done before this one can be, such as the features after a model. */
+  after?: string[];
+  /** It cannot be left for later: the administrator's account, without which nobody gets in. */
+  required?: true;
+  /**
+   * Shown only where a loaded module declares a use of a model of one of these kinds (platform/server-core models.ts):
+   * no speech model without a module that listens.
+   */
+  useKinds?: string[];
+  /** What is absent while the step waits, said beside it when it was left for later: "Voice input waits for it." */
+  meanwhile?: string;
+  /** The deployment's to decide, not an organization's: shown to the deployment's administrators alone, as a connection to models is. */
+  deployment?: true;
+}
+
+/** The ids of the steps the platform's own modules declare, for the pages that draw them and the servers that declare them. */
+export const platformSteps = {
+  administrator: "identity.administrator", connection: "models.connection", speech: "models.speech", features: "models.features",
+} as const;
+
+/**
+ * What a session the set-up link started may call until the deployment has an administrator who can sign in (FR1):
+ * the administrator's step, its own account's ways in, and the list of steps. Everything else is refused for it, on
+ * every channel and every route, so that whoever held an earlier link keeps nothing of it.
+ */
+export const setupSessionCapabilities: readonly string[] = ["identity.setup.administrator", "identity.account.get", "admin.setup.get"];
+
+/** Where a step stands for an organization. `todo` is never stored: it is what a step is until it is changed. */
+export const setupStates = ["todo", "done", "later", "dismissed"] as const;
+export type SetupStepState = (typeof setupStates)[number];
+
+/** A step with its state, as `admin.setup.get` answers it. */
+export interface SetupStepView extends SetupStepDeclaration {
+  module: string;
+  state: SetupStepState;
+  changedAt?: number;
+  changedBy?: { id: string; name: string };
+  /** The steps of `after` that are not done yet. */
+  waitingFor: string[];
+}
+
+export interface SetupView {
+  steps: SetupStepView[];
+  /** How many steps are neither done nor dismissed. */
+  left: number;
+}
+
+/** What the server tells a page before anyone is signed in (`setupRoutes.state`). */
+export interface SetupState {
+  /** Whether the first administrator exists. From then on nothing more is told without signing in. */
+  administrator: boolean;
+  /** Until then, the installed steps in their order, without their states. */
+  steps?: Pick<SetupStepDeclaration, "id" | "order" | "title" | "description" | "required">[];
+}
+
+export const setupRoutes = {
+  /** GET: the `SetupState`. */
+  state: `${API}/setup`,
+  /**
+   * POST `{ token }`: takes the link the server printed, once, and starts the session of the person who makes the
+   * administrator. 200 with `{ step: "done" }` and the session's cookie; 404 with an `AccountError` for a link used,
+   * withdrawn or ended. Only from the workspace's own page, or a program that names its origin.
+   */
+  begin: `${API}/setup/begin`,
+};
+
+/** The address the terminal prints: the page reads the link from it and takes it out of the address at once. */
+export const setupLink = (origin: string, token: string) => `${origin}/#/setup/${token}`;
+
+const stepId = { type: "string", pattern: "^[a-z][a-z0-9]*\\.[a-z][A-Za-z0-9]*$", description: "A step's id, as admin.setup.get lists it." } as const;
+const stepSchema: JsonSchema = {
+  type: "object", required: ["id", "module", "order", "title", "description", "capabilities", "state", "waitingFor"],
+  properties: {
+    id: { type: "string" }, module: { type: "string" }, order: { type: "number" }, title: { type: "string" }, description: { type: "string" },
+    capabilities: { type: "array", items: { type: "string" } }, after: { type: "array", items: { type: "string" } }, required: { type: "boolean" },
+    useKinds: { type: "array", items: { type: "string" } }, meanwhile: { type: "string" }, deployment: { type: "boolean", description: "The deployment's administrators' alone." },
+    state: { enum: [...setupStates] }, changedAt: { type: "number" },
+    changedBy: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
+    waitingFor: { type: "array", items: { type: "string" }, description: "The steps it needs that are not done yet." },
+  },
+};
+const viewSchema: JsonSchema = {
+  type: "object", required: ["steps", "left"],
+  properties: { steps: { type: "array", items: stepSchema }, left: { type: "integer", description: "Steps neither done nor dismissed." } },
+};
+const changeInput = { type: "object", required: ["step"], additionalProperties: false, properties: { step: stepId } } as const;
+const administration = { version: 1, execution: "inline", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, administrative: true } as const;
+const modelRef: JsonSchema = {
+  type: "object", required: ["connection", "model"], additionalProperties: false,
+  properties: { connection: { type: "string" }, model: { type: "string" } },
+};
+
+/** The capabilities of the set-up that belong to the platform's own modules, defined once for page and server. */
+export const setupCapabilities = {
+  get: {
+    ...administration, module: "admin", id: "admin.setup.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "admin.setup" }],
+    description: "Lists the steps of the first set-up that the installed modules declare, in order, for the caller's organization (a step of the deployment's only to its administrators): each with what it decides, the capabilities that do it in the order to call them, whether it is required, its state (todo, done, later, dismissed), who changed it and when, the steps it waits for, and what is absent while it waits. `left` counts the steps neither done nor dismissed. For the organization's administrators.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: viewSchema,
+  },
+  defer: {
+    ...administration, module: "admin", id: "admin.setup.step.defer", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "admin.setup", target: "step" }],
+    description: "Leaves a step of the first set-up for later: it stays in the list at the top of Admin as left for later, what was entered is kept, and what depends on it says it waits. Refused for a required step. For the organization's administrators.",
+    input: changeInput, output: stepSchema,
+  },
+  dismiss: {
+    ...administration, module: "admin", id: "admin.setup.step.dismiss", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "admin.setup", target: "step", undo: "admin.setup.step.reopen" }],
+    description: "Takes a step of the first set-up off the list at the top of Admin, without doing it. Nothing it would have set changes. Refused for a required step. For the organization's administrators.",
+    input: changeInput, output: stepSchema,
+  },
+  reopen: {
+    ...administration, module: "admin", id: "admin.setup.step.reopen", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "admin.setup", target: "step" }],
+    description: "Puts a step of the first set-up that was left for later or dismissed back into the list as to do. A step its module says is done stays done. For the organization's administrators.",
+    input: changeInput, output: stepSchema,
+  },
+  administrator: {
+    ...administration, module: "identity", id: "identity.setup.administrator", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: "identity.account" }],
+    description: "The first step of the set-up: makes the deployment's first administrator's account from the session the set-up link started (POST /workspace-api/setup/begin), with their name and their address, which is taken as verified; names the organization and sets its language, formats and time zone. Every set-up link left stops working. The account's way in is added next on the same session, as a signed-in person adds one: a password (PUT /workspace-api/account/password) or a passkey, so that no secret is a capability's input; the step is done once it has one. Refused once an administrator exists.",
+    input: {
+      type: "object", required: ["name", "email", "organization"], additionalProperties: false,
+      properties: {
+        name: { type: "string", minLength: 1, maxLength: 100, description: "The administrator's name." },
+        email: { type: "string", minLength: 3, maxLength: 320, description: "The address they sign in with." },
+        organization: { type: "string", minLength: 1, maxLength: 100, description: "The organization's name." },
+        uiLocale: { type: "string", maxLength: 35, description: "The organization's interface language, a BCP 47 tag." },
+        formatLocale: { type: "string", maxLength: 35, description: "Its format region, a BCP 47 tag." },
+        timeZone: { type: "string", maxLength: 64, description: "Its time zone, an IANA name." },
+      },
+    },
+    output: {
+      type: "object", required: ["account", "email", "organization"],
+      properties: {
+        account: { type: "string" }, email: { type: "string" },
+        organization: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
+      },
+    },
+  },
+  connect: {
+    ...administration, module: "models", id: "models.setup.connect", kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: "models.connection", reaches: ["outside"], undo: "models.connection.remove" }],
+    description: "The models step of the set-up: connects a model provider from a preset with its key or its address, and keeps the connection only once a model answered through it. Its models are listed, the most capable chat model is asked to greet the administrator as the workspace's agent, and the answer is the greeting, with the models proposed as the main one, the fast one and the one for speech. A provider that refuses or does not answer keeps nothing, not the key either, and the refusal says why. For the deployment's administrators.",
+    input: {
+      type: "object", required: ["preset"], additionalProperties: false,
+      properties: {
+        preset: { type: "string", description: "A preset's id, from models.preset.list." }, name: { type: "string", minLength: 1, maxLength: 80 },
+        address: { type: "string", description: "The address of its API, where the preset has none." },
+        key: { type: "string", description: "The provider's key: kept sealed once the connection answered, never shown again." },
+        language: { type: "string", maxLength: 35, description: "The language the greeting is written in, a BCP 47 tag; the caller's when not given." },
+      },
+    },
+    output: {
+      type: "object", required: ["connection", "greeting", "proposal"],
+      properties: {
+        connection: { type: "object", required: ["id", "name", "preset", "models"], properties: { id: { type: "string" }, name: { type: "string" }, preset: { type: "string" }, models: { type: "integer" } } },
+        greeting: { type: "string", description: "The agent's first words: what the model answered." },
+        proposal: {
+          type: "object", required: ["main"],
+          properties: { main: modelRef, fast: modelRef, vision: modelRef, speech: modelRef },
+          description: "The models to confirm with models.setup.main and models.setup.speech.",
+        },
+      },
+    },
+  },
+  main: {
+    ...administration, module: "models", id: "models.setup.main", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "set_policy", resource: "models.use" }],
+    description: "Confirms the main model of the set-up: the deployment's default for chat uses, and for fast and image-reading uses where given. Defaults are what is proposed when an AI feature is turned on; confirming them turns nothing on. For the deployment's administrators.",
+    input: {
+      type: "object", required: ["main"], additionalProperties: false,
+      properties: { main: modelRef, fast: modelRef, vision: modelRef },
+    },
+    output: { type: "object", required: ["main"], properties: { main: modelRef, fast: modelRef, vision: modelRef } },
+  },
+  speech: {
+    ...administration, module: "models", id: "models.setup.speech", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "set_policy", resource: "models.use" }],
+    description: "Confirms the model for speech of the set-up: the deployment's default for transcription, which voice input proposes when its feature is turned on. It turns nothing on. For the deployment's administrators.",
+    input: { type: "object", required: ["model"], additionalProperties: false, properties: { model: modelRef } },
+    output: { type: "object", required: ["model"], properties: { model: modelRef } },
+  },
+} as const satisfies Record<string, CapabilityDefinition>;
+
+/** What Admin publishes when a step's stored state changes. */
+export const setupStepChanged: EventDefinition = {
+  type: "admin.setup.step.changed", version: 1, resource: "admin.setup",
+  description: "A step of the first set-up was done, left for later, dismissed or put back. `state` is what it is now.",
+  data: { type: "object", required: ["step", "state"], properties: { step: { type: "string" }, state: { enum: [...setupStates] } } },
+};

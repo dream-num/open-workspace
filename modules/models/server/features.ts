@@ -7,6 +7,8 @@ import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Setup } from "@open-workspace/server-core/setup";
+import { platformSteps } from "@open-workspace/core/setup";
 import { dataKinds } from "@open-workspace/server-core/data-policy";
 import { modelKinds, modelRuns, type ModelFeatureDeclaration, type ModelKind } from "@open-workspace/server-core/models";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
@@ -75,6 +77,8 @@ export interface FeatureOptions {
   calls: Calls;
   audit: AuditRepository;
   events?: Events;
+  /** The set-up's states (FR1): confirming the quick set-up is the features step. Looked up when used. */
+  setup?(): Setup | undefined;
   now?(): number;
 }
 
@@ -402,6 +406,8 @@ export function createFeatures(options: FeatureOptions) {
           operation: { service: "models", resource: { workspace: context.workspace, type: "models.feature", id: feature }, ...(confirmed[0] ? { use: confirmed[0].use, model: confirmed[0].model.model, connection: confirmed[0].model.connection } : {}) },
         }, { ifAbsent: true });
       }
+      // The quick set-up confirmed is the set-up's features step done, whatever was ticked (FR1, SET-013).
+      await options.setup?.()?.done(context, platformSteps.features);
       return { enabled: turned.map((entry) => entry.feature) };
     }),
 

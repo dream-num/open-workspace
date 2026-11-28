@@ -15,7 +15,8 @@ export const browserChatPlatform: ChatPlatform = {
   },
   connect(bot) {
     const connector = slackConnector(bot);
-    return { ...connector, platform: "test-chat", identify: request,
+    // Every fixture request goes to the stand-in's address, so that is the origin the sender holds them to.
+    return { ...connector, platform: "test-chat", origins: [new URL(address).origin], identify: request,
       answer(reply) {
         const built = connector.answer(reply);
         return built.kind === "unsupported" ? built : request(reply);

@@ -86,6 +86,30 @@ export const chatPlatformCredentialsMigration: Migration = {
   removes: { since: "0.1.0" },
 };
 
+// DingTalk signs a delivery's timestamp and not its body (AP10), so a signature is taken with the first delivery that
+// carries it and refuses every other body for as long as it is kept. Its hash is kept, never the signature itself.
+const signatures = (time: string) => `
+  CREATE TABLE chat_platform_signatures (
+    installation_id TEXT NOT NULL REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
+    signature_hash TEXT NOT NULL,
+    received_at ${time} NOT NULL,
+    PRIMARY KEY (installation_id, signature_hash)
+  );
+  CREATE INDEX chat_platform_signatures_age ON chat_platform_signatures(installation_id, received_at);
+`;
+
+export const chatPlatformSignaturesMigration: Migration = {
+  id: 268, name: "identity: chat platform signatures taken once, for a platform that signs only its time", sqlite: signatures("INTEGER"), postgres: signatures("BIGINT"),
+};
+
+// Such a platform's post also names the organization its robot belongs to (DingTalk's chatbotCorpId), outside what
+// the signature covers. The first one a verified post names is kept with the installation, and another is refused.
+const tenant = "ALTER TABLE chat_platform_installations ADD COLUMN tenant TEXT;";
+
+export const chatPlatformTenantMigration: Migration = {
+  id: 269, name: "identity: the platform organization a chat installation's first verified post named", sqlite: tenant, postgres: tenant,
+};
+
 // Where each installation's kept connection stands (BR6, BRG-061): the worker process that holds it and the fence of
 // its lease, connected or reconnecting with its reason and since when, what it left to resume from, and what the
 // platform said of the app that an administrator should know. Written by its holder alone, under that fence.

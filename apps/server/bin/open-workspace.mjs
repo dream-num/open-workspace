@@ -58,7 +58,7 @@ if (command === "start" || command.startsWith("--")) {
     await startMailTest(process.env.WORKSPACE_DATA, process.env);
     let lan;
     const { readConfig, serviceLanHttps } = await import("../runtime/platform/server-core/src/config.js");
-    const serviceHttps = values.service && serviceLanHttps(process.env);
+    const serviceHttps = values.service && serviceLanHttps(process.env, settings);
     if (values["lan-https"] || serviceHttps) {
       const { prepareLanListener } = await import("../runtime/apps/api/src/lan-https.js");
       lan = await prepareLanListener(readConfig(), configuredUrl);

@@ -128,7 +128,17 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     expect(attempts[1]).toBe(attempts[0]);
     await expect.poll(() => relay.received.filter(mail => mail.to === "guest@example.test").length).toBe(1);
     const plain = mailText(relay.received.find(mail => mail.to === "guest@example.test")!.data);
-    expect(plain).toMatch(/#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}/);
+    const meeting = plain.split(/\r?\n/).find(line => line.startsWith(`${server.origin}/#/meet/`))!;
+    expect(meeting).toMatch(/#\/meet\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/);
+    await call("localization.preferences.update", { changes: { timeZone: { value: "UTC", expectedVersion: 0 } } });
+    await page.goto(`${server.origin}/#/calendar/day/${target}`);
+    await page.getByRole("button", { name: /^Office hours,/ }).click();
+    const attached = page.getByRole("dialog").getByRole("link", { name: "Open meeting" });
+    await expect(attached).toHaveAttribute("href", new URL(meeting).hash);
+    await attached.click();
+    await expect(page).toHaveURL(meeting);
+    await expect(page.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
+    await expect(page.getByText("Office hours", { exact: true })).toBeVisible();
     const manage = plain.split(/\r?\n/).find(line => line.startsWith(`${server.origin}/#/bookings/manage/`))!;
     expect(manage).toBeTruthy();
     await guest.goto(manage);
@@ -144,7 +154,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await phone.getByLabel("Date", { exact: true }).fill(target);
     await expect(phone.locator(".cb-slots button")).toHaveCount(1);
   } finally {
-    try { await Promise.all([visitors.close(), other.close()]); }
+    try { await Promise.all([visitors.close(), other.close(), page.close()]); }
     finally { try { await server.stop(); } finally { await relay.close(); } }
   }
 });

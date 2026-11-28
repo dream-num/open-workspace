@@ -1,8 +1,10 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Building, CalendarDays, Lock, Paperclip, Pencil, Repeat, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
+import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { calendarApi, members, type AccessLevel, type AccessList, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope } from "./api";
 import { ScopeDialog } from "./EventDialog";
@@ -13,6 +15,21 @@ import { ownTimeText, whenText } from "./format";
  * actions as 40px round buttons at the top right, a square in the event's color beside a 22px title); a calendar's
  * sharing, at Google Calendar's four levels; and a new calendar.
  */
+
+function MeetingAttachment({ id }: { id: string }) {
+  const t = useT();
+  const [code, setCode] = useState<string | null>();
+  useEffect(() => {
+    let active = true;
+    // The attachment identifies a native meeting. Its permitted room is resolved by Meet itself.
+    void callCapability<{ meeting: { code: string } }>("meet.meeting.get", { meeting: id }).then(({ meeting }) => {
+      if (active) setCode(MEETING_CODE.test(meeting.code) ? meeting.code : null);
+    }, () => { if (active) setCode(null); });
+    return () => { active = false; };
+  }, [id]);
+  return code ? <a href={`#/meet/${code}`}>{t("calendar.openMeeting")}</a>
+    : <span>{t(code === undefined ? "calendar.meetingLoading" : "calendar.meetingUnavailable")}</span>;
+}
 
 export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onDeleted }: {
   occurrence: Occurrence; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
@@ -75,7 +92,8 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     </div>}
     {event && event.attachments.length > 0 && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
       <ul aria-label={t("calendar.attachments")}>{event.attachments.map((item) => <li key={item.id}>
-        {item.type.startsWith("drive.") ? <a href={`#/file/${encodeURIComponent(item.id)}`}>{t("calendar.openAttachment")}</a> : item.id}
+        {item.type === "meet.meeting" ? <MeetingAttachment id={item.id}/>
+          : item.type.startsWith("drive.") ? <a href={`#/file/${encodeURIComponent(item.id)}`}>{t("calendar.openAttachment")}</a> : item.id}
       </li>)}</ul>
     </div>}
     <div className="cal-details-row"><CalendarDays size={20} aria-hidden/>

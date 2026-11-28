@@ -10,7 +10,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  AUTONOMOUS_USE, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  AUTONOMOUS_USE, SETUP_CONTEXT, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
@@ -25,7 +25,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import type { Profiles } from "./profile.ts";
-import { checkSetupCall, readSetupSettings, setupEnvelope, setupProvider, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
+import { checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
 import { instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import { serverSkillsForRun, type Skills } from "./skills.ts";
@@ -892,7 +892,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // A retry can find the same task without mixing it with an ordinary conversation.
       if (input.session && /^(mention|own)-/.test(input.session)) throw new WorkspaceError("invalid_input", "This conversation is reserved for a task.");
       const sessionId = mention ? taskSession(mention) : input.session ?? randomUUID();
-      const setup = input.context?.providerId === setupProvider;
+      const setup = input.context?.providerId === SETUP_CONTEXT;
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
@@ -928,7 +928,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (found && (mention || found.user !== context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
         const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];
         const firstContext = turns[0]?.context;
-        if (turns.length && setup !== Boolean(firstContext && "providerId" in firstContext && firstContext.providerId === setupProvider))
+        if (turns.length && setup !== Boolean(firstContext && "providerId" in firstContext && firstContext.providerId === SETUP_CONTEXT))
           throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };

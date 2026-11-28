@@ -33,6 +33,9 @@ export interface ContextResource {
   may: { read: boolean; edit: boolean };
 }
 
+/** Copilot’s restricted setup surface, available only in an administrator’s own conversation. */
+export const SETUP_CONTEXT = "admin.setup";
+
 /** An envelope as the server took it: what of it the caller may reach, and what Copilot sees. */
 export interface ResolvedContext {
   contextId: string;

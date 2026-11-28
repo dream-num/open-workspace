@@ -1,3 +1,4 @@
+import { SETUP_CONTEXT } from "@open-workspace/copilot-contracts";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -5,13 +6,10 @@ import type { ConfigDefinition, EffectiveSetting } from "@open-workspace/core/co
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ContextEnvelope } from "@open-workspace/core/surface";
 
-/** An opt-in surface for the administrator's own conversation. The server supplies what it sees. */
-export const setupProvider = "admin.setup";
-
 export function setupEnvelope(envelope: ContextEnvelope): ContextEnvelope {
   return {
     schemaVersion: envelope.schemaVersion, contextId: envelope.contextId, workspaceId: envelope.workspaceId,
-    moduleId: "admin", surfaceId: "#/setup", providerId: setupProvider, capturedAt: envelope.capturedAt, resources: [],
+    moduleId: "admin", surfaceId: "#/setup", providerId: SETUP_CONTEXT, capturedAt: envelope.capturedAt, resources: [],
   };
 }
 

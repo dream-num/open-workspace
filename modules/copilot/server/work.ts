@@ -15,12 +15,14 @@ import { agentClient, type Requests } from "@open-workspace/server-core/requests
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
+import { subjectOf, type LocalizationResolver } from "@open-workspace/server-core/localization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GenerateResult, ModelService } from "@open-workspace/server-core/models";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { issuedUploadRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { dayOf, isWorking, nextWorking, workingHours, workingToday } from "./hours.ts";
@@ -125,7 +127,7 @@ export interface WorkOptions {
   repository: CopilotRepository;
   registry: Pick<CapabilityRegistry, "check" | "execute" | "definitions" | "agentDecision" | "ask">;
   /** The request service (AP3): a proposal is a request to the agent's person, and what waits for one is listed by it. */
-  requests?: Pick<Requests, "list" | "cancel" | "standing">;
+  requests?: Pick<Requests, "get" | "list" | "cancel" | "standing">;
   models: ModelService;
   configuration: ConfigurationService;
   agents: Pick<Agents, "acting" | "prepare" | "pausedAt">;
@@ -134,6 +136,7 @@ export interface WorkOptions {
   notifications?: Notifications;
   memberships?: Memberships;
   documents?: Pick<Documents, "metadata">;
+  localize?: LocalizationResolver;
   now?: () => number;
 }
 
@@ -296,7 +299,7 @@ export function createWork(options: WorkOptions) {
     /** The chain that call was made in, when it is not a run's: the audit names its task by it. */
     chain?: string;
     rule?: { key: string; level: string }; reason?: string; input?: unknown; output?: unknown; title?: string; resource?: StoredActivity["resource"]; sources?: StoredActivity["sources"];
-  }, once?: string): Promise<StoredActivity | undefined> {
+  }, firstHourTask?: string): Promise<StoredActivity | undefined> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) return undefined;
     const definitions = registry.definitions();
@@ -309,14 +312,18 @@ export function createWork(options: WorkOptions) {
     // A folder opens where files do.
     const made = acted && { ...acted, type: acted.type === "drive.folder" ? FILE_RESOURCE : acted.type };
     const stored: StoredActivity = {
-      workspace: context.workspace, person: context.actor.id, id: once ?? randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,
+      workspace: context.workspace, person: context.actor.id, id: firstHourTask ?? randomUUID(), agent: agent.id, at: now(), capability: entry.capability, title, effect: entry.effect,
       outcome: entry.outcome, source: entry.source, ...(entry.run ? { run: entry.run } : {}), ...(entry.confirmation ? { confirmation: entry.confirmation } : {}),
       ...(entry.rule ? { rule: entry.rule } : {}), ...(entry.reason ? { reason: clip(entry.reason, 500) } : {}),
       ...(made ?? entry.resource ? { resource: made ?? entry.resource } : {}), ...(entry.sources?.length ? { sources: entry.sources.slice(0, 20) } : {}),
       ...(entry.request ? { request: entry.request } : {}), ...(entry.chain ? { chain: entry.chain } : {}),
     };
     await repository.atomically(async (store) => {
-      if (once && await store.activity(context.workspace, once)) return;
+      if (firstHourTask && await store.activity(context.workspace, firstHourTask)) return;
+      if (firstHourTask && entry.outcome === "proposed") {
+        const work = await store.work(context.workspace, context.actor.id) ?? { workspace: context.workspace, person: context.actor.id, day: dayOf(now(), zoneOf(context)), calls: 0, version: 0 };
+        if (!await store.putWork({ ...work, firstHourRequest: entry.confirmation, version: work.version + 1 }, work.version)) throw new WorkspaceError("conflict", "The agent's work changed while recording its proposal.");
+      }
       await store.addActivity(stored);
       await events?.publish(context, "copilot.agent.acted", {
         agent: agent.id, activity: stored.id, capability: stored.capability, outcome: stored.outcome, source: stored.source.kind, ...(stored.resource ? { resource: stored.resource } : {}),
@@ -335,22 +342,24 @@ export function createWork(options: WorkOptions) {
   async function propose(context: ExecutionContext, proposal: {
     capability: string; input: unknown; effect: ActivityView["effect"]; why: string; rule?: { key: string; level: string }; source: WorkSource; run?: string; title?: string;
     sources?: StoredActivity["sources"];
-  }, firstHour?: TaskRun): Promise<{ request: string; task?: string }> {
+  }, firstHour?: { run: TaskRun; issued?: string }): Promise<{ request: string; task?: string }> {
     const agent = await agentOf(context.workspace, context.actor.id);
     if (!agent) throw new WorkspaceError("not_found", "The person has no agent.");
     const input = (proposal.input && typeof proposal.input === "object" ? proposal.input : {}) as Values;
     const title = proposal.title ?? firstSentence(registry.definitions().find((each) => each.id === proposal.capability)?.description ?? proposal.capability);
     const why = clip(proposal.why, 500);
-    const acting = await actingFor(context, proposal.run ? `copilot.run:${proposal.run}` : `copilot.proposal:${firstHour?.task.id ?? randomUUID()}`);
+    const acting = await actingFor(context, proposal.run ? `copilot.run:${proposal.run}` : `copilot.proposal:${firstHour?.run.task.id ?? randomUUID()}`);
     await options.agents.prepare(acting);
     // A proposal is one operation, by a key of its own: the asking and the act its task makes once approved are the
     // same call, one step in My agents, and confirmed for this proposal alone.
-    const key = `copilot.proposal:${firstHour?.task.id ?? randomUUID()}`;
-    const checkpoint = firstHour?.checkpoint as { request?: string } | undefined;
-    const asked = checkpoint?.request ? { id: checkpoint.request, ...(await options.requests?.standing(checkpoint.request)) }
-      : await registry.ask(proposal.capability, input, askFirst({ ...acting, ...(firstHour ? { taskId: firstHour.task.id } : {}), idempotencyKey: key }, why, proposal.rule, title));
+    const key = `copilot.proposal:${firstHour?.run.task.id ?? randomUUID()}`;
+    if (firstHour && !firstHour.issued && !withinFirstHour(agent.createdAt, agent.createdAt, now())) {
+      throw new WorkspaceError("conflict", "The first hour ended before the proposal could be made.", { retryable: false });
+    }
+    const asked = firstHour?.issued ? await options.requests?.get(context, firstHour.issued)
+      : await registry.ask(proposal.capability, input, askFirst({ ...acting, ...(firstHour ? { taskId: firstHour.run.task.id } : {}), idempotencyKey: key }, why, proposal.rule, title));
     if (!asked) throw new WorkspaceError("conflict", "Nothing asked about this act.");
-    if (firstHour && !checkpoint?.request) await firstHour.saveCheckpoint({ request: asked.id });
+    if (firstHour && !firstHour.issued) await firstHour.run.saveCheckpoint({ request: asked.id });
     const task = asked.state === "waiting" || asked.state === "approved" ? await tasks?.enqueue(PROPOSAL, {
       capability: proposal.capability, input, effect: proposal.effect, why, ...(proposal.rule ? { rule: proposal.rule } : {}), source: proposal.source,
       ...(proposal.run ? { run: proposal.run } : {}), title, request: asked.id, key, ...(firstHour ? { firstHour: true } : {}),
@@ -360,7 +369,7 @@ export function createWork(options: WorkOptions) {
       // step in My agents.
       capability: proposal.capability, effect: proposal.effect, outcome: "proposed", source: proposal.source, confirmation: asked.id, chain: acting.correlationId, request: acting.requestId,
       ...(proposal.run ? { run: proposal.run } : {}), ...(proposal.rule ? { rule: proposal.rule } : {}), reason: why, title, ...(proposal.sources ? { sources: proposal.sources } : {}),
-    }, firstHour?.task.id);
+    }, firstHour?.run.task.id);
     return { request: asked.id, ...(task ? { task: task.id } : {}) };
   }
 
@@ -381,16 +390,26 @@ export function createWork(options: WorkOptions) {
     await options.agents.prepare(acting);
     let output: unknown;
     try {
-      if (given.firstHour && !await eligibleFile(acting, String(given.input.id))) throw new WorkspaceError("conflict", "The upload no longer needs a star in your personal Drive.");
-      output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title));
+      if (given.firstHour) {
+        // A used approval only permits replay of the registry's own receipt. Someone starring the file independently cannot complete this proposal.
+        const used = standing?.state === "approved" && (await options.requests?.get(acting, given.request))?.usedAt !== undefined;
+        if (!await eligibleFile(acting, String(given.input.id), used) || !await mayProposeStar(acting)) {
+          if (standing?.state === "waiting") await options.requests?.cancel(acting, given.request);
+          throw new WorkspaceError("conflict", "The current file or agent settings no longer permit the proposed star.");
+        }
+      }
+      output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title, given.firstHour ? given.request : undefined));
     } catch (error) {
+      if (given.firstHour && standing?.state === "waiting" && isWorkspaceError(error) && (error.toBody().detail as { resolution?: string } | undefined)?.resolution === "original_confirmation_changed") {
+        await options.requests?.cancel(acting, given.request);
+      }
       const waits = isWorkspaceError(error) && (error.toBody().detail as { request?: { state?: string } } | undefined)?.request?.state === "waiting";
       if (!waits) {
         await record(run.context, { capability: given.capability, effect: given.effect, outcome: "failed", source: given.source, confirmation: given.request, chain: acting.correlationId, request: acting.requestId, ...(given.run ? { run: given.run } : {}), title: given.title, reason: error instanceof Error ? error.message : String(error) }).catch(() => undefined);
       }
       throw error;
     }
-    await record(run.context, { capability: given.capability, effect: given.effect, outcome: "done", source: given.source, confirmation: given.request, chain: acting.correlationId, request: acting.requestId, ...(given.run ? { run: given.run } : {}), input: given.input, output, title: given.title });
+    await record(run.context, { capability: given.capability, effect: given.effect, outcome: "done", source: given.source, confirmation: given.request, chain: acting.correlationId, request: acting.requestId, ...(given.run ? { run: given.run } : {}), input: given.input, output, title: given.title }, given.firstHour ? run.task.id : undefined);
     return output ?? null;
   }
 
@@ -463,32 +482,61 @@ export function createWork(options: WorkOptions) {
     return undefined;
   }
 
-  async function eligibleFile(context: ExecutionContext, id: string) {
+  async function eligibleFile(context: ExecutionContext, id: string, replay = false) {
     const file = await options.documents?.metadata?.(callerOf(context), id);
-    return file?.mine && file.kind === "upload" && !file.driveId && !file.starred ? file : undefined;
+    return file?.mine && file.kind === "upload" && !file.driveId && (replay || !file.starred) ? file : undefined;
+  }
+
+  async function optedIn(context: ExecutionContext, before = Infinity) {
+    const consent = await configuration.stored(PROACTIVE_RULE, "user", at(context));
+    return consent.value === true && consent.changedBy === context.actor.id && consent.changedAt !== undefined && consent.changedAt <= before;
+  }
+
+  async function mayProposeStar(acting: ExecutionContext) {
+    if (!await optedIn(acting) || await idleBecause(acting, await workOf(acting.workspace, acting.actor.id, zoneOf(acting)))) return false;
+    return (await registry.agentDecision(acting, { id: "drive.file.update", effect: "write" })).decision !== "forbidden";
   }
 
   async function eligibleFirstHour(context: ExecutionContext, happened: number) {
     const person = context.actor.id;
     const agent = await agentOf(context.workspace, person);
     const current = now();
-    if (!agent || !Number.isFinite(happened) || happened < agent.createdAt || happened > current || current >= agent.createdAt + 60 * MINUTE) return;
-    const consent = await configuration.stored(PROACTIVE_RULE, "user", at(context));
-    if (consent.value !== true || consent.changedBy !== person || (consent.changedAt ?? Infinity) > happened) return;
-    if (await idleBecause(context, await workOf(context.workspace, person, zoneOf(context)))) return;
+    if (!agent || !withinFirstHour(agent.createdAt, happened, current)) return;
+    if (!await optedIn(context, happened)) return;
+    context.localization ??= await options.localize?.(subjectOf(context));
+    const work = await workOf(context.workspace, person, zoneOf(context));
+    if (work.firstHourRequest || await idleBecause(context, work)) return;
     return await workingToday(registry, context, current) ? agent : undefined;
   }
 
   async function firstUpload(input: { id: string; event: string; happened: number }, run: TaskRun) {
-    if (!await eligibleFirstHour(run.context, input.happened)) return;
-    const file = await eligibleFile(run.context, input.id);
-    if (!file) return;
-    const source = { workspace: run.context.workspace, type: FILE_RESOURCE, id: file.id };
-    return propose(run.context, {
-      capability: "drive.file.update", input: { id: file.id, starred: true }, effect: "write",
-      why: "You just uploaded this file. A star keeps it in your Starred list.", title: `Star “${file.name}”`,
+    const context = run.context;
+    if (!options.requests || !options.documents?.metadata || !await agentOf(context.workspace, context.actor.id)) return;
+    const issued = await issuedUploadRequest(run, events);
+    const acting = await actingFor(context, `copilot.proposal:${run.task.id}`);
+    await options.agents.prepare(acting);
+    const file = await eligibleFile(acting, input.id);
+    let title: string;
+    if (issued) {
+      // Finish linking an already published proposal even when this retry falls after the first hour. Never ask again.
+      const previous = await options.requests.get(context, issued);
+      title = previous.description ?? "Star the uploaded file";
+      if (previous.state === "waiting" && (!file || !await mayProposeStar(acting))) {
+        await options.requests.cancel(acting, issued);
+      }
+    } else {
+      const agent = await eligibleFirstHour(context, input.happened);
+      if (!agent || !file) return;
+      const ruled = await registry.agentDecision(acting, { id: "drive.file.update", effect: "write" });
+      if (ruled.decision === "forbidden" || !withinFirstHour(agent.createdAt, input.happened, now())) return;
+      title = `Star “${file.name}”`;
+    }
+    const source = { workspace: context.workspace, type: FILE_RESOURCE, id: input.id };
+    return propose(context, {
+      capability: "drive.file.update", input: { id: input.id, starred: true }, effect: "write",
+      why: "You just uploaded this file. A star keeps it in your Starred list.", title,
       source: { kind: "event", name: fileSavedEvent.type, id: input.event, resource: source }, sources: [source],
-    }, run);
+    }, { run, issued });
   }
 
   const describe = (items: StoredInboxItem[]) => items.map((item) => ({ what: item.source.kind === "event" ? item.source.name : "task", at: new Date(item.at).toISOString(), data: item.text }));
@@ -681,12 +729,9 @@ export function createWork(options: WorkOptions) {
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
       tasks.define({ kind: FIRST_HOUR, queue: QUEUE, maxAttempts: 3, description: "Offers one action for a real first-hour upload after its person opts in.", run: firstUpload });
-      if (options.documents?.metadata) events?.subscribe({
+      if (options.requests && options.documents?.metadata) events?.subscribe({
         name: "copilot.first-hour-upload", types: [fileSavedEvent.type],
-        wants(event) {
-          const data = event.data as { id?: string; kind?: string; personalUpload?: boolean };
-          return event.module === "files" && event.actorkind === "person" && !!event.subject && data.id === event.subject && data.kind === "upload" && data.personalUpload === true;
-        },
+        wants: personalUpload,
         async handle(event) {
           const context = personContext(event.workspace, event.actorid);
           const happened = Date.parse(event.time);

@@ -262,17 +262,25 @@ copilotScenario("Ada stops her agent: it is stopped until she resumes it, and an
   assert.deepEqual(events.reverse(), ["copilot.agent.stopped", "copilot.agent.stopped", "copilot.agent.resumed"]);
 });
 
-copilotScenario("SUT-09: two real uploads yield one personal star proposal, and decline keeps both unchanged", async (context, db) => {
-  const { ada, call, ok, server, tool, until } = await workspace(context, db);
-  const timeZone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
-  await ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } }, ada);
-  const upload = async (name: string) => {
-    const created = await call("POST", routes.files, { kind: "upload", name, parentId: null }, ada);
+async function uploadFixture(context: TestContext, db: Record<string, string>) {
+  const workspaceServer = await workspace(context, db);
+  const hours = async (who: Headers) => {
+    const timeZone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
+    await workspaceServer.ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } }, who);
+  };
+  const upload = async (name: string, who = workspaceServer.ada) => {
+    const created = await workspaceServer.call("POST", routes.files, { kind: "upload", name, parentId: null }, who);
     assert.equal(created.status, 201);
-    const saved = await server.app.inject({ method: "PUT", url: routes.fileBytes(created.body.id), headers: { ...ada, host: "127.0.0.1:4999", "content-type": "application/octet-stream" }, payload: Buffer.from("real file bytes") });
+    const saved = await workspaceServer.server.app.inject({ method: "PUT", url: routes.fileBytes(created.body.id), headers: { ...who, host: "127.0.0.1:4999", "content-type": "application/octet-stream" }, payload: Buffer.from("real file bytes") });
     assert.equal(saved.statusCode, 200, saved.body);
     return created.body.id as string;
   };
+  return { ...workspaceServer, hours, upload };
+}
+
+copilotScenario("SUT-09: two real uploads yield one personal star proposal, and decline keeps both unchanged", async (context, db) => {
+  const { ada, call, hours, ok, tool, until, upload } = await uploadFixture(context, db);
+  await hours(ada);
   const before = await upload("Before opt-in.txt");
   await ok("copilot.policy.update", { key: "copilot.agentProactive", value: true, expectedVersion: 0 }, ada);
   const ids = await Promise.all([upload("Q1 report.csv"), upload("Q2 report.csv")]);
@@ -301,4 +309,33 @@ copilotScenario("SUT-09: two real uploads yield one personal star proposal, and 
   assert.deepEqual(await files(), unchanged);
   assert.equal((await activity()).length, 1);
   assert.equal(await completions(), 0, "the native proposal did not send uploaded bytes to any model");
+});
+
+copilotScenario("SUT-09: approval stars the original file; a transfer or rename cannot make a different offer", async (context, db) => {
+  const { ada, call, database, hours, ok, person, tool, until, upload } = await uploadFixture(context, db);
+  const bob = await person("bob", "member");
+  const lee = await person("lee", "member");
+  for (const [who, actor, change] of [[ada, "ada", "none"], [bob, "bob", "transfer"], [lee, "lee", "rename"]] as const) {
+    await ok("copilot.agent.get", {}, who);
+    await hours(who);
+    await ok("copilot.policy.update", { key: "copilot.agentProactive", value: true, expectedVersion: 0 }, who);
+    const id = await upload("Personal report.bin", who);
+    const [request] = await until(() => ok<Asked[]>("workspace.request.list", { role: "decider" }, who), rows => rows.some(row => row.input?.id === id), "the exact star proposal");
+    const worker = await until(() => database.work.tasks.list({ workspace: "default", actor, queue: "copilot.agents", limit: 20 }),
+      rows => rows.some(row => row.kind === "copilot.proposal.run" && row.state === "waiting"), "the native action is waiting for its decider");
+    const execute = worker.find(row => row.kind === "copilot.proposal.run")!;
+    if (change === "rename") await ok("drive.file.update", { id, name: "Revised personal report.bin" }, who);
+    if (change === "transfer") {
+      await ok("drive.admin.file.transfer", { id, to: "ada" }, ada);
+      await ok("drive.access.grant", { id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+      const viewer = await call("GET", routes.file(id), undefined, who);
+      assert.deepEqual([viewer.status, viewer.body.owner.me, viewer.body.role], [200, false, "viewer"]);
+    }
+    assert.equal((await tool("workspace_request_decide", { id: request.id, decision: "approve" }, who)).isError, true);
+    await ok("workspace.request.decide", { id: request.id, decision: "approve" }, who);
+    const ended = await until(() => database.work.tasks.get(execute.id), task => task?.state === "done" || task?.state === "failed", "the approved operation settles");
+    assert.equal(ended?.state, change === "none" ? "done" : "failed", JSON.stringify(ended?.error));
+    assert.equal(Boolean((await call("GET", routes.file(id), undefined, who)).body.starred), change === "none");
+    assert.deepEqual(await ok<Asked[]>("workspace.request.list", { role: "decider", states: ["waiting"] }, who), []);
+  }
 });

@@ -1,3 +1,7 @@
+import { memoryIdempotency } from "@open-workspace/server-core/idempotency";
+import { requestEvents } from "@open-workspace/core/request";
+import { memoryOutbox } from "@open-workspace/server-core/events/repository";
+import type { Documents } from "@open-workspace/server-core/documents";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
@@ -12,11 +16,11 @@ import { memoryRequests } from "@open-workspace/server-core/requests/memory";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
-import type { Events, Subscriber } from "@open-workspace/server-core/events";
+import { createEvents, type Events, type Subscriber } from "@open-workspace/server-core/events";
 import type { GenerateInput, ModelService } from "@open-workspace/server-core/models";
 import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import { createTasks, RetryLater, type TaskRun } from "@open-workspace/server-core/tasks";
+import { createTasks, RetryLater, type TaskKind, type TaskRun } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import type { AgentProvider, AgentRun, AgentTask } from "./agent.ts";
 import type { Contexts } from "./context.ts";
@@ -59,14 +63,14 @@ const definitionOf = (id: string, effect: Effect): CapabilityDefinition => ({
   effect, execution: "inline", idempotent: false, openWorld: false,
 });
 
-interface Options { definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
+interface Options { beforeDone?(): void; star?(): void; holidays?: { date: string; name: string }[]; start?: number; timeZone?: string; documents?: Pick<Documents, "metadata">; definitions?: CapabilityDefinition[]; calendar?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] }; triage?: boolean }
 
 async function world(options: Options = {}) {
-  let clock = TUESDAY_10;
+  let clock = options.start ?? TUESDAY_10;
   const now = () => clock;
   const repository = memoryCopilot();
   const configRepository = memoryConfig();
-  const configuration = createConfiguration({ definitions: [...policySettings, ...workSettings], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  const configuration = createConfiguration({ now, definitions: [...policySettings, ...workSettings], repository: configRepository, secrets: sealedSecrets(configRepository, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
   const definitions = Object.entries(tools).map(([id, effect]) => definitionOf(id, effect));
   for (const [resource, noun, key] of [["calendar.event", "calendar.event", "event"], ["todos.todo", "todos.item", "item"]]) {
     const create = definitions.find(entry => entry.id === noun + ".create")!;
@@ -76,6 +80,7 @@ async function world(options: Options = {}) {
   }
   definitions.push(...options.definitions ?? []);
   if (options.calendar) definitions.push(definitionOf("calendar.freebusy.query", "none"));
+  if (options.holidays) definitions.push(definitionOf("calendar.businesscalendar.get", "none"));
   const executed: { id: string; input: unknown; agent?: string; actor: string }[] = [];
   // What the agent did as its work on its own, as its actor says: a model a tool calls is metered so (AGP-073).
   const ownWork: string[] = [];
@@ -85,14 +90,18 @@ async function world(options: Options = {}) {
   // What the agent's rules ask first is a request of the request service (AP3), which its tasks wait for.
   let requests: ReturnType<typeof createRequests> | undefined;
   const tasks = createTasks({ repository: taskStore, now, asked: (id) => requests!.standing(id) });
-  requests = createRequests({ repository: memoryRequests(), tasks, now });
-  const registry = createRegistry({ requests, now });
+  const requestEventsBus = options.documents ? createEvents({ outbox: memoryOutbox(), tasks, now }) : undefined;
+  requestEventsBus?.declare("workspace", requestEvents);
+  requests = createRequests({ repository: memoryRequests(), tasks, now, events: requestEventsBus });
+  const registry = createRegistry({ requests, now, idempotency: options.documents ? memoryIdempotency() : undefined });
   registry.registerAgentPolicy(policy);
   registry.register(definitions.map(definition => ({
     definition,
     async run(input, context) {
       const { id } = definition;
       if (id === "calendar.freebusy.query") return { calendars: [{ person: context.actor.id, workingHours: { calendar: "c", version: 1, ...options.calendar } }] };
+      if (id === "calendar.businesscalendar.get") return { rules: { ...options.calendar, holidays: options.holidays, exceptions: [] } };
+      if (id === "drive.file.update") options.star?.();
       executed.push({ id, input, actor: context.actor.id, ...(context.actor.agent ? { agent: context.actor.agent.id } : {}) });
       if (context.actor.agent?.onItsOwn) ownWork.push(id);
       await holds.get(id);
@@ -145,11 +154,19 @@ async function world(options: Options = {}) {
   const published: { type: string; data: Record<string, unknown> }[] = [];
   const events = {
     subscribe(subscriber: Subscriber) { subscribers.push(subscriber); },
-    async publish(_context: ExecutionContext, type: string, data: Record<string, unknown>) { published.push({ type, data }); },
+    list: requestEventsBus?.list,
+    async publish(_context: ExecutionContext, type: string, data: Record<string, unknown>) {
+      if (type === "copilot.agent.acted" && data.outcome === "done") options.beforeDone?.();
+      published.push({ type, data });
+    },
     listen() { return () => {}; },
   } as unknown as Events;
   const agents = createAgents({ repository, configuration, policy, now });
-  const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, requests, now });
+  const kinds = new Map<string, TaskKind>();
+  const work = createWork({ repository, registry, models, configuration, agents, tasks: { ...tasks, define(kind) { tasks.define(kind); kinds.set(kind.kind, kind); } }, events, notifications, requests, now, documents: options.documents, localize: async ({ user, workspace }) => {
+    assert.deepEqual([workspace, user], ["acme", "ada"]);
+    return { ...utc, timeZone: options.timeZone ?? "UTC" };
+  } });
   const contexts = { resolve: async () => { throw new Error("not used"); }, revisionOf: async () => undefined } as unknown as Contexts;
   const profiles = { inEffect: async () => profile } as unknown as Profiles;
   const runs = createRuns({
@@ -164,7 +181,7 @@ async function world(options: Options = {}) {
   const waiting = async () => Promise.all((await tasks.list({ workspace: "acme", queue: QUEUE, states: ["queued", "waiting"], limit: 100 })).map(async (task) => (await taskStore.get(task.id))!));
   const choose = (key: string, value: unknown) => configuration.change(key, "user", { organization: "acme", user: "ada" }, { value, expectedVersion: 0, actor: "ada" });
   return {
-    repository, configuration, work, runs, agent, executed, ownWork, holds, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose,
+    repository, configuration, work, runs, agent, executed, ownWork, holds, configured, calls, told, published, subscribers, tasks, requests, handTask, waiting, choose, kinds,
     /** Runs what the queue has due now, a proposal's task among them. */
     async turn() { await tasks.tick(); await tasks.idle(); },
     set script(next: typeof script) { script = next; },
@@ -445,4 +462,127 @@ test("the conversation and the background run at once, and neither holds the oth
   assert.deepEqual(world_.executed.map((call) => call.id).sort(), ["calendar.event.create", "todos.item.create"]);
   assert.deepEqual((await world_.runs.read(current.run, ada)).state, "done", "the background run is the person's to read");
   assert.deepEqual((await world_.runs.sessions(ada, 10)).length, 1, "the agent's own work is not among the conversations");
+});
+
+for (const interrupt of ["before checkpoint", "after checkpoint"] as const) test(`a first-hour worker interrupted ${interrupt} recovers the original request after the deadline`, async () => {
+  let mine = true;
+  const w = await world({ definitions: [definitionOf("drive.file.update", "write")], documents: {
+    metadata: async (_caller, id) => ({ id, kind: "upload", name: "Report.txt", mine }),
+  } });
+  await w.choose("copilot.agentProactive", true);
+  const run = w.kinds.get("copilot.upload.propose")!.run;
+  const input = { id: "file", event: "upload", happened: w.now };
+  const task = { ...wakeOf(ada), task: { ...wakeOf(ada).task, id: "first-hour-task", createdAt: w.now, attempts: 1 } };
+  let checkpoint: unknown;
+  await assert.rejects(run(input, { ...task, saveCheckpoint: async value => {
+    if (interrupt === "after checkpoint") checkpoint = value;
+    throw new Error("Interrupted test worker");
+  } }), /Interrupted test worker/);
+  const [asked] = await w.requests.list(ada, { role: "decider" });
+  assert.equal(asked.capability, "drive.file.update");
+  assert.deepEqual(await w.repository.activities("acme", "ada", { limit: 10 }), []);
+  w.at(w.now + 60 * 60_000);
+  mine = interrupt === "after checkpoint";
+  const retry = { ...task, checkpoint, task: { ...task.task, attempts: 2 } };
+  await run(input, retry);
+  await run(input, retry);
+  const history = await w.repository.activities("acme", "ada", { limit: 10 });
+  assert.deepEqual(history.map(entry => entry.confirmation), [asked.id]);
+  assert.equal((await w.requests.standing(asked.id))?.state, mine ? "waiting" : "cancelled");
+  assert.equal((await w.repository.work("acme", "ada"))?.firstHourRequest, asked.id);
+  assert.equal(w.executed.length, 0);
+  assert.equal(w.calls.length, 0);
+});
+
+function uploaded(id: string, time: number): EventEnvelope {
+  return { specversion: "1.0", id: `saved-${id}`, source: "/workspaces/acme/modules/files", type: "files.file.saved", subject: id,
+    time: new Date(time).toISOString(), datacontenttype: "application/json", data: { id, kind: "upload", personalUpload: true },
+    typeversion: 1, workspace: "acme", module: "files", actorid: "ada", actorkind: "person", requestid: id, correlationid: id };
+}
+const uploadOptions: Options = {
+  definitions: [definitionOf("drive.file.update", "write")],
+  documents: { metadata: async (_caller, id) => ({ id, kind: "upload", name: "Report.txt", mine: true }) },
+};
+
+test("first-hour admission uses the person's local morning and an off-hours file does not claim the only proposal", async () => {
+  const w = await world({ ...uploadOptions, start: Date.parse("2026-12-01T08:50:00+09:00"), timeZone: "Asia/Tokyo" });
+  await w.choose("copilot.agentProactive", true);
+  const subscriber = w.subscribers.find(each => each.name === "copilot.first-hour-upload")!;
+  await subscriber.handle(uploaded("early", w.now));
+  assert.deepEqual(await w.waiting(), []);
+  w.at(w.now + 15 * 60_000);
+  await subscriber.handle(uploaded("morning", w.now));
+  await w.turn();
+  const [asked] = await w.requests.list(ada, { role: "decider" });
+  assert.deepEqual(asked.input, { id: "morning", starred: true });
+  assert.deepEqual(w.calls, []);
+});
+
+test("a first-hour offer needs the person's prior opt-in, a ready model, a real upload and time remaining", async () => {
+  const w = await world(uploadOptions);
+  const subscriber = w.subscribers.find(each => each.name === "copilot.first-hour-upload")!;
+  const before = uploaded("before", w.now);
+  await subscriber.handle(before);
+  assert.deepEqual(await w.waiting(), [], "the inherited setting does not opt anyone in");
+  w.at(w.now + 1000);
+  await w.choose("copilot.agentProactive", true);
+  await subscriber.handle(before);
+  const saved = uploaded("after", w.now);
+  assert.equal(await subscriber.wants!({ ...saved, data: { id: "after", kind: "upload" } }), false);
+  assert.equal(await subscriber.wants!({ ...saved, actorkind: "program" }), false);
+  w.configured.delete("copilot.autonomous");
+  await subscriber.handle(saved);
+  w.configured.add("copilot.autonomous");
+  w.at(w.now + 59 * 60_000 + 59_000);
+  await subscriber.handle(saved);
+  await w.turn();
+  assert.deepEqual(await w.waiting(), []);
+  assert.deepEqual(await w.requests.list(ada, { role: "decider" }), []);
+  assert.deepEqual(await w.repository.activities("acme", "ada", { limit: 10 }), []);
+  assert.deepEqual(w.calls, []);
+});
+
+test("an installed calendar which cannot confirm today's working time leaves the first-hour offer unclaimed", async () => {
+  const w = await world({ ...uploadOptions, calendar: { timeZone: "UTC", workingDays: [2], hours: [{ start: "09:00", end: "17:00" }] } });
+  await w.choose("copilot.agentProactive", true);
+  const subscriber = w.subscribers.find(each => each.name === "copilot.first-hour-upload")!;
+  await assert.rejects(subscriber.handle(uploaded("report", w.now)), /calendar.businesscalendar.get/);
+  assert.deepEqual(await w.waiting(), []);
+  assert.deepEqual(await w.requests.list(ada, { role: "decider" }), []);
+});
+
+test("a holiday in the person's business calendar suppresses the first-hour offer", async () => {
+  const w = await world({ ...uploadOptions, calendar: { timeZone: "UTC", workingDays: [2], hours: [{ start: "09:00", end: "17:00" }] },
+    holidays: [{ date: "2026-11-24", name: "Office closed" }] });
+  await w.choose("copilot.agentProactive", true);
+  await w.subscribers.find(each => each.name === "copilot.first-hour-upload")!.handle(uploaded("holiday", w.now));
+  assert.deepEqual(await w.waiting(), []);
+  assert.deepEqual(await w.requests.list(ada, { role: "decider" }), []);
+});
+
+test("a first-hour worker interrupted after Drive saved the star replays its receipt and records success once", async () => {
+  let starred = false;
+  let interrupt = true;
+  const w = await world({ ...uploadOptions,
+    documents: { metadata: async (_caller, id) => ({ id, kind: "upload", name: "Report.txt", mine: true, starred }) },
+    star() { starred = true; },
+    beforeDone() { if (interrupt) throw new Error("Interrupted before recording success"); },
+  });
+  await w.choose("copilot.agentProactive", true);
+  const subscriber = w.subscribers.find(each => each.name === "copilot.first-hour-upload")!;
+  await subscriber.handle(uploaded("mine", w.now));
+  await w.turn();
+  const [asked] = await w.requests.list(ada, { role: "decider" });
+  const proposal = (await w.waiting()).find(entry => entry.kind === PROPOSAL)!;
+  await w.requests.decide(ada, asked.id, "approve");
+  const execute = w.kinds.get(PROPOSAL)!.run;
+  const run = { ...wakeOf({ ...ada, actor: proposal.actor, correlationId: proposal.correlationId }), task: proposal };
+  await assert.rejects(execute(proposal.input, run), /Interrupted before recording success/);
+  assert.equal(starred, true);
+  assert.equal(typeof (await w.requests.get(ada, asked.id)).usedAt, "number");
+  interrupt = false;
+  await execute(proposal.input, run);
+  await execute(proposal.input, run);
+  assert.deepEqual(w.executed.map(call => call.id), ["drive.file.update"]);
+  assert.deepEqual((await w.repository.activities("acme", "ada", { limit: 10 })).map(entry => entry.outcome).sort(), ["done", "proposed"]);
 });

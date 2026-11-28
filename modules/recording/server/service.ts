@@ -21,7 +21,7 @@ import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { driveFiling } from "./drive.ts";
 import { RecorderError, recorderClient, type RecorderClient } from "./recorder-client.ts";
-import { inProgress, type DriveFiling, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
+import { inProgress, type DriveFiling, type RecordingCursor, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
 import type { RecordingResidency } from "./residency.ts";
 import { transcriptionAfter } from "./settings.ts";
 
@@ -657,8 +657,29 @@ export function createRecordings(options: RecordingServiceOptions) {
     return { deleted: true };
   }
 
+  // Scan at startup and again with the hourly maintenance pass, one bounded page per media sweep.
+  let checkFinalizers = true;
+  let finalizerCursor: RecordingCursor | undefined;
+  async function recoverFinalizer(recording: RecordingRecord) {
+    if (!tasks || !recording.task) return;
+    const earlier = await tasks.get(recording.task);
+    if (!earlier || earlier.workspace !== recording.workspace || earlier.kind !== FINALIZE_KIND || earlier.state !== "done" || earlier.actor.kind !== "person") return;
+    const output = earlier.output;
+    if (!output || typeof output !== "object" || !("state" in output) || (output.state !== "starting" && output.state !== "recording")) return;
+
+    // Older stops could commit a task against a capturing recording. Continue only the prematurely completed task under its original principal.
+    const task = randomUUID();
+    await repository.atomically(async (store) => {
+      if (!await changed(store, { ...recording, task, revision: recording.revision + 1, updatedAt: now() }, recording.revision)) return;
+      const replacement = await tasks.enqueue(FINALIZE_KIND, { recording: recording.id }, system(recording.workspace), { id: task, like: earlier.id, priority: "interactive" });
+      // If retention removed the receipt, enqueue would fall back to the caller. Roll back rather than run as the sweeper.
+      if (replacement.actor.kind !== earlier.actor.kind || replacement.actor.id !== earlier.actor.id) throw new Error("The original recording task is no longer available.");
+    });
+  }
+
   /** Removes what passed the organization's retention (RTC-042): `recording.retentionDays`, unset keeps everything. */
   async function retain() {
+    checkFinalizers = true;
     for (const workspace of await repository.workspaces()) {
       const days = await configuration.value<number>("recording.retentionDays", placesOf(workspace));
       if (!days) continue;
@@ -670,6 +691,13 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   async function sweep() {
     for (const recording of await repository.inStates(inProgress, 200)) await follow(recording.workspace, recording.id);
+    if (!tasks || !checkFinalizers) return;
+    const page = await repository.inStates(["finalizing"], 200, finalizerCursor);
+    for (const recording of page) {
+      await recoverFinalizer(recording).catch((error) => log(error, "Reconciling a recording finalizer failed"));
+    }
+    checkFinalizers = page.length === 200;
+    finalizerCursor = checkFinalizers ? page.at(-1) : undefined;
   }
 
   return {

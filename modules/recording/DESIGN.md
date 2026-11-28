@@ -44,6 +44,8 @@ flowchart LR
 | Lifecycle | `server/service.ts` | The owner deletes; `recording.retentionDays` removes what ended longer ago, hourly. The row stays, marked deleted, and its bytes go once it no longer names them (RTC-042) |
 | Meet | `modules/meet/client/Recording.tsx` | The pill everyone in a recorded call sees, the Recording panel where a host starts and stops it behind the two dialogs Google Meet shows, and a meeting's recordings in its details, playable by whoever may read them |
 
+After an upgrade the recording sweep checks finalizing recordings in bounded pages. Older versions could leave one linked to a completed finalizer that saw capture still in progress. When that receipt survives, the sweep continues the task with its original principal, grant and scopes, committing the replacement task and recording revision together. The hourly maintenance pass repeats the check. A missing receipt leaves the recording untouched. The usual finalizer reports a lost recorder session as failed and verifies any audio or video it can still retrieve.
+
 ### Capabilities and events
 
 | Capability | Kind | Answers |

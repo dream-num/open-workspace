@@ -4,6 +4,16 @@
  * page of the workspace and what to call the way back. It grants nothing: the page it leads to checks access again.
  */
 
+/** Stable workspace locations used by an app and by a person entering it from another organization. */
+export const conversationRoute = (id: string) => `/chat/c/${encodeURIComponent(id)}`;
+export const documentRoute = (id: string) => `/file/${encodeURIComponent(id)}`;
+
+/** The catalog uses the original opaque id. An old link may contain a literal percent sign. */
+export function fileIdInRoute(segment: string) {
+  try { return decodeURIComponent(segment); }
+  catch { return segment; }
+}
+
 /** What the way back is called: "Back to thread", "Back to conversation", or "Back". */
 export const returnLabels = ["thread", "conversation", "page"] as const;
 export type ReturnLabel = (typeof returnLabels)[number];

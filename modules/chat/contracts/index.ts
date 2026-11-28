@@ -1,4 +1,5 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
+import { conversationRoute } from "@open-workspace/core/navigation";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { answerKeptReasons, chatTaskStates, type AnswerKept, type ChatTaskState } from "@open-workspace/core/mention-task";
 import type { Mention } from "./text.ts";
@@ -331,7 +332,7 @@ export interface ChatLink { conversation: string; thread?: string; message?: str
 
 /** The page's address of a conversation, a thread, or a message in either. */
 export function chatRoute(link: ChatLink) {
-  const parts = ["/chat/c", encodeURIComponent(link.conversation)];
+  const parts = [conversationRoute(link.conversation)];
   if (link.thread) parts.push("t", encodeURIComponent(link.thread));
   if (link.message) parts.push("m", encodeURIComponent(link.message));
   return parts.join("/");

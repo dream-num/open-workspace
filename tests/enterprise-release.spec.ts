@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -227,8 +227,6 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await expect(laptop.locator(".save-status")).toContainText("Saved to Drive", { timeout: 60_000 });
 
     // operations.md section 2: the backup, taken while the server runs, encrypted with the customer's key, and checked.
-    const dumpable = !postgres || (() => { try { execFileSync("pg_dump", ["--version"]); return true; } catch { return false; } })();
-    test.skip(!dumpable, "PostgreSQL's client tools (pg_dump) are not installed here: the backup cannot be taken.");
     const key = join(places.backups, "backup.key");
     await writeFile(key, randomBytes(32).toString("base64"), { mode: 0o600 });
     const set = join(places.backups, "workspace-eat-01");

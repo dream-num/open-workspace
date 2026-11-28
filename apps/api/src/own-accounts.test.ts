@@ -529,6 +529,16 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
       return JSON.parse(call.body.result.content[0].text);
     };
     assert.deepEqual(await readArrival(), { workspace: "default", destination: doc });
+    assert.deepEqual(await ok("organization.invitation.enter", { destination: onceShared }, newSession), { workspace: "default" });
+    const beforeEntry = await ok("admin.event.list", { type: "organization.invitation.entered", limit: 100 });
+    assert.equal(beforeEntry.filter((event: { type: string }) => event.type === "organization.invitation.entered").length, 0);
+    assert.deepEqual(await ok("organization.invitation.enter", { destination: doc }, newSession), { workspace: "default", destination: doc });
+    const entered = await server.mcp("tools/call", { name: "organization_invitation_enter", arguments: { destination: doc } }, newSession);
+    assert.deepEqual(JSON.parse(entered.body.result.content[0].text), { workspace: "default", destination: doc });
+    const arrivals = (await ok("admin.event.list", { type: "organization.invitation.entered", limit: 100 })) as { type: string; subject: string; data: object }[];
+    const marked = arrivals.filter(e => e.type === "organization.invitation.entered");
+    assert.equal(marked.length, 1);
+    assert.deepEqual(marked[0].data, { member: marked[0].subject });
     await ok("drive.access.revoke", { id: doc.id, subject: { kind: "members" } });
     assert.deepEqual(await readArrival(), { workspace: "default" });
     await ok("drive.access.grant", { id: doc.id, subject: { kind: "members" }, role: "viewer" });

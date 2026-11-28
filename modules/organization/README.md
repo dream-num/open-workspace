@@ -50,3 +50,5 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 
 
 The new account created through an invitation reaches a short welcome. `organization.invitation.arrival` reads only that caller's current membership, and checks document or Chat access when they enter the workspace. A missing destination leads home. The invitation and the welcome confer no resource access.
+
+On entry to an accepted partner document or Chat space, an idempotent event identifies the member. The inviter’s opted-in agent can check the private pair and its still-shared destination to offer a joint to-do. The event carries no destination or inviter.

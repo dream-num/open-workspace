@@ -5,7 +5,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  administers, createInvitationInput, DOMAIN, domainOf, groupMembersVisibilities, invitationArrival, joinPolicies, verificationRecord, workspaceRoles,
+  administers, createInvitationInput, DOMAIN, domainOf, enterInvitation, groupMembersVisibilities, invitationArrival, invitationEntered, joinPolicies, verificationRecord, workspaceRoles,
   type CreateInvitationInput, type GroupMembersVisibility, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -13,7 +13,9 @@ import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
-import { invitationDestinations } from "./destinations.ts";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { invitationDestinations, partnerAccess } from "./destinations.ts";
 import { DIRECTORY, type AgentSource, type SharedPlaces } from "@open-workspace/server-core/directory";
 import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
@@ -23,7 +25,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
-import { ORGANIZATION_REPOSITORY, type OrganizationRepository } from "./repository.ts";
+import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
 /*
  * Organizations and who belongs to them (W4; ID-01, ID-02, ID-03, ID-06, AUTH-01). An account is a person; a
@@ -139,6 +141,10 @@ export async function cancelWaiting(tasks: Tasks, workspace: string, userId: str
   return cancelled;
 }
 
+function acceptedPartner(invitation: Pick<InvitationFor, "id" | "invitedBy" | "destination">): AcceptedDestination | undefined {
+  return invitation.destination && { ...invitation.destination, inviter: invitation.invitedBy, receipt: `partner-entered:${invitation.id}` };
+}
+
 async function memberArrival(repository: OrganizationRepository, context: ExecutionContext, mayOpen?: ReturnType<typeof invitationDestinations>) {
   if (!mayOpen) return;
   const destination = await repository.arrival(context.workspace, context.actor.id);
@@ -148,7 +154,7 @@ async function memberArrival(repository: OrganizationRepository, context: Execut
 export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined,
   /** Whose verified address an address is: the accounts module answers it (`ACCOUNT_ADDRESSES`), looked up when used. */
   addresses: () => AccountAddresses | undefined = () => undefined,
-  mayOpen?: ReturnType<typeof invitationDestinations>): Memberships {
+  mayOpen?: ReturnType<typeof invitationDestinations>, stillReads?: ReturnType<typeof partnerAccess>): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
@@ -181,7 +187,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return found;
     },
     admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
-      const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: InvitationDestination) => {
+      const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: AcceptedDestination) => {
         if (await store.member(workspace, user.id)) return false;
         await store.putMember(workspace, user.id, as, "active", source, now, destination);
         await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
@@ -194,7 +200,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       if (emailVerified && user.email) {
         for (const invitation of await store.invitationsFor(user.email, now)) {
-          await join(invitation.workspace, invitation.role, "invitation", invitation.destination);
+          await join(invitation.workspace, invitation.role, "invitation", acceptedPartner(invitation));
           await store.removeInvitation(invitation.id);
         }
         const held = await store.domain(domainOf(user.email) ?? "");
@@ -215,7 +221,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       if (!accept) return undefined;
       const existing = await store.member(invitation.workspace, user.id);
       if (!existing) {
-        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, invitation.destination);
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
         await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
       }
       const joined = await store.member(invitation.workspace, user.id);
@@ -224,6 +230,20 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
         ...(!existing && invitation.destination ? { invitationDestination: invitation.destination } : {}) };
     }),
     arrival: context => memberArrival(repository, context, mayOpen),
+    async partnerForWork(workspace, invitee, arrivalEvent) {
+      const accepted = await repository.acceptedDestination(workspace, invitee);
+      if (!accepted?.inviter || accepted.receipt !== arrivalEvent || accepted.inviter === invitee || !stillReads) return;
+      const people = await repository.members(workspace, [invitee, accepted.inviter]);
+      const partner = people.find(person => person.userId === invitee && person.state === "active");
+      const inviter = people.find(person => person.userId === accepted.inviter && person.state === "active");
+      if (!partner || !inviter) return;
+      const destination = { type: accepted.type, id: accepted.id };
+      for (const member of [partner, inviter]) {
+        const context = { ...own({ id: member.userId, name: member.name }, workspace), role: member.role };
+        if (!await stillReads(context, destination)) return;
+      }
+      return { inviter: inviter.userId, destination };
+    },
     groupExists: async (workspace, groupId) => Boolean(await repository.group(workspace, groupId)),
     administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
@@ -241,7 +261,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       const invitation = await store.takeInvitationByLink(tokenHash, now);
       if (!invitation) return undefined;
       if (!await store.member(invitation.workspace, user.id)) {
-        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, invitation.destination);
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, acceptedPartner(invitation));
         await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
       }
       const joined = await store.member(invitation.workspace, user.id);
@@ -264,6 +284,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   /** Mail the workspace sends, where it can: an invitation's link goes out by it. */
   mail?: OutboundMail;
   mayOpen?: ReturnType<typeof invitationDestinations>;
+  entered?: (context: ExecutionContext, receipt: string) => Promise<void>;
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
@@ -296,6 +317,15 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     }, async (_input, context) => {
       const destination = await memberArrival(repository, context, options.mayOpen);
       return { workspace: context.workspace, ...(destination && { destination }) };
+    }),
+    capability<{ destination: InvitationDestination }>({
+      ...command, ...directory, ...enterInvitation, idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "organization.member" }],
+    }, async ({ destination }, context) => {
+      const accepted = await repository.acceptedDestination(context.workspace, context.actor.id);
+      if (!accepted || accepted.type !== destination.type || accepted.id !== destination.id || !await options.mayOpen?.(context, destination)) return { workspace: context.workspace };
+      if (accepted.receipt) await options.entered?.(context, accepted.receipt);
+      return { workspace: context.workspace, destination: { type: accepted.type, id: accepted.id } };
     }),
     capability<Record<string, never>>({
       ...query, ...directory, id: "organization.organization.get", acts: [{ act: "read", resource: "organization.organization" }],
@@ -626,9 +656,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [CAPABILITIES, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
+    optional: [CAPABILITIES, CONFIGURATION, { ...AUTHORIZATION, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
     events: [
-      ...Object.values(groupAdminEvents),
+      ...Object.values(groupAdminEvents), invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -666,7 +696,9 @@ export const organization: ServerModule = {
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
     const mayOpen = invitationDestinations(services.find(CAPABILITIES), () => services.find(DOCUMENTS));
-    services.provide(MEMBERSHIPS, membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen));
+    const stillReads = partnerAccess(() => services.find(DOCUMENTS), () => services.find(AUTHORIZATION), async workspace =>
+      await services.find(CONFIGURATION)?.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []);
+    services.provide(MEMBERSHIPS, membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads));
     // A member suspended or removed takes the work they left waiting with them (ENT-012): conversions, exports and
     // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
     const tasks = services.find(TASKS);
@@ -716,6 +748,7 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts }), ...directory] };
+    const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts, entered }), ...directory] };
   },
 };

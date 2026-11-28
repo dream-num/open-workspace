@@ -35,6 +35,8 @@ test("the speech source ties bytes and the first valid packet to one authorized 
     { track: "mic", endpoint: "endpoint1", object: "mic.ogg", offsetMs: 180, durationMs: 1000 }] });
   await assert.rejects(f.source.read(context, "rec", 4, "mic", signal), /source recording changed/i);
   await assert.rejects(f.source.read(context, "rec", 5, "screen", signal), /not available/);
+  await assert.rejects(f.source.read(context, "rec", undefined as unknown as number, "mic", signal), { code: "invalid_input" });
+  await assert.rejects(f.source.authorize(context, "rec", Number.NaN), { code: "invalid_input" });
   assert.equal(f.opens(), 0);
   assert.deepEqual(await f.source.read(context, "rec", 5, "mic", signal), f.stored);
   f.serve(Buffer.alloc(f.stored.length));

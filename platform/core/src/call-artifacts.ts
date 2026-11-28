@@ -75,11 +75,11 @@ function object(properties: Record<string, JsonSchema>, required: string[] = Obj
 }
 /** The native document is made from this checked source; no meeting text travels in a queued command. */
 export const minutesDocumentCommand = {
-  id: "office.document.fromMinutes",
-  input: { ...object({ summary: { ...id, maxLength: 256 }, expectedRevision: { type: "integer", minimum: 1 } }), additionalProperties: false },
+  id: "office.minutes.create",
+  input: { type: "object", properties: { summary: { ...id, maxLength: 256 }, expectedRevision: { type: "integer", minimum: 1 } }, required: ["summary", "expectedRevision"], additionalProperties: false },
   output: object({ file: id }),
 } as const;
-export interface MinutesDocumentRequest { summary: string; expectedRevision: number }
+export type MinutesDocumentRequest = { summary: string; expectedRevision: number };
 
 const array = (items: JsonSchema) => ({ type: "array", items });
 const resource = object({ workspace: id, type: id, id, source: object({ connection: id, id }) }, ["workspace", "type", "id"]);

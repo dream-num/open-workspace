@@ -792,3 +792,95 @@ copilotScenario("a worker-only process leaves an API's waiting conversation acti
   assert.equal((await api.capability("workspace.request.decide", { id: waiting.ask!.id, decision: "decline" })).status, 200);
   assert.equal((await until(api, start.body.id, ended)).state, "done");
 });
+
+copilotScenario("SUT-07: setup proposes each group and invitation separately under the administrator's name", async (context, db) => {
+  const server = await localServer(context, db);
+  await connect(server);
+  const ok = async (id: string, input: object = {}) => {
+    const answer = await server.capability(id, input);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body;
+  };
+  const groups = ["Sales", "Support"];
+  const addresses = Array.from({ length: 5 }, (_, i) => `member-${i + 1}@example.test`);
+  const acts = [
+    ...groups.map(name => ({ name: "organization_group_save", arguments: { name } })),
+    ...addresses.map(email => ({ name: "organization_invitation_create", arguments: { email } })),
+  ];
+  const marker = "private-setup-form-value";
+  const surface = envelope("admin", "admin.setup", [], { surfaceId: "#/setup/" + marker, viewState: { typed: marker } });
+  await script([{ toolCalls: acts }, { text: "Created the groups and invited the five people." }]);
+  const started = await ok("copilot.run.start", { prompt: "Create Sales and Support and invite the listed five people.", context: surface });
+  const decisions: string[] = [];
+  const saved = async () => {
+    const teams = await ok("organization.group.list") as { name: string }[];
+    const invited = await ok("organization.invitation.list") as { email: string }[];
+    return [teams.map(group => group.name).filter(name => groups.includes(name)).sort(), invited.map(invite => invite.email).sort()];
+  };
+  for (const [i, act] of acts.entries()) {
+    const run = await until(server, started.id, view => ended(view) || Boolean(view.ask && !decisions.includes(view.ask.id)));
+    assert.equal(run.state, "waiting", JSON.stringify(run));
+    assert.equal(run.ask.capability, act.name.replaceAll("_", "."));
+    assert.deepEqual(run.ask.input, act.arguments);
+    assert.deepEqual(await saved(), [groups.slice(0, i), addresses.slice(0, Math.max(0, i - groups.length))]);
+    decisions.push(run.ask.id);
+    await ok("workspace.request.decide", { id: run.ask.id, decision: "approve" });
+  }
+  assert.equal((await until(server, started.id, ended)).state, "done");
+  assert.deepEqual(await saved(), [groups, addresses]);
+  const changes = (await Promise.all(["organization.group.save", "organization.invitation.create"].map(capability =>
+    ok("admin.audit.list", { capability })))).flat().filter(entry => entry.outcome === "done");
+  assert.deepEqual(changes.map(entry => entry.operation.confirmedBy).sort(), [...decisions].sort());
+  assert.ok(changes.every(entry => entry.actor.id === changes[0].actor.id && entry.actor.agent));
+  const requests = await asked();
+  const system = String(requests[0].messages[0].content);
+  assert.match(system, /copilot.agentWakeMinutes/);
+  assert.match(system, /"source": "default"/);
+  assert.doesNotMatch(JSON.stringify(requests), new RegExp(marker + "|stub-key-for-tests"));
+  assert.ok(!requests[0].tools.includes("ask_for_plan"));
+  assert.ok(!requests[0].tools.includes("workspace_request_decide"));
+  assert.equal((await server.capability("copilot.run.start", { prompt: "Continue", session: started.session })).status, 409);
+});
+
+copilotScenario("SUT-07: setup reads the organization's safe settings and a declined change leaves them alone", async (context, db) => {
+  const server = await localServer(context, db, MODULES + ",notifications");
+  await connect(server);
+  const key = "notifications.retentionDays";
+  const markers = ["private-free-form-value", "private-push-key"];
+  const fields = ["notifications.apns.keyId", "notifications.apns.key"];
+  for (const [index, field] of fields.entries()) {
+    assert.equal((await server.capability("admin.setting.change", { key: field, value: markers[index], expectedVersion: 0 })).status, 200);
+  }
+  const configured = await server.capability("admin.setting.change", { key, value: 19, expectedVersion: 0 });
+  assert.equal(configured.status, 200, JSON.stringify(configured.body));
+  const surface = envelope("admin", "admin.setup", []);
+  const tools = [
+    { name: "admin_setting_list", arguments: { scope: "organization" } },
+    { name: "organization_invitation_create", arguments: { email: "member@example.test", link: true } },
+    { name: "admin_setting_change", arguments: { key: fields[1], value: "replacement", expectedVersion: 1 } },
+    { name: "admin_setting_change", arguments: { key, value: 14, expectedVersion: 1 } },
+  ];
+  await script([{ toolCalls: tools }, { text: "Kept the current setting." }]);
+  const run = (await server.capability("copilot.run.start", { prompt: "Review our notification policy.", context: surface })).body;
+  const question = await until(server, run.id, view => ended(view) || view.state === "waiting");
+  assert.equal(question.state, "waiting", JSON.stringify(question));
+  assert.deepEqual(question.ask.input, tools[3].arguments);
+  assert.equal((await server.capability("workspace.request.decide", { id: question.ask.id, decision: "decline" })).status, 200);
+  const finished = await until(server, run.id, ended);
+  assert.deepEqual(finished.steps.map((step: { outcome: string }) => step.outcome), ["done", "failed", "failed", "declined"]);
+  const settings = (await server.capability("admin.setting.list", { scope: "organization" })).body;
+  assert.equal(settings.find((setting: { key: string }) => setting.key === key).effective.value, 19);
+  assert.equal((await server.capability("organization.invitation.list")).body.length, 0);
+  const requests = await asked();
+  const system = String(requests[0].messages[0].content);
+  const snapshot = JSON.parse(system.split("<context>")[1].split("</context>")[0]).view.settings as { key: string; value?: unknown; set?: boolean; source: string; label: string; description: string }[];
+  const policy = snapshot.find(setting => setting.key === key)!;
+  assert.deepEqual([policy.label, Boolean(policy.description), policy.value, policy.source], ["Days notifications are kept", true, 19, "organization"]);
+  for (const field of fields) {
+    const shown = snapshot.find(setting => setting.key === field)!;
+    assert.deepEqual([shown.set, "value" in shown, shown.source], [true, false, "organization"]);
+  }
+  for (const marker of markers) assert.ok(!JSON.stringify(requests).includes(marker));
+  const outside = await server.mcp("tools/call", { name: "copilot_run_start", arguments: { prompt: "Open setup help", context: surface } });
+  assert.equal(outside.result?.isError, true, "outside callers cannot open the administrator's in-person conversation");
+});

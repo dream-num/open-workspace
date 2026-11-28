@@ -601,6 +601,8 @@ export default {
   "workspace.draft.review": "Review",
   "workspace.draft.discard": "Discard",
   "workspace.draft.copyName": "{name} (my changes)",
+  "workspace.setup.tabSteps": "Steps",
+  "workspace.setup.tabHelp": "Ask the agent",
   "workspace.setup.title": "Set up Open Workspace",
   "workspace.setup.steps": "Steps of the set-up",
   "workspace.setup.insecureMedia": "This browser blocks the camera and microphone at this address. Open the workspace over trusted HTTPS to use them.",

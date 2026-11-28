@@ -32,6 +32,8 @@ Each is changed with `capability:admin.setting.change` from the version read; a 
 4. **Bounds**: `setting:copilot.maxTurns` (10 model calls while answering one prompt, as the OpenAI Agents SDK's `max_turns`; an organization may lower it) and `setting:copilot.retentionDays` (548 days a conversation is kept after its last turn, the 18 months Google keeps Gemini Apps activity). Shortening the retention deletes older conversations: ask first, saying how many days.
 5. **Reading aloud**: `setting:copilot.readAloud`, whether each new answer is read aloud as it arrives, by the organization's speech model or the device's voice. Off unless a person turns it on; the voice and the length are the skill `admin-voice`.
 
+During first set-up, an administrator who chooses to keep their agent's identity finishes the introduction with `capability:copilot.setup.finish`. This updates the organization's checklist. It preserves the agent's name, face, rules and enabled skills.
+
 ## Outside the workspace
 
 Nothing.

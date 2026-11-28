@@ -7,9 +7,10 @@ import { mentionTaskCapabilities } from "@open-workspace/core/mention";
 import type { MentionTaskView } from "@open-workspace/core/mention-task";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { ResourceRef } from "@open-workspace/core/resource";
+import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  AUTONOMOUS_USE, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  AUTONOMOUS_USE, SETUP_CONTEXT, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
@@ -24,6 +25,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import type { Profiles } from "./profile.ts";
+import { checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
 import { instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import { serverSkillsForRun, type Skills } from "./skills.ts";
@@ -137,6 +139,8 @@ interface Live {
   answer?: { given: boolean; value?: unknown };
   /** Whether the run is its person's conversation with their agent, there and then: `talksWithItsPerson` when it started. */
   conversation?: true;
+  /** Organization settings visible to the administrator in a setup conversation. */
+  setup?: SetupSettings;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -371,7 +375,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // their apps out.
     const first = (entry: CatalogEntry) => entry.administrative ? (named(entry) ? 4 : 5)
       : entry.id === "workspace.skills.get" || entry.module === module ? 0 : offered.length > MAX_TOOLS && named(entry) ? 1 : entry.module === "drive" ? 2 : 3;
-    const outside = await outsideTools(registry, catalog, acting(live), keep, connector);
+    const outside = live.setup ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       ...(as ? { request: as.request, title: as.title } : {}),
@@ -383,7 +387,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
           const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
-          const context = confirmsChanges(live, entry) ? askFirst(called, UNSIGNED_SPEAKER) : called;
+          if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
+          const context = live.setup && (entry.effect !== "none" || entry.openWorld)
+            ? askFirst(called, "Every change in setup needs your confirmation.")
+            : confirmsChanges(live, entry) ? askFirst(called, UNSIGNED_SPEAKER) : called;
           request = context.requestId;
           // What the agent may do during this call is read before it, outside any module's transaction (WA1). The
           // same holds again after its person approved it, for what may have changed while they decided.
@@ -426,6 +433,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           if (live.background && entry.effect !== "none") {
             await options.work?.record(live.base, { capability: entry.id, effect: entry.effect, outcome: "done", source: live.background.source, run: live.record.id, request, input, output }).catch(() => undefined);
           }
+          if (live.setup && entry.id === "admin.setting.list") {
+            live.setup = setupSettings(output);
+            return { text: clip(JSON.stringify(live.setup), TOOL_TEXT), isError: false };
+          }
+          if (live.setup && (entry.oneTimeResult || entry.id === "admin.setting.change")) return { text: "The confirmed operation completed.", isError: false };
           return { text: clip(JSON.stringify(output ?? null), TOOL_TEXT), isError: false };
         } catch (error) {
           forgetTaskReads(live.record);
@@ -675,6 +687,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       live.role = there.role;
     }
+    if (live.setup && !administratorsOwnAgent(acting(live))) return { allow: false, outcome: "refused", reason: "You no longer administer this organization." };
     if (live.mention?.connector !== undefined) await requireMentionConnector(registry, live.mention.connector, acting(live));
     const { target } = live.record;
     if (target && tool.effect !== "none" && namesTarget(target, input)) {
@@ -879,7 +892,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // A retry can find the same task without mixing it with an ordinary conversation.
       if (input.session && /^(mention|own)-/.test(input.session)) throw new WorkspaceError("invalid_input", "This conversation is reserved for a task.");
       const sessionId = mention ? taskSession(mention) : input.session ?? randomUUID();
-      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(input.context, context) : undefined;
+      const setup = input.context?.providerId === SETUP_CONTEXT;
+      if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
+        throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
+      const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
+      if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
@@ -910,6 +927,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         const found = await store.session(context.workspace, sessionId);
         if (found && (mention || found.user !== context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
         const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];
+        const firstContext = turns[0]?.context;
+        if (turns.length && setup !== Boolean(firstContext && "providerId" in firstContext && firstContext.providerId === SETUP_CONTEXT))
+          throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
         await store.putSession({ ...session, updatedAt: at });
@@ -938,13 +958,17 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used });
       try {
         const { maxTurns } = await options.settings(context);
-        const tools = await toolsFor(live, resolved?.moduleId);
+        if (setup && resolved) {
+          live.setup = await readSetupSettings(registry, acting(live));
+          resolved.viewState = { settings: live.setup };
+        }
+        const tools = await toolsFor(live, resolved?.moduleId, setup ? setupTool : undefined);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        if (!mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
+        if (!setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: connectorMention ? [] : await options.agents.remembered(context) } : undefined;
         const system = [
-          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention),
+          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention, setup),
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           skillsBlock(chosen?.applied ?? [], context.actor.name),
           serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),

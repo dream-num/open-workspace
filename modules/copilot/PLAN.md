@@ -165,6 +165,13 @@ Needs: G3, G4, C1. Requirements: GLB-051, GLB-052.
 
 Left for G10: the support matrix's line for Copilot's languages of time, and more languages than English and Chinese.
 
+## FR2: Meeting the administrator's agent
+
+- [x] Show the current identity and face in the set-up when Copilot is installed. Keep it through the checklist capability or leave the step for later. Exercise both database adapters, HTTP, MCP, the CLI and the browser.
+- [x] Reuse the shape, body and eyes controls from My agent in the setup step. Preview a change, draw a face at random, reset, discard or keep it. A stale save reloads the current identity.
+- [ ] Hold the three-exchange introduction and offer proactive mode, skills and the organization's limits.
+- [x] Offer the optional set-up conversation with organization settings and a confirmation for each proposed change. SUT-07 runs through the API on both databases and in Chrome in `tests/setup-conversation.spec.ts`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

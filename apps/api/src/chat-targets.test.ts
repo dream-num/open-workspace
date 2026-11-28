@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
@@ -54,17 +54,39 @@ function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const slackTexts: string[] = [];
+  const uploads: Buffer[] = [];
+  const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
+  let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
     // A Slack Connect channel, and a channel of another team, which a link to this workspace's address name may still reach.
     { id: "C0PARTNER", name: "sales-partners", is_ext_shared: true }, { id: "C0ELSEWHR", name: "elsewhere", context_team_id: "T0OTHER" }]
     .map(channel => ({ context_team_id: "T0UNIVER", is_ext_shared: false, ...channel }));
   const answer = (status: number, body: unknown = "") => Promise.resolve({ status, body: typeof body === "string" ? body : JSON.stringify(body) });
-  const transport: GuardedOutsideTransport = async ({ url, body, headers }) => {
+  const transport: GuardedOutsideTransport = async ({ url, body, headers, upload }) => {
     const address = new URL(url);
+    if (address.hostname === "files.slack.com") {
+      assert.equal(headers.authorization, undefined);
+      assert.ok(upload);
+      const chunks: Uint8Array[] = [];
+      for await (const bytes of upload.bytes) chunks.push(bytes);
+      const copy = Buffer.concat(chunks);
+      assert.equal(copy.length, upload.size);
+      assert.equal(createHash("sha256").update(copy).digest("hex"), upload.sha256);
+      uploads.push(copy);
+      if (onUpload) { const run = onUpload; onUpload = undefined; await run(); }
+      return answer(200, "OK");
+    }
     if (address.hostname === "slack.com") {
       assert.equal(headers.authorization, `Bearer ${BOT_TOKEN}`);
       const method = address.pathname.slice("/api/".length);
+      if (method === "files.getUploadURLExternal") {
+        const data = new URLSearchParams(body);
+        assert.equal(data.get("filename"), "Figures.bin");
+        const id = `FTEST${uploads.length}`;
+        return answer(200, { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` });
+      }
+      if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
@@ -93,11 +115,11 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, slackTexts, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
+  return { transport, removed, posts, slackTexts, uploads, sharedFiles, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BAT-04 webhook targets only send, report a removed webhook in words and never show their address; app targets from a link or by name, over HTTP and MCP`,
+  test(`${engine}: BAT-01, BAT-02, BAT-04 and BAT-08: native and outside forwarding, permitted file copies and private target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
@@ -314,6 +336,40 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await flush();
       assert.equal(((await tasks.get(waiting.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
       assert.equal(stand.slackTexts.filter(text => text.includes("For this quarter")).length, 1);
+      // BAT-02: only explicitly allowed byte copies leave. Every other selected recipient keeps a protected link.
+      const bytes = Buffer.from([0, 255, 1, 254, 4, 0]);
+      const started = await ws.call("POST", "/workspace-api/uploads", { name: "Figures.bin", mediaType: "application/octet-stream", size: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex") }, grace);
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+      const uploaded = await ws.server.app.inject({ method: "PATCH", url: started.body.url, payload: bytes, headers: { ...grace,
+        host: "workspace.example.test", "content-type": "application/offset+octet-stream", "upload-offset": "0" } });
+      assert.equal(uploaded.statusCode, 200, uploaded.body);
+      const attachment = started.body.fileId as string;
+      const withFile = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: "Review this file", files: [attachment] }, grace);
+      const selective = { conversation: graceRoom.id, message: withFile.id, recipients: [
+        { recipient: { kind: "target", id: channel.id }, copies: [attachment] }, { recipient: { kind: "me" } },
+      ] };
+      const inspect = () => ok<ForwardPreview>("chat.forward.preview", selective, grace);
+      assert.equal((await inspect()).destinations[0].refusal, "copyPolicy");
+      await ok("admin.setting.change", { key: "chat.forward.copyTargets", value: [channel.id], expectedVersion: 0 });
+      await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: bytes.length - 1, expectedVersion: 0 });
+      assert.equal((await inspect()).destinations[0].refusal, "copyPolicy");
+      await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: bytes.length, expectedVersion: 1 });
+      const ready = await inspect();
+      assert.deepEqual(ready.destinations.map(view => view.files[0].mode), ["copy", "link"]);
+      const sendCopy = (operation: string) => ok<ForwardReceipt>("chat.message.forward", { ...selective, preview: ready.preview, operation }, grace);
+      const sentCopy = await sendCopy("actual-byte-copy");
+      await flush();
+      assert.deepEqual((await tasks.get(sentCopy.deliveries[0].task!))?.output, { sent: true });
+      assert.deepEqual(stand.uploads, [bytes]);
+      assert.equal(stand.sharedFiles.length, 1);
+      assert.deepEqual(stand.sharedFiles[0].files, [{ id: "FTEST0", title: "Figures.bin" }]);
+      assert.deepEqual(await sendCopy("actual-byte-copy"), sentCopy);
+      const heldCopy = await sendCopy("withdraw-byte-copy");
+      stand.afterUpload(async () => { await ok("admin.setting.change", { key: "chat.forward.copyTargets", value: [], expectedVersion: 1 }); });
+      await flush();
+      assert.equal(((await tasks.get(heldCopy.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.sharedFiles.length, 1, "revoking copy access during private upload prevents sharing it with the channel");
       // An installation turned off takes its targets out of the picker.
       await ok(installations.update.id, { id: installation, state: "off" });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales"));

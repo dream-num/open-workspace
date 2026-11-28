@@ -11,7 +11,7 @@ import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { ruleActorId, type ChatForwardDispatch, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
+import { ruleActorId, type ChatForwardDispatch, type ChatForwardFile, type ChatForwardReview, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
@@ -237,6 +237,38 @@ export function chatTargets(chat: ChatTargetServices) {
     }
   }
 
+  async function sendFiles(as: ExecutionContext, row: StoredTarget, review: ChatForwardReview, text: string, files: ChatForwardFile[]): Promise<TargetSent> {
+    const api = platforms.get(row.platform)?.conversations?.files;
+    const installation = row.installation && await repository.installation(as.workspace, row.installation);
+    if (!api || !installation || !row.conversation || installation.state !== "active") return failure("connection_off");
+    const staged: { id: string; title: string }[] = [];
+    try {
+      for (const file of files) {
+        const slot = await sender.ask(installation, api.begin(file.name, file.size), api.slot);
+        if ("kind" in slot) return failure("unknown");
+        if ("failed" in slot) return failure(targetFailureOf(slot.failed));
+        const uploaded = await transport({ method: "POST", url: slot.url, headers: { "content-type": "application/octet-stream" }, body: "",
+          upload: { size: file.size, sha256: file.sha256, bytes: await file.open() }, timeoutMs: ATTEMPT_TIMEOUT });
+        if (uploaded.status !== 200) return failure(uploaded.status === 429 ? "rate_limited" : "unreachable");
+        staged.push({ id: slot.id, title: file.name });
+      }
+      // Only completion shares the files. A target edit, lost role or revoked Drive permission while uploading stops here.
+      const current = await targets.get(as.workspace, row.id);
+      const roles = await chat.memberships?.roles?.(as.workspace, [as.actor.id]);
+      const role = roles?.get(as.actor.id);
+      if (!current || current.updatedAt !== row.updatedAt || !role || role === "guest" || !await usable(current)) return failure("not_allowed");
+      const ready = await chat.forward?.()?.resolve({ ...as, role }, row.id, review);
+      if (!ready || ready.text !== text || ready.files?.length !== files.length) return failure("not_allowed");
+      const live = await repository.installation(as.workspace, installation.id);
+      if (!live || live.state !== "active") return failure("connection_off");
+      const result = await sender.ask(live, api.complete(row.conversation, staged, text), api.completed);
+      return "kind" in result ? failure("unknown") : "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true };
+    } catch (error) {
+      if (error instanceof RetryLater || error instanceof WorkspaceError && error.code === "rate_limited") return failure("rate_limited");
+      return failure("unreachable");
+    }
+  }
+
   function testText(as: ExecutionContext, row: StoredTarget) {
     const catalog: Record<string, string> = as.localization?.uiLocale === "zh-CN" ? chinese : english;
     return (catalog["identity.platformTarget.test"] ?? english["identity.platformTarget.test"]).replace("{target}", targetName(displayOf(row)));
@@ -273,14 +305,17 @@ export function chatTargets(chat: ChatTargetServices) {
       if (!row) return finish(failure("removed"));
       if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return finish(failure("not_allowed"));
       if (!await usable(row)) return finish(failure(row.tested?.why === "removed" ? "removed" : "connection_off"));
+      let files: ChatForwardFile[] | undefined;
       if (delivery) {
         if (!review) return finish(failure("not_allowed"));
         const verified = await chat.forward?.()?.resolve(context, id, review);
         if (!verified) return finish(failure("not_allowed"));
         text = verified.text;
+        files = verified.files;
         await saveCheckpoint({ delivery });
       }
-      const result = await send(context, row, text);
+      const result: TargetSent & { retryAfterMs?: number } = files?.length && review
+        ? await sendFiles(context, row, review, text, files) : await send(context, row, text);
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);

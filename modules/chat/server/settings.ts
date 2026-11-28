@@ -1,4 +1,4 @@
-import { historyPolicy, VOICE_MESSAGE_SECONDS, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
+import { forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS, type HistoryMode, type HistoryPolicy } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
 import type { MatrixSettings } from "./providers/matrix.ts";
@@ -58,6 +58,10 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many days messages of spaces are kept; 0 keeps them, Google Workspace's default (CHAT-071). Older ones are removed for everyone." }),
   setting({ key: "chat.messages.perMinute", type: "integer", default: 60, minimum: 1, narrows: true, label: "Messages a minute",
     description: "How many messages one person may send in a minute (CHAT-015): 60, the Google Chat API's limit of writes a minute in a space." }),
+  setting({ key: forwardCopySettings.targets, type: "list", default: [], label: "Outside targets allowed to receive file copies",
+    description: "List allowed workspace target ids, or * for all configured targets. An empty list keeps files as protected Drive links." }),
+  setting({ key: forwardCopySettings.maxBytes, type: "integer", default: 0, minimum: 0, label: "Largest forwarded file copy in bytes",
+    description: "Set a positive byte limit to allow file copies for the organization's selected targets. Zero keeps files as links." }),
   setting({ key: "chat.voiceMessages", type: "boolean", default: true, narrows: true, label: "Voice messages",
     description: "Whether people may send voice messages: a recording kept with its message, with its transcript as the message's text where a speech model is chosen for the use chat.voiceMessage (VOI-033). Apart from the composer's voice input, which is the switch of the use chat.voice in Admin › Apps › AI models. On by default, as in Google Chat." }),
   setting({ key: "chat.notifications.text", type: "boolean", default: true, label: "Text in notifications",
@@ -84,6 +88,11 @@ export function chatSettingsOf(reader: SettingsReader) {
   }
   return {
     value, guestsAllowed,
+    async copyAllowed(workspace: string, target: string, size: number) {
+      const targets = await value<string[]>(workspace, forwardCopySettings.targets);
+      const maximum = await value<number>(workspace, forwardCopySettings.maxBytes);
+      return maximum > 0 && size <= maximum && (targets.includes("*") || targets.includes(target));
+    },
     configured: async (workspace: string) => Boolean(await credentials(workspace)),
     async matrix(workspace: string): Promise<MatrixSettings | undefined> {
       const connection = await credentials(workspace);

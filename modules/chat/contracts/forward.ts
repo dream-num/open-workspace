@@ -1,6 +1,8 @@
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { recipientRefSchema, type RecipientRef } from "@open-workspace/core/recipient";
 
+export const forwardCopySettings = { targets: "chat.forward.copyTargets", maxBytes: "chat.forward.maxCopyBytes" } as const;
+
 /** A file stays a link unless the sender selects a copy for this particular recipient. */
 export interface ForwardRecipient { recipient: RecipientRef; copies?: string[] }
 export interface ForwardInput {

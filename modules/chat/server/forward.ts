@@ -6,7 +6,7 @@ import { documentRoute } from "@open-workspace/core/navigation";
 import { peopleCapabilities, type DirectoryEntry } from "@open-workspace/core/people";
 import { targetName, type ChatTarget, type RecipientRef } from "@open-workspace/core/recipient";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { ChatForwardReview, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
+import type { ChatForwardFile, ChatForwardReview, ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
 import type { Events } from "@open-workspace/server-core/events";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { ForwardDelivery, ForwardOrigin } from "./repository.ts";
@@ -32,6 +32,7 @@ export interface ForwardDeps {
   documents?: Documents;
   targets(): ChatTargets | undefined;
   origin?: string;
+  openFile?(key: string): Promise<AsyncIterable<Uint8Array>>;
   audit?: AuditRepository;
   events?: Pick<Events, "publish">;
   copyAllowed?(workspace: string, target: string, size: number): Promise<boolean>;
@@ -160,7 +161,7 @@ export function chatForwarding(deps: ForwardDeps) {
     if (destinations.some(entry => entry.shown.refusal)) {
       throw new WorkspaceError("forbidden", "A selected recipient or file is unavailable. Review the preview before forwarding.");
     }
-    if (destinations.some(entry => entry.pins.length)) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
+    if (!deps.openFile && destinations.some(entry => entry.pins.length)) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
     const user = context.actor.id, workspace = context.workspace;
     const bound = await chat.repository.atomically(workspace, store => store.bindForward(workspace, user, input.operation, preview));
     if (bound !== preview) throw new WorkspaceError("conflict", "That operation was already used for a different forward.");
@@ -220,8 +221,16 @@ export function chatForwarding(deps: ForwardDeps) {
     try {
       const current = await plan(context, { conversation: review.conversation, message: review.message, note: review.note, recipients: [{ recipient: review.recipient, copies: review.copies }] });
       const [entry] = current.destinations;
-      if (current.preview !== review.fingerprint || entry.place.target?.id !== target || entry.shown.refusal || entry.pins.length) return undefined;
-      return { text: entry.shown.text };
+      if (current.preview !== review.fingerprint || entry.place.target?.id !== target || entry.shown.refusal) return undefined;
+      const files: ChatForwardFile[] = [];
+      for (const pin of entry.pins) {
+        const open = deps.openFile;
+        const file = entry.shown.files.find(item => item.id === pin.file);
+        const bytes = await documents?.bytes?.(callerOf(context), pin.file);
+        if (!open || !file || !bytes || bytes.size !== pin.size || bytes.sha256 !== pin.sha256) return undefined;
+        files.push({ name: file.name, size: pin.size, sha256: pin.sha256, open: () => open(bytes.key) });
+      }
+      return { text: entry.shown.text, files };
     } catch (error) {
       if (isWorkspaceError(error) && ["forbidden", "not_found", "precondition_failed"].includes(error.code)) return undefined;
       throw error;

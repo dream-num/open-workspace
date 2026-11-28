@@ -266,24 +266,28 @@ async function bookingInbox(url: string, address: string, password: string) {
   const session = await fetch(`${url}/.well-known/jmap`, { headers });
   assert.equal(session.status, 200);
   const mail = "urn:ietf:params:jmap:mail";
-  const accountId = (await session.json()).primaryAccounts[mail] as string;
+  const { primaryAccounts } = await session.json() as { primaryAccounts: Record<string, string> };
+  const accountId = primaryAccounts[mail];
   assert.ok(accountId);
-  async function get(calls: unknown[]) {
+  async function get<T>(calls: unknown[], method: string) {
     const reply = await fetch(`${url}/jmap/`, { method: "POST", headers,
       body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", mail], methodCalls: calls }) });
     assert.equal(reply.status, 200);
-    const { methodResponses } = await reply.json();
-    for (const [method] of methodResponses) assert.notEqual(method, "error");
-    return methodResponses;
+    const { methodResponses } = await reply.json() as { methodResponses: [string, unknown, string][] };
+    for (const [name] of methodResponses) assert.notEqual(name, "error");
+    const result = methodResponses.find(([name]) => name === method);
+    assert.ok(result);
+    return result[1] as T;
   }
-  const folders = await get([["Mailbox/get", { accountId, ids: null, properties: ["id", "role"] }, "boxes"]]);
-  const folder = (folders[0][1].list as { id: string; role?: string }[]).find(box => box.role === "inbox");
+  const folders = await get<{ list: { id: string; role?: string }[] }>([["Mailbox/get", { accountId, ids: null, properties: ["id", "role"] }, "boxes"]], "Mailbox/get");
+  const folder = folders.list.find(box => box.role === "inbox");
   assert.ok(folder);
   return async () => {
-    const messages = await get([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
+    type Message = { subject: string; from: { email: string }[]; to: { email: string }[]; bodyValues: Record<string, { value: string }> };
+    const messages = await get<{ list: Message[] }>([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
       ["Email/get", { accountId, "#ids": { resultOf: "found", name: "Email/query", path: "/ids" },
-        properties: ["subject", "from", "to", "bodyValues"], fetchTextBodyValues: true }, "messages"]]);
-    return messages[1][1].list as { subject: string; from: { email: string }[]; to: { email: string }[]; bodyValues: Record<string, { value: string }> }[];
+        properties: ["subject", "from", "to", "bodyValues"], fetchTextBodyValues: true }, "messages"]], "Email/get");
+    return messages.list;
   };
 }
 

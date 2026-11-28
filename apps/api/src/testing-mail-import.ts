@@ -23,13 +23,14 @@ export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
-  password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(): Promise<void>;
+  password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
 }) {
   const { engine, source, target } = options;
   const { directory, token } = options;
   const key = randomBytes(32), pg = engine === "postgres" ? await startTestPostgres() : undefined;
   // Relay the real worker response so source staging can pause before the public database commits its choice.
   let held: { staged: ReturnType<typeof latch>; release: ReturnType<typeof latch> } | undefined;
+  let heldLookup: { archive: string; arrived: ReturnType<typeof latch>; release: ReturnType<typeof latch> } | undefined;
   const relay = createServer(async (req, res) => {
     try {
       const path = req.url!, chunks: Buffer[] = [];
@@ -38,6 +39,12 @@ export async function qualifyMigration(t: TestContext, options: {
         authorization: req.headers.authorization ?? "", "content-type": "application/json" },
         ...(req.method === "POST" && { body: Buffer.concat(chunks) }) });
       const bytes = Buffer.from(await reply.arrayBuffer());
+      if (heldLookup && req.method === "GET" && path === "/jobs/" + heldLookup.archive) {
+        const gate = heldLookup;
+        heldLookup = undefined;
+        gate.arrived.resolve();
+        await gate.release.promise;
+      }
       if (held && path.endsWith("/source") && reply.ok) {
         const gate = held;
         held = undefined;
@@ -262,10 +269,13 @@ export async function qualifyMigration(t: TestContext, options: {
     const mailboxGrant = (address: string) => ({ ...kindGrant("mail.mailbox", "edit"), resource: { kind: "mail.mailbox", id: address } });
     const unrelated = await app("Other mailbox automation", recipient, { items: [mailboxGrant(source)] });
     assert.equal((await capability("mail.import.personal.run", run, unrelated.headers)).status, 403);
-    const programRun = await app("Selected mailbox automation", recipient, { items: [mailboxGrant(target)] });
-    let queued = await tool("mail_import_personal_run", run, programRun.headers);
-    if (queued.isError && await confirm(queued.structuredContent, recipient)) queued = await tool("mail_import_personal_run", run, programRun.headers);
-    assert.ok(!queued.isError, queued.content[0]?.text);
+    async function runWith(client: string) {
+      const program = await app(client, recipient, { items: [mailboxGrant(target)] });
+      let queued = await tool("mail_import_personal_run", run, program.headers);
+      if (queued.isError && await confirm(queued.structuredContent, recipient)) queued = await tool("mail_import_personal_run", run, program.headers);
+      assert.ok(!queued.isError, queued.content[0]?.text);
+      return program;
+    }
     async function settled() {
       const deadline = Date.now() + 35_000;
       for (;;) {
@@ -275,6 +285,34 @@ export async function qualifyMigration(t: TestContext, options: {
         await wait(100);
       }
     }
+    // The queue admitted the program. Revoke it during the private worker lookup, before it receives the mailbox pair.
+    const lookup = { archive: waiting.archive, arrived: latch(), release: latch() };
+    heldLookup = lookup;
+    try {
+      const revoked = await runWith("Temporary mailbox automation");
+      await Promise.race([lookup.arrived.promise, settled().then(result => { throw new Error("Missing worker lookup: " + result.state); })]);
+      const grant = await database.apps.grantOf("default", "grace", revoked.client);
+      assert.ok(grant);
+      await ok("identity.grant.revoke", { grant: grant.id, expectedWorkspace: "default" });
+    } finally { lookup.release.resolve(); }
+    const refused = await settled();
+    assert.equal(refused.state, "failed");
+    await options.checkPersonal(0);
+    run.revision = refused.revision;
+    // An old password can expire after enrollment. Expose only the actionable reason, then replace it directly.
+    await options.allowSourceLogin(false);
+    try {
+      await ok("mail.import.personal.run", run, recipient);
+      const expired = await settled();
+      assert.deepEqual([expired.state, expired.reason], ["failed", "reconnect"]);
+      assert.ok(!JSON.stringify(expired).includes(options.password));
+      await options.checkPersonal(0);
+      run.revision = expired.revision;
+    } finally { await options.allowSourceLogin(true); }
+    const reconnected = await call("POST", mailPersonalImportPrivateSourceRoute, { ...privateInput, revision: run.revision }, recipient);
+    assert.equal(reconnected.status, 200);
+    run.revision = reconnected.body.revision;
+    await runWith("Selected mailbox automation");
     const done = await settled();
     assert.equal(done.state, "complete", JSON.stringify({ done, error: done.task && (await database.work.tasks.get(done.task))?.error }));
     assert.ok(done.folders.some(row => row.copied > 0));

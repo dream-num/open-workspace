@@ -370,7 +370,14 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
             }) }),
           beforeCopy: () => seed(marker, [second], true),
           beforePersonal: () => seed(marker + "-personal", [first], false),
-          async checkPersonal() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker + "-personal"))).length, 1); },
+          async allowSourceLogin(allowed) {
+            const accounts = await jmap("admin", [["x:Account/get", { ids: null, properties: ["emailAddress"] }, "accounts"]]);
+            const account = (accounts.accounts.list as { id: string; emailAddress: string }[]).find(row => row.emailAddress === alice);
+            assert.ok(account);
+            await jmap("admin", [["x:Account/set", { update: { [account.id]: { credentials: { 0: { "@type": "Password",
+              secret: allowed ? connection.passwords.alice : randomUUID() } } } } }, "changed"]]);
+          },
+          async checkPersonal(count = 1) { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker + "-personal"))).length, count); },
           async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker))).length, 1); } });
       });
     }

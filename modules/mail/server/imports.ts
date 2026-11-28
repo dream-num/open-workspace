@@ -102,15 +102,24 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
         if (item.personal && item.sourceOwner === context.actor.id) person(context, true);
         else authorize(context, true);
         const activeCopy = item.personal && (item.pending === "run" || item.pending === "retry");
-        if (activeCopy) await requireTarget(item);
-        let remote = await worker.apply(item, item.pending, context, activeCopy ? () => requireTarget(item) : undefined);
+        async function currentPermission() {
+          await requireTarget(item);
+          if (context.delegation && !await tasks?.ownedTask(task.id, context, "write")) {
+            throw new WorkspaceError("forbidden", "The program no longer has access to this mailbox.");
+          }
+        }
+        if (activeCopy) await currentPermission();
+        let remote = await worker.apply(item, item.pending, context, activeCopy ? currentPermission : undefined);
         while (remote.state === "running" || remote.state === "ending") {
           signal.throwIfAborted();
           if ((await record(context.workspace, id)).revision !== revision) return;
           await wait(1000, undefined, { signal });
-          if (activeCopy && !await mayCopy(item.workspace, item.sourceOwner, item.target)) {
-            await worker.cancelAttempt(item);
-            throw new WorkspaceError("forbidden", "Personal import is no longer available for this mailbox.");
+          if (activeCopy) {
+            try { await currentPermission(); }
+            catch (failure) {
+              await worker.cancelAttempt(item);
+              throw failure;
+            }
           }
           const current = await worker.status(item);
           if (!current) throw new RetryLater("The private worker lost this run's status.", 2_000);

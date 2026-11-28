@@ -1,16 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { stageLinuxPayload } from "../linux/payload.mjs";
+import { packageScratch, stageLinuxPayload } from "../linux/payload.mjs";
 
 const spec = fileURLToPath(new URL("./open-workspace.spec", import.meta.url));
 
 export async function packRpm(root, output, version, revision) {
   if (!/^\d+\.\d+\.\d+$/u.test(version) || !/^[1-9][0-9]*$/u.test(revision)) throw new Error("Expected a release version and a positive RPM revision.");
-  const work = await mkdtemp(join(tmpdir(), "ow-rpmbuild-"));
+  const work = await mkdtemp(join(packageScratch, "ow-rpmbuild-"));
   try {
     execFileSync("rpmbuild", ["-bb", "--define", "_topdir " + work, "--define", "_binary_payload w2.gzdio",
       "--define", "workspace_version " + version, "--define", "workspace_release " + revision, spec],
@@ -30,7 +29,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     tarball: { type: "string" }, output: { type: "string" }, revision: { type: "string", default: "1" },
   } });
   if (!values.tarball || !values.output) throw new Error("Supply --tarball FILE --output DIRECTORY and optionally --revision NUMBER.");
-  const root = await mkdtemp(join(tmpdir(), "ow-rpm-root-"));
+  const root = await mkdtemp(join(packageScratch, "ow-rpm-root-"));
   try {
     const version = await stageLinuxPayload(root, values.tarball);
     console.log(await packRpm(root, resolve(values.output), version, values.revision));

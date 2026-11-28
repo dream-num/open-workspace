@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { packageScratch } from "./payload.mjs";
 
 export async function verifyLinuxPackage(packages) {
   const [mode, path] = process.argv.slice(2);
@@ -16,7 +16,7 @@ export async function verifyLinuxPackage(packages) {
   for (const path of [data, "/opt/open-workspace-native", "/etc/open-workspace", "/etc/systemd/system/" + unit]) {
     await assert.rejects(access(path), { code: "ENOENT" }, "Requires a clean machine: " + path);
   }
-  const work = await mkdtemp(join(tmpdir(), "ows-native-verify-"));
+  const work = await mkdtemp(join(packageScratch, "ows-native-verify-"));
   const client = join(work, "client");
   function run(program, args, options = {}) {
     const result = spawnSync(program, args, { encoding: "utf8", maxBuffer: 8 * 1024 * 1024, ...options });

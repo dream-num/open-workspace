@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const source = dirname(fileURLToPath(import.meta.url));
+// Fedora mounts /tmp in memory. Staging the runtime, two revisions and a rollback needs disk-backed space.
+export const packageScratch = process.env.TMPDIR || "/var/tmp";
 
 /** Install this target's dependencies while building so the installed service starts offline. */
 export async function stageLinuxPayload(root, tarball) {

@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { stageLinuxPayload } from "../linux/payload.mjs";
+import { packageScratch, stageLinuxPayload } from "../linux/payload.mjs";
 
 // Build on the target architecture so npm selects the native libraries the service will load.
 const { values } = parseArgs({ options: {
@@ -16,7 +15,7 @@ if (!values.tarball || !values.output || !/^[1-9][0-9]*$/u.test(values.revision)
 const architecture = { arm64: "arm64", x64: "amd64" }[process.arch];
 const source = dirname(fileURLToPath(import.meta.url));
 const output = resolve(values.output);
-const build = await mkdtemp(join(tmpdir(), "ow-debian-"));
+const build = await mkdtemp(join(packageScratch, "ow-debian-"));
 try {
   const root = join(build, "root");
   const control = join(root, "DEBIAN");

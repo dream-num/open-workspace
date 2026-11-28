@@ -185,7 +185,12 @@ export interface Embeddings {
 /** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }
 /** One immutable recorder output. The recorder, after probing its encoded bytes, reports the playable duration. */
-export interface RecordedAudio extends AudioBytes { mediaType: "audio/ogg"; durationMs: number }
+export interface RecordedAudio extends AudioBytes {
+  mediaType: "audio/ogg";
+  durationMs: number;
+  /** Recheck the source and its task grant before each release to a provider, after obtaining the connection slot. */
+  authorize(): Promise<void>;
+}
 /** Audio as it streams: 16-bit little-endian PCM, with its rate (16 000 Hz unless said) and channels (one). */
 export interface AudioFormat { mediaType: string; sampleRate?: number; channels?: number }
 export interface TranscriptResult {

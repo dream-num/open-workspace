@@ -30,6 +30,7 @@ export interface ForwardDeps {
   origin?: string;
   copyAllowed?(workspace: string, target: string, size: number): Promise<boolean>;
 }
+export interface ForwardCopy { file: string; sha256: string; size: number }
 type PreviewRecipient = ForwardPreview["destinations"][number];
 
 export function chatForwarding(deps: ForwardDeps) {
@@ -79,7 +80,7 @@ export function chatForwarding(deps: ForwardDeps) {
       ...(encrypted ? { refusal: "encrypted" } : {}) };
   }
 
-  async function attachments(context: ExecutionContext, message: ChatMessage, destination: Destination, copies: string[]) {
+  async function attachments(context: ExecutionContext, message: ChatMessage, destination: Destination, copies: string[], pins: ForwardCopy[]) {
     const files: ForwardFile[] = [];
     if (copies.some(id => !message.files.some(file => file.id === id))) return { files, refusal: "copyUnavailable" as const };
     const roles = await chat.rolesOf(context.workspace, destination.members);
@@ -88,8 +89,11 @@ export function chatForwarding(deps: ForwardDeps) {
       const copy = copies.includes(file.id);
       if (copy) {
         if (!destination.target?.can.files) return { files, refusal: "copyUnsupported" as const };
-        if (file.size === undefined || !await documents?.allowed(callerOf(context), file.id, "export")) return { files, refusal: "copyUnavailable" as const };
-        if (!await deps.copyAllowed?.(context.workspace, destination.target.id, file.size)) return { files, refusal: "copyPolicy" as const };
+        if (!await documents?.allowed(callerOf(context), file.id, "export")) return { files, refusal: "copyUnavailable" as const };
+        const bytes = await documents.bytes?.(callerOf(context), file.id);
+        if (bytes?.size === undefined || !bytes.sha256 || !/^[0-9a-f]{64}$/.test(bytes.sha256)) return { files, refusal: "copyUnavailable" as const };
+        if (!await deps.copyAllowed?.(context.workspace, destination.target.id, bytes.size)) return { files, refusal: "copyPolicy" as const };
+        pins.push({ file: file.id, size: bytes.size, sha256: bytes.sha256 });
         files.push({ id: file.id, name: file.name, mode: "copy", allCanOpen: true });
         continue;
       }
@@ -114,7 +118,7 @@ export function chatForwarding(deps: ForwardDeps) {
     const source = await chat.message(context, { conversation: conversation.id, message: input.message });
     if (source.removed || source.unavailable || source.notice) throw new WorkspaceError("not_found", "That message is no longer available for forwarding.");
     const use: ChatTargetUse = { purpose: "forward", from: conversation.id, message: source.id };
-    const destinations: { place: Destination; copies: string[]; shown: PreviewRecipient }[] = [];
+    const destinations: { place: Destination; copies: string[]; pins: ForwardCopy[]; shown: PreviewRecipient }[] = [];
     for (const selection of input.recipients) {
       let place: Destination;
       try {
@@ -129,12 +133,13 @@ export function chatForwarding(deps: ForwardDeps) {
         if (JSON.stringify(previous.copies) !== JSON.stringify(copies)) throw new WorkspaceError("invalid_input", "Choose the same file copies for aliases of the same recipient.");
         continue;
       }
-      const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies);
+      const pins: ForwardCopy[] = [];
+      const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins);
       const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
-      destinations.push({ place, copies, shown: { recipient: place.ref, name: place.name, files, text, ...(refusal ? { refusal } : {}) } });
+      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text, ...(refusal ? { refusal } : {}) } });
     }
-    const canonical = destinations.map(({ place, copies, shown }) => ({
-      address: place.key, members: [...place.members].sort(), copies, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
+    const canonical = destinations.map(({ place, copies, pins, shown }) => ({
+      address: place.key, members: [...place.members].sort(), copies, pins, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
     })).sort((a, b) => a.address.localeCompare(b.address));
     const preview = createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
     return { source, use, destinations, preview };

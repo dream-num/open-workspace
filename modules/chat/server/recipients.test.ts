@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
+import { chatForwarding } from "./forward.ts";
 import type { ChatMessage, ConversationView, ForwardPreview } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -255,7 +256,7 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
   const sent: string[] = [];
   const targets: ChatTargets = { mine: async () => [], conversations: async () => [target], people: async () => [],
     get: async (_context, ids) => ids.includes(target.id) ? [target] : [], send: async () => { sent.push("sent"); return []; } };
-  const { call, repository, drive } = withDirectory({}, targets);
+  const { call, repository, drive, chat, settings, registry } = withDirectory({}, targets);
   const source = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Planning", people: ["grace", "hedy"], allowsGuests: true }, as("ada"));
   const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
   drive.add("budget", "ada", "Budget.xlsx");
@@ -277,6 +278,15 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
   const outside = await call<ForwardPreview>("chat.forward.preview",
     { ...picks, recipients: [{ recipient: { kind: "target", id: target.id }, copies: ["budget"] }] }, as("ada"));
   assert.ok(outside.destinations[0].refusal);
+  let contents = Buffer.from("old");
+  const permitsCopies = chatForwarding({ chat, settings, registry, targets: () => targets, copyAllowed: async () => true,
+    documents: { ...drive.documents, bytes: async () => ({ key: "private-storage-key", size: contents.length, sha256: createHash("sha256").update(contents).digest("hex") }) } });
+  const copy = { ...picks, recipients: [{ recipient: { kind: "target" as const, id: target.id }, copies: ["budget"] }] };
+  const shownCopy = await permitsCopies.preview(as("ada"), copy);
+  assert.equal(shownCopy.destinations[0].files[0].mode, "copy");
+  contents = Buffer.from("new");
+  assert.notEqual((await permitsCopies.preview(as("ada"), copy)).preview, shownCopy.preview);
+  assert.ok(!JSON.stringify(shownCopy).includes("private-storage-key"));
   const raw = await repository.conversation("acme", source.id);
   assert.ok(raw);
   await repository.putConversation({ ...raw, encrypted: true });

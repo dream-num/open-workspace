@@ -136,6 +136,7 @@ export default {
   "calendar.schedule.published": "Published",
   "calendar.schedule.refresh": "Reload booking pages",
   "calendar.schedule.removePeriod": "Remove time period",
+  "calendar.schedule.retry": "Retry the same change",
   "calendar.schedule.saveDraft": "Save draft",
   "calendar.schedule.savePublic": "Update public page",
   "calendar.schedule.shareLink": "Public link for anyone to book",

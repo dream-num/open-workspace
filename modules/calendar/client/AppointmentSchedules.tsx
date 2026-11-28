@@ -16,6 +16,8 @@ const minutes = (clock: string) => {
 };
 
 type View = "list" | "new" | AppointmentSchedule;
+type Action = "create" | "update" | "publish" | "withdraw";
+const publicPage = (id: string) => new URL(`/#/bookings/${encodeURIComponent(id)}`, location.origin).href;
 
 export function AppointmentSchedules({ calendars, zone, create, onClose }: {
   calendars: CalendarView[]; zone: string; create?: boolean; onClose: () => void;
@@ -30,7 +32,8 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
   const [withdrawing, withdraw] = useState<string>();
-  const pending = useRef<{ input: string; key: string }>(undefined);
+  const pending = useRef<{ fingerprint: string; key: string; action: Action; input: object }>(undefined);
+  const [uncertain, setUncertain] = useState(false);
   useEffect(() => {
     if (view !== "list") return;
     let active = true;
@@ -43,6 +46,7 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
 
   function list() {
     pending.current = undefined;
+    setUncertain(false);
     withdraw(undefined);
     setProblem("");
     setStale(false);
@@ -59,51 +63,58 @@ export function AppointmentSchedules({ calendars, zone, create, onClose }: {
     finally { setBusy(false); }
   }
 
-  async function change(action: "create" | "update" | "publish" | "withdraw", input: object) {
+  async function change(action: Action, input: object) {
     if (busy) return;
     setBusy(true);
     setProblem("");
     const body = JSON.stringify([action, input]);
-    if (pending.current?.input !== body) pending.current = { input: body, key: bookingRequestId() };
+    if (pending.current?.fingerprint !== body) pending.current = { fingerprint: body, key: bookingRequestId(), action, input };
     try {
       await callCapability<AppointmentSchedule>(`calendar.appointment.${action}`, input, { idempotencyKey: pending.current.key });
       list();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
-      if (error instanceof CapabilityRefusal && error.code === "conflict") setStale(true);
+      if (error instanceof CapabilityRefusal && error.code === "conflict") { setUncertain(false); setStale(true); }
+      else if (!(error instanceof CapabilityRefusal) || error.code === "internal" || error.code === "unavailable") setUncertain(true);
+      else setUncertain(false);
     } finally { setBusy(false); }
   }
 
   const current = typeof view === "object" ? view : undefined;
-  return <Modal className="cal-schedules" labelledBy={heading} onClose={onClose}>
+  const locked = busy || stale || uncertain;
+  return <Modal className="cal-schedules" labelledBy={heading} onClose={() => { if (!busy) onClose(); }}>
     <header><h2 id={heading}>{t(view === "list" ? "calendar.schedule.pages" : current ? "calendar.schedule.edit" : "calendar.schedule.create")}</h2>
-      <button className="cal-round" type="button" onClick={onClose} aria-label={t("calendar.close")}><X size={20}/></button></header>
+      <button className="cal-round" type="button" disabled={busy} onClick={onClose} aria-label={t("calendar.close")}><X size={20}/></button></header>
     <div className="cal-schedules-body">
-      <label>{t("calendar.calendar")}<select value={calendar} disabled={busy || Boolean(current)} onChange={event => {
+      <label>{t("calendar.calendar")}<select value={calendar} disabled={locked || Boolean(current)} onChange={event => {
         setRows(undefined); setProblem(""); setStale(false); withdraw(undefined); select(event.target.value);
       }}>{calendars.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       {problem && <p role="alert">{problem}</p>}
-      {(stale || view === "list" && problem && !rows) && <button className="cal-text-button" type="button" onClick={list}>{t("calendar.schedule.refresh")}</button>}
+      {uncertain && <button className="cal-filled" type="button" disabled={busy} onClick={() => {
+        const attempt = pending.current;
+        if (attempt) void change(attempt.action, attempt.input);
+      }}>{t("calendar.schedule.retry")}</button>}
+      {(stale || uncertain || view === "list" && problem && !rows) && <button className="cal-text-button" type="button" disabled={busy} onClick={list}>{t("calendar.schedule.refresh")}</button>}
       {view === "list" ? <>
         {!rows && !problem && <p role="status">{t("calendar.schedule.loading")}</p>}
         {rows?.length === 0 && <p>{t("calendar.schedule.empty")}</p>}
         <ul className="cal-schedule-list">{rows?.map(row => <li key={row.id}>
           <div><strong>{row.title}</strong><span>{t(row.publicId ? "calendar.schedule.published" : "calendar.schedule.draft")}</span></div>
-          {row.publicId && <label>{t("calendar.schedule.shareLink")}<input type="url" readOnly value={new URL(`#/bookings/${encodeURIComponent(row.publicId)}`, location.href).href}
+          {row.publicId && <label>{t("calendar.schedule.shareLink")}<input type="url" readOnly value={publicPage(row.publicId)}
             onFocus={event => event.currentTarget.select()}/></label>}
           {!row.publicId && !row.windows.length && <p>{t("calendar.schedule.needsPeriod")}</p>}
           <div className="cal-schedule-actions">
-            <button type="button" className="cal-text-button" disabled={busy || stale} onClick={() => void open(row)}>{t("calendar.schedule.edit")}</button>
-            {row.publicId ? <><a href={`#/bookings/${encodeURIComponent(row.publicId)}`} target="_blank" rel="noreferrer">{t("calendar.schedule.open")}</a>
-              <button type="button" className="cal-text-button" disabled={busy || stale} onClick={() => withdraw(row.id)}>{t("calendar.schedule.withdraw")}</button></>
-              : <button type="button" className="cal-filled" disabled={busy || stale || !row.windows.length} onClick={() => void change("publish", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.publish")}</button>}
+            <button type="button" className="cal-text-button" disabled={locked} onClick={() => void open(row)}>{t("calendar.schedule.edit")}</button>
+            {row.publicId ? <><a href={publicPage(row.publicId)} target="_blank" rel="noreferrer">{t("calendar.schedule.open")}</a>
+              <button type="button" className="cal-text-button" disabled={locked} onClick={() => withdraw(row.id)}>{t("calendar.schedule.withdraw")}</button></>
+              : <button type="button" className="cal-filled" disabled={locked || !row.windows.length} onClick={() => void change("publish", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.publish")}</button>}
           </div>
           {withdrawing === row.id && <div className="cal-schedule-withdraw"><p>{t("calendar.schedule.withdrawNote")}</p>
             <button type="button" className="cal-text-button" disabled={busy} onClick={() => withdraw(undefined)}>{t("calendar.cancel")}</button>
-            <button type="button" className="cal-filled" disabled={busy || stale} onClick={() => void change("withdraw", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.confirmWithdraw")}</button></div>}
+            <button type="button" className="cal-filled" disabled={locked} onClick={() => void change("withdraw", { calendar, id: row.id, expectedVersion: row.version })}>{t("calendar.schedule.confirmWithdraw")}</button></div>}
         </li>)}</ul>
-        <button type="button" className="cal-filled" disabled={busy} onClick={() => { setProblem(""); setStale(false); withdraw(undefined); show("new"); }}>{t("calendar.schedule.create")}</button>
-      </> : <ScheduleForm key={current?.id ?? "new"} schedule={current} zone={zone} busy={busy || stale} onCancel={list}
+        <button type="button" className="cal-filled" disabled={locked} onClick={() => { setProblem(""); setStale(false); withdraw(undefined); show("new"); }}>{t("calendar.schedule.create")}</button>
+      </> : <ScheduleForm key={current?.id ?? "new"} schedule={current} zone={zone} busy={locked} onCancel={list}
         onSave={settings => void change(current ? "update" : "create", { calendar, ...(current && { id: current.id, expectedVersion: current.version }), settings })}/>}
     </div>
   </Modal>;
@@ -138,7 +149,7 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
     const available: BookingWindow = { weekday: 1, startMinute: 540, endMinute: 1020 };
     setWindows([...windows, { ...available, key: nextKey.current++ }]);
   }
-  return <form onSubmit={save}>
+  return <form onSubmit={save}><fieldset className="cal-schedule-edit-fields" disabled={busy}>
     <label>{t("calendar.schedule.title")}<input name="title" required maxLength={1024} defaultValue={schedule?.title}/></label>
     <label>{t("calendar.addDescription")}<textarea name="description" maxLength={8000} rows={2} defaultValue={schedule?.description}/></label>
     <div className="cal-schedule-fields"><label>{t("calendar.timeZone")}<select name="timeZone" defaultValue={zoneId}>{zones.map(id => <option key={id}>{id}</option>)}</select></label>
@@ -159,5 +170,5 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
     </div>
     <div className="cal-dialog-actions"><button className="cal-text-button" type="button" disabled={busy} onClick={onCancel}>{t("calendar.cancel")}</button>
       <button className="cal-filled" type="submit" disabled={busy}>{t(schedule?.publicId ? "calendar.schedule.savePublic" : "calendar.schedule.saveDraft")}</button></div>
-  </form>;
+  </fieldset></form>;
 }

@@ -10,7 +10,7 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
     await page.goto(server.link);
     await makeAdministrator(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
-    await page.goto(`${server.origin}/#/calendar`);
+    await page.goto(`${server.origin}/?ref=private-calendar#/calendar`);
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByRole("menuitem", { name: "Appointment schedule" }).focus();
     await page.keyboard.press("Enter");
@@ -38,13 +38,24 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
       return res.json();
     };
     const create = "**/workspace-api/capabilities/calendar.appointment.create";
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let committed = false;
     await page.route(create, async route => {
       expect((await route.fetch()).ok()).toBe(true);
+      committed = true;
+      await held;
       await route.abort("failed");
     }, { times: 1 });
     await dialog.getByRole("button", { name: "Save draft" }).click();
+    try {
+      await expect.poll(() => committed).toBe(true);
+      await expect(dialog.getByLabel("Schedule title")).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: "Add a time period" })).toBeDisabled();
+    } finally { release(); }
     await expect(dialog.getByRole("alert")).toBeVisible();
-    await dialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(dialog.getByLabel("Schedule title")).toBeDisabled();
+    await dialog.getByRole("button", { name: "Retry the same change" }).click();
     await expect(dialog.getByText("Draft", { exact: true })).toBeVisible();
     const drafts = await list();
     expect(drafts).toHaveLength(1);
@@ -54,6 +65,7 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
     const link = dialog.getByRole("link", { name: "Open booking page" });
     await expect(link).toBeVisible();
     const publicUrl = new URL((await link.getAttribute("href"))!, server.origin).href;
+    expect(new URL(publicUrl).search).toBe("");
     const share = dialog.getByLabel("Public link for anyone to book");
     await expect(share).toHaveValue(publicUrl);
     await share.focus();
@@ -98,6 +110,8 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
     await expect(link).toBeVisible();
     expect(new URL((await link.getAttribute("href"))!, server.origin).href).not.toBe(publicUrl);
   } finally {
-    try { await visitor.close(); } finally { await server.stop(); }
+    try { await visitor.close(); } finally {
+      try { await page.close(); } finally { await server.stop(); }
+    }
   }
 });

@@ -319,6 +319,7 @@
 .cal-schedules-body :is(input,select,textarea) { min-width: 0; width: 100%; box-sizing: border-box; padding: 7px 9px; min-height: 38px; border: 1px solid #747775; border-radius: 6px; background: white; color: #1f1f1f; font: 400 14px/20px var(--ow-font-family-body); }
 .cal-schedule-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 12px; }
 .cal-schedules fieldset { min-width: 0; margin: 8px 0 16px; padding: 8px 12px; border: 1px solid #c4c7c5; border-radius: 8px; }
+.cal-schedules .cal-schedule-edit-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .cal-schedule-period { display: grid; grid-template-columns: minmax(92px, 1fr) minmax(80px, 1fr) minmax(80px, 1fr) auto; align-items: center; gap: 6px; }
 .cal-schedule-list { padding: 0; list-style: none; }
 .cal-schedule-list li { border-block-end: 1px solid #dde3ea; padding: 10px 0; overflow-wrap: anywhere; }

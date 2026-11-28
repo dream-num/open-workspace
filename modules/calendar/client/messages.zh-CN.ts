@@ -136,6 +136,7 @@ export default {
   "calendar.schedule.published": "已发布",
   "calendar.schedule.refresh": "重新加载预约页面",
   "calendar.schedule.removePeriod": "移除时段",
+  "calendar.schedule.retry": "重试同一更改",
   "calendar.schedule.saveDraft": "保存草稿",
   "calendar.schedule.savePublic": "更新公开页面",
   "calendar.schedule.shareLink": "任何人都能使用的预约链接",

@@ -24,6 +24,8 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
+import { chatConversation } from "./chat-conversation.ts";
+import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
 import { instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
@@ -142,6 +144,7 @@ interface Live {
   /** Organization settings visible to the administrator in a setup conversation. */
   setup?: SetupSettings;
   identityVersion?: number;
+  bounded?: ReturnType<typeof mailConversation>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -374,7 +377,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     // Administration, which an administrator's own agent is offered (section 13.1 of the agent permissions), comes
     // after every other tool, what the person named first: it is asked about first in any case, and must not push
     // their apps out.
-    const outside = live.setup ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
+    const outside = live.setup || live.bounded ? [] : await outsideTools(registry, catalog, acting(live), keep, connector);
     const room = Math.max(0, MAX_TOOLS - outside.length);
     const crowded = offered.length > room;
     const first = (entry: CatalogEntry) => entry.administrative ? (named(entry) ? 4 : 5)
@@ -383,13 +386,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       name: as?.name ?? toolName(entry.id), capability: entry.id, description: as?.description ?? entry.description, input: as?.input ?? entry.input, effect: entry.effect,
       ...(as ? { request: as.request, title: as.title } : {}),
       async execute(call, given, signal) {
-        const input = as ? as.request(given) : given;
+        const supplied = as ? as.request(given) : given;
         // The audit's record of the call carries this request id: the note of it names the same, for My agents.
         let request: string | undefined;
         try {
           // A call of the run is one operation, by its id: what its person confirms is that call, made again once
           // approved, and not the same act in another run (AGP-031).
           const called: ExecutionContext = { ...acting(live), idempotencyKey: `copilot.run:${live.record.id}:${call}` };
+          const input = live.bounded ? live.bounded.check(entry.id, supplied as Record<string, unknown>) : supplied;
           if (live.setup) checkSetupCall(entry.id, input as Record<string, unknown>, live.setup);
           const context = live.setup && (entry.effect !== "none" || entry.openWorld)
             ? askFirst(called, "Every change in setup needs your confirmation.")
@@ -923,6 +927,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
+      if (input.mailAction && input.chatAction) throw new WorkspaceError("invalid_input", "Choose one conversation action.");
+      const bounded = input.chatAction ? chatConversation(resolved) : input.mailAction && mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];
@@ -931,7 +937,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // The time the prompt is read in, fixed now and kept with the run (G8).
       const timing = await timeOf(input, prompt, context, target);
       // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
-      const chosen = connectorMention || identity ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
+      const chosen = bounded || connectorMention || identity ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
       const used = chosen?.used.length ? { skills: chosen.used } : {};
       const preferences = profile.items.instructions;
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
@@ -977,7 +983,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       const live: Live = {
         record, base: context, role: context.role, scopes: context.scopes, events: [], listeners: new Set(), asks: new Map(), gates: new Map(), texts: new Map(), stopping: false, ended: false,
-        ...(mention ? { mention } : {}), ...(timing.calendar ? { calendar: timing.calendar } : {}),
+        ...(mention ? { mention } : {}), ...(bounded ? { bounded } : {}), ...(timing.calendar ? { calendar: timing.calendar } : {}),
         ...(talksWithItsPerson(context, mention) ? { conversation: true as const } : {}),
       };
       // The run is the person's agent at work: made at their first use, named on every call it makes.
@@ -990,11 +996,11 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.setup = await readSetupSettings(registry, acting(live));
           resolved.viewState = { settings: live.setup };
         }
-        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : undefined);
+        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        if (!setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
+        if (!bounded && !setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
-        const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
+        const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
         if (identity && agent && earlier.length) {
           live.identityVersion = agent.stored.version;
           live.answer = { given: false };
@@ -1005,7 +1011,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           skillsBlock(chosen?.applied ?? [], context.actor.name),
-          identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
+          bounded || identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
         if (exists && connectorMention) await requireMentionAccess(mention.task, context, true);
@@ -1013,7 +1019,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           await finish(live, { answer: "", state: "cancelled" });
           return connectorMention ? runs.read(record.id, context) : view(record, live);
         }
-        live.agent = provider.start({ system, history: earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
+        live.agent = provider.start({ system, history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })), prompt, use: CHAT_USE, maxTurns, context }, tools, hooks(live));
         const abort = () => stop(live);
         signal?.addEventListener("abort", abort, { once: true });
         void live.agent.done.then((result) => finish(live, result), () => finish(live, { answer: "", state: "failed", error: "The agent run failed." }))

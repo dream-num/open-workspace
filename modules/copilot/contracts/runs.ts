@@ -171,7 +171,17 @@ export type RunEventType = RunEvent["type"];
  */
 export interface AgentSupports { streaming: boolean; tools: boolean; state: boolean; cancel: boolean; resume: boolean }
 
+/** A Mail shortcut restricts the run to the selected conversation and never offers a send action. */
+export const mailActions = ["summarizeConversation", "draftReply"] as const;
+export type MailAction = typeof mailActions[number];
+
+/** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
+export const chatActions = ["summarizeChat", "draftChatReply"] as const;
+export type ChatAction = typeof chatActions[number];
+
 export interface StartRun {
+  chatAction?: ChatAction;
+  mailAction?: MailAction;
   prompt: string;
   /** How the prompt was given; `text` when left out. */
   input?: PromptInput;

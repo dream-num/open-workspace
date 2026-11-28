@@ -1,7 +1,7 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { usedSkillSchema } from "@open-workspace/core/skills";
 import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
-import { INSTRUCTIONS_MAX, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput } from "@open-workspace/copilot-contracts";
+import { INSTRUCTIONS_MAX, chatActions, mailActions, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput, type StartRun } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { WeekDay } from "@open-workspace/core/localization";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -211,7 +211,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
       output: runTime,
     }, ({ text, ...ask }, call) => runs.readTime(text, ask, call)),
 
-    define<{ prompt: string; input?: PromptInput; session?: string; context?: ContextEnvelope; skills?: string[]; timeZone?: string; firstDayOfWeek?: WeekDay; businessCalendar?: { id: string; version?: number }; language?: string }>({
+    define<StartRun>({
       ...command, id: "copilot.run.start", idempotent: false, effect: "external", openWorld: true,
       acts: [{ act: "run_once", resource: "copilot.run", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
       description: "Asks Copilot something, as the caller: the prompt, with what the caller has open in the context protocol when there is something, continuing a conversation when its id is given. Copilot answers with the model the organization chose for conversations and may call the capabilities the caller's assistant may use, each checked as the caller's; calls the agent's rules ask first about wait for a request its person decides on the request's page or with workspace.request.decide, and then run once. A prompt the person said, written down by a speech engine, is sent with input voice: it runs as a typed one does and the conversation shows it as spoken. The caller's skills that are on apply when the prompt names them with @ and their name, or when their line fits what is asked; the run names those it was given. The times the prompt names are worked out when the run starts, in the caller's time zone, week rule and a business calendar unless the task names its own (timeZone, firstDayOfWeek, businessCalendar), and kept with the run as time; while one of them is ambiguous, Copilot asks, and calls that change something with a date or a time in them are refused until the person says which, by copilot.run.steer or in the next turn. Answers at once with the run; follow it with copilot.run.read.",
@@ -222,6 +222,8 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
           input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
+          chatAction: { type: "string", enum: [...chatActions], description: "Read only the selected unencrypted Chat conversation or thread to summarize it or suggest a reply for personal review. No message is posted." },
+          mailAction: { type: "string", enum: [...mailActions], description: "Limit this run to reading the selected conversation, or also saving a new reply in its Drafts. Sending and other tools are unavailable." },
           skills: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", maxLength: 100 }, description: "Skills of the caller's to apply, by id, as copilot.skill.list answers them; one off or not theirs is left out. A skill named in the prompt with @ and its name is applied too." },
           ...timeAsk,
           language: { type: "string", minLength: 2, maxLength: 64, description: "The language Copilot answers this task in, a BCP 47 tag such as de-DE. Left out: the profile's, else the person's message's." },

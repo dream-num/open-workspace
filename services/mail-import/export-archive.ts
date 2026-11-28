@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 
@@ -9,6 +9,8 @@ export async function withExportArchive<T>(archive: string, identify: Identities
   const directory = await mkdtemp(join(dirname(archive), ".mail-export-"));
   try {
     const snapshot = join(directory, "export.sqlite");
+    const file = await open(snapshot, "wx", 0o600);
+    await file.close();
     const source = new DatabaseSync(archive, { readOnly: true });
     try { await backup(source, snapshot); } finally { source.close(); }
     const db = new DatabaseSync(snapshot);

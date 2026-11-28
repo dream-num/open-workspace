@@ -36,12 +36,17 @@ export async function createImportWorker(options: { directory: string; token: st
   const root = options.directory;
   await mkdir(root, { recursive: true, mode: 0o700 });
   await chmod(root, 0o700);
-  const lock = new DatabaseSync(join(root, "worker.lock"));
+  async function privateDatabase(name: string) {
+    const path = join(root, name), file = await open(path, "a", 0o600);
+    try { await file.chmod(0o600); } finally { await file.close(); }
+    return new DatabaseSync(path);
+  }
+  const lock = await privateDatabase("worker.lock");
   try { lock.exec("BEGIN IMMEDIATE"); } catch {
     lock.close();
     throw new Error("The import directory already has a running worker.");
   }
-  const states = new DatabaseSync(join(root, "jobs.sqlite"));
+  const states = await privateDatabase("jobs.sqlite");
   states.exec("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, record TEXT NOT NULL)");
   if (!states.prepare("PRAGMA table_info(jobs)").all().some(row => row.name === "updated_at")) {
     states.exec("ALTER TABLE jobs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");

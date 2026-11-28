@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 
 interface Target { url: string; account: string; user: string; password: string }
@@ -9,6 +10,7 @@ export interface Progress {
 }
 type Box = { id: string; name: string; role?: string; parentId?: string };
 class FullMailbox extends Error {}
+const sameSet = (actual: Record<string, boolean>, expected: string[]) => Object.keys(actual).length === expected.length && expected.every(value => actual[value]);
 const mail = "urn:ietf:params:jmap:mail";
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const urlFor = (template: string, values: Record<string, string>) => template.replace(/\{([^}]+)\}/g, (_, key: string) => encodeURIComponent(values[key] ?? ""));
@@ -77,6 +79,8 @@ export async function deliverArchive(options: {
   snapshot: string; receipts: string; target: Awaited<ReturnType<typeof destination>>; count(folder: string): Promise<number>;
   signal?: AbortSignal; retryOnly?: boolean; progress?(value: Progress): void;
 }) {
+  const receiptFile = await open(options.receipts, "a", 0o600);
+  await receiptFile.close();
   const archive = new DatabaseSync(options.snapshot, { readOnly: true });
   const ledger = new DatabaseSync(options.receipts);
   const report: Progress = { folders: [], failures: [] };
@@ -126,6 +130,7 @@ export async function deliverArchive(options: {
     await refreshCounts();
     const entries = archive.prepare("SELECT folder, uidvalidity, uid FROM ow_source_entries WHERE email=? ORDER BY folder,uid");
     const raw = archive.prepare("SELECT data FROM blobs WHERE id=?");
+    const size = archive.prepare("SELECT length(data) AS size FROM blobs WHERE id=?");
     for (const row of archive.prepare("SELECT id,blob_id,received_at,mailbox_ids,keywords FROM emails ORDER BY id").iterate()) {
       options.signal?.throwIfAborted();
       const positions = entries.all(row.id);
@@ -137,10 +142,11 @@ export async function deliverArchive(options: {
       const ids = destinations.map(box => box.remote);
       const receipt = keys.map(key => found.get(key)?.target).find(Boolean);
       let existing = receipt && String(receipt), copied = false;
-      const bytes = raw.get(row.blob_id)!.data as Uint8Array;
       try {
         if (!existing) {
           // The previous process may have stopped after Stalwart committed and before we saved its receipt.
+          const bytes = raw.get(row.blob_id)!.data as Uint8Array;
+          const flags = JSON.parse(String(row.keywords)) as string[];
           const at = Date.parse(String(row.received_at)), digest = hash(bytes);
           let position = 0;
           for (;;) {
@@ -148,19 +154,20 @@ export async function deliverArchive(options: {
               after: new Date(at - 1_000).toISOString(), before: new Date(at + 1_000).toISOString(), minSize: bytes.length, maxSize: bytes.length + 1,
             }, position, limit: 128 });
             if (!reply.ids.length) break;
-            const { list: candidates } = await options.target.call<{ list: { id: string; blobId: string; receivedAt: string; mailboxIds: Record<string, boolean> }[] }>(
-              "Email/get", { ids: reply.ids, properties: ["id", "blobId", "receivedAt", "mailboxIds"] });
+            const { list: candidates } = await options.target.call<{ list: { id: string; blobId: string; receivedAt: string; mailboxIds: Record<string, boolean>; keywords: Record<string, boolean> }[] }>(
+              "Email/get", { ids: reply.ids, properties: ["id", "blobId", "receivedAt", "mailboxIds", "keywords"] });
             for (const candidate of candidates) {
-              if (taken.get(candidate.id) || Date.parse(candidate.receivedAt) !== at || !ids.every(id => candidate.mailboxIds[id])) continue;
+              if (taken.get(candidate.id) || Date.parse(candidate.receivedAt) !== at) continue;
+              if (!sameSet(candidate.mailboxIds, ids) || !sameSet(candidate.keywords, flags)) continue;
               if (await options.target.digest(candidate.blobId) === digest) { existing = candidate.id; break; }
             }
             if (existing || reply.ids.length < 128) break;
             position += reply.ids.length;
           }
-        }
-        if (!existing) {
-          existing = await options.target.create(bytes, String(row.received_at), ids, JSON.parse(String(row.keywords)));
-          copied = true;
+          if (!existing) {
+            existing = await options.target.create(bytes, String(row.received_at), ids, flags);
+            copied = true;
+          }
         }
         ledger.exec("BEGIN");
         try {
@@ -171,7 +178,7 @@ export async function deliverArchive(options: {
       } catch (error) {
         options.signal?.throwIfAborted();
         for (const key of keys) failure.run(key);
-        for (const pos of positions) report.failures.push({ folder: String(pos.folder), uid: Number(pos.uid), size: bytes.length, reason: error instanceof FullMailbox ? "disk_full" : "copy_failed" });
+        for (const pos of positions) report.failures.push({ folder: String(pos.folder), uid: Number(pos.uid), size: Number(size.get(row.blob_id)?.size ?? 0), reason: error instanceof FullMailbox ? "disk_full" : "copy_failed" });
         for (const box of destinations) box.folder.failed++;
       }
       options.progress?.(report);

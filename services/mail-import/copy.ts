@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { deliverArchive, verifiedDestination, type Progress } from "./verified-export.ts";
 import { isIP } from "node:net";
 import { createInterface } from "node:readline";
-import { withImportIdentities } from "@open-workspace/mail-server/import-identities";
+import { ImportSourceError, withImportIdentities } from "@open-workspace/mail-server/import-identities";
 import { withExportArchive } from "./export-archive.ts";
 
 interface Source {
@@ -21,7 +21,12 @@ const loopback = (host: string) => ["127.0.0.1", "::1", "[::1]"].includes(host);
 async function vandelay(binary: string, args: string[], password: string, signal?: AbortSignal) {
   const child = spawn(binary, args, { env: { PATH: process.env.PATH, VANDELAY_PASSWORD: password }, stdio: ["ignore", "pipe", "pipe"] });
   const stopped = once(child, "close");
-  const cancel = () => child.kill("SIGTERM");
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    child.kill("SIGTERM");
+    kill = setTimeout(() => { if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL"); }, 5000);
+    kill.unref();
+  };
   signal?.addEventListener("abort", cancel, { once: true });
   if (signal?.aborted) cancel();
   const counts = new Map<string, Counts>();
@@ -39,7 +44,7 @@ async function vandelay(binary: string, args: string[], password: string, signal
     signal?.throwIfAborted();
     if (code !== 0) throw new Error(`Vandelay ${args[0]} stopped (exit ${code}). The private archive is available for resumption.`);
     return counts;
-  } finally { signal?.removeEventListener("abort", cancel); }
+  } finally { clearTimeout(kill); signal?.removeEventListener("abort", cancel); }
 }
 
 /** Copy one standard IMAP account using a pinned binary and a private, per-job working directory supplied by the caller. */
@@ -70,7 +75,16 @@ export async function copyMailbox(options: {
   const reads = await vandelay(binary, [
     "import", "imap", archive, "--url", url, "--auth-basic", source.user, "--threads", "1",
     ...(security === "none" ? ["--allow-cleartext"] : []), ...(options.include ?? []).flatMap((folder) => ["--include", folder]),
-  ], source.password, signal);
+  ], source.password, signal).catch(async (error: unknown) => {
+    signal?.throwIfAborted();
+    // The native tool gives a private text diagnostic. Test the same sign-in through the typed IMAP client
+    // to distinguish revoked credentials from connectivity without retaining or returning that diagnostic.
+    if (options.verified) {
+      await withImportIdentities(source.server, source.user, source.password, async () => {});
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOSPC") throw new ImportSourceError("source_unavailable");
+    }
+    throw error;
+  });
   signal?.throwIfAborted();
   let progress: Progress | undefined;
   const targetSession = options.verified ? await verifiedDestination(target, signal) : undefined;

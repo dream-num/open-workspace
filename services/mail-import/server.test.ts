@@ -64,3 +64,52 @@ test("a revision starts one copy, a stop drains the child and ending removes the
     for (const value of [token, pair.source.password, pair.target.password]) assert.equal(state.includes(value), false);
   } finally { finish.resolve(); await worker.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("a process restart resumes only its interrupted generation, and retention erases the completed private archive", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "workspace-import-retention-"));
+  const token = randomUUID(), id = randomUUID();
+  let clock = Date.now(), attempts = 0;
+  const entered = Promise.withResolvers<void>();
+  const options = { directory, token, binary: "unused", retentionDays: 1, now: () => clock,
+    async copy({ signal }: { signal?: AbortSignal }) {
+      if (++attempts === 1) {
+        entered.resolve();
+        await once(signal!, "abort");
+        signal!.throwIfAborted();
+      }
+      return { read: {}, written: {} };
+    } };
+  const pair = { revision: 1, source: { server: { host: "127.0.0.1" }, user: "a", password: "private-source" }, target: { account: "b", password: "private-target" } };
+  let worker = await createImportWorker(options);
+  async function listen() {
+    worker.server.listen(0, "127.0.0.1");
+    await once(worker.server, "listening");
+    const address = worker.server.address();
+    assert.ok(address && typeof address === "object");
+    return "http://127.0.0.1:" + address.port + "/jobs/" + id;
+  }
+  let url = await listen();
+  const call = async (action: string, body?: object) => {
+    const response = await fetch(url + action, { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + token }, ...(body && { body: JSON.stringify(body) }) });
+    return { status: response.status, result: await response.json() };
+  };
+  try {
+    assert.equal((await call("", pair)).status, 202);
+    await entered.promise;
+    assert.equal((await call("/renew", { revision: 1 })).result.state, "running");
+    await worker.close();
+    worker = await createImportWorker(options);
+    url = await listen();
+    assert.deepEqual((await call("")).result, { revision: 1, state: "stopped", reason: "interrupted" });
+    assert.equal((await call("/resume", { ...pair, revision: 2 })).status, 409);
+    assert.equal((await call("/resume", pair)).status, 202);
+    while ((await call("")).result.state === "running") await Promise.resolve();
+    assert.equal((await call("")).result.state, "complete");
+    assert.equal(attempts, 2);
+    clock += 86_400_000 + 1;
+    await worker.maintenance();
+    assert.deepEqual((await call("")).result, { revision: 1, state: "ended" });
+    await assert.rejects(stat(join(directory, id)), { code: "ENOENT" });
+    assert.equal((await call("", { ...pair, revision: 2 })).status, 409);
+  } finally { await worker.close(); await rm(directory, { recursive: true, force: true }); }
+});

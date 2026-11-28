@@ -5,9 +5,10 @@ interface Target { url: string; account: string; user: string; password: string 
 interface Folder { folder: string; source: number; target: number; copied: number; skipped: number; failed: number }
 export interface Progress {
   folders: Folder[];
-  failures: { folder: string; uid: number; size: number; reason: "copy_failed" | "ambiguous" | "target_unavailable" }[];
+  failures: { folder: string; uid: number; size: number; reason: "copy_failed" | "ambiguous" | "target_unavailable" | "disk_full" }[];
 }
 type Box = { id: string; name: string; role?: string; parentId?: string };
+class FullMailbox extends Error {}
 const mail = "urn:ietf:params:jmap:mail";
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const urlFor = (template: string, values: Record<string, string>) => template.replace(/\{([^}]+)\}/g, (_, key: string) => encodeURIComponent(values[key] ?? ""));
@@ -59,9 +60,10 @@ async function destination(target: Target, signal?: AbortSignal) {
         headers: { "content-type": "message/rfc822" }, body: Buffer.from(bytes) });
       const { blobId } = await uploaded.json() as { blobId: string };
       const set = (ids: string[]) => Object.fromEntries(ids.map(id => [id, true]));
-      const reply = await call<{ created?: { item?: { id: string } }; notCreated?: object }>("Email/import", {
+      const reply = await call<{ created?: { item?: { id: string } }; notCreated?: { item?: { type?: string } } }>("Email/import", {
         emails: { item: { blobId, mailboxIds: set(folders), keywords: set(flags), receivedAt } },
       });
+      if (reply.notCreated?.item?.type === "overQuota") throw new FullMailbox("The target has insufficient space.");
       if (!reply.created?.item?.id) throw new Error("The target did not import this message.");
       return reply.created.item.id;
     },
@@ -166,10 +168,10 @@ export async function deliverArchive(options: {
           ledger.exec("COMMIT");
         } catch (error) { ledger.exec("ROLLBACK"); throw error; }
         for (const box of destinations) box.folder[copied ? "copied" : "skipped"]++;
-      } catch {
+      } catch (error) {
         options.signal?.throwIfAborted();
         for (const key of keys) failure.run(key);
-        for (const pos of positions) report.failures.push({ folder: String(pos.folder), uid: Number(pos.uid), size: bytes.length, reason: "copy_failed" });
+        for (const pos of positions) report.failures.push({ folder: String(pos.folder), uid: Number(pos.uid), size: bytes.length, reason: error instanceof FullMailbox ? "disk_full" : "copy_failed" });
         for (const box of destinations) box.folder.failed++;
       }
       options.progress?.(report);

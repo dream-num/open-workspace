@@ -42,9 +42,20 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
   }
   const announce = (context: ExecutionContext, item: MailImportRecord) =>
     events?.publish(context, "mail.import.changed", { id: item.id, revision: item.revision, state: item.state }, { subject: item.target });
+  async function publicView(item: MailImportRecord): Promise<MailImportView> {
+    // A queued task may lose its grant or be cancelled before the module can run its handler.
+    if (!item.pending || !item.task || !tasks) return view(item);
+    const task = await tasks.get(item.task);
+    if (task && (task.state === "cancelled" || task.state === "failed")) {
+      return { ...view(item), pending: undefined, state: "failed", reason: task.state === "cancelled" ? "interrupted" : "copy_failed" };
+    }
+    return view(item);
+  }
   async function finish(item: MailImportRecord, patch: Pick<MailImportRecord, "state" | "reason"> & Partial<Pick<MailImportRecord, "folders" | "failures">>, context: ExecutionContext) {
-    const next = { ...item, ...patch, pending: undefined, revision: item.revision + 1 };
     await repository.atomically(async (store) => {
+      const current = await store.importRecord(item.workspace, item.id);
+      if (current?.revision !== item.revision) return;
+      const next = { ...current, ...patch, pending: undefined, revision: item.revision + 1 };
       if (await store.putImport(next, item.revision)) {
         await announce(context, next);
         if (next.state === "ended") await notify(context, next, "ended");
@@ -76,7 +87,12 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
         await finish(item, { state: remote.state, reason: remote.reason, ...(remote.folders && { folders: remote.folders }), ...(remote.failures && { failures: remote.failures }) }, context);
         return { id: item.id, state: remote.state };
       } catch (error) {
-        if (error instanceof RetryLater || signal.aborted) throw error;
+        if (signal.aborted) {
+          // Another process can still own this native child. A generation check keeps a newer run untouched.
+          await worker.cancelAttempt(item).catch(() => {});
+          throw error;
+        }
+        if (error instanceof RetryLater) throw error;
         await finish(item, { state: "failed", reason: "copy_failed" }, context);
         throw new WorkspaceError("unavailable", "The mail migration could not finish. Read its status before trying again.");
       }
@@ -107,12 +123,14 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       if (existing.sourceOwner !== input.sourceOwner || existing.source !== source || existing.target !== target) throw conflict();
       return view(existing);
     },
-    async get(context: ExecutionContext, id: string) { authorize(context, false); return view(await record(context.workspace, id)); },
-    async list(context: ExecutionContext) { authorize(context, false); return (await repository.imports(context.workspace)).map(view); },
+    async get(context: ExecutionContext, id: string) { authorize(context, false); return publicView(await record(context.workspace, id)); },
+    async list(context: ExecutionContext) { authorize(context, false); return Promise.all((await repository.imports(context.workspace)).map(item => publicView(item))); },
     async change(context: ExecutionContext, { id, revision }: Change, action: Action) {
       authorize(context, true);
       if (!tasks) throw new WorkspaceError("unavailable", "Install the workspace task worker before starting a migration.");
-      const current = await record(context.workspace, id);
+      const stored = await record(context.workspace, id);
+      const visible = await publicView(stored);
+      const current = { ...stored, state: visible.state, pending: visible.pending };
       if (current.state === "ended" && action === "end") return view(current);
       if (current.revision !== revision) throw conflict();
       if (current.state === "ended" || current.pending === "end" || current.pending && (action === "run" || action === "retry") || action === "retry" && !current.failures.length) throw conflict();

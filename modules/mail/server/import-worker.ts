@@ -65,11 +65,15 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       if (!await settings.importWorker(record.workspace)) throw new WorkspaceError("precondition_failed", "Connect the deployment's private mail import worker first.");
       await pair(record, true);
     },
-    status: (record: MailImportRecord) => request(record, ""),
+    async cancelAttempt(record: MailImportRecord) { await request(record, "/cancel", { revision: record.revision }); },
+    status: (record: MailImportRecord) => request(record, "/renew", { revision: record.revision }),
     async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>) {
       const existing = await request(record, "");
-      if (existing?.revision === record.revision && existing.state !== "ending") return existing;
-      return (await request(record, action === "run" || action === "retry" ? "" : "/" + action,
+      // Its private retention period can end while the workspace is offline. A new action must never recreate that archive.
+      if (existing?.state === "ended") return { ...existing, revision: record.revision };
+      const recovering = (action === "run" || action === "retry") && existing?.revision === record.revision && existing.state === "stopped" && existing.reason === "interrupted";
+      if (!recovering && existing?.revision === record.revision && existing.state !== "ending") return existing;
+      return (await request(record, recovering ? "/resume" : action === "run" || action === "retry" ? "" : "/" + action,
         { revision: record.revision, ...(action === "run" || action === "retry" ? { ...await pair(record, false), retryOnly: action === "retry" } : {}) }))!;
     },
   };

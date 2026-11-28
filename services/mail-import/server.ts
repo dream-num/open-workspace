@@ -3,13 +3,14 @@ import { createServer, type IncomingMessage } from "node:http";
 import { chmod, mkdir, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { ImportSourceError } from "@open-workspace/mail-server/import-identities";
 import type { Progress } from "./verified-export.ts";
 import { copyMailbox } from "./copy.ts";
 
 interface Run {
   revision: number;
   state: "running" | "complete" | "stopped" | "failed" | "ending" | "ended";
-  reason?: "interrupted" | "copy_failed";
+  reason?: "interrupted" | "copy_failed" | "disk_full" | "reconnect" | "source_unavailable" | "ambiguous";
   folders?: Progress["folders"];
   failures?: Progress["failures"];
 }
@@ -27,8 +28,11 @@ async function payload(request: IncomingMessage): Promise<Pair & { revision: num
 }
 
 /** A single worker owns its private volume. A process exit releases the OS file lock. */
-export async function createImportWorker(options: { directory: string; token: string; binary: string; copy?: typeof copyMailbox }) {
+export async function createImportWorker(options: { directory: string; token: string; binary: string; copy?: typeof copyMailbox; now?: () => number; retentionDays?: number }) {
   if (!options.token) throw new Error("The import worker needs its shared credential.");
+  const now = options.now ?? Date.now;
+  const days = options.retentionDays;
+  if (days !== undefined && (!Number.isSafeInteger(days) || days < 1 || days > 3650)) throw new Error("Retention must be 1 to 3650 days.");
   const root = options.directory;
   await mkdir(root, { recursive: true, mode: 0o700 });
   await chmod(root, 0o700);
@@ -39,16 +43,35 @@ export async function createImportWorker(options: { directory: string; token: st
   }
   const states = new DatabaseSync(join(root, "jobs.sqlite"));
   states.exec("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, record TEXT NOT NULL)");
+  if (!states.prepare("PRAGMA table_info(jobs)").all().some(row => row.name === "updated_at")) {
+    states.exec("ALTER TABLE jobs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");
+    states.prepare("UPDATE jobs SET updated_at=?").run(now());
+  }
+  states.exec("CREATE INDEX IF NOT EXISTS jobs_expiry ON jobs(updated_at)");
   const readJob = states.prepare("SELECT record FROM jobs WHERE id=?");
-  const writeJob = states.prepare("INSERT INTO jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record");
+  const writeJob = states.prepare("INSERT INTO jobs(id,record,updated_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=excluded.updated_at");
   const read = (id: string): Run | undefined => {
     const row = readJob.get(id);
     return row && JSON.parse(String(row.record));
   };
-  const save = (id: string, run: Run) => writeJob.run(id, JSON.stringify(run));
+  const save = (id: string, run: Run) => writeJob.run(id, JSON.stringify(run), now());
   const erase = (id: string) => rm(join(root, id), { recursive: true, force: true });
+  async function expire() {
+    const day = 86_400_000;
+    const expired = states.prepare(`SELECT id,record FROM jobs WHERE
+      json_extract(record,'$.state')='ending' OR (updated_at<=? AND json_extract(record,'$.state')='complete') OR
+      (updated_at<=? AND json_extract(record,'$.state') IN ('stopped','failed'))
+      ORDER BY updated_at LIMIT 100`).all(now() - (days ?? 60) * day, now() - (days ?? 90) * day);
+    for (const row of expired) {
+      const id = String(row.id), run: Run = JSON.parse(String(row.record));
+      save(id, { revision: run.revision, state: "ending" });
+      await erase(id);
+      save(id, { revision: run.revision, state: "ended" });
+    }
+  }
   try {
-    for (const row of states.prepare("SELECT id,record FROM jobs").all()) {
+    await expire();
+    for (const row of states.prepare("SELECT id,record FROM jobs WHERE json_extract(record,'$.state')!='ended'").all()) {
       const id = String(row.id), run: Run = JSON.parse(String(row.record));
       if (run.state === "ending") {
         await erase(id);
@@ -64,10 +87,16 @@ export async function createImportWorker(options: { directory: string; token: st
       }
     }
   } catch (error) { states.close(); lock.close(); throw error; }
-  const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  const active = new Map<string, { controller: AbortController; done: Promise<void>; renewed: number }>();
+  const leaseMs = 60_000;
+  const leases = setInterval(() => {
+    for (const run of active.values()) if (now() - run.renewed > leaseMs) run.controller.abort();
+  }, leaseMs / 4);
+  leases.unref();
   function start(id: string, revision: number, pair: Pair) {
     const controller = new AbortController();
     save(id, { revision, state: "running" });
+    let lastReport = 0;
     const done = (async () => {
       const directory = join(root, id), archive = join(directory, "account.sqlite");
       try {
@@ -76,32 +105,48 @@ export async function createImportWorker(options: { directory: string; token: st
         await file.close();
         const copied = await (options.copy ?? copyMailbox)({ binary: options.binary, archive, ...pair, signal: controller.signal,
           verified: { retryOnly: pair.retryOnly, progress(update) {
-            if (read(id)?.state === "running") save(id, { revision, state: "running", ...update });
+            const now = Date.now();
+            if (now - lastReport >= 500 && read(id)?.state === "running") {
+              save(id, { revision, state: "running", ...update });
+              lastReport = now;
+            }
           } } });
         if ([...Object.values(copied.read), ...Object.values(copied.written)].some((part) => part.failed > 0)) {
           throw new Error("Some items failed to copy.");
         }
         if (read(id)?.state === "running") {
           const partial = !!copied.progress?.failures.length;
-          save(id, { revision, state: partial ? "failed" : "complete", ...(partial && { reason: "copy_failed" as const }), ...copied.progress });
+          save(id, { revision, state: partial ? "failed" : "complete", ...(partial && { reason: copied.progress?.failures.some(item => item.reason === "disk_full") ? "disk_full" as const : "copy_failed" as const }), ...copied.progress });
         }
-      } catch {
+      } catch (error) {
         if (read(id)?.state === "running") {
-          save(id, controller.signal.aborted ? { revision, state: "stopped", reason: "interrupted" } : { revision, state: "failed", reason: "copy_failed" });
+          const reason = error instanceof ImportSourceError ? error.reason :
+            (error as NodeJS.ErrnoException)?.code === "ENOSPC" || (error as { errcode?: number })?.errcode === 13 ? "disk_full" : "copy_failed";
+          save(id, controller.signal.aborted ? { revision, state: "stopped", reason: "interrupted" } : { revision, state: "failed", reason });
         }
       } finally { active.delete(id); }
     })();
-    active.set(id, { controller, done });
+    active.set(id, { controller, done, renewed: now() });
   }
   async function change(id: string, action: string | undefined, body: Pair & { revision: number }): Promise<[number, unknown]> {
     const current = read(id);
     if (!Number.isSafeInteger(body.revision) || body.revision < 1) return [400, { error: "invalid_revision" }];
     if (current && body.revision < current.revision) return [409, { error: "stale" }];
     if (current?.state === "ended") return action === "end" ? [200, current] : [409, { error: "ended" }];
-    if (action) {
+    if (action === "renew") {
+      const running = active.get(id);
+      if (running && body.revision === current?.revision && current.state === "running") running.renewed = now();
+      return current ? [200, current] : [404, { error: "not_found" }];
+    }
+    const recovering = action === "resume" && current?.state === "stopped" && current.reason === "interrupted" && current.revision === body.revision;
+    if (action === "resume" && !recovering) return [409, { error: "stale" }];
+    if (action && !recovering) {
       if (current?.state === "ending" && action !== "end") return [409, { error: "ending" }];
       if (current?.revision === body.revision && current.state === "stopped" && action === "stop") return [200, current];
-      if (current?.revision === body.revision && current.state !== "ending") return [409, { error: "stale" }];
+      // Cancel only the currently running generation, including when a W14 attempt loses its authority.
+      const cancelledRun = action === "cancel" && current?.revision === body.revision && current.state === "running";
+      if (action === "cancel" && !cancelledRun) return [200, current ?? { revision: body.revision, state: "stopped" }];
+      if (current?.revision === body.revision && current.state !== "ending" && !cancelledRun) return [409, { error: "stale" }];
       save(id, { revision: body.revision, state: action === "end" ? "ending" : "stopped" });
       const running = active.get(id);
       running?.controller.abort();
@@ -113,7 +158,7 @@ export async function createImportWorker(options: { directory: string; token: st
       return [200, read(id)];
     }
     if (current?.state === "ending") return [409, { error: "ending" }];
-    if (current?.revision === body.revision) return [200, current];
+    if (!recovering && current?.revision === body.revision) return [200, current];
     if (active.size) return [429, { error: "busy" }];
     if (!body.source?.server?.host || !body.source.user || !body.source.password || !body.target?.account || !body.target.password) return [400, { error: "pair_required" }];
     start(id, body.revision, { source: body.source, target: body.target, retryOnly: body.retryOnly === true });
@@ -121,6 +166,13 @@ export async function createImportWorker(options: { directory: string; token: st
   }
   // Starts run in the background. Serialize short control operations including a stop's wait for the actual child.
   let control = Promise.resolve();
+  const maintenance = () => {
+    const sweep = control.then(expire);
+    control = sweep.catch(() => {});
+    return sweep;
+  };
+  const retention = setInterval(() => void maintenance().catch(() => {}), 60 * 60_000);
+  retention.unref();
   const token = createHash("sha256").update("Bearer " + options.token).digest();
   const server = createServer(async (request, response) => {
     const send = (status: number, body: unknown) => {
@@ -129,7 +181,7 @@ export async function createImportWorker(options: { directory: string; token: st
     try {
       const actual = createHash("sha256").update(request.headers.authorization ?? "").digest();
       if (!timingSafeEqual(actual, token)) return send(401, { error: "unauthorized" });
-      const match = /^\/jobs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(stop|end))?$/.exec(request.url ?? "");
+      const match = /^\/jobs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(stop|end|cancel|renew|resume))?$/.exec(request.url ?? "");
       if (!match) return send(404, { error: "not_found" });
       const [, id, action] = match;
       if (request.method === "GET" && !action) {
@@ -144,7 +196,9 @@ export async function createImportWorker(options: { directory: string; token: st
       return send(status, result);
     } catch { return send(400, { error: "invalid_request" }); }
   });
-  return { server, async close() {
+  return { server, maintenance, async close() {
+    clearInterval(leases);
+    clearInterval(retention);
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
     await control;
     for (const run of active.values()) run.controller.abort();

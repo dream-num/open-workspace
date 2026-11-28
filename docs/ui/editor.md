@@ -213,3 +213,15 @@ What the page does with Chinese, Japanese, Korean and Arabic text, as built with
 EN1 (ENT-001, ENT-002). When a save is refused because the file moved on, keeps failing, or the editor meets a conflict with changes the server had not taken, a dialog over the editor says why and where the changes are: "Your changes are kept as a draft" once the server has them, "Your changes could not be saved" while the tab still holds them, for a protected file (kept nowhere) and without a server. It offers Compare (a table of Where, In the file now and In your draft: cells of a sheet as `Sheet1!A3`, paragraphs of a document as `¶ 2`), Download my changes (disabled with the reason when the file's settings do not let the person download it), Keep mine as a copy (a new file "<name> (my changes)" next to the original, which opens), Later and Keep theirs. A draft found when the file opens is offered in a bar under the toolbar with Review and Discard.
 
 The dialog uses the shell's own dialog, buttons and table styles (`platform/client-core/src/ui/ui.css`, `.draft-*` and `.editor-draft`). It was not compared with a Google screen: Google Docs and Sheets show no such dialog for a conflict, since their own collaboration never refuses an edit, and no capture was made in the batch that built it.
+
+## Native editor language downloads
+
+The production Sheets mount was opened at 1440 × 900 in a fresh installed Chrome context for each row. The table counts the exact locale entry files identified by Vite’s production manifest and their HTTP response body sizes before browser decompression. Decoded body sizes include the same thirteen files after browser decompression. Common editor JavaScript and shared assets are outside these figures.
+
+| Editor language requested | Native SDK language | Locale bytes before opening | Selected pack files | Selected pack bytes | Decoded bytes | Other locale bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| English | English | 0 | 13 | 131,689 | 667,909 | 0 |
+| Japanese | Japanese | 0 | 13 | 148,700 | 750,847 | 0 |
+| German | English fallback | 0 | 13 | 131,689 | 667,909 | 0 |
+
+Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles the real Sheets product, opens the mounted worksheet, reads its native toolbar dictionary and checks every dedicated language file the browser requested. This measures the native Office mount independently of the [workspace language inventory and release gate](../parity/release-languages.md).

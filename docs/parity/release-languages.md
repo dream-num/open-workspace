@@ -1,6 +1,6 @@
 # Private release language qualification
 
-GAT-03 covers the first ten interface languages, module by module. Its release decision also requires human review, font and layout checks, and real operating states. This report measures which message entries and editor packs are shipped. The numbers are from the private qualification of main `b373abf4`. No package, language pack or container was published.
+GAT-03 covers the first ten interface languages in GLB-004, module by module. Decision 0009 sets the full release target at nineteen languages. Its release decision also requires human review, font and layout checks, and real operating states. This report measures which message entries and editor packs are shipped. The numbers are from the private qualification of main `b373abf4`. No package, language pack or container was published.
 
 | Requested language | Registered English-source messages | Messages with no local translation | Installed SDK locale exports | Locale paths referenced by the editor | Locale selected by Office |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -15,7 +15,13 @@ GAT-03 covers the first ten interface languages, module by module. Its release d
 | pt-BR | 5,274 | 5,274 | 63/64 | 0/64 | en-US |
 | ar-SA | 5,274 | 5,274 | 63/64 | 0/64 | en-US |
 
-The Office languages with 63 installed exports lack the `@univerjs-pro/docs-sdt-ui` locale entry. An installed export alone establishes neither that the editor loads it nor that its strings are translated. The other eight languages still need their workspace translations, an editor integration, review of the rendered states and applicable font and direction evidence. Arabic requires testing with genuine Arabic content, including shaping and plural forms. See [the globalization requirements](../requirements-globalization.md) and [language baseline decision](../decisions/0009-globalization-baseline.md).
+The Office languages with 63 installed exports lack the `@univerjs-pro/docs-sdt-ui` locale entry. An installed export alone establishes neither that the editor loads it nor that its strings are translated. At that revision the other eight languages still needed their workspace translations, an editor integration, review of the rendered states and applicable font and direction evidence. Arabic requires testing with genuine Arabic content, including shaping and plural forms. See [the globalization requirements](../requirements-globalization.md) and [language baseline decision](../decisions/0009-globalization-baseline.md).
+
+## Japanese native editor follow-up
+
+On top of that baseline, a client mounting Office in Japanese now requests the installed Japanese dictionaries for all 64 editor locale paths. This covers Sheets, Docs, Slides, Base, Board, PDF and their optional collaboration features. English and Simplified Chinese remain the selectable workspace application languages. The application still falls back for all 5,274 Japanese message IDs in the baseline. Japanese Office loading establishes neither translation quality nor edition-wide readiness.
+
+A private 1440 × 900 Chrome session mounted the real production Sheets entry point. Its native SDK reported Japanese, rendered a worksheet and returned its Japanese Bold label. No other language's dedicated locale chunks were requested. See the [editor measurements and reproduction](../ui/editor.md#native-editor-language-downloads).
 
 ## Reproduce the inventory
 

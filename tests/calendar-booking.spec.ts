@@ -121,7 +121,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(phone.getByRole("alert")).toHaveText(/Choose an available time/);
     await expect(phone.getByRole("status")).toHaveText(/No times are available/);
     // A subsequent organizer edit must not destroy the existing receipt for this already committed request.
-    await call("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: changed.version, settings: { ...longer, description: "Updated hours" } });
+    const updated = await call<{ version: number }>("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: changed.version, settings: { ...longer, description: "Updated hours" } });
     await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
     await expect(guest.getByRole("heading", { name: "Appointment booked" })).toBeVisible();
     expect(attempts).toHaveLength(2);
@@ -139,6 +139,30 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(page).toHaveURL(meeting);
     await expect(page.getByRole("heading", { name: "Ready to join?" })).toBeVisible();
     await expect(page.getByText("Office hours", { exact: true })).toBeVisible();
+    // The 9–10 appointment already exists. Widening the window distinguishes a buffer from a full day or a date outside the horizon.
+    const morning = { ...longer, windows: [{ weekday, startMinute: 540, endMinute: 720 }] };
+    let revision = updated.version;
+    async function availableWith(limits: { bufferMinutes?: number; dailyLimit?: number; minimumLeadMinutes?: number; advanceDays?: number }) {
+      const answer = await call<{ version: number }>("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: revision, settings: { ...morning, ...limits } });
+      revision = answer.version;
+      await phone.reload();
+      const requested = phone.waitForResponse(response => {
+        const u = new URL(response.url());
+        return u.pathname === `/workspace-api/bookings/${publicId}` && u.searchParams.get("date") === target;
+      });
+      await phone.getByLabel("Date", { exact: true }).fill(target);
+      expect((await requested).ok()).toBe(true);
+    }
+    const available = phone.locator(".cb-slots button");
+    await availableWith({});
+    await expect(available).toHaveText([/^10:00/, /^11:00/]);
+    await availableWith({ bufferMinutes: 15 });
+    await expect(available).toHaveText([/^11:00/]);
+    for (const limits of [{ minimumLeadMinutes: 7 * 24 * 60 }, { advanceDays: 1 }, { dailyLimit: 1 }]) {
+      await availableWith(limits);
+      await expect(phone.getByRole("status")).toHaveText("No times are available on this date.");
+      await expect(available).toHaveCount(0);
+    }
     const manage = plain.split(/\r?\n/).find(line => line.startsWith(`${server.origin}/#/bookings/manage/`))!;
     expect(manage).toBeTruthy();
     await guest.goto(manage);
@@ -152,7 +176,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(guest.getByRole("heading", { name: "Appointment cancelled" })).toBeVisible();
     await phone.reload();
     await phone.getByLabel("Date", { exact: true }).fill(target);
-    await expect(phone.locator(".cb-slots button")).toHaveCount(1);
+    await expect(available).toHaveText([/^9:00/, /^10:00/, /^11:00/]);
   } finally {
     try { await Promise.all([visitors.close(), other.close(), page.close()]); }
     finally { try { await server.stop(); } finally { await relay.close(); } }

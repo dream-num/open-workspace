@@ -134,7 +134,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     const app = appOfKind(kind);
     const ref = { workspace, type: FILE_RESOURCE, id: file.id };
     return provideSurface(() => {
-      const own = describe({ revision: contentRevision(file), current: saveState === "saved" });
+      const own = describe(saveState === "saved");
       return {
         moduleId: app?.service ?? app?.id ?? "workspace", surfaceId: `${kind}:${file.id}`, resources: [ref], revision: String(contentRevision(file)),
         providerId: own.providerId, ...(own.selection === undefined ? {} : { selection: own.selection }), ...(own.viewState === undefined ? {} : { viewState: own.viewState }),

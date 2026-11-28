@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, type ChatAction, type MailAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, matchesPassage, type DocAction, type ChatAction, type MailAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -115,6 +115,18 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
   const t = useT();
   const { run } = turn;
   const [draftResult, setDraftResult] = useState<"used" | "full">();
+  const [applied, setApplied] = useState<"saving" | "done" | "changed" | "failed">();
+  const passage = turn.passage;
+  async function applyPassage() {
+    if (!passage || applied === "saving" || applied === "done") return;
+    const here = documentPassage(describeSurface());
+    if (!here || here.workspace !== passage.workspace || !matchesPassage(passage, { id: here.id, range: here.range })) { setApplied("changed"); return; }
+    setApplied("saving");
+    try {
+      await callCapability(capability("office.doc.write"), { id: passage.id, range: passage.range, mode: "selection", text: run.answer }, { idempotencyKey: "copilot-passage:" + run.id });
+      setApplied("done");
+    } catch { setApplied("failed"); }
+  }
   const working = run.state === "running" || run.state === "waiting";
   return <article className="cp-turn" data-run={run.id} data-state={run.state}>
     <p className="cp-prompt" data-input={run.input ?? "text"}>
@@ -126,9 +138,12 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
     <div className="cp-answer">
       {turn.parts.map((part, index) => part.kind === "step"
         ? <ul key={part.step.call} className="cp-steps" aria-label={t("copilot.steps")}><Step step={part.step}/></ul>
-        : <div key={part.message + index} className="cp-text"><Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown></div>)}
+        : <div key={part.message + index} className="cp-text">{turn.passage ? <span className="cp-passage">{part.text}</span> : <Markdown remarkPlugins={[remarkGfm]}>{part.text}</Markdown>}</div>)}
       {working && !turn.parts.length && <p className="cp-thinking" role="status"><ProgressActivity size={18} className="cp-spin"/>{t("copilot.thinking")}</p>}
     </div>
+    {run.state === "done" && run.answer.trim() && passage && !target && applied !== "done" &&
+      <button type="button" className="cp-chip" disabled={applied === "saving"} onClick={() => void applyPassage()}>{t("copilot.doc.applyPassage")}</button>}
+    {applied && applied !== "saving" && <p role="status">{t(applied === "done" ? "copilot.doc.applied" : applied === "changed" ? "copilot.doc.selectionChanged" : "copilot.doc.applyFailed")}</p>}
     {run.state === "done" && run.answer.trim() && turn.draftTarget && turn.draftTarget === surfaceDraftTarget() && draftResult !== "used" &&
       <button type="button" className="cp-chip" onClick={() => setDraftResult(insertSurfaceDraft(turn.draftTarget!, run.answer) ? "used" : "full")}>{t("copilot.chat.insertReply")}</button>}
     {draftResult && <p role="status">{t(draftResult === "used" ? "copilot.chat.insertedReply" : "copilot.chat.replyTooLong")}</p>}
@@ -154,6 +169,7 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 
 /** What to ask first, by what is open. */
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
+  if (documentPassage(resolved)) return resolved?.resources[0]?.may.edit ? ["summarizePassage", "suggestRewrite"] : ["summarizePassage"];
   if (resolved?.providerId === providerId("chat", "conversation") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
     return view?.canDraftReply ? ["summarizeChat", "draftChatReply"] : ["summarizeChat"];
@@ -195,7 +211,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const blocked = typeof available === "string";
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
-  const deliver = (text: string, input: PromptInput, action?: ChatAction | MailAction) => {
+  const deliver = (text: string, input: PromptInput, action?: ChatAction | MailAction | DocAction) => {
     if (!text.trim() || blocked) return false;
     // Sending settles a proposal: what stands in the composer goes, and the words as said are let go.
     settled.current += 1;
@@ -207,7 +223,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     field.current?.focus();
     return true;
   };
-  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", action?: ChatAction | MailAction) => {
+  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", action?: ChatAction | MailAction | DocAction) => {
     // The voice input keeps its last word, "Transcript ready to review", until it is used again. Once the composer
     // has sent that text the word is no longer true, and the component has no way to be told: it starts afresh.
     if (deliver(text, input, action)) setSends((count) => count + 1);
@@ -280,7 +296,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
-          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", key === "summarizeConversation" || key === "draftReply" || key === "summarizeChat" || key === "draftChatReply" ? key : undefined)}>
+          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", key === "suggestRewrite" || key === "summarizePassage" || key === "summarizeConversation" || key === "draftReply" || key === "summarizeChat" || key === "draftChatReply" ? key : undefined)}>
             {t(`copilot.suggest.${key}`)}</button>)}
         </div>}
       </div>}

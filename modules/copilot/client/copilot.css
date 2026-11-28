@@ -311,3 +311,5 @@
 
 .cp-identity-talk { min-width: 0; overflow-wrap: anywhere; }
 .cp-identity-talk .setup-field input { min-width: 0; padding: 8px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+
+.cp-passage { white-space: pre-wrap; }

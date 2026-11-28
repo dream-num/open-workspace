@@ -289,6 +289,58 @@ test("a Docs author reviews a suggested rewrite and asks to apply only that pass
   expect(requests).not.toContain(privateLine);
 });
 
+test("the Docs rewrite shortcut refuses broader model requests and applies the reviewed words only on a click", async ({ page, request }) => {
+  const selected = "The team will meet on Friday.";
+  const revised = "We meet Friday.";
+  const privateLine = "Personal budget: 47823.";
+  const { id, range, original } = await selectOpeningPassage(page, request, selected, privateLine);
+  const side = await openPanel(page);
+  const shortcut = side.getByRole("listitem").filter({ hasText: "Suggest a clearer version" });
+  await expect(shortcut).toBeVisible();
+  await script([
+    { toolCalls: [{ name: "office_doc_read", arguments: { id } }] },
+    { toolCalls: [{ name: "office_doc_read", arguments: { id, range: { ...range, start: 1 } } }] },
+    { toolCalls: [{ name: "office_doc_write", arguments: { id, mode: "replace", text: "Discard the rest" } }] },
+    { toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] },
+    { text: revised },
+  ]);
+  await shortcut.click();
+  await expect(side.locator(".cp-text")).toHaveText(revised);
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+  const turns: { tools: string[]; messages: { role: string; content: string }[] }[] =
+    (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()).filter((entry: { messages?: unknown[] }) => entry.messages);
+  expect(turns[0].tools).toEqual(["office_doc_read"]);
+  expect(turns[0].messages.some(message => message.content?.includes(selected))).toBe(false);
+  const replies = turns.at(-1)!.messages.filter(message => message.role === "tool");
+  expect(replies.filter(reply => reply.content.includes("Only the selected document passage"))).toHaveLength(2);
+  expect(replies.some(reply => reply.content.includes(selected))).toBe(true);
+  expect(JSON.stringify(turns)).not.toContain(privateLine);
+  const write = page.waitForRequest(req => req.url().endsWith("/workspace-api/capabilities/office.doc.write") && req.method() === "POST");
+  await side.getByRole("button", { name: "Replace selected passage" }).click();
+  expect((await write).postDataJSON()).toEqual({ id, range, mode: "selection", text: revised });
+  await expect(side.getByRole("status").filter({ hasText: "Selected passage replaced." })).toBeVisible();
+  expect(await ok(request)("office.doc.read", { id })).toBe(revised + "\n" + privateLine);
+});
+
+test("an older Docs suggestion cannot replace the newer document and the selection shortcut needs a saved passage", async ({ page, request }) => {
+  const { id } = await selectOpeningPassage(page, request, "Original opening.", "Private note.");
+  const side = await openPanel(page);
+  await script([{ text: "Proposed opening." }]);
+  await side.getByRole("listitem").filter({ hasText: "Suggest a clearer version" }).click();
+  await expect(side.locator(".cp-text")).toHaveText("Proposed opening.");
+  await ok(request)("office.doc.write", { id, text: "Another editor's sentence.", mode: "replace" });
+  await side.getByRole("button", { name: "Replace selected passage" }).click();
+  await expect(side.getByRole("status").filter({ hasText: /selection changed|passage could not be changed/i })).toBeVisible();
+  expect(await ok(request)("office.doc.read", { id })).toBe("Another editor's sentence.");
+  const invalid = { prompt: "Summarize", docAction: "summarizePassage" };
+  expect((await capability(request, "copilot.run.start", invalid)).status).toBe(403);
+  const answer = await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
+    headers: { accept: "application/json, text/event-stream" },
+    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "copilot_run_start", arguments: invalid } },
+  });
+  expect((await answer.json()).result.isError).toBe(true);
+});
+
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {
   const sheet = await budget(request, page);
   const side = await openPanel(page);

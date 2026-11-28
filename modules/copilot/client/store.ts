@@ -5,7 +5,7 @@ import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-wo
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, type ChatAction, type MailAction, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, type DocAction, type DocumentPassage, type ChatAction, type MailAction, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
 /*
@@ -17,7 +17,7 @@ import { answered, stopReading } from "./speech";
 
 /** What a turn shows, in the order it happened: text as it is written, and each call Copilot made. */
 export type Part = { kind: "text"; message: string; text: string } | { kind: "step"; step: RunStep };
-export interface Turn { draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
+export interface Turn { passage?: DocumentPassage; draftTarget?: symbol; run: RunView; parts: Part[]; ask?: RunAsk; seq: number }
 export interface Conversation { session?: string; turns: Turn[]; error?: string }
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
@@ -135,7 +135,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text", action?: MailAction | ChatAction, checkedGeneration?: number) {
+  async function say(prompt: string, input: PromptInput = "text", action?: MailAction | ChatAction | DocAction, checkedGeneration?: number) {
     const text = prompt.trim();
     if (!text || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
@@ -153,9 +153,11 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
       const context = await captureContext(setup);
       if (action && surfaceGeneration() !== checkedGeneration) return;
-      const shortcut = action === "draftChatReply" || action === "summarizeChat" ? { chatAction: action } : action ? { mailAction: action } : {};
+      const docAction = action === "suggestRewrite" || action === "summarizePassage" ? action : undefined;
+      const passage = action === "suggestRewrite" ? documentPassage(context) : undefined;
+      const shortcut = docAction ? { docAction } : action === "draftChatReply" || action === "summarizeChat" ? { chatAction: action } : action ? { mailAction: action } : {};
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
-      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }) }] });
+      set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }) }] });
       follow(run.id);
     } catch (error) {
       set({ ...state, error: messageOf(error) });

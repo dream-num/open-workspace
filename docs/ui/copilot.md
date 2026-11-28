@@ -145,3 +145,5 @@ With flows (WA4, 2026-11-25), on the same page and with the same tokens, **not m
 | Approvals your agent gives for you | Under Settings, a group headed so in 14px/20px, its line in 12px/16px, then checkboxes 14px/20px with 8 px between box and words: "Every flow", then each flow that asked the person, by name | WSA-029 |
 
 Held by `tests/agent-flows.spec.ts`, written and not run in the batch that built it.
+
+In desktop Docs and Smart Docs, a saved selection offers two suggestions inside the existing side panel. A summary reads only that passage. A rewrite proposal shows plain text and a **Replace selected passage** button. The button applies the shown words to the range the author selected. If another edit moves the document on, the author must request a new suggestion. The [Google Docs writing workflow](https://support.google.com/docs/answer/13447609) offers review before insertion or replacement.

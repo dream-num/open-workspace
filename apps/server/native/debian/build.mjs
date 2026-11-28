@@ -25,7 +25,7 @@ try {
   const files = join(root, "usr/lib/open-workspace-server");
   const bundle = join(files, "payload");
   const control = join(root, "DEBIAN");
-  for (const path of [control, join(bundle, "bin"), join(root, "etc/open-workspace"), join(root, "usr/lib/sysusers.d"), join(root, "usr/lib/tmpfiles.d"), output]) {
+  for (const path of [control, join(bundle, "bin"), join(root, "usr/bin"), join(root, "etc/open-workspace"), join(root, "usr/lib/sysusers.d"), join(root, "usr/lib/tmpfiles.d"), output]) {
     await mkdir(path, { recursive: true });
   }
   await copyFile(process.execPath, join(bundle, "bin/node"));
@@ -40,6 +40,8 @@ try {
   if (manifest.name !== "@open-workspace/server" || !/^\d+\.\d+\.\d+$/u.test(manifest.version)) throw new Error("Expected a release of @open-workspace/server.");
   const version = manifest.version + "-" + values.revision;
   await copyFile(join(source, "service.mjs"), join(files, "service.mjs"));
+  await copyFile(join(source, "open-workspace"), join(root, "usr/bin/open-workspace"));
+  await chmod(join(root, "usr/bin/open-workspace"), 0o755);
   await writeFile(join(root, "etc/open-workspace/server.env"), "# Optional workspace settings, read by the service's Node runtime.\n");
   await writeFile(join(root, "usr/lib/sysusers.d/open-workspace.conf"), 'u open-workspace - "Open Workspace" /var/lib/open-workspace /usr/sbin/nologin\n');
   await writeFile(join(root, "usr/lib/tmpfiles.d/open-workspace.conf"), "d /var/lib/open-workspace 0700 open-workspace open-workspace -\n");

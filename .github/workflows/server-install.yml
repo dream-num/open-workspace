@@ -40,6 +40,24 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  debian-install:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          path: ${{ runner.temp }}/server
+      - name: Build and verify the local Debian package with systemd
+        run: |
+          node apps/server/native/debian/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/debs"
+          sudo "$(command -v node)" apps/server/native/debian/verify.mjs --disposable "$RUNNER_TEMP"/debs/*.deb
+
   windows-install:
     needs: package
     runs-on: windows-2025

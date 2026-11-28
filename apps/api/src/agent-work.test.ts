@@ -294,8 +294,10 @@ copilotScenario("SUT-09: two real uploads yield one personal star proposal, and 
   assert.ok(ids.includes(id), JSON.stringify(proposal));
   assert.deepEqual(proposal.input, { id, starred: true });
   const activity = async () => (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks.flatMap(task => task.steps).filter(step => step.capability === "drive.file.update" && step.request === proposal.id);
-  const [entry] = await until(activity, entries => entries.length === 1, "the same proposal in My agents");
-  assert.ok(entry.sources?.some(source => source.id === id));
+  // The request audit can appear before the worker records which upload prompted it.
+  const source = { workspace: "default", type: "drive.file", id };
+  const [entry] = await until(activity, entries => entries.length === 1 && !!entries[0].sources?.some(each => each.id === id), "the proposal's upload source in My agents");
+  assert.deepEqual(entry.sources, [source]);
   const files = async () => Promise.all([before, ...ids].map(async fileId => {
     const file = await call("GET", routes.file(fileId), undefined, ada);
     assert.equal(file.status, 200);

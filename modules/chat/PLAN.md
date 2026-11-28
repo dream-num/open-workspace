@@ -115,3 +115,7 @@ Proves: CAT-60 to CAT-66. A permitted mention about a workbook starts one run an
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## BR3. Forwarding one message
+
+The preview reads a single message under its sender's current Chat membership and resolves inside and outside recipients through their owning services. A repeated recipient is previewed once. A private Drive attachment remains a link with its unchanged permissions. The preview exposes each destination's readable links or refusal. The combined send, native provenance, copy delivery, audit and forwarding dialog qualify separately.

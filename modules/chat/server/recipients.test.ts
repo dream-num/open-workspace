@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { ChatMessage, ConversationView } from "@open-workspace/chat-contracts";
+import type { ChatMessage, ConversationView, ForwardPreview } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { peopleCapabilities, type PeopleSearchInput } from "@open-workspace/core/people";
@@ -247,4 +247,44 @@ test("one's own conversation is kept when its person leaves the organization, an
   assert.equal((await setup.chat.retain("acme")).removed, 1);
   const left = await setup.call<{ messages: ChatMessage[] }>("chat.message.list", { conversation: own.id }, as("ada"));
   assert.deepEqual(left.messages.map((message) => message.text), ["fresh note"]);
+});
+
+test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers no outside delivery for an encrypted message", async () => {
+  const target: ChatTarget = { id: "sales", platform: "slack", connection: "app", kind: "conversation",
+    display: { workspace: "Univer", platform: "Slack", conversation: "#sales" }, can: { ...webhookAbilities, files: true } };
+  const sent: string[] = [];
+  const targets: ChatTargets = { mine: async () => [], conversations: async () => [target], people: async () => [],
+    get: async (_context, ids) => ids.includes(target.id) ? [target] : [], send: async () => { sent.push("sent"); return []; } };
+  const { call, repository, drive } = withDirectory({}, targets);
+  const source = await call<ConversationView>("chat.conversation.create", { kind: "space", name: "Planning", people: ["grace", "hedy"], allowsGuests: true }, as("ada"));
+  const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  drive.add("budget", "ada", "Budget.xlsx");
+  const posted = await call<ChatMessage>("chat.message.send", { conversation: source.id, text: "Can we review this?", files: ["budget"] }, as("ada"));
+  const picks = { conversation: source.id, message: posted.id, note: "For Monday", recipients: [
+    { recipient: { kind: "me" } }, { recipient: { kind: "member", id: "ada" } }, { recipient: { kind: "member", id: "grace" } },
+    { recipient: { kind: "conversation", id: direct.id } }, { recipient: { kind: "target", id: target.id } },
+  ] };
+  const preview = () => call<ForwardPreview>("chat.forward.preview", picks, as("ada"));
+  const first = await preview();
+  assert.equal(first.destinations.length, 3);
+  assert.deepEqual(first.destinations.map(result => result.files[0].allCanOpen), [true, false, false]);
+  assert.ok(first.destinations.every(result => result.files[0].url === "https://workspace.example.test/#/file/budget"));
+  assert.ok(first.destinations.every(result => result.text.includes("For Monday") && result.text.includes("Can we review this?")));
+  assert.equal((await preview()).preview, first.preview);
+  assert.equal(await refusal(call("chat.forward.preview", { ...picks, recipients: [
+    { recipient: { kind: "me" } }, { recipient: { kind: "member", id: "ada" }, copies: ["budget"] },
+  ] }, as("ada"))), "invalid_input");
+  const outside = await call<ForwardPreview>("chat.forward.preview",
+    { ...picks, recipients: [{ recipient: { kind: "target", id: target.id }, copies: ["budget"] }] }, as("ada"));
+  assert.ok(outside.destinations[0].refusal);
+  const raw = await repository.conversation("acme", source.id);
+  assert.ok(raw);
+  await repository.putConversation({ ...raw, encrypted: true });
+  const encrypted = await preview();
+  assert.equal(encrypted.destinations[2].refusal, "encrypted");
+  assert.equal(encrypted.destinations[2].text, "");
+  assert.notEqual(encrypted.preview, first.preview);
+  const guest = await call<ForwardPreview>("chat.forward.preview", { ...picks, recipients: [picks.recipients[4]] }, as("hedy"));
+  assert.equal(guest.destinations[0].refusal, "guest");
+  assert.deepEqual(sent, []);
 });

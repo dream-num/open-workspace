@@ -1,3 +1,5 @@
+import { previewForward, type ForwardInput } from "@open-workspace/chat-contracts";
+import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds, historyModes, notifyLevels, threadTaskSchema,
@@ -104,7 +106,7 @@ type Input = Record<string, unknown>;
 const base = { version: 1, module: "chat", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false } as const;
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
-  recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
+  forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls }): Capability[] {
   // Chat answers only where the organization has a message server (AT-20): elsewhere it says so and does nothing.
   const availability = async (context: ExecutionContext) => await deps.settings.configured(context.workspace)
     ? { state: "ready" as const }
@@ -217,6 +219,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     // Defined in the core, where the client core's recipient picker reads it from (BRG-011). It answers where Chat has
     // no message server too: outside targets do not need one, and Chat's own places are then left out.
     { definition: recipientCapabilities.search, run: (input: Input, context: ExecutionContext) => deps.recipients(context, input as RecipientSearchInput) },
+    query({
+      ...previewForward, description: "Previews forwarding one readable message to recipients from chat.recipient.search. It shows each recipient's rendered text, link access and explicitly selected file copies, or the reason forwarding there is unavailable. It sends nothing.",
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
+    }, (input, context) => deps.forward.preview(context, input as unknown as ForwardInput)),
     command({
       id: "chat.conversation.self", idempotent: true,
       // Making it adds nobody but the caller, and reading it afterwards asks for the conversation like any other.

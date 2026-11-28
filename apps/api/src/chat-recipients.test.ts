@@ -75,6 +75,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(own.may.addMembers.allowed, false);
 
     const note = await ok<ChatMessage>("chat.message.send", { conversation: own.id, text: "Quarterly numbers to check" }, ada);
+    const selection = { conversation: own.id, message: note.id, recipients: [{ recipient: { kind: "me" } }, { recipient: { kind: "member", id: "ada" } }] };
+    const preview = await ok<{ preview: string; destinations: { text: string }[] }>("chat.forward.preview", selection, ada);
+    assert.equal(preview.destinations.length, 1);
+    assert.equal(preview.destinations[0].text, note.text);
+    const fromMcp = await tool<typeof preview>("chat_forward_preview", selection, ada);
+    assert.equal(fromMcp.isError, false, fromMcp.text);
+    assert.deepEqual(fromMcp.value, preview);
+    assert.equal(await refused("chat.forward.preview", selection, grace), 404);
     const reply = await tool<ChatMessage>("chat_message_send", { conversation: own.id, thread: note.id, text: "and the forecast" }, ada);
     assert.equal(reply.isError, false, reply.text);
     const listed = await ok<ConversationView[]>("chat.conversation.list", {}, ada);

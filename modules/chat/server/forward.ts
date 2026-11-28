@@ -1,0 +1,147 @@
+import { createHash } from "node:crypto";
+import type { ChatMessage, ForwardFile, ForwardInput, ForwardPreview, ForwardRefusal } from "@open-workspace/chat-contracts";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { documentRoute } from "@open-workspace/core/navigation";
+import { peopleCapabilities, type DirectoryEntry } from "@open-workspace/core/people";
+import { targetName, type ChatTarget, type RecipientRef } from "@open-workspace/core/recipient";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { ChatTargets, ChatTargetUse } from "@open-workspace/server-core/chat-targets";
+import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { directKey, selfKey } from "./rules.ts";
+import type { Chat } from "./service.ts";
+import type { ChatSettings } from "./settings.ts";
+
+interface Destination {
+  /** An address the forwarding service resolved, not a label or recipient alias. */
+  key: string;
+  ref: RecipientRef;
+  name: string;
+  members: string[];
+  target?: ChatTarget;
+  refusal?: ForwardRefusal;
+}
+export interface ForwardDeps {
+  chat: Chat;
+  settings: ChatSettings;
+  registry?: CapabilityRegistry;
+  documents?: Documents;
+  targets(): ChatTargets | undefined;
+  origin?: string;
+  copyAllowed?(workspace: string, target: string, size: number): Promise<boolean>;
+}
+type PreviewRecipient = ForwardPreview["destinations"][number];
+
+export function chatForwarding(deps: ForwardDeps) {
+  const { chat, documents, registry } = deps;
+
+  async function resolve(context: ExecutionContext, ref: RecipientRef, use: ChatTargetUse, encrypted: boolean): Promise<Destination> {
+    const me = context.actor.id;
+    const own = { key: selfKey(me), ref: { kind: "me" } as const, name: context.actor.name, members: [me] };
+    const blocked = (refusal: ForwardRefusal): Destination => ({ key: JSON.stringify(ref), ref, name: "Unavailable", members: [], refusal });
+    if (ref.kind === "me" && !ref.target || ref.kind === "member" && ref.id === me) return own;
+    if (ref.kind === "member") {
+      const direct = await chat.repository.direct(context.workspace, directKey(me, ref.id));
+      if (!direct || direct.deletedAt) {
+        if (!registry?.definitions().some(cap => cap.id === peopleCapabilities.get.id)) return blocked("unavailable");
+        const cards = await registry.execute(peopleCapabilities.get.id, { ids: [ref.id] }, context) as { people: DirectoryEntry[] };
+        if (!cards.people.some(person => person.kind === "person" && person.id === ref.id)) return blocked("unavailable");
+        const rules = await deps.settings.guests(context.workspace);
+        const role = (await chat.rolesOf(context.workspace, [ref.id])).get(ref.id);
+        if (!role || role === "guest" && !rules.allowed || context.role === "guest" && (!rules.directMessages || role === "guest")) return blocked("unavailable");
+      } else {
+        await chat.within(context, direct.id);
+      }
+      const person = (await chat.people(context.workspace, [ref.id])).get(ref.id);
+      return { key: directKey(me, ref.id), ref, name: person?.name ?? ref.id, members: [me, ref.id] };
+    }
+    if (ref.kind === "conversation") {
+      const view = await chat.conversation(context, ref.id);
+      if (!view.may.post.allowed) return blocked("unavailable");
+      if (view.kind === "self") return own;
+      if (view.kind === "direct") {
+        const other = view.people.find(person => person.id !== me);
+        if (!other) return blocked("unavailable");
+        return { key: directKey(me, other.id), ref: { kind: "member", id: other.id }, name: other.name, members: [me, other.id] };
+      }
+      const members = await chat.repository.activeMemberIds(context.workspace, ref.id);
+      return { key: `room:${ref.id}`, ref, name: view.name || view.people.map(person => person.name).join(", "), members };
+    }
+    if (context.role === "guest") return blocked("guest");
+    const targets = deps.targets();
+    if (!targets) return blocked("unavailable");
+    const id = ref.kind === "me" ? ref.target! : ref.id;
+    const found = ref.kind === "me" ? (await targets.mine(context, use)).find(target => target.id === id && target.can.directMessages)
+      : (await targets.get(context, [id], use)).find(entry => entry.id === id);
+    if (!found || (ref.kind === "outsidePerson" && !("target" in found)) || (ref.kind === "target" && "target" in found)) return blocked("unavailable");
+    const target = "target" in found ? found.target : found;
+    return { key: `outside:${target.id}`, ref, name: "target" in found ? found.name : targetName(target.display), target, members: [],
+      ...(encrypted ? { refusal: "encrypted" } : {}) };
+  }
+
+  async function attachments(context: ExecutionContext, message: ChatMessage, destination: Destination, copies: string[]) {
+    const files: ForwardFile[] = [];
+    if (copies.some(id => !message.files.some(file => file.id === id))) return { files, refusal: "copyUnavailable" as const };
+    const roles = await chat.rolesOf(context.workspace, destination.members);
+    for (const file of message.files) {
+      if (file.state !== "ok" || !file.name) return { files, refusal: "unavailable" as const };
+      const copy = copies.includes(file.id);
+      if (copy) {
+        if (!destination.target?.can.files) return { files, refusal: "copyUnsupported" as const };
+        if (file.size === undefined || !await documents?.allowed(callerOf(context), file.id, "export")) return { files, refusal: "copyUnavailable" as const };
+        if (!await deps.copyAllowed?.(context.workspace, destination.target.id, file.size)) return { files, refusal: "copyPolicy" as const };
+        files.push({ id: file.id, name: file.name, mode: "copy", allCanOpen: true });
+        continue;
+      }
+      if (destination.target && !deps.origin) return { files, refusal: "unavailable" as const };
+      const path = `/#${documentRoute(file.id)}`;
+      const url = deps.origin ? new URL(path, deps.origin).href : path;
+      let allCanOpen = !destination.target && Boolean(documents);
+      for (const member of destination.members) {
+        const role = roles.get(member);
+        if (!role || !allCanOpen) { allCanOpen = false; break; }
+        const reader: ExecutionContext = { workspace: context.workspace, actor: { id: member, name: member, kind: "person" }, role,
+          scopes: ["read"], channel: "page", requestId: context.requestId };
+        if (!await documents?.allowed(callerOf(reader), file.id, "read")) { allCanOpen = false; break; }
+      }
+      files.push({ id: file.id, name: file.name, mode: "link", url, allCanOpen });
+    }
+    return { files };
+  }
+
+  async function plan(context: ExecutionContext, input: ForwardInput) {
+    const { conversation } = await chat.within(context, input.conversation);
+    const source = await chat.message(context, { conversation: conversation.id, message: input.message });
+    if (source.removed || source.unavailable || source.notice) throw new WorkspaceError("not_found", "That message is no longer available for forwarding.");
+    const use: ChatTargetUse = { purpose: "forward", from: conversation.id, message: source.id };
+    const destinations: { place: Destination; copies: string[]; shown: PreviewRecipient }[] = [];
+    for (const selection of input.recipients) {
+      let place: Destination;
+      try {
+        place = await resolve(context, selection.recipient, use, Boolean(conversation.encrypted));
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden"].includes(error.code)) throw error;
+        place = { key: JSON.stringify(selection.recipient), ref: selection.recipient, name: "Unavailable", members: [], refusal: "unavailable" };
+      }
+      const copies = [...new Set(selection.copies ?? [])].sort();
+      const previous = destinations.find(entry => entry.place.key === place.key);
+      if (previous) {
+        if (JSON.stringify(previous.copies) !== JSON.stringify(copies)) throw new WorkspaceError("invalid_input", "Choose the same file copies for aliases of the same recipient.");
+        continue;
+      }
+      const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies);
+      const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
+      destinations.push({ place, copies, shown: { recipient: place.ref, name: place.name, files, text, ...(refusal ? { refusal } : {}) } });
+    }
+    const canonical = destinations.map(({ place, copies, shown }) => ({
+      address: place.key, members: [...place.members].sort(), copies, name: shown.name, text: shown.text, files: shown.files, refusal: shown.refusal,
+    })).sort((a, b) => a.address.localeCompare(b.address));
+    const preview = createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
+    return { source, use, destinations, preview };
+  }
+
+  return { plan, async preview(context: ExecutionContext, input: ForwardInput): Promise<ForwardPreview> {
+    const resolved = await plan(context, input);
+    return { preview: resolved.preview, destinations: resolved.destinations.map(entry => entry.shown) };
+  } };
+}

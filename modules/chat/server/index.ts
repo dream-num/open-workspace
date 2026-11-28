@@ -1,3 +1,4 @@
+import { chatForwarding } from "./forward.ts";
 import { CHAT_VOICE_MESSAGE_USE, CHAT_VOICE_USE, chatEvents, CONVERSATION, MESSAGE } from "@open-workspace/chat-contracts";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -109,6 +110,7 @@ export const chat: ServerModule = {
     const search = chatSearch(service, repository, provider);
     // Outside targets come from the identity module's connections once they have them (BR2); until then none.
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
+    const forward = chatForwarding({ chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider));
@@ -136,7 +138,7 @@ export const chat: ServerModule = {
       retention.unref();
     }
     return {
-      capabilities: chatCapabilities(service, { search, recipients, settings, provider, repository, ...(calls ? { calls } : {}) }),
+      capabilities: chatCapabilities(service, { search, recipients, forward, settings, provider, repository, ...(calls ? { calls } : {}) }),
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);

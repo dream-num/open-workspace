@@ -22,6 +22,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const gated = (store: FilesRepository): FilesRepository => ({
       ...store,
       atomically: work => store.atomically(inside => work(gated(inside))),
+      checklistTransaction: work => store.checklistTransaction!(inside => work(gated(inside))),
       async put(workspace, owner, file) {
         if (interrupt && file.kind === "sheet") throw new WorkspaceError("precondition_failed", "Sample sheet publication interrupted by the test.");
         return store.put(workspace, owner, file);

@@ -5,6 +5,7 @@ import { errorCodes, WorkspaceError } from "@open-workspace/core/errors";
 import { firstDaySampleCapabilities, setupCapabilities, type FirstDaySamples, type SetupView } from "@open-workspace/core/setup";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type FirstDayFiles } from "@open-workspace/server-core/documents";
+import type { Setup } from "@open-workspace/server-core/setup";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import { initialContent } from "./initial-content.ts";
 import { waitForTask } from "./queue.ts";
@@ -22,7 +23,7 @@ function checklistRows({ steps }: SetupView) {
     [literal(step.title), step.state, literal(step.waitingFor.flatMap(id => titles.has(id) ? [titles.get(id)!] : []).join(", "))])];
 }
 
-export function firstDayTools({ files, registry, tasks, license }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string }): Capability[] {
+export function firstDayTools({ files, registry, tasks, license, setup }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string; setup(): Setup | undefined }): Capability[] {
   const { get, ensure } = firstDaySampleCapabilities;
   const readRows = async (context: ExecutionContext) => checklistRows(await registry.execute(setupCapabilities.get.id, {}, context) as SetupView);
   const read = async (context: ExecutionContext) => {
@@ -50,10 +51,17 @@ export function firstDayTools({ files, registry, tasks, license }: { files: Firs
       const checklist = { id: randomUUID(), kind: "sheet" as const, name: "Setup checklist (sample)" };
       const guideContent = await initialContent(license, guide, { text: guideText });
       const sheetContent = await initialContent(license, checklist, { rows });
-      await checkCreate(context);
-      if (!isDeepStrictEqual(rows, await readRows(context))) throw new WorkspaceError("conflict", "Setup changed while the sample files were being prepared. Try again.");
-      run.signal.throwIfAborted();
-      await files.publish(callerOf(context), { guide: { ...guide, ...guideContent }, checklist: { ...checklist, ...sheetContent } });
+      const source = setup();
+      if (!source) throw new WorkspaceError("unavailable", "The setup checklist is unavailable.");
+      await files.publish(callerOf(context), { guide: { ...guide, ...guideContent }, checklist: { ...checklist, ...sheetContent } }, async () => {
+        const current = await source.checklist(context, async caller => {
+          const { refusal } = await registry.check(setupCapabilities.get.id, {}, caller);
+          if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+          await checkCreate(caller);
+        });
+        if (!isDeepStrictEqual(rows, checklistRows(current))) throw new WorkspaceError("conflict", "Setup changed while the sample files were being prepared. Try again.");
+        run.signal.throwIfAborted();
+      });
     },
   });
   return [{

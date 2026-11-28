@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
+import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import {
   platformSteps, setupCapabilities, setupRoutes, setupStepChanged,
   type SetupState, type SetupStepDeclaration, type SetupStepState, type SetupStepView, type SetupView,
@@ -113,13 +113,31 @@ export function setupService(options: { repository: SetupRepository; modules: re
       await change(context, step, "done");
     },
     view: (context) => view(context.workspace, context.scopes.includes("admin")),
-    async checklist(context) {
-      if (context.actor.kind !== "person" || context.actor.agent || context.delegation || context.setup || !context.scopes.includes("read")) {
+    async checklist(context, authorizePublication) {
+      if (context.actor.kind !== "person" || context.setup || (!authorizePublication && (context.actor.agent || context.delegation))) {
         throw new WorkspaceError("forbidden", "Only the signed-in administrator's own checklist may receive setup steps.");
       }
-      const role = (await options.memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
-      const deployment = context.scopes.includes("admin") && await options.identity?.()?.isDeploymentAdministrator?.(context.actor.id) === true;
-      if (!role || (!administers(role) && !deployment)) throw new WorkspaceError("forbidden", "Only the organization's administrators set it up.");
+      const identity = options.identity?.();
+      let role: WorkspaceRole | undefined;
+      let scopes = context.scopes;
+      let delegation = context.delegation;
+      if (delegation) {
+        const principal = await identity?.delegation?.(delegation.grant, context.actor, delegation.trust);
+        if (!principal?.workspace || principal.workspace.id !== context.workspace || principal.user.id !== context.actor.id
+          || principal.kind !== "person" || principal.via?.client !== delegation.client || principal.via.grant !== delegation.grant) {
+          throw new WorkspaceError("forbidden", "The app no longer has this person's grant.");
+        }
+        // An app can only administer through the original grant, including after the person's promotion.
+        const administer = delegation.administer && principal.via.administer;
+        role = administer ? principal.workspace.role : "member";
+        scopes = scopes.filter(scope => principal.scopes.includes(scope) && (scope !== "admin" || administer));
+        delegation = { ...principal.via, administer, ...(delegation.task && { task: delegation.task }) };
+      } else {
+        role = (await options.memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
+      }
+      const deployment = scopes.includes("admin") && await identity?.isDeploymentAdministrator?.(context.actor.id) === true;
+      if (!scopes.includes("read") || !role || (!administers(role) && !deployment)) throw new WorkspaceError("forbidden", "Only the organization's administrators set it up.");
+      await authorizePublication?.({ ...context, role, scopes: deployment ? scopes : scopes.filter(scope => scope !== "admin"), delegation });
       return view(context.workspace, deployment, true);
     },
   };

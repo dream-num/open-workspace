@@ -82,8 +82,9 @@ export interface PreparedFirstDayFile extends SavedContent { id: string; name: s
 export interface FirstDayFiles {
   /** Returns only canonical files the person can still reach in their own personal Drive. */
   get(caller: Caller): Promise<FirstDaySamples>;
-  /** Publishes a new private Docs guide and Sheets checklist together, or returns the existing enrollment. */
-  publish(caller: Caller, files: { guide: PreparedFirstDayFile; checklist: PreparedFirstDayFile }): Promise<FirstDaySamples>;
+  /** Publishes both prepared files only after the source is checked under the same database fence. */
+  publish(caller: Caller, files: { guide: PreparedFirstDayFile; checklist: PreparedFirstDayFile },
+    verifySource: () => Promise<void>): Promise<FirstDaySamples>;
   /**
    * Office may commit prepared checklist cells only while this transaction holds their destination private.
    * Returns false if the target is no longer the enrolled owner's private native sheet. The callback must

@@ -10,7 +10,7 @@ import {
   addWorkingDays, businessCalendarRefSchema, businessCalendarRulesSchema, calendarChanges, checkedRules, type BusinessCalendarRules,
 } from "@open-workspace/intl/business";
 import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolution, instant, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource } from "@open-workspace/server-core/busy";
@@ -353,7 +353,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, OUTBOUND_MAIL, TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Chooses a time inside two members' joint openings using the caller's timing preference." }],
     aiFeatures: [{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
@@ -391,7 +391,7 @@ export const calendar: ServerModule = {
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
-        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, models: () => services.find(MODELS), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],
     };
   },

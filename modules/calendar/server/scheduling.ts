@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { PlainDate } from "@open-workspace/core/localization";
 import { dayStatus, type BusinessCalendarRules, type WorkingHours } from "@open-workspace/intl/business";
 import { dateOf, epochMilliseconds, instant, isInstant, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { CALENDAR, primaryId } from "./access.ts";
 
@@ -45,7 +45,7 @@ function openings(time: ITimeService, from: number, to: number, people: Availabi
   return result.filter(([a, b]) => b - a >= duration);
 }
 
-export function schedulingCapability(time: ITimeService, models: () => ModelService | undefined,
+export function schedulingCapability(time: ITimeService, models: () => ModelService | undefined, registry: () => CapabilityRegistry | undefined,
   availability: (context: ExecutionContext, people: string[], from: number, to: number, zone: string) => Promise<AvailabilityForScheduling[] | undefined>): Capability {
   const missing = "Configure a scheduling model in the organization's AI settings.";
   return {
@@ -78,15 +78,30 @@ export function schedulingCapability(time: ITimeService, models: () => ModelServ
       const free = await read();
       if (!free) return { state: "unavailable" };
       if (!free.length) return { state: "noCommonTime" };
+      const permits = async () => {
+        const current = registry();
+        return current && !(await current.check("calendar.scheduling.suggest", input, context)).refusal;
+      };
+      const unavailable = new WorkspaceError("forbidden", "The calendars or the permission to use them changed.");
+      async function authorize() {
+        if (!await permits()) throw unavailable;
+        const current = await read();
+        // Every interval in the queued prompt must still be publishable, including on provider fallback.
+        if (!current || !free!.every(([before, after]) => current.some(([a, b]) => a <= before && after <= b))) throw unavailable;
+      }
       const response = await service.generate({
-        use: schedulingUse, signal,
+        use: schedulingUse, signal, authorize,
         messages: [
           { role: "system", content: "Choose one whole-minute UTC start inside a joint opening, keeping the requested duration and honoring the preferred local time. Return only the chosen start." },
           { role: "user", content: JSON.stringify({ openings: free.map(([a, b]) => ({ start: instant(a), end: instant(b) })), timeZone: input.timeZone,
             preferredStart: input.preferredStart, durationMinutes: input.durationMinutes, preference: input.preference }) },
         ],
         output: { type: "object", properties: { start: { type: "string" } }, required: ["start"], additionalProperties: false },
-      }, context);
+      }, context).catch((problem: unknown) => {
+        if (problem === unavailable) return undefined;
+        throw problem;
+      });
+      if (!response || !await permits()) return { state: "unavailable" };
       const start = (response.output as { start?: unknown } | undefined)?.start;
       if (typeof start !== "string" || !isInstant(start)) throw new WorkspaceError("unavailable", "The scheduling model returned an invalid start.");
       const at = epochMilliseconds(start), end = at + duration;

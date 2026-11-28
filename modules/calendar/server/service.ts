@@ -9,7 +9,7 @@ import {
   epochMilliseconds, icalendarDstPolicy, instant, isInstant, isLocalDateTime, isPlainDate, localDateTime, localMilliseconds, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService,
 } from "@open-workspace/intl/time";
 import type { BusySource } from "@open-workspace/server-core/busy";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import { schedulingCapability, type AvailabilityForScheduling } from "./scheduling.ts";
@@ -80,6 +80,7 @@ export function eventCapabilities(options: {
   /** Other modules' busy time, such as to-dos' planned blocks, asked for a person once their free and busy may be read. */
   busySources?: BusySource[];
   models?: () => ModelService | undefined;
+  registry?: () => CapabilityRegistry | undefined;
   /** Telling invitees, each in their own language and zone (G7), where the notifications module is installed. */
   invitations?: Invitations;
 }): Capability[] {
@@ -404,7 +405,7 @@ export function eventCapabilities(options: {
     return { busy, hours, rules };
   }
   return [
-    schedulingCapability(time, options.models ?? (() => undefined), async (context, people, from, to, zone) => {
+    schedulingCapability(time, options.models ?? (() => undefined), options.registry ?? (() => undefined), async (context, people, from, to, zone) => {
       // A persisted personal calendar alone doesn't establish current membership in this organization.
       if (!memberships || (await memberships.people(context.workspace, people)).length !== people.length) return;
       const found: AvailabilityForScheduling[] = [];

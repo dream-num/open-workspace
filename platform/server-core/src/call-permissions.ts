@@ -76,3 +76,27 @@ export interface ArtifactPermissions {
   job(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;
 }
 export const ARTIFACT_PERMISSIONS = token<ArtifactPermissions>("recording.permissions", "permissions on meeting recordings, transcripts and minutes");
+
+/** One recorder track on the call timeline. Identifies the endpoint, without assuming who spoke into that microphone. */
+export interface RecordedMicrophone {
+  track: string;
+  endpoint: string;
+  object: string;
+  offsetMs: number;
+  durationMs: number;
+}
+export interface RecordedMeeting {
+  recording: string;
+  call: string;
+  revision: number;
+  microphones: RecordedMicrophone[];
+}
+export interface RecordingSpeechSource {
+  /** A person's current right to derive from the exact recording; no audio or private storage keys are returned. */
+  describe(context: ExecutionContext, recording: string): Promise<RecordedMeeting>;
+  /** Revalidates the worker's exact delegation and the revision before any model transfer. */
+  authorize(context: ExecutionContext, recording: string, revision: number): Promise<void>;
+  /** Returns only a recorded, verified microphone's Opus bytes, checked against the same delegation and revision. */
+  read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal): Promise<Uint8Array>;
+}
+export const RECORDING_SPEECH_SOURCE = token<RecordingSpeechSource>("recording.speech-source", "authorized recorded microphones for speech recognition");

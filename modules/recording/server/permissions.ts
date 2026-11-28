@@ -17,7 +17,7 @@ const rules: Record<ResourceAction, [ArtifactType, Action, Role]> = {
   "recording.read": [recording, "read", "viewer"], "recording.export": [recording, "export", "editor"], "recording.share": [recording, "share", "manager"],
   "transcript.create": [recording, "export", "editor"], "transcript.read": [transcript, "read", "viewer"], "transcript.edit": [transcript, "edit", "editor"],
   "transcript.export": [transcript, "export", "editor"], "transcript.share": [transcript, "share", "manager"], "minutes.generate": [transcript, "export", "editor"],
-  "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.share": [minutes, "share", "manager"],
+  "minutes.read": [minutes, "read", "viewer"], "minutes.edit": [minutes, "edit", "editor"], "minutes.export": [minutes, "export", "editor"], "minutes.share": [minutes, "share", "manager"],
 };
 /**
  * What each action asks of a recording filed in Drive (R5): the Drive file's own answer, as for any Drive file, so that
@@ -56,7 +56,7 @@ export function createArtifactPermissions(rtc: RtcPermissions, auth: Authorizati
     if (!Object.hasOwn(rules, action)) throw denied();
     const [type, check, role] = rules[action as ResourceAction];
     if (item.resource.type !== type) throw denied();
-    const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read"].includes(action) ? "read" : "write";
+    const scope = ["recording.read", "recording.export", "transcript.read", "transcript.export", "minutes.read", "minutes.export"].includes(action) ? "read" : "write";
     if (!ctx.scopes.includes(scope)) throw denied();
     if (item.file && documents) {
       // Filed in Drive, it is a Drive file: no role on the file is not finding it, and below the line is a refusal.

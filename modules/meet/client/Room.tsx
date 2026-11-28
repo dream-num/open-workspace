@@ -13,6 +13,7 @@ import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaSta
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { go } from "./Meet";
+import { AttendanceControl } from "./Attendance";
 import { MeetingRecordings, RecordingPanel, RecordingPill, useCallRecording } from "./Recording";
 
 interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
@@ -243,7 +244,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {panel === "people" && <People snapshot={snapshot} host={host} may={may}/>}
       {panel === "chat" && <Chat call={snapshot.call.id}/>}
       {panel === "info" && <Details meeting={meeting} call={snapshot.call}/>}
-      {panel === "host" && host && <Host snapshot={snapshot}/>}
+      {panel === "host" && host && <Host snapshot={snapshot} meeting={meeting}/>}
       {panel === "recording" && recording.status && <RecordingPanel status={recording.status} refresh={recording.refresh}/>}
     </aside>}</div>
     {host && waiting.length > 0 && panel !== "people" && <div className="mc-knock" role="status">{t("meet.call.waiting", { count: waiting.length, name: waiting[0].user.name })}
@@ -613,7 +614,7 @@ function Details({ meeting, call }: { meeting?: MeetingView; call: CallView }) {
   </div>;
 }
 
-function Host({ snapshot }: { snapshot: CallSnapshot }) {
+function Host({ snapshot, meeting }: { snapshot: CallSnapshot; meeting?: MeetingView }) {
   const t = useT();
   const [problem, setProblem] = useState<string>();
   const policy = snapshot.call.policy;
@@ -626,6 +627,7 @@ function Host({ snapshot }: { snapshot: CallSnapshot }) {
     <p>{t("meet.host.intro")}</p>
     <label className="mhc-row"><span><Lock size={20}/>{t("meet.host.lock")}</span>
       <input type="checkbox" role="switch" checked={policy.locked} onChange={(event) => void update({ locked: event.target.checked })} aria-label={t("meet.host.lock")}/></label>
+    {meeting?.you === "host" && <AttendanceControl key={snapshot.call.id} meeting={meeting.id} call={snapshot.call.id}/>}
     <h3>{t("meet.host.letEveryone")}</h3>
     {toggles.map(([label, kind]) => <label key={kind} className="mhc-row"><span>{t(label)}</span>
       <input type="checkbox" role="switch" checked={policy.publish[kind] === "everyone"} onChange={(event) => void update({ publish: { [kind]: event.target.checked ? "everyone" : "hosts" } })} aria-label={t(label)}/></label>)}

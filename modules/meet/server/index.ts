@@ -2,7 +2,7 @@ import { CALL_RESOURCE } from "@open-workspace/core/call";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
-import { CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
+import { CALL_ATTENDANCE, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -40,7 +40,7 @@ const events: EventDefinition[] = [
 export const meet: ServerModule = {
   manifest: {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
-    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES],
+    requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], optional: [EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, CALL_SCHEDULES, CALL_ATTENDANCE],
     configuration: settings, events,
   },
   async start(_context, services) {
@@ -63,7 +63,7 @@ export const meet: ServerModule = {
       },
     });
     const service = createMeetService({
-      repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
+      repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
       async defaults(workspace) {
         return {
           access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",

@@ -106,3 +106,9 @@ R5, 2026-11-25. Not measured: no Google account was opened for this package, so 
 | Starting and stopping | One 48px button, then the dialog, whose confirming button is 40px on `#0b57d0` | Google's dialog offers "Also stop transcription" and "Also stop taking notes"; there is no transcription to stop yet (R6) |
 | Not allowed | The button disabled, its title and a line under it giving the reason: the organization's setting, not a host, no recorder, no media service, end-to-end encrypted media | Google hides recording where it is not allowed |
 | A meeting's recordings | In Meeting details, under "Recordings": each recording one may open, its start, its state, a note for a partial one, and an audio player that reads through the workspace | Google links recordings from the Calendar event and plays them in Drive's player, with video |
+
+## Attendance reports
+
+[Google Meet's organizer guide](https://support.google.com/meet/answer/10090454) places attendance tracking in Host controls and describes each person's arrival, exit and total attendance. Workspace follows that control placement. Its organizer opens the report from the meeting's entry under Meetings and downloads a CSV. Google documents delivery by email. Its guide does not give panel or table dimensions.
+
+The Workspace production browser check uses two signed-in people. At 1440×900 it opens the organizer's report, and at 390×844 the 358px-wide dialog leaves a 16px margin on either side. Each participant has labeled arrival, exit and duration rows; Download CSV and Close use the shared 40px actions. Each view uses the existing Meet home and Host controls. A live Google organizer report was unavailable for direct measurement.

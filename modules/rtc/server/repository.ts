@@ -151,7 +151,21 @@ export interface EndpointRecord {
   leftAt?: number;
 }
 
+/** An admitted device was actually connected during this half-open interval. */
+export interface AttendanceInterval {
+  user: string;
+  name: string;
+  started: number;
+  ended: number;
+}
+export interface AttendanceSetting { enabled: boolean; version: number }
+
 export interface RtcRepository {
+  attendanceSetting(workspace: string, call: string): Promise<AttendanceSetting | undefined>;
+  putAttendanceSetting(workspace: string, call: string, setting: AttendanceSetting): Promise<void>;
+  openAttendance(endpoint: EndpointRecord, id: string, at: number): Promise<void>;
+  closeAttendance(workspace: string, call: string, at: number, endpoint?: string): Promise<void>;
+  attendanceIntervals(workspace: string, call: string): Promise<AttendanceInterval[]>;
   call(workspace: string, id: string): Promise<CallRecord | undefined>;
   putCall(call: CallRecord): Promise<void>;
   /** The call started with this key, for starting the same call twice. */

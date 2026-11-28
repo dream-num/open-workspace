@@ -1,5 +1,8 @@
 import { sqliteMeet } from "../sqlite/meet.ts";
 import { postgresMeet } from "../postgres/meet.ts";
+import { defaultCallPolicy } from "@open-workspace/core/call";
+import { postgresRtc } from "../postgres/rtc.ts";
+import { sqliteRtc } from "../sqlite/rtc.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -249,6 +252,20 @@ async function seeded() {
   const meet = sqliteMeet(database);
   await meet.putMeeting({ id: "moved-meeting", workspace: "default", host: "u-ada", code: "abc-defg-hij", cohosts: [], invitees: ["grace"], timeZone: "Asia/Shanghai", access: "restricted", guests: false, createdBy: "u-ada", createdAt: now, revision: 1 });
   await meet.putMessage({ id: "msg", workspace: "default", call: "call", meeting: "moved-meeting", author: "u-ada", authorName: "Ada", text: "Hello", at: now });
+  const rtc = sqliteRtc(database);
+  await rtc.putCall({ id: "call", workspace: "default", originType: "meet.meeting", originId: "moved-meeting", mode: "meeting", state: "ended",
+    createdBy: "u-ada", createdAt: now, startedAt: now, endedAt: now + 5000, policy: defaultCallPolicy, policyRevision: 1, revision: 3, mediaEpoch: 0 });
+  await rtc.putAttendanceSetting("default", "call", { enabled: true, version: 1 });
+  await rtc.putParticipant({ id: "participant", workspace: "default", call: "call", user: "grace", name: "Grace", role: "participant",
+    admission: "left", source: "meeting.invitee", reason: "Invited to the meeting", joinedAt: now + 1000, leftAt: now + 5000,
+    stopped: { audio: false, video: false, screen: false }, revision: 2 });
+  const endpoint = { id: "desktop", workspace: "default", call: "call", participant: "participant", user: "grace",
+    clientKind: "page", mode: "publish", state: "connected", deviceRef: "desktop", connectionEpoch: 1, protocolVersion: 1,
+    createdAt: now + 1000, seenAt: now + 1000 } as const;
+  await rtc.putEndpoint(endpoint);
+  await rtc.openAttendance(endpoint, "observed-grace", now + 1000);
+  await rtc.putEndpoint({ ...endpoint, state: "left", seenAt: now + 5000, leftAt: now + 5000 });
+  await rtc.closeAttendance("default", "call", now + 5000, endpoint.id);
   database.close();
   return { directory, now };
 }
@@ -285,8 +302,9 @@ function expectedTables() {
     { table: "knowledge_epochs", rows: 1 }, { table: "knowledge_scopes", rows: 1 }, { table: "knowledge_resources", rows: 1 },
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
-    { table: "rtc_calls", rows: 0 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 0 }, { table: "rtc_endpoints", rows: 0 },
+    { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
     { table: "rtc_room_bindings", rows: 0 }, { table: "rtc_media_objects", rows: 0 },
+    { table: "rtc_attendance", rows: 1 }, { table: "rtc_attendance_intervals", rows: 1 },
     { table: "meet_meetings", rows: 1 }, { table: "meet_messages", rows: 1 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
@@ -420,6 +438,12 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await config.secret("s"), { sealed: "sealed", version: 1 });
   assert.deepEqual(await config.secret("00000000-0000-4000-8000-000000000004"), { sealed: "sealed-address-fixture", version: 1 }, "a target's address moved with the reference to it");
   assert.deepEqual(await postgresMeet(target).meetingByCode("abc-defg-hij"), await sqliteMeet(source).meeting("default", "moved-meeting"));
+  const attendance = postgresRtc(target);
+  assert.deepEqual(await attendance.call("default", "call"), await sqliteRtc(source).call("default", "call"));
+  assert.deepEqual(await attendance.attendanceSetting("default", "call"), { enabled: true, version: 1 });
+  assert.deepEqual(await attendance.attendanceIntervals("default", "call"), [{ user: "grace", name: "Grace", started: now + 1000, ended: now + 5000 }]);
+  assert.equal(await attendance.attendanceSetting("another", "call"), undefined);
+  assert.deepEqual(await attendance.attendanceIntervals("another", "call"), []);
   assert.deepEqual(await postgresMeet(target).messages("default", "call", 5), await sqliteMeet(source).messages("default", "call", 5));
   const [modelsBefore, modelsMoved] = [sqliteModels(source), postgresModels(target)];
   assert.deepEqual(await modelsMoved.connections(), await modelsBefore.connections());

@@ -154,12 +154,28 @@ const media = (big: string) => `
   CREATE INDEX rtc_media_objects_open ON rtc_media_objects (workspace_id, call_id, created_at) WHERE state <> 'closed';
   CREATE UNIQUE INDEX rtc_media_objects_handle ON rtc_media_objects (workspace_id, call_id, handle) WHERE handle IS NOT NULL;
 `;
+const attendance = (big: string) => `
+  CREATE TABLE rtc_attendance (
+    workspace_id TEXT NOT NULL, call_id TEXT NOT NULL, enabled INTEGER NOT NULL, version INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, call_id), FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_calls(workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE TABLE rtc_attendance_intervals (
+    workspace_id TEXT NOT NULL, call_id TEXT NOT NULL, id TEXT NOT NULL, endpoint_id TEXT NOT NULL, user_id TEXT NOT NULL,
+    started_at ${big} NOT NULL, ended_at ${big},
+    PRIMARY KEY (workspace_id, call_id, id),
+    FOREIGN KEY (workspace_id, call_id) REFERENCES rtc_attendance(workspace_id, call_id) ON DELETE CASCADE
+  );
+  CREATE UNIQUE INDEX rtc_attendance_connected ON rtc_attendance_intervals(workspace_id,call_id,endpoint_id) WHERE ended_at IS NULL;
+  CREATE INDEX rtc_attendance_people ON rtc_attendance_intervals(workspace_id,call_id,user_id,started_at);
+`;
+
 export const rtcMigrations: Migration[] = [
+  { id: 287, name: "organizer-enabled attendance in one meeting call", sqlite: attendance("INTEGER"), postgres: attendance("BIGINT") },
   { id: 120, name: "calls, invitations, participants and device publishing seats", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 122, name: "recover and index empty call deadlines", sqlite: emptyCalls, postgres: emptyCalls },
   { id: 123, name: "where a call's media is, and the media objects of its endpoints", sqlite: media("INTEGER"), postgres: media("BIGINT") },
 ];
-export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects"] as const;
+export const rtcTables = ["rtc_calls", "rtc_invitations", "rtc_participants", "rtc_endpoints", "rtc_room_bindings", "rtc_media_objects", "rtc_attendance", "rtc_attendance_intervals"] as const;
 
 const optional = <T>(value: T | null) => value === null ? undefined : value;
 const number = (value: number | string | null) => value === null ? undefined : Number(value);

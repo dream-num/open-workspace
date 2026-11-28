@@ -1,0 +1,76 @@
+import { expect, test } from "@playwright/test";
+import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+
+test("the organizer tracks two people in a call and downloads its final attendance", async ({ browser, page: host }, info) => {
+  test.setTimeout(90_000);
+  const server = await freshServer(CORE + ",rtc,meet");
+  const member = await browser.newPage();
+  try {
+    await host.goto(server.link);
+    await makeAdministrator(host);
+    await expect(host.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
+    await host.getByRole("button", { name: "Open the workspace" }).click();
+    const capability = async (id: string, input: object) => {
+      const result = await host.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
+      expect(result.ok(), id + ": " + await result.text()).toBe(true);
+      return result.json();
+    };
+    const invitation = await capability("organization.invitation.create", { email: "grace@example.com", role: "member", link: true });
+    await member.goto(invitation.link);
+    await member.getByLabel("Your name").fill("Grace Hopper");
+    await member.getByRole("button", { name: "Use a password instead" }).click();
+    await member.getByLabel("Create a password").fill("harbor lantern afternoon orchard");
+    await member.getByLabel("Confirm", { exact: true }).fill("harbor lantern afternoon orchard");
+    await member.getByRole("button", { name: "Create account" }).click();
+    await expect(member.getByRole("button", { name: /^Account: Grace Hopper/ })).toBeVisible();
+    const { meeting } = await capability("meet.meeting.create", { title: "Attendance drill" });
+    const link = new URL(meeting.link, server.origin).href;
+    await host.goto(link);
+    await host.getByRole("button", { name: "Join now" }).click();
+    await host.getByRole("button", { name: "Host controls" }).click();
+    const tracking = host.getByRole("switch", { name: "Attendance tracking" });
+    await expect(tracking).not.toBeChecked();
+    await tracking.click();
+    await expect(tracking).toBeChecked();
+    await member.goto(link);
+    await member.getByRole("button", { name: "Join now" }).click();
+    await expect(host.getByTestId("tile")).toHaveCount(2);
+    await expect(member.getByRole("button", { name: "Host controls" })).toHaveCount(0);
+    await host.getByRole("button", { name: "End the call for everyone" }).click();
+    await expect(member.getByRole("heading", { name: "The call has ended" })).toBeVisible();
+    await host.goto(server.origin + "/#/meet");
+    const occurrence = host.getByRole("listitem").filter({ hasText: "Attendance drill" });
+    await occurrence.getByRole("button", { name: "Attendance reports" }).click();
+    const dialog = host.getByRole("dialog", { name: "Attendance reports" });
+    const rows = dialog.getByRole("table").getByRole("row");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: "Grace Hopper" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Ada Lovelace" })).toHaveCount(1);
+    await info.attach("organizer-attendance", { body: await host.screenshot(), contentType: "image/png" });
+    await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+    await host.setViewportSize({ width: 390, height: 844 });
+    await occurrence.getByRole("button", { name: "Attendance reports" }).click();
+    await expect(dialog.getByRole("cell", { name: "Grace Hopper" })).toBeVisible();
+    await expect(dialog.getByRole("cell", { name: "Ada Lovelace" })).toBeVisible();
+    const action = dialog.getByRole("button", { name: "Download CSV" });
+    expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    const bounds = await dialog.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    await info.attach("organizer-attendance-phone", { body: await host.screenshot(), contentType: "image/png" });
+    const download = host.waitForEvent("download");
+    await action.click();
+    const csv = await download;
+    expect(csv.suggestedFilename()).toMatch(/^attendance-.+\.csv$/u);
+    const stream = await csv.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream!) chunks.push(chunk);
+    const lines = Buffer.concat(chunks).toString("utf8").trimEnd().split("\r\n");
+    expect(lines[0]).toBe("participant_id,name,first_join_utc,last_exit_utc,duration_ms");
+    expect(lines).toHaveLength(3);
+    for (const person of ["Grace Hopper", "Ada Lovelace"]) expect(lines.some(line => line.includes("," + person + ","))).toBe(true);
+  } finally {
+    await member.close();
+    await server.stop();
+  }
+});

@@ -26,6 +26,20 @@
 .mh-join:not(:disabled):hover { background: rgba(11, 87, 208, .08); }
 .mh-new { position: relative; }
 .mh-pill { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 24px 0 16px; border: 0; border-radius: 24px; font: 500 16px/24px var(--ow-font-family-body) !important; }
+.mh-report { height: 40px; padding: 0 12px; background: transparent; color: #004a77; font-size: 14px !important; }
+.app-dialog.mh-report-dialog { box-sizing: border-box; width: min(640px, calc(100vw - 32px)); }
+.mh-report-dialog table { width: 100%; margin-block: 16px; border-collapse: collapse; overflow-wrap: anywhere; }
+.mh-report-dialog th, .mh-report-dialog td { padding: 6px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: start; vertical-align: top; }
+@media (max-width: 600px) {
+  .mh-report-dialog thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mh-report-dialog tbody, .mh-report-dialog tr, .mh-report-dialog td { display: block; }
+  .mh-report-dialog tr { padding-block: 8px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+  .mh-report-dialog td { padding: 2px 0; border: 0; }
+  .mh-report-dialog td:first-child { font-weight: var(--ow-font-weight-medium); }
+  .mh-report-dialog td[data-label] { display: grid; grid-template-columns: 35% 1fr; gap: 8px; }
+  .mh-report-dialog td[data-label]::before { content: attr(data-label); color: var(--ow-color-on-surface-variant); }
+}
+.mh-report:hover { background: rgba(0, 74, 119, .08); }
 .mh-pill-new { background: #c4eed0; color: #0f5223; }
 .mh-pill-new:hover { box-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px 1px rgba(0, 0, 0, .15); }
 .mh-pill-join { height: 40px; padding: 0 24px; background: #bbe2ff; color: #004a77; font-size: 14px !important; }

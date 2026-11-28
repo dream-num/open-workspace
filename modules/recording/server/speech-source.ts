@@ -30,23 +30,28 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
 }
 
 export function recordingSpeechSource(repository: RecordingRepository, permissions: Pick<ArtifactPermissions, "artifact" | "job">, blobs?: Pick<BlobStorage, "read">): RecordingSpeechSource {
-  async function load(context: ExecutionContext, id: string, revision?: number) {
-    const resource = { workspace: context.workspace, type: "recording.recording", id };
-    if (revision === undefined) await permissions.artifact(context, resource, "transcript.create");
-    else await permissions.job(context, resource, "transcript.create");
+  const ref = (workspace: string, id: string) => ({ workspace, type: "recording.recording", id });
+  async function load(context: ExecutionContext, id: string) {
     const record = await repository.get(context.workspace, id);
     if (!record || record.deletedAt !== undefined) throw missing();
-    if (revision !== undefined && record.revision !== revision) throw new WorkspaceError("conflict", "The source recording changed. Request its current revision.");
+    return record;
+  }
+  async function jobRecording(context: ExecutionContext, id: string, revision: number) {
+    await permissions.job(context, ref(context.workspace, id), "transcript.create");
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new WorkspaceError("invalid_input", "A speech task requires a recording revision.");
+    const record = await load(context, id);
+    if (record.revision !== revision) throw new WorkspaceError("conflict", "The source recording changed. Request its current revision.");
     return record;
   }
   return {
     async describe(context, id) {
+      await permissions.artifact(context, ref(context.workspace, id), "transcript.create");
       const record = await load(context, id);
       return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record) };
     },
-    async authorize(context, id, revision) { await load(context, id, revision); },
+    async authorize(context, id, revision) { await jobRecording(context, id, revision); },
     async read(context, id, revision, track, signal) {
-      const record = await load(context, id, revision);
+      const record = await jobRecording(context, id, revision);
       const microphone = microphones(record).find(item => item.track === track);
       const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
       if (!object || !blobs) throw missing();

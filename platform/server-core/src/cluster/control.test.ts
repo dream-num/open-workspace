@@ -32,8 +32,9 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 });
 
 async function cluster(t: test.TestContext, options: { notices?: Notices } = {}) {
+  const repository = memoryCluster();
   const service = createClusterService({
-    repository: memoryCluster(), audit: memoryAudit(), sealer: sealer(randomBytes(32)), version: "1.0.0", features: FEATURES,
+    repository, audit: memoryAudit(), sealer: sealer(randomBytes(32)), version: "1.0.0", features: FEATURES,
     stores: { database: "postgres", objects: "s3" }, handOver: () => ({ WORKSPACE_DATABASE: "postgres" }), ...options,
   });
   // The first machine, as `init` makes it: it holds the stores and runs the control listener.
@@ -58,8 +59,35 @@ async function cluster(t: test.TestContext, options: { notices?: Notices } = {})
     };
     return { identity, given };
   };
-  return { service, api, control, join };
+  return { service, api, control, join, repository };
 }
+
+for (const retiring of ["drain", "close"] as const) test(`a slow heartbeat cannot undo a member's ${retiring}`, async (t) => {
+  const { service, repository, api } = await cluster(t);
+  const entries = [{ role: "api" as const, address: api.address }];
+  await service.serve(api.node, "other", entries);
+  let hold = false, entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const resume = new Promise<void>(resolve => { release = resolve; });
+  const member = await startMember({
+    cluster: { ...service, async serve(...args) {
+      if (hold) { hold = false; entered(); await resume; }
+      await service.serve(...args);
+    } },
+    identity: api, serves: { process: "retiring", entries },
+  });
+  t.after(() => { release(); return member.close(); });
+  if (retiring === "close") await member.drain();
+  hold = true;
+  const beat = member.beat();
+  await started;
+  const retired = member[retiring]();
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  await Promise.all([beat, retired]);
+  const endpoints = (await repository.endpoints()).map(row => [row.process, row.state]).sort();
+  assert.deepEqual(endpoints, retiring === "drain" ? [["other", "ready"], ["retiring", "draining"]] : [["other", "ready"]]);
+});
 
 test("CL-03: a media machine joins, keeps its row through a control listener, and a call from an api machine through it works", async (t) => {
   const { service, api, join } = await cluster(t);

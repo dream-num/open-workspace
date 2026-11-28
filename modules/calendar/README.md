@@ -27,7 +27,7 @@ A visitor supplies the published page identifier. These routes work without a wo
 | POST `/workspace-api/bookings/manage/get` | The guest's email link supplies the private `token` in the request body. The response describes that booking only. |
 | POST `/workspace-api/bookings/manage/cancel` | The same private `token` cancels the associated booking and returns its current state. |
 
-Guest operations currently use these public HTTP routes. Their MCP, CLI and Flow capabilities remain open under [#599](https://github.com/dream-num/open-workspace/issues/599). The private management credential belongs to the recipient.
+Availability and reservation also use the registry for authenticated programs as described below. Reading or cancelling an existing guest booking still requires the private link delivered to its recipient. Its bearer credential is accepted only by the two guest management HTTP routes.
 
 ## Owns
 

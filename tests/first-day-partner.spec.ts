@@ -158,6 +158,10 @@ test("SUT-08, SUT-10: a member enters the invited Chat space only after it is sh
     await partner.getByRole("button", { name: "Enter workspace" }).click();
     await expect(partner).toHaveURL(`${server.origin}/#/chat/c/${room.id}`);
     await expect(partner.getByText("See you in our shared room.", { exact: true }).first()).toBeVisible();
+    const reply = partner.getByRole("textbox", { name: "Message", exact: true });
+    await reply.fill("I can see you in the shared room.");
+    await reply.press("Enter");
+    await expect(page.getByText("I can see you in the shared room.", { exact: true }).first()).toBeVisible();
     await expect.poll(async () => (await call("admin.event.list", { type: "organization.invitation.entered", limit: 20 }))
       .filter((event: { type: string; subject: string }) => event.type === "organization.invitation.entered" && event.subject === bob).length).toBe(1);
   } finally {

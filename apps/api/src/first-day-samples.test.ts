@@ -86,10 +86,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pending = steps.filter(step => step.state === "later" || step.state === "todo");
     const sheet = await ok("office.sheet.read", { id: first.checklist });
     assert.deepEqual(sheet.values.map(([title]: string[]) => title), ["Setup step", ...pending.map(step => step.title)]);
-    assert.equal((await ok("drive.file.list", {})).length, 3);
+    const marked = (files: { id: string; firstDaySample?: true }[]) => files.filter(file => file.firstDaySample).map(file => file.id).sort();
+    assert.deepEqual(marked(await ok("drive.file.list", {})), [first.guide, first.checklist].sort());
+    assert.equal((await ok("drive.file.list", {})).find((file: { id: string }) => file.id === ordinary.id).firstDaySample, undefined);
     await ok("drive.file.update", { id: first.guide, name: "My onboarding notes" });
     assert.deepEqual(await ok("drive.samples.get", {}), first);
     assert.deepEqual(await ok("drive.samples.ensure", {}), first);
+    const renamed = await server.mcp("tools/call", { name: "drive_file_search", arguments: { query: "My onboarding notes" } }, owner);
+    assert.deepEqual(marked(JSON.parse(renamed.body.result.content[0].text).files), [first.guide]);
     const theirSet = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, member);
     assert.deepEqual(JSON.parse(theirSet.body.result.content[0].text), { state: "new" });
     assert.notEqual((await server.capability("office.doc.read", { id: first.guide }, member)).status, 200);
@@ -110,6 +114,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("drive.file.trash", { id: first.guide });
     assert.deepEqual(await ok("drive.samples.ensure", {}), { state: "active", checklist: first.checklist });
     await ok("drive.admin.file.transfer", { id: first.checklist, to: "grace" });
+    assert.deepEqual(marked(await ok("drive.file.list", {})), []);
+    assert.deepEqual(marked(await ok("drive.file.list", {}, member)), []);
     // The previous owner retains editing access after a transfer, but no longer owns this sample.
     assert.ok((await ok("office.sheet.read", { id: first.checklist })).values.length);
     assert.deepEqual(await ok("drive.samples.get", {}), { state: "active" });

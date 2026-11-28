@@ -1,6 +1,6 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { isTrashed, type FileView } from "@open-workspace/core/files";
+import { fileEntrySchema, isTrashed, type FileView } from "@open-workspace/core/files";
 import { FALLBACK_LANGUAGE, type LocaleTag } from "@open-workspace/core/localization";
 import { canonicalize } from "@open-workspace/intl/negotiate";
 import { pageOf, sortContext, type CursorValue } from "@open-workspace/intl/paging";
@@ -43,7 +43,7 @@ export interface FileSearchInput {
 }
 
 export interface FoundFile {
-  id: string; name: string; kind: string; parentId: string | null; driveId?: string; modifiedAt: number; mine: boolean; role: FileView["role"];
+  id: string; name: string; kind: string; parentId: string | null; driveId?: string; modifiedAt: number; mine: boolean; role: FileView["role"]; firstDaySample?: true;
   /** With a question: what it was found by. `alias` names the other spelling that matched; the name is never changed. */
   matched?: { field: "name" | "alias"; language: LocaleTag; alias?: string };
 }
@@ -128,7 +128,7 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   return {
     files: page.items.map(({ file, hit }) => ({
       id: file.id, name: file.name, kind: file.kind, parentId: file.parentId, ...(file.driveId ? { driveId: file.driveId } : {}),
-      modifiedAt: file.modifiedAt, mine: file.owner.me, role: file.role,
+      modifiedAt: file.modifiedAt, mine: file.owner.me, role: file.role, ...(file.firstDaySample && { firstDaySample: file.firstDaySample }),
       ...(hit ? { matched: { field: hit.field === "name" ? "name" as const : "alias" as const, language: hit.language, ...(hit.field === "name" ? {} : { alias: hit.original }) } } : {}),
     })),
     ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
@@ -164,7 +164,7 @@ export const fileSearchDefinition = {
           type: "object", required: ["id", "name", "kind", "parentId", "modifiedAt", "mine", "role"],
           properties: {
             id: { type: "string" }, name: { type: "string", description: "The name as it was written." }, kind: { type: "string" }, parentId: { type: ["string", "null"] }, driveId: { type: "string" },
-            modifiedAt: { type: "number", description: "When it last changed, in milliseconds since 1970 UTC." }, mine: { type: "boolean" }, role: { enum: ["viewer", "commenter", "editor", "manager"] },
+            modifiedAt: { type: "number", description: "When it last changed, in milliseconds since 1970 UTC." }, mine: { type: "boolean" }, firstDaySample: fileEntrySchema.properties.firstDaySample, role: { enum: ["viewer", "commenter", "editor", "manager"] },
             matched: {
               type: "object", required: ["field", "language"], description: "With a question: what the file was found by.",
               properties: { field: { enum: ["name", "alias"] }, language: { type: "string", description: "The language the text was searched in." }, alias: { type: "string", description: "The other spelling that matched, when it was not the name." } },

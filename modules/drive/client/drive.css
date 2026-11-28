@@ -132,6 +132,7 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-card-foot span:last-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dr-avatar { flex: 0 0 24px; height: var(--ow-control-height-24); border-radius: var(--ow-radius-circle); background: var(--ow-color-secondary-container); }
 .dr-avatar::before { content: ""; display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--ow-color-on-secondary-container); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='9.5' r='4'/%3E%3Cpath d='M4 22c0-4.4 3.6-7 8-7s8 2.600 8 7z'/%3E%3C/svg%3E") center / cover no-repeat; }
+.dr-row-name > small, .dr-card-head > small { flex: none; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .dr-starred { flex: 0 0 auto; fill: currentColor; color: var(--ow-color-on-surface-variant); }
 .dr-more, .dr-quick { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-on-surface); }
 .dr-more:hover, .dr-quick:hover { background: var(--ow-color-state-hover); }

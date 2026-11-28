@@ -2,7 +2,7 @@
 
 This package assembles the API process, CLI and browser assets for an installation with Node.js and npm. The package is built from the checkout. It uses the same modules and configuration as the source and container entry points.
 
-**Today.** For a local network, the installed command prepares and renews a private IPv4 certificate and starts a single server with [LAN HTTPS](../../docs/guides/installation.md#https-on-a-private-ipv4-address). FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
+**Today.** For a local network, the installed command prepares and renews a private IPv4 certificate and starts a single server with [LAN HTTPS](../../docs/guides/installation.md#https-on-a-private-ipv4-address). The local Debian package includes Node 24 and registers a dedicated systemd service. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
 
 When the owner publishes a GitHub release, the [installation workflow](../../.github/workflows/server-install.yml) tests the server tarball against SQLite and PostgreSQL, including upgrades and recovery. After both pass, it attaches that tarball to the release. Download the `open-workspace-server-<version>.tgz` asset and install it on a machine with Node 24 and npm:
 
@@ -33,6 +33,18 @@ A machine runs the roles it joined for in one process, or each in its own: `open
 ## The local mail test
 
 `open-workspace add mail --test [--data DIRECTORY]` sets up mail on this machine for the demonstration domain `openworkspace.test`, with `alice@openworkspace.test` and `bob@openworkspace.test` ([modules/mail](../../modules/mail/README.md), E1). It fetches Stalwart's official release from upstream, pinned by version and checked by its checksum, keeps it under the data directory with SQLite, makes it listen on the loopback address only and refuse mail to any other domain, and has Alice write to Bob to show it works. The next `open-workspace start` runs it beside the server, and Admin › Apps › Mail shows it. Run again, it keeps the accounts, the mail and the secrets already there. macOS on Apple silicon is the platform it accepts first. Stalwart is never part of this package (decision 0027).
+
+## Local Debian package
+
+Build on a Linux x64 or ARM64 host with Debian's `dpkg-deb`, the official Node 24 distribution and the server tarball. The builder resolves production dependencies for that architecture. The target machine needs systemd and the system libraries declared by the package. Installation uses the bundled runtime and works offline.
+
+```sh
+node apps/server/native/debian/build.mjs --tarball /path/to/open-workspace-server-0.1.0.tgz --output ./packages
+sudo apt install ./packages/open-workspace-server_0.1.0-1_arm64.deb
+sudo journalctl -u open-workspace.service
+```
+
+Choose the package built for the target architecture. The service runs as `open-workspace` and listens on loopback by default. Claim the one-use setup link from its journal. The ordinary `open-workspace` command talks to that installation. Operators keep their settings in `/etc/open-workspace/server.env` and workspace data in `/var/lib/open-workspace`. Root and the service account can read the settings. Install the next local package with the package manager. Activation checks the new service's process and readiness. A failed readiness check restores the prior release. An operator-modified unit is left in place and its replacement is refused. Removal stops the service and preserves its account and workspace. Debian purge may remove its configuration file.
 
 ## Service installation and updates
 

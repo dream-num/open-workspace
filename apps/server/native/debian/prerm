@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if [ "$1" = remove ]; then
+  exec /usr/lib/open-workspace-server/payload/bin/node /usr/lib/open-workspace-server/service.mjs remove
+fi

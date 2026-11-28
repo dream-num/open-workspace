@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if { [ "${1:-}" = upgrade ] && [ "${2:-}" != check ]; } || { [ "${1:-}" = service ] && [ "${2:-}" = install ]; }; then
+  echo "This service is managed by Debian. Install the desired .deb with apt." >&2
+  exit 1
+fi
+release=/opt/open-workspace-debian/current
+exec "$release/bin/node" "$release/node_modules/@open-workspace/server/bin/open-workspace.mjs" "$@"

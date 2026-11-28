@@ -1,5 +1,5 @@
 import { execFile as exec } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { networkInterfaces, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -142,7 +142,12 @@ export async function manageService(action, options, host = hostService()) {
     if (!old && priorDefinition) throw new Error("An existing service definition already owns " + host.definition);
     if (action === "upgrade" && (!old || !priorDefinition || !saved?.data)) throw new Error("Install the service before upgrading it.");
     release = await mkdtemp(join(directory, "release-"));
-    await host.run("npm", ["install", "--prefix", release, "--install-links", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--", options.package]);
+    if (options.bundle) {
+      // A native package already contains the target's Node executable and production dependencies.
+      await cp(options.bundle, release, { recursive: true, verbatimSymlinks: true });
+    } else {
+      await host.run("npm", ["install", "--prefix", release, "--install-links", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--", options.package]);
+    }
     // The operating-system account must be able to traverse the root-owned release directory.
     await chmod(release, 0o755);
     const bin = "node_modules/@open-workspace/server/bin/open-workspace.mjs";
@@ -150,7 +155,7 @@ export async function manageService(action, options, host = hostService()) {
     if (action === "install") {
       const user = options.user ?? host.user;
       data = options.data ?? join(await accountHome(user, host), ".open-workspace");
-      const args = [process.execPath];
+      const args = [options.bundle ? join(directory, "current", "bin", "node") : process.execPath];
       if (options.envFile) args.push("--env-file=" + options.envFile);
       args.push(join(directory, "current", bin), "start", "--service", "--data", data);
       if (options.port) args.push("--port", options.port);

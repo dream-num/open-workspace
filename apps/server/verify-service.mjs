@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
+import { request as requestHttps } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,7 +23,9 @@ const definition = join(root, "units", "open-workspace.service");
 const data = join(root, "service data");
 let child;
 let consoleOutput = "";
-let cookie;
+let cookie, lanCookie, authority;
+const lanIp = process.env.WORKSPACE_FIXTURE_SERVICE_LAN_IP;
+const settings = join(root, "service.env");
 let exit;
 async function shutdown() {
   if (!child) return;
@@ -59,7 +62,22 @@ const host = {
     else assert.ok(["daemon-reload", "enable"].includes(args[0]));
   },
 };
+async function lanRequest(path, { method = "GET", body, sessionCookie } = {}) {
+  const response = await new Promise((resolve, reject) => {
+    const request = requestHttps({ hostname: lanIp, port, path, method, ca: authority, agent: false, signal: AbortSignal.timeout(5000),
+      headers: { origin: "https://" + lanIp + ":" + port, ...(sessionCookie && { cookie: sessionCookie }), ...(body && { "content-type": "application/json" }) },
+    }, resolve);
+    request.on("error", reject);
+    request.end(body && JSON.stringify(body));
+  });
+  const fingerprint = response.socket.getPeerCertificate().fingerprint256;
+  assert.equal(response.statusCode, 200);
+  let text = "";
+  for await (const chunk of response) text += chunk;
+  return { body: JSON.parse(text), cookies: response.headers["set-cookie"] ?? [], fingerprint };
+}
 async function invoke(name, body) {
+  if (lanCookie) return (await lanRequest("/workspace-api/capabilities/" + name, { method: "POST", body, sessionCookie: lanCookie })).body;
   const response = await fetch(address + "/workspace-api/capabilities/" + name, {
     method: "POST", headers: { "content-type": "application/json", origin: address, cookie }, body: JSON.stringify(body),
   });
@@ -73,14 +91,21 @@ async function runningVersion(release) {
   return manifest.version;
 }
 async function principal(sessionCookie) {
+  if (lanCookie) return (await lanRequest("/workspace-api/session", { sessionCookie })).body.principal;
   const response = await fetch(address + "/workspace-api/session", { headers: sessionCookie ? { cookie: sessionCookie } : {} });
   assert.equal(response.status, 200);
   return (await response.json()).principal;
 }
+async function lanSession() {
+  const { body, fingerprint } = await lanRequest("/workspace-api/session", { sessionCookie: lanCookie });
+  return { user: body.principal?.user.id, fingerprint };
+}
+
 try {
   const spec = process.argv[2] ? resolve(process.argv[2]) : "@open-workspace/server@latest";
   const previous = process.env.WORKSPACE_FIXTURE_SERVICE_PREVIOUS;
-  await manageService("install", { package: previous ?? spec, port, data }, host);
+  await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=false\n", { mode: 0o600 });
+  await manageService("install", { package: previous ?? spec, port, data, envFile: settings }, host);
   assert.deepEqual(actions, ["daemon-reload", "enable", "restart"]);
   const notice = /Set up the workspace: (http:\/\/[^\s]+)/u.exec(consoleOutput);
   assert.ok(notice, "The new service must print its set-up link.");
@@ -103,7 +128,7 @@ try {
   const file = await invoke("drive.folder.create", { name: "Installed service restart" });
   const key = await readFile(join(data, "secret.key"));
   async function checkData() {
-    assert.equal((await principal(cookie))?.user.id, owner.user.id);
+    assert.equal((await principal(lanCookie ?? cookie))?.user.id, owner.user.id);
     assert.equal(await principal(), null);
     assert.ok((await invoke("drive.file.list", {})).some(saved => saved.id === file.id && saved.name === file.name));
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
@@ -112,6 +137,26 @@ try {
   await boot();
   await checkService(host, data, first);
   await checkData();
+  let originalLeaf;
+  if (lanIp) {
+    const cli = join(first, "node_modules/@open-workspace/server/bin/open-workspace.mjs");
+    await execute(process.execPath, [cli, "https", "init", "--ip", lanIp, "--data", data]);
+    authority = await readFile(join(data, "lan-https/root.pem"));
+    await assert.rejects(lanSession(), { code: "ECONNREFUSED" });
+    await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=true\n");
+    await boot();
+    await checkService(host, data, first);
+    assert.equal((await lanRequest("/workspace-api/session", { sessionCookie: cookie })).body.principal, null);
+    const signedIn = await lanRequest("/workspace-api/account/sign-in/password", { method: "POST",
+      body: { email: "admin@example.com", password: "service lantern orchard river" } });
+    lanCookie = signedIn.cookies.map(value => value.split(";")[0]).find(value => value.startsWith("__Host-ow_session="));
+    assert.ok(lanCookie);
+    const active = await lanSession();
+    assert.equal(active.user, owner.user.id);
+    originalLeaf = active.fingerprint;
+    await execute(process.execPath, [cli, "https", "renew", "--data", data]);
+    if (!previous) { await boot(); await checkService(host, data, first); }
+  }
   let working = first;
   if (previous) {
     const oldVersion = await runningVersion(first);
@@ -124,6 +169,12 @@ try {
     console.log("Staged service upgraded from " + oldVersion + " to " + newVersion + " and retained its signed-in session, file and secret key.");
   }
   // A replacement whose manager accepted the restart but whose process exits before /ready.
+  let renewed;
+  if (lanIp) {
+    renewed = await lanSession();
+    assert.equal(renewed.user, owner.user.id);
+    assert.notEqual(renewed.fingerprint, originalLeaf);
+  }
   const broken = join(root, "bad-release");
   await mkdir(join(broken, "bin"), { recursive: true });
   await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { "open-workspace": "bin/open-workspace.mjs" } }));
@@ -133,6 +184,16 @@ try {
   assert.equal(await readlink(join(host.directory, "current")), working);
   if (previous) await runningVersion(working);
   await checkData();
+  if (lanIp) {
+    assert.deepEqual(await lanSession(), renewed);
+    lanCookie = undefined;
+    await writeFile(settings, "WORKSPACE_SERVICE_LAN_HTTPS=false\n");
+    await boot();
+    await checkService(host, data, working);
+    await assert.rejects(lanSession(), { code: "ECONNREFUSED" });
+    await checkData();
+    console.log("The service's LAN HTTPS opt-in, renewal, upgrade, rollback and opt-out passed without changing system trust.");
+  }
   console.log("The real staged service resumed its data after reboot and after a replacement exited during startup.");
 } finally {
   await shutdown();

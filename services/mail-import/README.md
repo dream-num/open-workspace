@@ -37,6 +37,8 @@ The native qualification also verifies MAT-15. The same member searches the impo
 
 The native qualification uses a temporary workspace to call HTTP and MCP, tests the same task on SQLite and PostgreSQL, reads the delivered bytes at the target, repeats with zero copies, and erases the working directory. Set `WORKSPACE_TEST_DATABASE_URL` to an expendable PostgreSQL host to run its adapter case. The target-quota case refuses one Email/import between real reads and uploads. Retrying its failed position leaves mail received in the meantime for the next full run.
 
+The two-member qualification uses four native accounts. Its sources use the same Message-ID and folder name for different MIME bytes. The administrator runs and ends the two mappings independently. Each member sees their own two messages, including a late arrival. A repeat of the second copy adds zero messages after the first enrollment ends. The native mail server independently verifies bytes, marks, folders and timestamps using each mailbox's own login.
+
 ## Remaining acceptance
 
 Administrators can use an existing personal connection or an import-only sign-in. With personal imports enabled, members can enter their own source in Web Mail settings. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin’s “Switch incoming mail to this server” steps describe a public MX change. Independent inbound and outbound delivery require a deployment-owned domain and internet mail service under E5.

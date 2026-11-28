@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 import { loadLicense, saveLicense } from "./license.mjs";
 import { addMailTest, startMailTest } from "./mail.mjs";
-import { announceReady, hostService, manageService } from "./service.mjs";
+import { announceReady, hostService, installWindowsMsi, manageService } from "./service.mjs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ if (command === "start" || command.startsWith("--")) {
     },
   });
   if (values.help) {
-    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
+    console.log("open-workspace start [--lan-https] [--data DIRECTORY] [--port PORT] [--features drive,office,… | --yes | --answers FILE] [--roles api,collab,worker | gateway]\nThe first start asks where data is kept and which features to install; --features, --yes and --answers answer without asking.\nA workspace set up with the installation console starts as WORKSPACE_AUTH=local open-workspace start --login-link.\nPeople open http://localhost:3010, or the network address HOST names, and data lives in ~/.open-workspace.\nopen-workspace https init --ip PRIVATE_IPV4 [--data DIRECTORY] | https renew [--data DIRECTORY]\nopen-workspace service install [--user ACCOUNT] [--data DIRECTORY] [--port PORT] [--env-file FILE]\nopen-workspace upgrade [--force] | upgrade check\nWindows: open-workspace service install --msi FILE | open-workspace upgrade --msi FILE\nopen-workspace license set [--data DIRECTORY] [--file FILE]\nopen-workspace add mail --test [--data DIRECTORY]\nopen-workspace cluster enable --database postgres://… --objects s3://… --bus redis://… [--url URL] [--address HOST:PORT] [--check]\nopen-workspace init --url URL [--address HOST:PORT]\nopen-workspace token create --roles ROLES [--expires 1h] [--uses 1]\nopen-workspace join URL --token TOKEN --roles ROLES [--address HOST:PORT]\nopen-workspace status | leave | node remove ID\nopen-workspace lb nginx|haproxy [--listen 80] [--out FILE [--watch] [--reload COMMAND]]");
   } else {
     // A workspace of one's own without accounts, asked for by name, keeps the installation console of N0.
     if (process.env.WORKSPACE_AUTH?.trim() === "local") {
@@ -57,8 +57,9 @@ if (command === "start" || command.startsWith("--")) {
     // The local mail test, where `add mail --test` set it up, runs beside the server and is given to it as settings.
     await startMailTest(process.env.WORKSPACE_DATA, process.env);
     let lan;
-    if (values["lan-https"]) {
-      const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+    const { readConfig, serviceLanHttps } = await import("../runtime/platform/server-core/src/config.js");
+    const serviceHttps = values.service && serviceLanHttps(process.env, settings);
+    if (values["lan-https"] || serviceHttps) {
       const { prepareLanListener } = await import("../runtime/apps/api/src/lan-https.js");
       lan = await prepareLanListener(readConfig(), configuredUrl);
       process.env.WORKSPACE_URL = lan.origin;
@@ -92,6 +93,11 @@ if (command === "start" || command.startsWith("--")) {
   const input = values.file ? await readFile(values.file, "utf8") : await new Response(process.stdin).text();
   await saveLicense(dataPath(values.data), input);
   console.log("Deployment license stored. Restart the workspace server to apply it.");
+} else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args[1] !== "check")) {
+  const { values } = parseArgs({ args: args.slice(command === "service" ? 2 : 1), options: { msi: { type: "string" } } });
+  const restart = await installWindowsMsi(values.msi);
+  console.log(restart ? "Windows Installer completed. Restart the machine to finish the update." : "Windows Installer completed.");
+  if (restart) process.exitCode = 3010;
 } else if (command === "service" && args[1] === "install") {
   const { values } = parseArgs({ args: args.slice(2), options: {
     data: { type: "string" }, user: { type: "string" }, port: { type: "string" }, "env-file": { type: "string" },

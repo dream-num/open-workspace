@@ -10,7 +10,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Requirements | AGP-089 to AGP-091, with AGP-060 for the speaker |
 | Read first | [Decision 0070](../../docs/decisions/0070-outside-agents-and-tools-in-places.md), [Slack's connector](../slack/README.md), which this one follows |
 | Depends on | `platform/core` for the interface and `platform/server-core` for the registry and the contract tests |
-| Today | The connector registers two platforms with the server, `feishu` and `lark`. Identity verifies and opens deliveries through it, keeps a mention once, exchanges the app's id and secret for a bearer, identifies the bot and sends the connector's requests. Everything is exercised against signed fixtures and a stand-in for Feishu's API; no real tenant has been used. |
+| Today | The connector registers two platforms with the server, `feishu` and `lark`. Identity verifies and opens deliveries through it, keeps a mention once, exchanges the app's id and secret for a bearer, identifies the bot and sends the connector's requests. Everything is exercised against signed fixtures and a stand-in for Feishu's API; no real tenant has been used. BR2: a group is added as a target from the link that opens it (`openChatId`), or found by name among the groups the bot is in (`conversations.ts`), for which the manifest asks `im:chat:readonly`; a join link names no chat id and is not read. A group's custom bot webhook is in `connectors/chat-webhooks`. |
 
 ## Owns
 
@@ -54,6 +54,7 @@ An administrator's agent sets it up by the runbook [`admin-feishu-lark`](skills/
 | AP9.1 | Connector, the interface's three additions, contract tests, configuration | done against signed and encrypted fixtures |
 | AP9.2 | Registration of both services, identity's use of the additions, the API test against a stand-in | done on SQLite and PostgreSQL |
 | AP9.3 | Credentials declared by the connector and kept by id, the app as the installation, its App ID entered once | done, Slack moved with it |
+| BR2 | A group as a target from its link or by name (BRG-002) | implemented on `wp/br2-targets` (`conversations.test.ts`) |
 | AP9.4 | A run against a real tenant, and the answers to what is [open](DESIGN.md#open) | the owner's |
 
 ## Rules here

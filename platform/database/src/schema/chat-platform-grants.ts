@@ -36,3 +36,11 @@ export const platformGrantsMigrations: Migration[] = [{
       FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL) EXECUTE FUNCTION chat_platform_end_deliveries();`,
 }];
 export const platformGrantsTables = ["chat_platform_link_grants"];
+
+/** The person's choice to post an answer their agent kept for them alone (requirements-agent-permissions, section 11
+ * item 28): when a platform does not prove who spoke, an answer with their data is posted only if they choose so. */
+export const platformPostChoiceMigration: Migration = {
+  id: 274, name: "identity: keep a person's choice to post a privately kept platform answer",
+  sqlite: "ALTER TABLE chat_platform_deliveries ADD COLUMN post_chosen_at INTEGER",
+  postgres: "ALTER TABLE chat_platform_deliveries ADD COLUMN post_chosen_at BIGINT",
+};

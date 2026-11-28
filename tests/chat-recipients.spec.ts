@@ -1,0 +1,143 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+
+/*
+ * The conversation with oneself (BRG-012) and the recipient picker every app shares (BRG-011), as people see them in
+ * Chat on the server with accounts, whose organization has the Matrix stand-in as its homeserver (see chat.spec.ts).
+ * Ada and Grace are members. Each case names what it makes with the time, since the server is shared within a shard
+ * and a person keeps one conversation with themselves across cases.
+ */
+
+interface Conversation { id: string; name: string; kind: string }
+interface Message { id: string; text: string }
+
+const chatNav = (page: Page) => page.getByRole("navigation", { name: "Chat" });
+const timeline = (page: Page) => page.getByRole("log", { name: "Messages" });
+const message = (scope: Page | Locator, text: string) => scope.getByRole("article", { name: /^Message from / }).filter({ hasText: text });
+
+/** Opens New chat's menu, from the drawer, which a phone's width keeps closed until the main menu opens it. */
+async function newChat(page: Page) {
+  const nav = chatNav(page);
+  // Chat is ready once its drawer is in the page, drawn or not (a closed one is hidden, which a role query skips);
+  // only then does it say whether it is open.
+  await expect(page.locator("nav.ch-drawer")).toBeAttached();
+  const button = nav.getByRole("button", { name: "New chat" });
+  if (page.viewportSize()!.width < 900 && !await button.isVisible()) await page.getByRole("button", { name: "Main menu" }).click();
+  await button.click();
+}
+
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => {
+  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+});
+test.afterAll(async () => { await closeAccounts(accounts ?? []); });
+
+test("BRG-012: a person writes to themselves, finds it first in the list, replies and searches in it, and nobody else reads it", async () => {
+  test.setTimeout(180_000);
+  const [, ada, grace] = accounts;
+  await ada.setViewportSize({ width: 1440, height: 900 });
+  const word = `ledger${Date.now()}`;
+  // Another conversation with later activity, which the list still shows after one's own.
+  const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Later ${word}`, people: [] });
+
+  await visit(ada, "#/chat");
+  await newChat(ada);
+  await ada.getByRole("button", { name: "Message yourself" }).click();
+  const heading = ada.getByRole("heading", { name: "Ada Lovelace (you)", exact: true });
+  await expect(heading).toBeVisible();
+  await expect(ada.locator(".ch-conversation-head")).toContainText("Only you can see this conversation");
+  await expect(ada.getByRole("button", { name: "Add people" })).toBeDisabled();
+  // The address holds the id as a path segment, encoded: one's own conversation's id has a colon.
+  const own = decodeURIComponent(/#\/chat\/c\/([^/?]+)/.exec(ada.url())![1]);
+
+  const box = ada.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill(`Check the numbers ${word}`);
+  await box.press("Enter");
+  await expect(message(timeline(ada), `Check the numbers ${word}`)).toBeVisible();
+  await call(ada, "chat.message.send", { conversation: space.id, text: "Activity after the note" });
+  await visit(ada, "#/chat");
+  // Listed first among direct messages once it holds anything.
+  await expect(chatNav(ada).locator(".ch-nav-item").first()).toContainText("Ada Lovelace (you)");
+
+  // Replying works as in any conversation.
+  const sent = (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: own })).messages.find((entry) => entry.text.includes(word))!;
+  await call(ada, "chat.message.send", { conversation: own, thread: sent.id, text: `And the forecast ${word}` });
+  await visit(ada, `#/chat/c/${encodeURIComponent(own)}`);
+  await expect(message(timeline(ada), `Check the numbers ${word}`).getByRole("link", { name: /1 reply/ })).toBeVisible();
+
+  // Search finds it for Ada...
+  await ada.getByRole("searchbox", { name: "Search in chat" }).fill(word);
+  await ada.getByRole("searchbox", { name: "Search in chat" }).press("Enter");
+  await expect(ada.getByRole("list", { name: "Search results" }).getByRole("link")).toHaveCount(2);
+
+  // ...and for nobody else; Grace cannot open it by its address either.
+  await visit(grace, "#/chat");
+  await grace.getByRole("searchbox", { name: "Search in chat" }).fill(word);
+  await grace.getByRole("searchbox", { name: "Search in chat" }).press("Enter");
+  await expect(grace.getByRole("list", { name: "Search results" }).getByRole("link")).toHaveCount(0);
+  expect((await grace.request.post(api("capabilities/chat.conversation.get"), { data: { conversation: own } })).status()).toBe(404);
+  await visit(grace, `#/chat/c/${encodeURIComponent(own)}`);
+  await expect(grace.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+  await expect(chatNav(grace)).not.toContainText("Ada Lovelace (you)");
+
+  // On a phone's width the conversation keeps its name and the composer.
+  await ada.setViewportSize({ width: 390, height: 844 });
+  await visit(ada, `#/chat/c/${encodeURIComponent(own)}`);
+  await expect(heading).toBeVisible();
+  await expect(ada.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  expect(await ada.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await ada.setViewportSize({ width: 1440, height: 900 });
+});
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`BRG-011: the recipient picker offers Me first, then people and conversations, and Find a chat goes where it is picked (${viewport.width}×${viewport.height})`, async () => {
+    test.setTimeout(180_000);
+    const [, ada] = accounts;
+    await ada.setViewportSize(viewport);
+    const word = `Roadmap ${Date.now()}`;
+    const grace = (await call<{ results: { id: string; name: string }[] }>(ada, "organization.people.search", { query: "Grace Hopper", kinds: ["person"] })).results[0];
+    const space = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: word, people: [grace.id] });
+
+    await visit(ada, "#/chat");
+    await newChat(ada);
+    await ada.getByRole("button", { name: "Find a person or conversation" }).click();
+    const dialog = ada.getByRole("dialog", { name: "Find a chat" });
+    const field = dialog.getByRole("combobox", { name: "Type a name, or choose Me" });
+    await expect(field).toBeFocused();
+    const list = dialog.getByRole("listbox", { name: "Type a name, or choose Me" });
+    // Me first; then people and conversations; nothing outside before an administrator connects a platform.
+    const headings = list.locator(".pp-heading");
+    await expect(headings.first()).toHaveText("Me");
+    await expect(headings.nth(1)).toHaveText("People and conversations");
+    await expect(list).not.toContainText("Outside conversations");
+    await expect(list).not.toContainText("Outside people");
+    const me = list.getByRole("option").first();
+    await expect(me).toContainText("Your own conversation in Chat");
+    await expect(me).toHaveAttribute("aria-selected", "true");
+    await expect(me).toHaveCSS("height", "44px");
+    await expect(list.getByRole("option").filter({ hasText: word })).toContainText("Space · 2 members");
+    expect(await ada.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+
+    // Typing narrows from the first letter; the keyboard picks.
+    await field.fill(word.slice(0, 9));
+    await expect(list.getByRole("option").filter({ hasText: word })).toBeVisible();
+    await expect(list.getByRole("option").filter({ hasText: "Your own conversation in Chat" })).toHaveCount(0);
+    await field.fill(word);
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await field.press("Enter");
+    await expect(ada.getByRole("heading", { name: word, exact: true })).toBeVisible();
+    expect(ada.url()).toContain(`#/chat/c/${space.id}`);
+
+    // A person opens the direct message with them; Me opens one's own conversation.
+    await newChat(ada);
+    await ada.getByRole("button", { name: "Find a person or conversation" }).click();
+    await dialog.getByRole("combobox", { name: "Type a name, or choose Me" }).fill("Grace");
+    await list.getByRole("option").filter({ hasText: "Grace Hopper" }).first().click();
+    await expect(ada.getByRole("heading", { name: "Grace Hopper", exact: true })).toBeVisible();
+    await newChat(ada);
+    await ada.getByRole("button", { name: "Find a person or conversation" }).click();
+    await list.getByRole("option").first().click();
+    await expect(ada.getByRole("heading", { name: "Ada Lovelace (you)", exact: true })).toBeVisible();
+    await ada.setViewportSize({ width: 1440, height: 900 });
+  });
+}

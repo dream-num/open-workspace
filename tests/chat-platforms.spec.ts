@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
-import { attachChatScreen, chatViewports } from "./support/chat-platforms";
+import { attachChatScreen, chatViewports, openChatPlatforms } from "./support/chat-platforms";
 
 for (const viewport of chatViewports) {
   test(`AGP-091: set up and remove a chat platform at ${viewport.width}x${viewport.height}`, async ({ browser }, info) => {
@@ -26,7 +26,7 @@ for (const viewport of chatViewports) {
         await route.fulfill({ response });
       });
       await visit(page, "#/admin");
-      await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+      await openChatPlatforms(page);
       const main = page.getByRole("main");
       async function expectSetupState(label: string) {
         const line = main.getByRole("status").filter({ hasText: label });
@@ -126,7 +126,7 @@ for (const viewport of chatViewports) {
   });
 }
 
-test("AGP-091: Slack, Feishu and Lark are offered with what they support and the credentials each declares, and Feishu's setup asks for the App ID only with them", async ({ browser }) => {
+test("AGP-091: Slack, Feishu, Lark, Microsoft Teams and Google Chat are offered with what they support and the credentials each declares, and Feishu's, Teams' and Google Chat's setup ask for the app's id only with them", async ({ browser }) => {
   const pages = await prepareAccounts(browser);
   const [page] = pages;
   try {
@@ -134,16 +134,18 @@ test("AGP-091: Slack, Feishu and Lark are offered with what they support and the
     const organization = await call<{ id: string }>(page, "organization.organization.create", { name: "Feishu setup " + randomUUID() });
     await workIn(page, organization.id);
     await visit(page, "#/admin");
-    await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+    await openChatPlatforms(page);
     const main = page.getByRole("main");
     // Each card names what the platform's connector declares, in its order and with the labels of the installation's form.
     for (const [name, credentials] of [["Slack", [["Signing secret", true], ["Bot token", true]]],
-      ...["Feishu", "Lark"].map(name => [name, [["App ID", false], ["App Secret", true], ["Verification Token", true], ["Encrypt Key", true]]] as const)] as const) {
+      ...["Feishu", "Lark"].map(name => [name, [["App ID", false], ["App Secret", true], ["Verification Token", true], ["Encrypt Key", true]]] as const),
+      ["Microsoft Teams", [["Microsoft App ID", false], ["Client secret", true], ["App Tenant ID", false]]],
+      ["Google Chat", [["Project number", false], ["Service account email", false], ["Service account key (JSON)", true], ["Google Workspace customer ID", false], ["Google Workspace domain ID", false]]]] as const) {
       const declared = main.getByLabel(`Credentials ${name} issues`, { exact: true });
       await expect(declared.locator("dt")).toHaveText(credentials.map(([label]) => label));
       await expect(declared.locator("dd")).toHaveText(credentials.map(([, secret]) => secret ? "Secret, never shown again" : "Shown once entered"));
     }
-    for (const name of ["Feishu", "Lark"]) {
+    for (const name of ["Feishu", "Lark", "Microsoft Teams", "Google Chat"]) {
       const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
       for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
         ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
@@ -159,5 +161,54 @@ test("AGP-091: Slack, Feishu and Lark are offered with what they support and the
     await expect(main.getByLabel("App ID", { exact: true })).toHaveCount(0);
     await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
     await expect(main.getByRole("button", { name: "Generate configuration" })).toBeVisible();
+    // Teams' bot is registered in Azure, and its Microsoft App ID is the installation's id in the same way.
+    await visit(page, "#/admin");
+    await openChatPlatforms(page);
+    await main.getByRole("link", { name: "Set up Microsoft Teams", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Set up Microsoft Teams" })).toBeVisible();
+    await expect(main.getByText("You enter the Microsoft App ID with the credentials, after the configuration is generated.")).toBeVisible();
+    await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
+    // Google Chat's app is configured in a Google Cloud project, whose number is the installation's id in the same way.
+    await visit(page, "#/admin");
+    await openChatPlatforms(page);
+    await main.getByRole("link", { name: "Set up Google Chat", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Set up Google Chat" })).toBeVisible();
+    await expect(main.getByText("You enter the Project number with the credentials, after the configuration is generated.")).toBeVisible();
+    await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
+  } finally { await closeAccounts(pages); }
+});
+
+test("BRG-061: Discord is offered with the connection the workers keep, and its installation has no request address", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [page] = pages;
+  try {
+    const organization = await call<{ id: string }>(page, "organization.organization.create", { name: "Discord setup " + randomUUID() });
+    await workIn(page, organization.id);
+    await visit(page, "#/admin");
+    await openChatPlatforms(page);
+    const main = page.getByRole("main");
+    const declared = main.getByLabel("Credentials Discord issues", { exact: true });
+    await expect(declared.locator("dt")).toHaveText(["Application ID", "Bot token", "Server IDs"]);
+    await expect(declared.locator("dd")).toHaveText(["Shown once entered", "Secret, never shown again", "Shown once entered"]);
+    const card = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "Discord", exact: true }) });
+    for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", true], ["Editing replies", true],
+      ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", true]] as const) {
+      await expect(card.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd")).toHaveText(supported ? "Supported" : "Not supported");
+    }
+    await main.getByRole("link", { name: "Set up Discord", exact: true }).click();
+    await expect(main.getByText("You enter the Application ID with the credentials, after the configuration is generated.")).toBeVisible();
+    await main.getByLabel("App name").fill("Workspace on Discord");
+    await main.getByRole("button", { name: "Generate configuration" }).click();
+    // Discord delivers over the Gateway the workers keep open: there is no address to copy, and nothing is connected yet.
+    await expect(main.getByText("Discord delivers over a connection the workspace's workers keep open, so this installation has no request address.")).toBeVisible();
+    await expect(main.getByLabel("Request address", { exact: true })).toHaveCount(0);
+    await expect(main.getByRole("status", { name: "Connection" })).toHaveText("Connection Closed while the installation is not receiving");
+    await expect(main.getByLabel("Application ID", { exact: true })).toBeVisible();
+    await expect(main.getByLabel("Bot token", { exact: true })).toHaveAttribute("type", "password");
+    await expect(main.getByLabel("Server IDs", { exact: true })).toHaveAttribute("type", "text");
+    expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await main.getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
   } finally { await closeAccounts(pages); }
 });

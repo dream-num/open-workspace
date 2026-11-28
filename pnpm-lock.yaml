@@ -660,9 +660,18 @@ importers:
       '@open-workspace/chat-server':
         specifier: workspace:*
         version: link:../../modules/chat/server
+      '@open-workspace/connector-chat-webhooks':
+        specifier: workspace:*
+        version: link:../../connectors/chat-webhooks
+      '@open-workspace/connector-discord':
+        specifier: workspace:*
+        version: link:../../connectors/discord
       '@open-workspace/connector-feishu':
         specifier: workspace:*
         version: link:../../connectors/feishu
+      '@open-workspace/connector-google-chat':
+        specifier: workspace:*
+        version: link:../../connectors/google-chat
       '@open-workspace/connector-nextcloud':
         specifier: workspace:*
         version: link:../../connectors/nextcloud
@@ -672,6 +681,9 @@ importers:
       '@open-workspace/connector-storage':
         specifier: workspace:*
         version: link:../../connectors/storage
+      '@open-workspace/connector-teams':
+        specifier: workspace:*
+        version: link:../../connectors/teams
       '@open-workspace/contacts-server':
         specifier: workspace:*
         version: link:../../modules/contacts/server
@@ -837,7 +849,34 @@ importers:
         specifier: workspace:*
         version: link:../../modules/sites/client
 
+  connectors/chat-webhooks:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  connectors/discord:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
   connectors/feishu:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  connectors/google-chat:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
@@ -872,6 +911,15 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1175.0
         version: 3.1175.0
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../platform/core
+      '@open-workspace/server-core':
+        specifier: workspace:*
+        version: link:../../platform/server-core
+
+  connectors/teams:
+    dependencies:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../platform/core

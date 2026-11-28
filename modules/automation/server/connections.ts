@@ -56,7 +56,7 @@ export const CALLBACK_BODY_LIMIT = 1024 * 1024;
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const ended = (state: DocumentRun["state"]) => state === "done" || state === "failed" || state === "cancelled" || state === "suppressed";
-const adminHint = "An administrator of your organization manages connections in Admin › Apps › Connections.";
+const adminHint = "An administrator of your organization manages connections in Admin › Apps › Connections for flows.";
 
 export interface ConnectionSettings {
   /** The longest a step may wait for a callback, in seconds (AGF-014). */
@@ -162,7 +162,7 @@ export function startConnections(options: ConnectionsOptions) {
   async function opened(connection: Connection): Promise<ProofSecrets> {
     const signing = await secrets.read(connection.signingRef);
     if (!signing) {
-      throw new WorkspaceError("not_configured", `${connection.name}'s signing secret cannot be opened: the server's key changed since it was sealed.`, { hint: "An administrator rotates the connection's signing secret in Admin › Apps › Connections; then resume the run." });
+      throw new WorkspaceError("not_configured", `${connection.name}'s signing secret cannot be opened: the server's key changed since it was sealed.`, { hint: "An administrator rotates the connection's signing secret in Admin › Apps › Connections for flows; then resume the run." });
     }
     const secret = connection.secretRef ? await secrets.read(connection.secretRef) : undefined;
     return { signing, ...(secret ? { secret } : {}) };
@@ -203,9 +203,9 @@ export function startConnections(options: ConnectionsOptions) {
   async function admitted(workspace: string, actor: { id: string; name: string }, input: StepInput, definition: FlowDocument, pointer: string, task: unknown) {
     const connection = await repository.connection(workspace, input.connection);
     if (!connection) throw new WorkspaceError("not_found", `There is no connection ${input.connection} in this organization: it was never added, or it was removed.`, { hint: `${adminHint} Then choose it in the step, or resume the run.` });
-    if (!connection.enabled) throw new WorkspaceError("not_enabled", `The connection ${connection.name} is turned off.`, { hint: "An administrator can turn it on in Admin › Apps › Connections; then resume the run." });
+    if (!connection.enabled) throw new WorkspaceError("not_enabled", `The connection ${connection.name} is turned off.`, { hint: "An administrator can turn it on in Admin › Apps › Connections for flows; then resume the run." });
     if (!await usableBy(connection, actor.id)) {
-      throw new WorkspaceError("forbidden", `${actor.name} is not among the people who may use the connection ${connection.name} in their flows.`, { hint: "An administrator names who may use a connection in Admin › Apps › Connections." });
+      throw new WorkspaceError("forbidden", `${actor.name} is not among the people who may use the connection ${connection.name} in their flows.`, { hint: "An administrator names who may use a connection in Admin › Apps › Connections for flows." });
     }
     const operation = connection.operations.find((entry) => entry.name === input.operation);
     if (!operation) {
@@ -223,7 +223,7 @@ export function startConnections(options: ConnectionsOptions) {
     const refused = notAllowed(kinds, connection.data.kinds);
     if (refused.length) {
       throw new WorkspaceError("forbidden", `The connection ${connection.name} may not receive ${refused.join(", ")} data, which this step would send.`, {
-        detail: { kinds: refused, allowed: connection.data.kinds }, hint: "Send other values, or ask an administrator to allow that kind of data for the connection in Admin › Apps › Connections.",
+        detail: { kinds: refused, allowed: connection.data.kinds }, hint: "Send other values, or ask an administrator to allow that kind of data for the connection in Admin › Apps › Connections for flows.",
       });
     }
     return { connection, operation, kinds };
@@ -372,7 +372,7 @@ export function startConnections(options: ConnectionsOptions) {
       const { connection, operation, kinds } = await admitted(run.workspace, run.actor, input, given.definition, given.pointer, given.task);
       known = connection;
       if (operation.method !== "POST") {
-        throw new WorkspaceError("invalid_input", `The operation ${operation.name} of ${connection.name} is a ${operation.method}; an A2A message is a POST to the agent's JSON-RPC address.`, { hint: "Choose the operation that is the agent's endpoint, or ask an administrator to add one in Admin › Apps › Connections." });
+        throw new WorkspaceError("invalid_input", `The operation ${operation.name} of ${connection.name} is a ${operation.method}; an A2A message is a POST to the agent's JSON-RPC address.`, { hint: "Choose the operation that is the agent's endpoint, or ask an administrator to add one in Admin › Apps › Connections for flows." });
       }
       if (connection.approval.firstUse) {
         const waiting = await approvalOf(connection, run, "flow", context);
@@ -397,7 +397,7 @@ export function startConnections(options: ConnectionsOptions) {
         try { return readAnswer(answerBody(answer), requestId); } catch (problem) {
           if (!(problem instanceof NotA2a)) throw problem;
           await record(context, capability, "invalid_input", { connection: connection.id, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: "not_a2a" });
-          throw Object.assign(new WorkspaceError("not_configured", `${connection.name} did not answer as an A2A ${A2A_VERSION} agent: ${problem.message}`, { hint: "An administrator checks that the connection's operation is the agent's A2A endpoint in Admin › Apps › Connections." }), { recorded: true });
+          throw Object.assign(new WorkspaceError("not_configured", `${connection.name} did not answer as an A2A ${A2A_VERSION} agent: ${problem.message}`, { hint: "An administrator checks that the connection's operation is the agent's A2A endpoint in Admin › Apps › Connections for flows." }), { recorded: true });
         }
       };
       const failed = async (code: number) => {

@@ -96,7 +96,11 @@ export const COPILOT_VOICE_USE = "copilot.voice";
  * A question the run waits on: may it make this call? It is a request for the confirmation of that one act (AP3):
  * `id` is the request's, decided on its page (`link`) or by `workspace.request.decide`, by the person signed in.
  */
-export interface RunAsk { id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string; link?: string }
+export interface RunAsk {
+  id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string; link?: string;
+  /** What the call would be made with, so that its person sees what they allow: whom a file is shared with, what is sent. */
+  input?: unknown;
+}
 
 export interface RunView {
   id: string;

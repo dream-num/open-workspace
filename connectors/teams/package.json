@@ -1,0 +1,19 @@
+{
+  "name": "@open-workspace/connector-teams",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Microsoft Teams as a chat platform: Bot Framework activities checked by their token, replies through the Bot Connector, the Teams app's manifest",
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./server.ts",
+    "./testing": "./fixtures.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [{ "export": "teams", "from": "./server", "feature": "identity", "display": { "name": "Microsoft Teams" }, "order": 35 }]
+  }
+}

@@ -85,7 +85,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await main.getByRole("button", { name: "Read again" }).click();
       const why = "The agent’s card changed. Review it again before anyone can use it.";
       await expect(main.getByRole("status")).toHaveText(why);
-      await main.getByRole("link", { name: "Connections", exact: true }).click();
+      await main.getByRole("link", { name: "Outside services and agents", exact: true }).click();
       const row = main.getByRole("row").filter({ has: page.getByRole("link", { name: card.name }) });
       await expect(row.getByRole("link", { name: card.name, exact: true })).toHaveText(card.name);
       await expect(row.locator("img")).toHaveCount(0);

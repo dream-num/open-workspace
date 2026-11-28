@@ -7,6 +7,9 @@ import { after, before, beforeEach, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { authorizationDetailType } from "@open-workspace/core/grant";
 import type { ActivityStep, ActivityTask, AgentList } from "@open-workspace/core/agent-activity";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
+import { installed } from "./modules.ts";
 import { copilotScenario } from "./copilot-testing.ts";
 import { accountsServer, almostNothing, kindGrant, turnOnWithDefaults, type Headers } from "./testing.ts";
 
@@ -38,8 +41,9 @@ interface Asked { id: string; kind: string; state: string; capability?: string; 
 interface Activity { id: string; capability: string; outcome: string; resource?: { type: string; id: string }; confirmation?: string }
 interface Status { state: string; reason: string; proactive: { on: boolean }; current: { run: string }[]; budget: { used: number; limit: number }; waiting: number; outputs: Activity[]; failures: object[]; stoppedAt?: number }
 
-async function workspace(context: TestContext, db: Record<string, string>) {
-  const server = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES });
+async function workspace(context: TestContext, db: Record<string, string>, fixture?: ServerModule) {
+  const modules = fixture ? `${MODULES},${fixture.manifest.id}` : MODULES;
+  const server = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: modules }, fixture && [...installed, fixture]);
   const { capability, database, mcp } = server;
   await database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await server.person("ada", "owner");
@@ -262,8 +266,21 @@ copilotScenario("Ada stops her agent: it is stopped until she resumes it, and an
   assert.deepEqual(events.reverse(), ["copilot.agent.stopped", "copilot.agent.stopped", "copilot.agent.resumed"]);
 });
 
-async function uploadFixture(context: TestContext, db: Record<string, string>) {
-  const workspaceServer = await workspace(context, db);
+async function uploadFixture(context: TestContext, db: Record<string, string>, beforeActivity?: (request: string) => Promise<void>) {
+  const observer: ServerModule | undefined = beforeActivity && {
+    manifest: { id: "uploadfixture", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS] },
+    start(_context, services) {
+      const tasks = services.get(TASKS);
+      const enqueue = tasks.enqueue.bind(tasks);
+      context.mock.method(tasks, "enqueue", async (...args: Parameters<Tasks["enqueue"]>) => {
+        // The request and its audit committed. The first-hour task writes its provenance note after enqueuing its action.
+        if (args[0] === "copilot.proposal.run") await beforeActivity((args[1] as { request: string }).request);
+        return enqueue(...args);
+      });
+      return {};
+    },
+  };
+  const workspaceServer = await workspace(context, db, observer);
   const hours = async (who: Headers) => {
     const timeZone = new Date().getUTCHours() === 23 ? "Asia/Tokyo" : "UTC";
     await workspaceServer.ok("calendar.workinghours.save", { expectedVersion: 0, rules: { timeZone, workingDays: [1, 2, 3, 4, 5, 6, 7], hours: [{ start: "00:00", end: "23:59" }], holidays: [], exceptions: [] } }, who);
@@ -279,7 +296,10 @@ async function uploadFixture(context: TestContext, db: Record<string, string>) {
 }
 
 copilotScenario("SUT-09: two real uploads yield one personal star proposal, and decline keeps both unchanged", async (context, db) => {
-  const { ada, call, hours, ok, tool, until, upload } = await uploadFixture(context, db);
+  let firstRead: ActivityStep[] | undefined;
+  const { ada, call, hours, ok, tool, until, upload } = await uploadFixture(context, db, async request => { firstRead = await activity(request); });
+  const activity = async (request: string) => (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks
+    .flatMap(task => task.steps).filter(step => step.capability === "drive.file.update" && step.request === request);
   await hours(ada);
   const before = await upload("Before opt-in.txt");
   await ok("copilot.policy.update", { key: "copilot.agentProactive", value: true, expectedVersion: 0 }, ada);
@@ -293,9 +313,11 @@ copilotScenario("SUT-09: two real uploads yield one personal star proposal, and 
   const id = proposal.input?.id as string;
   assert.ok(ids.includes(id), JSON.stringify(proposal));
   assert.deepEqual(proposal.input, { id, starred: true });
-  const activity = async () => (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks.flatMap(task => task.steps).filter(step => step.capability === "drive.file.update" && step.request === proposal.id);
-  const [entry] = await until(activity, entries => entries.length === 1, "the same proposal in My agents");
-  assert.ok(entry.sources?.some(source => source.id === id));
+  const source = { workspace: "default", type: "drive.file", id };
+  const [entry] = await until(() => activity(proposal.id), entries => entries.length === 1 && !!entries[0].sources?.some(each => each.id === id), "the proposal's committed upload source in My agents");
+  assert.deepEqual(entry.sources, [source]);
+  assert.equal(firstRead?.length, 1, "the earlier audit-only read already named this request");
+  assert.equal(firstRead[0].sources, undefined);
   const files = async () => Promise.all([before, ...ids].map(async fileId => {
     const file = await call("GET", routes.file(fileId), undefined, ada);
     assert.equal(file.status, 200);
@@ -307,7 +329,7 @@ copilotScenario("SUT-09: two real uploads yield one personal star proposal, and 
   await until(list, entries => entries.length === 0, "the declined proposal leaves the waiting list");
   await upload("Later upload.txt");
   assert.deepEqual(await files(), unchanged);
-  assert.equal((await activity()).length, 1);
+  assert.equal((await activity(proposal.id)).length, 1);
   assert.equal(await completions(), 0, "the native proposal did not send uploaded bytes to any model");
 });
 

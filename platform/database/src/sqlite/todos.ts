@@ -47,5 +47,5 @@ export function sqliteTodos(database: SqliteDatabase): TodoRepository {
       removePeople.run(workspace, id);
       remove.run(workspace, id);
     },
-  });
+  }, { readJoins: ["planned"] });
 }

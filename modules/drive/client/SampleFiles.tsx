@@ -24,6 +24,10 @@ function PersonalSamples() {
       if (current) {
         const result = await callCapability<FirstDaySamples>(samples.get.id, {});
         if (current) setView(result);
+        if (current && result.state === "active" && result.checklist) {
+          const refreshed = await callCapability<FirstDaySamples>(samples.ensure.id, {});
+          if (current) setView(refreshed);
+        }
       }
     }
     load().catch(failure => {

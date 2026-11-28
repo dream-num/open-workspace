@@ -223,3 +223,9 @@ Left open by M1, each reversible, for the owner:
 - **Not compared on a screen.** The recorder and the voice message follow the measures of Google Chat's composer already recorded and the interface pack's tokens ([docs/ui/chat.md](../../docs/ui/chat.md#voice-messages)); Google Chat's recording and its voice message bubble were not read.
 - **Media on Tuwunel.** The upload and the authenticated download of the recording were run against the Matrix stand-in only, like the rest of the provider.
 - **Retention** redacts a message on the homeserver and deletes its row from the index, mentions, files and reactions included; it does not yet keep a record of what was removed for discovery (CHAT-071).
+
+## Forwarding a message
+
+`chat.forward.preview` takes the source conversation and message, an optional note and recipients from the shared picker. Each recipient may name original files to copy. Everything else stays a link governed by the file's existing access. For each selection the server returns the rendered text, its files, whether everyone there may open each link and any refusal. A guest, an encrypted source or a message bridged from a different platform cannot authorize an outside send by constructing a request manually.
+
+`chat.message.forward` takes that same selection, its preview fingerprint and an operation ID which the sender keeps when retrying. The server rechecks the source, recipients, copy policy and permissions before sending. An intervening change that affects the preview requires a new preview. Outcomes distinguish a delivered Chat message, queued platform delivery and refusal. A queue receipt is not proof a platform received a message. The audit must identify the source, recipient, mode and eventual outcome without storing message bodies or external credentials.

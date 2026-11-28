@@ -52,6 +52,8 @@ SET-001 and SET-004 of [the first run](../../docs/requirements-first-run.md), on
 
 ## Open
 
+- **The recommended set** of the installer's list is every built feature, as `pnpm install` proposes in a checkout: `module.json` has no field that marks a feature as recommended, and adding one to every module is outside FR1. A module that should be left out unless chosen would say so there (FR1).
+- **N0's installation console.** `open-workspace start` now starts with accounts of the workspace's own; the console link that signs in a local administrator without an account is started only with `WORKSPACE_AUTH=local` (and `--login-link`). Whether it is removed, with `apps/api/src/installation.ts` and its tests, is the owner's to say (FR1).
 - Paging, once capabilities answer in pages with a cursor (`--all` to follow them).
 - Nested inputs beyond JSON for an object field.
 - A `cli` channel of its own. Today the command line is an HTTP client like any program, and capabilities name `http`.

@@ -278,6 +278,7 @@ The page follows the account pages beside it (Connect an AI assistant, Signing i
 
 ## Open
 
+- **An administrator without a way in.** The first administrator's account is made before its password or passkey, which the sign-in routes add on the same session so that no secret is a capability's input. A browser closed between the two leaves an account with no way in; it is recovered from the server's machine (`pnpm account:recover`), as any lost one is. Whether the set-up should make both in one route instead is the owner's to say (FR1).
 - **One trust per app and person at a time.** A grant is one per person, organization and app, and the command line registers a client of its own for each configuration directory. Two sign-ins of one client share the grant: a second device sign-in ends the first one's trust, with or without a new one, so that the answer on the latest sign-in is the one that holds. Keeping both would mean listing trusts per sign-in in My agents.
 - **Trust and work queued under it.** A queued step reads the trust again when it runs: work queued while trusted asks first when it runs after the trust ended, and is refused for its person's confirmation there, since a recheck makes no request (platform/server-core, Open).
 - The deciding page (AP3) was not compared with a Google screen: Google's consent screen, which the card follows, is recorded in `docs/ui/sign-in.md`, and nothing of Google's asks to confirm one act. It has no entry in the account menu; "My agents" (AP4) is where a waiting step is shown and opened from.

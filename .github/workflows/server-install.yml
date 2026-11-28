@@ -1,17 +1,24 @@
-name: Qualify the private Fedora installer from the frozen native build
-on: workflow_dispatch
+name: Qualify the private installers from the frozen native build
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        description: Native qualification to run
+        default: all
+        options: [all, debian-install, fedora-install, macos-native-install, windows-native-install]
 permissions:
   contents: read
   actions: read
 jobs:
-  fedora-install:
-    if: github.event.repository.private == true
+  debian-install:
+    if: github.event.repository.private && (inputs.target == 'all' || inputs.target == 'debian-install')
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 8e34c69d7dd14824b2db887d19d255b592c6dd35
+          ref: 268a0a7496d02cd6c2196a14e3df6a75149e2cd0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -21,7 +28,37 @@ jobs:
           run-id: 46188767083
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/server
-      - name: Qualify the same source tarball on Fedora with systemd and SELinux
+      - name: Build and verify the local Debian package with systemd
+        run: |
+          node apps/server/native/debian/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/debs"
+          sudo "$(command -v node)" apps/server/native/debian/verify.mjs --disposable "$RUNNER_TEMP"/debs/*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-debian
+          path: ${{ runner.temp }}/debs/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  fedora-install:
+    if: github.event.repository.private && (inputs.target == 'all' || inputs.target == 'fedora-install')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 268a0a7496d02cd6c2196a14e3df6a75149e2cd0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          run-id: 46188767083
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/server
+      - name: Qualify the local RPM on Fedora with systemd and SELinux
         run: .github/scripts/verify-rpm-install.sh "$RUNNER_TEMP"/server/*.tgz "$RUNNER_TEMP/rpms"
       - uses: actions/upload-artifact@v4
         with:
@@ -30,3 +67,69 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
+
+  macos-native-install:
+    if: github.event.repository.private && (inputs.target == 'all' || inputs.target == 'macos-native-install')
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 268a0a7496d02cd6c2196a14e3df6a75149e2cd0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          run-id: 46188767083
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/server
+      - name: Build and verify the local macOS package with launchd
+        run: |
+          node apps/server/native/macos/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/mac-packages"
+          sudo "$(command -v node)" apps/server/native/macos/verify.mjs --disposable "$RUNNER_TEMP"/mac-packages/*.pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-macos
+          path: ${{ runner.temp }}/mac-packages/*.pkg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  windows-native-install:
+    if: github.event.repository.private && (inputs.target == 'all' || inputs.target == 'windows-native-install')
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 268a0a7496d02cd6c2196a14e3df6a75149e2cd0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          run-id: 46188767083
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/server
+      - name: Install, restart, upgrade and remove the local MSI
+        shell: pwsh
+        env:
+          RETAIN_NATIVE: 'true'
+        run: |
+          $bundle = (Get-ChildItem "$env:RUNNER_TEMP/server/*.tgz").FullName
+          $retention = @()
+          if ($env:RETAIN_NATIVE -eq 'true') { $retention = @('--output', "$env:RUNNER_TEMP/qualified-msi") }
+          node apps/server/native/windows/verify.mjs --disposable $bundle @retention
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-windows
+          path: ${{ runner.temp }}/qualified-msi/*.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+

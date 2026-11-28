@@ -1,10 +1,13 @@
 import type { JsonSchema } from "./capability.ts";
 
 /** E8. The Mail module and its optional worker exchange only these states, counters and safe failure codes. */
-export const mailImportStates = ["ready", "running", "stopped", "complete", "failed", "ended"] as const;
+export const mailImportStates = ["awaiting_source", "ready", "running", "stopped", "complete", "failed", "ended"] as const;
 export const mailImportReasons = ["source_unavailable", "target_unavailable", "reconnect", "disk_full", "ambiguous", "interrupted", "worker_unavailable", "copy_failed"] as const;
 export type MailImportState = (typeof mailImportStates)[number];
 export type MailImportReason = (typeof mailImportReasons)[number];
+
+export interface ImportSourceServer { host: string; port: number; security: "tls" | "starttls" | "none" }
+export interface PrivateImportLogin { id: string; revision: number; login: string; authentication: "password" | "oauth"; credential: string }
 
 export interface ImportFolder {
   folder: string;
@@ -19,6 +22,7 @@ export interface MailImportView {
   source: string;
   target: string;
   state: MailImportState;
+  privateSource?: true;
   revision: number;
   /** A queued stop or erasure can still be waiting for the native process to drain. */
   pending?: "run" | "retry" | "stop" | "end";
@@ -36,11 +40,15 @@ export const importAddressPattern = "^[A-Za-z0-9_%+'~-]+(?:\\.[A-Za-z0-9_%+'~-]+
 export const importOwnerPattern = "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$";
 const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, pattern: importAddressPattern };
 const count: JsonSchema = { type: "integer", minimum: 0 };
+const sourceServer: JsonSchema = { type: "object", additionalProperties: false, required: ["host", "port", "security"], properties: {
+  host: { type: "string", minLength: 1, maxLength: 253, pattern: "^[A-Za-z0-9.:[\\]_-]+$" },
+  port: { type: "integer", minimum: 1, maximum: 65535 }, security: { type: "string", enum: ["tls", "starttls", "none"] },
+} };
 const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
 export const mailImportViewSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["id", "source", "target", "state", "revision", "folders", "failures"],
   properties: {
-    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, pending: { type: "string", enum: ["run", "retry", "stop", "end"] }, task: text, reason,
+    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, privateSource: { type: "boolean", enum: [true] }, pending: { type: "string", enum: ["run", "retry", "stop", "end"] }, task: text, reason,
     folders: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "source", "target", "copied", "skipped", "failed"],
       properties: { folder: text, source: count, target: count, copied: count, skipped: count, failed: count } } },
     failures: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "uid", "size", "reason"],
@@ -51,7 +59,7 @@ export const mailImportViewSchema: JsonSchema = {
 /** The source mailbox is an existing sealed Mail binding. An administrator may only request a target on the organization's instance. */
 export const mailImportCreateInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "sourceOwner", "source", "target"], properties: {
-    id, sourceOwner: { ...text, pattern: importOwnerPattern, maxLength: 128 }, source: address, target: address,
+    id, sourceOwner: { ...text, pattern: importOwnerPattern, maxLength: 128 }, source: address, target: address, sourceServer,
   },
 };
 export const mailImportIdInput: JsonSchema & { type: "object" } = {
@@ -65,13 +73,9 @@ export const mailImportChangeInput: JsonSchema & { type: "object" } = {
 export const mailImportPrivateSourceRoute = "/workspace-api/mail/import/private-source";
 export const mailImportPrivateSourceSchema = {
   type: "object", additionalProperties: false,
-  required: ["id", "sourceOwner", "source", "target", "server", "login", "authentication", "credential"],
+  required: ["id", "revision", "login", "authentication", "credential"],
   properties: {
-    ...mailImportCreateInput.properties,
-    server: { type: "object", additionalProperties: false, required: ["host", "port", "security"], properties: {
-      host: { type: "string", minLength: 1, maxLength: 253 },
-      port: { type: "integer", minimum: 1, maximum: 65535 }, security: { type: "string", enum: ["tls", "starttls", "none"] },
-    } },
+    id, revision: count,
     login: { type: "string", minLength: 1, maxLength: 320 },
     authentication: { type: "string", enum: ["password", "oauth"] },
     credential: { type: "string", minLength: 1, maxLength: 8192 },

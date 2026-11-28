@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
@@ -52,6 +54,24 @@ async function place(context: TestContext, engine: Engine) {
   };
 }
 
+async function freePort() {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address() as { port: number };
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+/** The company's directory, as tests/accounts.spec.ts has it: a stand-in that signs in whoever is picked. */
+async function provider(context: TestContext) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/oidc-provider.mjs", import.meta.url))], {
+    env: { ...process.env, PORT: String(port) }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  context.after(() => { child.kill(); });
+  await once(child.stdout!, "data");
+  return `http://127.0.0.1:${port}`;
+}
+
 async function workspace(context: TestContext, at: Record<string, string>, modules: string) {
   const server = await accountsServer(context, { ...at, WORKSPACE_MODULES: modules });
   const ok = async (id: string, input: object, who: Headers) => {
@@ -84,7 +104,21 @@ async function workspace(context: TestContext, at: Record<string, string>, modul
     const own = ((await ok("admin.setting.list", { scope: "organization" }, who)) as { key: string; own?: { version: number } }[]).find((entry) => entry.key === "workspace.mcpAdministration");
     await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: own?.own?.version ?? 0 }, who);
   };
-  return { ...server, ok, tool, link, begin, sessionOf, steps, step, openAdministration };
+  /** Someone signs in through the company's directory, as the browser goes there and back; answers their session. */
+  const throughProvider = async (person: string) => {
+    const started = await server.call("GET", "/workspace-api/sign-in/oidc?return=%23%2Ffiles");
+    assert.equal(started.status, 302);
+    const attempt = [started.headers["set-cookie"]].flat().map((value) => String(value).split(";")[0]).find((value) => value.startsWith("ow_sign_in="))!;
+    const chooser = await fetch(String(started.headers.location)).then((response) => response.text());
+    const link = new RegExp(`<a href="([^"]+)">${person}</a>`).exec(chooser)?.[1]?.replaceAll("&amp;", "&");
+    assert.ok(link, person);
+    const back = new URL(link);
+    const finished = await server.call("GET", `${back.pathname}${back.search}`, undefined, { cookie: attempt });
+    assert.equal(finished.status, 302);
+    return sessionOf(finished);
+  };
+  const whoIs = async (who: Headers) => (await server.call("GET", "/workspace-api/session", undefined, who)).body.principal as { user: { id: string } } | null;
+  return { ...server, ok, tool, link, begin, sessionOf, steps, step, openAdministration, throughProvider, whoIs };
 }
 type Workspace = Awaited<ReturnType<typeof workspace>>;
 
@@ -273,5 +307,83 @@ for (const engine of engines) {
       assert.notEqual(run.availability.state, "ready", "no agent speaks without a model");
       const invited = await server.ok("organization.invitation.create", { email: "bob@example.com", role: "member", link: true }, who);
       assert.match(invited.link as string, /#\/join\//);
+    });
+
+  test(`${engine}: a session of an earlier link is ended by the next, and a set-up session changes no way in once there is one (FR1)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), DRIVE_OFFICE);
+      const first = await server.link();
+      const one = server.sessionOf(await server.begin(first!));
+      assert.equal((await server.whoIs(one))?.user.id, "local-user");
+      // The server starts again and prints a new link: the session of the first ends, and the first link with it.
+      const second = await server.link();
+      assert.notEqual(second, first);
+      assert.equal(await server.whoIs(one), null);
+      assert.equal((await server.begin(first!)).status, 404);
+      const two = server.sessionOf(await server.begin(second!));
+      // A third opening of the same link starts nothing, and the second session goes on alone.
+      assert.equal((await server.begin(second!)).status, 404);
+      await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, two);
+      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, one)).status, 401, "the earlier session is no one");
+      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, two)).status, 200);
+      // Once the account has its way in, the set-up's session changes it no more: that needs a fresh sign-in.
+      const again = await server.call("PUT", accountRoutes.setPassword, { password: "another lantern orchard river", current: PASSWORD }, two);
+      assert.equal(again.status, 403, JSON.stringify(again.body));
+      const signedIn = server.sessionOf(await server.call("POST", accountRoutes.password, { email: "ada@example.com", password: PASSWORD }, page));
+      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: "another lantern orchard river", current: PASSWORD }, signedIn)).status, 200);
+    });
+
+  test(`${engine}: a refused password, a reload and a new link all go on with the administrator's account (FR1, SET-053)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), DRIVE_OFFICE);
+      const who = server.sessionOf(await server.begin((await server.link())!));
+      await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, who);
+      const weak = await server.call("PUT", accountRoutes.setPassword, { password: "short" }, who);
+      assert.equal(weak.status, 400);
+      // Not done: the page is told so, and reads the account it made after a reload.
+      assert.equal((await server.call("GET", setupRoutes.state)).body.administrator, false);
+      assert.equal((await server.ok("identity.account.get", {}, who)).email, "ada@example.com");
+      assert.equal((await server.ok("admin.setup.get", {}, who)).steps[0].state, "todo");
+      // The step may be done again with the same address, and not with another.
+      await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, who);
+      assert.equal((await server.capability("identity.setup.administrator", { name: "Eve", email: "eve@example.com", organization: "Other" }, who)).status, 409);
+      // A browser lost: the next start prints a link for the same account, which goes straight to its way in.
+      const token = await server.link();
+      assert.ok(token, "a link resumes an administrator who cannot sign in yet");
+      const resumed = server.sessionOf(await server.begin(token));
+      assert.equal((await server.ok("identity.account.get", {}, resumed)).email, "ada@example.com");
+      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, resumed)).status, 200);
+      assert.equal((await server.call("GET", setupRoutes.state)).body.administrator, true);
+      assert.equal(await server.link(), undefined);
+    });
+
+  test(`${engine}: beside the company's provider, its people never take the link holder's account (FR1)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const issuer = await provider(context);
+      const providerSettings = { WORKSPACE_OIDC_ISSUER: issuer, WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests", WORKSPACE_OIDC_NAME: "Test directory" };
+      const server = await workspace(context, { ...await place(context, engine), ...providerSettings }, DRIVE_OFFICE);
+      const token = await server.link();
+      const grace = await server.throughProvider("Grace Hopper");
+      assert.notEqual((await server.whoIs(grace))?.user.id, "local-user", "a person of the provider is not the link's holder");
+      const { made } = await administrator(server);
+      assert.equal(made.account, "local-user");
+      assert.notEqual((await server.whoIs(grace))?.user.id, "local-user");
+      assert.ok(token);
+
+      // A deployment where the provider's first person took the local id before any link: no link is printed, and none opens.
+      const other = await workspace(context, { ...await place(context, engine), ...providerSettings }, DRIVE_OFFICE);
+      const first = await other.throughProvider("Katherine Johnson");
+      assert.equal((await other.whoIs(first))?.user.id, "local-user");
+      assert.equal(await other.link(), undefined);
+    });
+
+  test(`${engine}: a step that is the deployment's is shown to its administrators alone (FR1)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), WITH_AI);
+      await administrator(server);
+      const owner = await server.person("olga", "owner");
+      const seen = (await server.ok("admin.setup.get", {}, owner) as SetupView).steps.map((entry) => entry.id);
+      assert.deepEqual(seen, ["identity.administrator", "models.features"]);
+      assert.equal((await server.capability("admin.setup.step.defer", { step: "models.connection" }, owner)).status, 404);
     });
 }

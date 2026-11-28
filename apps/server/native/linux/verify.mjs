@@ -30,6 +30,8 @@ export async function verifyLinuxPackage(packages) {
   const port = probe.address().port;
   await new Promise(resolve => probe.close(resolve));
   const origin = "http://localhost:" + port;
+  const overrides = "/run/systemd/system/" + unit + ".d";
+  const override = join(overrides, "port-for-package-verification.conf");
   const env = { ...process.env, XDG_CONFIG_HOME: client, WORKSPACE_SERVER: origin };
   const install = file => packages.install(file, run);
   const cli = (args, input) => run("/usr/bin/open-workspace", args, { env, input });
@@ -47,11 +49,17 @@ export async function verifyLinuxPackage(packages) {
     const system = (await readFile("/etc/os-release", "utf8")).match(/^PRETTY_NAME=(.+)$/mu)?.[1] ?? "Linux";
     console.log(system, process.arch, "SHA-256", run("sha256sum", [archive]));
     assert.equal(control("show", "-p", "LoadState", "--value", unit), "not-found");
-    await mkdir("/etc/open-workspace");
-    const config = "PORT=" + port + "\n";
-    await writeFile(envFile, config);
+    // Exercise the package's real first-run settings while keeping the test on an ephemeral port.
+    await mkdir(overrides, { recursive: true });
+    await writeFile(override, "[Service]\nEnvironment=PORT=" + port + "\n", { flag: "wx" });
+    control("daemon-reload");
     await install(archive);
     await running();
+    await access(envFile);
+    const config = "PORT=" + port + "\n";
+    await writeFile(envFile, config);
+    await rm(override);
+    control("daemon-reload");
     const first = await release();
     const invocation = control("show", "-p", "InvocationID", "--value", unit);
     const journal = run("journalctl", ["_SYSTEMD_INVOCATION_ID=" + invocation, "--no-pager", "--output=cat"]);
@@ -98,6 +106,7 @@ export async function verifyLinuxPackage(packages) {
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
     console.log("Native " + packages.name + " install, bundled Node, unprivileged systemd service, setup, upgrade, rollback, remove and reinstall passed.");
   } finally {
+    await rm(override, { force: true });
     await rm(work, { recursive: true, force: true });
   }
 }

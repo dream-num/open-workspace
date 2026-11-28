@@ -11,7 +11,9 @@ test("a recording owner requests a private transcript and jumps to the recorded 
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
-    await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.user.id)).toBe(true);
+    await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
+    await expect.poll(() => db.accounts.hasAdministratorSignIn()).toBe(true);
+    await expect.poll(async () => Boolean((await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.workspace?.id)).toBe(true);
     const { principal } = await (await page.request.get(server.origin + "/workspace-api/session")).json();
     const { id } = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
     const capability = async (id: string, data: object) => {
@@ -19,6 +21,8 @@ test("a recording owner requests a private transcript and jumps to the recorded 
       return { status: res.status(), body: await res.json() };
     };
     await configureSpeech(capability, stub);
+    // The fixture persisted the finished recorder output while setup was open. A fresh document reads the Drive catalog.
+    await page.goto("about:blank");
     await page.goto(server.origin + "/#/file/" + id);
     const panel = page.getByRole("region", { name: "Transcript" });
     await expect(panel.getByRole("button", { name: "Generate transcript" })).toBeVisible();
@@ -36,6 +40,10 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await page.reload();
     await expect(panel.getByText("A short meeting.")).toBeVisible();
     expect(await requests()).toHaveLength(1);
-    await test.info().attach("recording-transcript-desktop", { body: await panel.screenshot(), contentType: "image/png" });
+    const bounds = await panel.boundingBox();
+    expect(bounds?.width).toBe(960);
+    const screenshot = test.info().outputPath("recording-transcript-desktop.png");
+    await panel.screenshot({ path: screenshot });
+    await test.info().attach("recording-transcript-desktop", { path: screenshot, contentType: "image/png" });
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });

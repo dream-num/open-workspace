@@ -3,7 +3,6 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
-import { TASKS } from "@open-workspace/server-core/tasks";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
@@ -125,7 +124,7 @@ export const mail: ServerModule = {
     // The organization's own mail server for the workspace's own mail (K3): whoever sends it chooses this way when the
     // organization's administrators did, and hands each message here. Mail names the port as optional, so it starts
     // after its provider and offers nothing where there is none.
-    services.find(OUTBOUND_MAIL)?.register?.({ server: stalwartOutbound({ connection: (workspace) => settings.connection(workspace) }) });
+    sender?.register?.({ server: stalwartOutbound({ connection: (workspace) => settings.connection(workspace) }) });
 
     // Where Google and Microsoft send a person back after they signed in (MAIL-007): their own session finishes the
     // connection through mail.account.finish, and Web Mail opens the mailbox or says why it was not connected.

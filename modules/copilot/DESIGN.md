@@ -131,6 +131,9 @@ One concrete source is an upload the person just finished in their personal Driv
 
 The agent can offer to star that exact file so its person can find it again. Read only the current file metadata through ordinary access checks. Recheck the actor, workspace, current ownership, personal Drive location and existing star; no file bytes belong in the model or the proposal. The same personal `drive.file.update` is the proposed operation and the confirmed operation. The usual proposal, its entry in activity and the waiting task publish once per agent despite concurrent uploads, retries or restarts. They retain the exact source file id. Only approval can add a star; declining keeps the original upload and its state. Setup with no model or without personal consent makes no first-hour request.
 
+
+If no upload has claimed that offer, the agent may offer to create a private first-day note about its own observed setup. The note records where the person can review, decline and undo their agent's work. An ordinary Office document in the caller's personal Drive is created only if they approve. Start from the person's proactive-policy change or the creation of their agent when they have already opted in. Allow a minute for an upload to take precedence. Recheck the current organization, personal consent, working time, model and permission before choosing the note. Both options compete for the same durable task key. An upload, a note, retries and simultaneous workers together produce at most one first-hour request.
+
 Exercise the real upload, the outstanding proposal, its activity and the decliner's unchanged file on both database adapters. Test concurrent/replayed uploads, the deadline and lost eligibility. The browser uses its ordinary uploader, Agent page and confirmation page. Other first-day sources can follow when they have a real authorized object to act on; fabricating a meeting, person or task is outside this path.
 
 ## Open

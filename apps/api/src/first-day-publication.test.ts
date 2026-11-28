@@ -14,14 +14,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: first-day
   let beforeCommit: (() => Promise<void>) | undefined;
   // The ordinary administrator request changing the source runs independently of the preparing app's task.
   async function whilePrepared<T>(work: () => Promise<T>, change: () => Promise<void>) {
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    beforeCommit = async () => { entered.resolve(); await release.promise; };
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    beforeCommit = async () => { enter(); await held; };
     const running = work();
     try {
-      await Promise.race([entered.promise, running.then(answer => assert.fail(`The work ended before publication: ${JSON.stringify(answer)}`))]);
+      await Promise.race([entered, running.then(answer => assert.fail(`The work ended before publication: ${JSON.stringify(answer)}`))]);
       await change();
-    } finally { release.resolve(); }
+    } finally { release(); }
     return running;
   }
   const modules = installed.map(module => module.manifest.id !== "office" ? module : {
@@ -85,6 +86,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: first-day
   assert.deepEqual((await server.capability("drive.samples.get", {}, appOwner)).body, { state: "new" });
   await server.app("First-day setup", appOwner, { scope: "read write administer", items: [
     { type: "open_workspace_grant", actions: ["read"], resource: { kind: "admin.setup" } },
+  ] }, "default", term.client);
+  const grant = (await server.database.apps.grantOf("default", "grace", term.client))!;
+  const narrowed = await whilePrepared(fromTool, () => server.database.apps.atomically(store => store.putGrant({ ...grant, scopes: ["read", "administer"] })));
+  assert.equal(narrowed.code, "forbidden", JSON.stringify(narrowed));
+  assert.deepEqual((await server.capability("drive.file.list", {}, appOwner)).body, []);
+  await server.app("First-day setup", appOwner, { scope: "read write administer", items: [
+    { type: "open_workspace_grant", actions: ["create", "read", "reach"], resource: { kind: "drive.file" } },
   ] }, "default", term.client);
   const applicationPair = await fromTool();
   assert.equal(applicationPair.state, "active", JSON.stringify(applicationPair));

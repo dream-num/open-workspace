@@ -282,6 +282,10 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
   const permitsCopies = chatForwarding({ chat, settings, registry, targets: () => targets, copyAllowed: async () => true,
     documents: { ...drive.documents, bytes: async () => ({ key: "private-storage-key", type: "application/octet-stream", size: contents.length, sha256: createHash("sha256").update(contents).digest("hex") }) } });
   const copy = { ...picks, recipients: [{ recipient: { kind: "target" as const, id: target.id }, copies: ["budget"] }] };
+  const mixed = { ...copy, recipients: [{ recipient: { kind: "me" as const } }, ...copy.recipients] };
+  const mixedPreview = await permitsCopies.preview(as("ada"), mixed);
+  assert.equal(await refusal(permitsCopies.send(as("ada"), { ...mixed, preview: mixedPreview.preview, operation: "mixed-forward" })), "unsupported");
+  assert.deepEqual(await repository.forwardDeliveries("acme", "ada", "mixed-forward"), [], "unsupported copies fail before any recipient is sent a message");
   const shownCopy = await permitsCopies.preview(as("ada"), copy);
   assert.equal(shownCopy.destinations[0].files[0].mode, "copy");
   contents = Buffer.from("new");
@@ -297,4 +301,23 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
   const guest = await call<ForwardPreview>("chat.forward.preview", { ...picks, recipients: [picks.recipients[4]] }, as("hedy"));
   assert.equal(guest.destinations[0].refusal, "guest");
   assert.deepEqual(sent, []);
+});
+
+test("an edit during native fan-out prevents the next recipient from receiving the earlier approved text", async () => {
+  const { call, chat, repository, registry, settings } = withDirectory();
+  const own = await call<ConversationView>("chat.conversation.self", {}, as("ada"));
+  const direct = await call<ConversationView>("chat.conversation.create", { kind: "direct", people: ["grace"] }, as("ada"));
+  const source = await call<ChatMessage>("chat.message.send", { conversation: own.id, text: "Original figures" }, as("ada"));
+  let sends = 0;
+  const forwarding = chatForwarding({ chat: { ...chat, async send(...args) {
+    const posted = await chat.send(...args);
+    sends++;
+    if (sends === 1) await call("chat.message.edit", { conversation: own.id, message: source.id, text: "Corrected figures" }, as("ada"));
+    return posted;
+  } }, settings, registry, targets: () => undefined });
+  const input = { conversation: own.id, message: source.id, recipients: [{ recipient: { kind: "me" as const } }, { recipient: { kind: "conversation" as const, id: direct.id } }] };
+  const { preview } = await forwarding.preview(as("ada"), input);
+  assert.equal(await refusal(forwarding.send(as("ada"), { ...input, preview, operation: "hold-first-send" })), "conflict");
+  assert.equal(sends, 1);
+  assert.equal((await repository.forwardDeliveries("acme", "ada", "hold-first-send")).length, 1);
 });

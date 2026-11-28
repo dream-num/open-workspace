@@ -159,6 +159,7 @@ export function chatForwarding(deps: ForwardDeps) {
     if (destinations.some(entry => entry.shown.refusal)) {
       throw new WorkspaceError("forbidden", "A selected recipient or file is unavailable. Review the preview before forwarding.");
     }
+    if (destinations.some(entry => entry.pins.length)) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
     const user = context.actor.id, workspace = context.workspace;
     const bound = await chat.repository.atomically(workspace, store => store.bindForward(workspace, user, input.operation, preview));
     if (bound !== preview) throw new WorkspaceError("conflict", "That operation was already used for a different forward.");
@@ -168,7 +169,7 @@ export function chatForwarding(deps: ForwardDeps) {
     const previous = await chat.repository.forwardDeliveries(workspace, user, input.operation);
     const deliveries: ForwardReceipt["deliveries"] = [];
     for (const selection of destinations) {
-      const { place, shown, pins, copies } = selection;
+      const { place, shown, copies } = selection;
       let stored = previous.find(row => row.address === place.key);
       const marker = createHash("sha256").update(JSON.stringify([workspace, user, input.operation, place.key])).digest("hex");
       if (!stored || stored.message && !await chat.repository.message(workspace, stored.message)) {
@@ -176,7 +177,6 @@ export function chatForwarding(deps: ForwardDeps) {
         if (place.target) {
           const targets = deps.targets();
           if (!targets) throw new WorkspaceError("unavailable", "That chat platform is unavailable.");
-          if (pins.length) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
           const review: ChatForwardReview = { conversation: conversation.id, message: source.id, recipient: place.ref, copies,
             ...(input.note !== undefined && { note: input.note }), fingerprint: fingerprint([selection]), operation: input.operation,
             files: shown.files.map(({ id, mode }) => ({ id, mode })) };
@@ -189,6 +189,9 @@ export function chatForwarding(deps: ForwardDeps) {
           else if (place.ref.kind === "member") target = (await chat.create(context, { kind: "direct", people: [place.ref.id] })).id;
           else if (place.ref.kind === "conversation") target = place.ref.id;
           else throw new WorkspaceError("invalid_input", "That recipient is not a Chat conversation.");
+          const current = await plan(context, { conversation: conversation.id, message: source.id, note: input.note,
+            recipients: [{ recipient: place.ref, copies }] });
+          if (current.preview !== fingerprint([selection])) throw new WorkspaceError("conflict", "The source or audience changed before this recipient was sent the forward.");
           // Reserve provenance before the provider projects the message and wakes its live readers.
           delivered = { address: place.key, message: `fwd-${marker.slice(0, 60)}`, origin };
           await chat.repository.recordForward(workspace, user, input.operation, delivered);

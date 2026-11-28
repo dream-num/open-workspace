@@ -1,0 +1,55 @@
+name: Meet media capacity
+on:
+  pull_request:
+    paths:
+      - .github/workflows/meet-capacity.yml
+      - tests/perf/meet-media-room.mts
+      - tests/perf/meet-room-device.ts
+  workflow_dispatch:
+    inputs:
+      people:
+        description: Distinct people in one meeting
+        type: choice
+        default: '8'
+        options: ['8', '32', '100', '500']
+permissions:
+  contents: read
+concurrency:
+  group: meet-capacity-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  media:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir services/media install --ignore-workspace --frozen-lockfile
+      - name: Check the installed native worker and browser
+        run: |
+          test -x services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker
+          google-chrome --version
+      - name: Establish a smaller reference before a full room
+        if: github.event_name == 'pull_request' || inputs.people == '500'
+        run: node --test tests/perf/meet-media-room.mts
+        env:
+          MEET_PEOPLE: '32'
+          MEET_REPORT: ${{ runner.temp }}/meet-capacity-32.json
+      - name: Sample every receiver before leaving
+        run: node --test tests/perf/meet-media-room.mts
+        env:
+          MEET_PEOPLE: ${{ inputs.people || '500' }}
+          MEET_REPORT: ${{ runner.temp }}/meet-capacity-selected.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meet-capacity
+          path: ${{ runner.temp }}/meet-capacity-*.json
+          retention-days: 2
+          if-no-files-found: warn

@@ -1,0 +1,140 @@
+// Opt-in BP3 capacity proof. Every browser receiver uses a separate authenticated Workspace signaling connection.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { availableParallelism, cpus, totalmem } from "node:os";
+import { test } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
+import { chromium } from "@playwright/test";
+import { build } from "vite";
+import { accountsServer } from "../../apps/api/src/testing.ts";
+import { openSignaling } from "../../modules/meet/client/call/signaling.ts";
+import { createMediasoupEngine } from "../../services/media/mediasoup.ts";
+import { createMediaService } from "../../services/media/registry.ts";
+import { serveMedia } from "../../services/media/server.ts";
+
+function workers() {
+  const ticks = process.platform === "linux" ? Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" })) : 0;
+  return execFileSync("ps", ["-Ao", "pid=,ppid=,time=,rss=,comm="], { encoding: "utf8" }).split("\n").flatMap(line => {
+    const row = /^\s*(\d+)\s+(\d+)\s+([\d:.\-]+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!row || Number(row[2]) !== process.pid || !row[5].endsWith("mediasoup-worker")) return [];
+    let seconds = row[3].split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+    if (ticks) {
+      const stat = readFileSync(`/proc/${row[1]}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      seconds = (Number(fields[11]) + Number(fields[12])) / ticks;
+    }
+    return [{ pid: Number(row[1]), seconds, rssKiB: Number(row[4]) }];
+  });
+}
+
+test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
+  const people = Number(process.env.MEET_PEOPLE ?? "8"), workersCount = 2;
+  assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
+  const progress = { requested: people, phase: "starting", join: 0, leave: 0, closedBeforeMeasure: 0 };
+  if (process.env.MEET_REPORT) t.after(() => writeFile(process.env.MEET_REPORT + ".progress.json", JSON.stringify(progress) + "\n"));
+  const clients = new Map();
+  let browser;
+  t.after(async () => { for (const client of clients.values()) client.close(); await browser?.close(); });
+  const secret = randomBytes(32).toString("hex");
+  const media = createMediaService({ engine: await createMediasoupEngine({ workers: workersCount, listenIp: "127.0.0.1", ports: 44000 + Math.floor(Math.random() * 2000) }),
+    nodeId: "capacity", singleRouterReceivers: Math.min(16, people - 2) });
+  const service = serveMedia({ service: media, secret });
+  const mediaPort = await service.listen(0, "127.0.0.1");
+  t.after(() => service.close());
+  const app = await accountsServer(t, { WORKSPACE_TESTING: "1", WORKSPACE_MODULES: "organization,authorization,rtc,meet",
+    WORKSPACE_RTC_MEETING_PARTICIPANTS: String(people), WORKSPACE_RTC_MEDIA_SECRET: secret, WORKSPACE_RTC_GRANT_KEY: randomBytes(32).toString("hex"), WORKSPACE_RTC_MEDIA_URL: `http://127.0.0.1:${mediaPort}` });
+  const address = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const members = [];
+  for (let i = 0; i <= people; i++) members.push(await app.person(`bench-${i}`, i === 0 ? "owner" : "member", "default", 40 * 60_000));
+  async function request(person, id, input) {
+    const response = await fetch(`${address}/workspace-api/capabilities/${id}`, { method: "POST", headers: {
+      ...members[person], "content-type": "application/json",
+    }, body: JSON.stringify(input) });
+    return { status: response.status, body: await response.json() };
+  }
+  async function capability(person, id, input) {
+    const result = await request(person, id, input);
+    assert.equal(result.status, 200, `${id}: ${result.body.message ?? result.status}`);
+    return result.body;
+  }
+  const { meeting } = await capability(0, "meet.meeting.create", { access: "trusted" });
+  const compiled = await build({ configFile: false, logLevel: "error", build: { write: false, lib: { entry: "tests/perf/meet-room-device.ts", name: "meetingFixture", formats: ["iife"] } } });
+  const script = compiled[0].output.find(item => item.type === "chunk").code;
+  browser = await chromium.launch({ channel: "chrome", args: ["--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"] });
+  const endpoints = new Set(), pages = [], entered = [];
+  const grouped = 32;
+  for (let i = 0; i < Math.ceil(people / grouped); i++) {
+    const page = await browser.newPage();
+    const group = i;
+    await page.exposeFunction("signal", (person, method, input) => {
+      assert.equal(Math.floor(person / grouped), group);
+      return clients.get(person).request(method, input);
+    });
+    await page.route("http://127.0.0.1/fixture", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Private media fixture</title>" }));
+    await page.goto("http://127.0.0.1/fixture");
+    await page.addScriptTag({ content: script });
+    pages.push(page);
+  }
+  const ports = new Set(), starting = performance.now();
+  progress.phase = "joining";
+  let callId, epoch, producer;
+  async function join(person) {
+    const begin = performance.now();
+    const { join } = await capability(person, "meet.session.join", { code: meeting.code });
+    assert.equal(join.admission.outcome, "admit"); assert.equal(join.media.state, "ready");
+    callId ??= join.call.id; epoch ??= join.call.mediaEpoch;
+    assert.equal(join.call.id, callId); assert.equal(join.call.mediaEpoch, epoch);
+    assert.ok(join.endpoint && !endpoints.has(join.endpoint)); endpoints.add(join.endpoint);
+    const channel = openSignaling({ callId, endpointId: join.endpoint, mediaEpoch: epoch, onChanges() {}, onClosed() { if (progress.phase === "joining" || progress.phase === "measuring") progress.closedBeforeMeasure++; },
+      socket: (route, protocol) => new WebSocket(address.replace(/^http/, "ws") + route, { protocols: [protocol], headers: members[person] }) });
+    clients.set(person, channel);
+    const { routerRtpCapabilities } = await channel.request("session.open", { grant: join.grant });
+    const page = pages[Math.floor(person / grouped)];
+    if (person === 0) producer = await page.evaluate(caps => meetingFixture.publish(caps), routerRtpCapabilities);
+    else ports.add(await page.evaluate(([id, caps, track]) => meetingFixture.listen(id, caps, track), [person, routerRtpCapabilities, producer]));
+    entered.push(Math.round(performance.now() - begin));
+    progress.join++;
+  }
+  await join(0);
+  for (let i = 1; i < people; i += 4) {
+    await Promise.all(Array.from({ length: Math.min(4, people - i) }, (_, offset) => join(i + offset)));
+    if ((i - 1) % 64 === 0) t.diagnostic(`Admitted through ${endpoints.size}/${people}`);
+  }
+  assert.equal(ports.size, 2, "real ICE candidates came from both native workers");
+  const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
+  assert.equal(describe.rooms, 1); assert.equal(describe.consumers, people, "one consumer per listener and one sender-side pipe");
+  const full = await request(people, "meet.session.join", { code: meeting.code });
+  assert.equal(full.status, 409);
+  assert.match(full.body.message, /meeting is full/i);
+  progress.phase = "measuring";
+  const sample = async () => (await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.sample())))).flat();
+  const before = new Map((await sample()).map(row => [row.person, row]));
+  const firstWorkers = workers(), measured = performance.now();
+  assert.equal(firstWorkers.length, workersCount);
+  await pause(5000);
+  const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
+  const receipts = after.map(row => ({ person: row.person, packets: row.packets - before.get(row.person).packets, bytes: row.bytes - before.get(row.person).bytes, twoTones: row.twoTones }));
+  assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
+  progress.phase = "leaving";
+  const stopped = performance.now();
+  for (let person = people - 1; person >= 0; person--) {
+    await capability(person, "rtc.call.leave", { call: callId, endpoint: clients.get(person).endpointId });
+    clients.get(person).close();
+    progress.leave++;
+  }
+  progress.phase = "finished";
+  const report = { people, extraJoinStatus: full.status, senders: 1, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
+    profile: "One two-tone Opus publisher, one selected audio track per receiver, loopback UDP", node: process.version, browser: browser.version(),
+    hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.size,
+    sampleMs: Math.round(elapsed), rtpBitsPerSecond: Math.round(receipts.reduce((sum, r) => sum + r.bytes, 0) * 8000 / elapsed),
+    workerCpuPercent: endWorkers.map(w => Math.round(100_000 * (w.seconds - firstWorkers.find(p => p.pid === w.pid).seconds) / elapsed)), workerRssKiB: endWorkers.map(w => w.rssKiB),
+    joined: entered.length, maxJoinMs: Math.max(...entered), receiversWithTones: receipts.filter(r => r.twoTones).length, receipts };
+  if (process.env.MEET_REPORT) await writeFile(process.env.MEET_REPORT, JSON.stringify(report, null, 2) + "\n");
+  const { receipts: _, ...summary } = report;
+  t.diagnostic(JSON.stringify(summary));
+  assert.equal(receipts.length, people - 1);
+  assert.ok(receipts.every(row => row.packets > 0 && row.bytes > 0 && row.twoTones), "each person decoded both source frequencies and received fresh RTP during the same final window");
+});

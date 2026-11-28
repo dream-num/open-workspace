@@ -105,7 +105,17 @@ export interface ThreadStats { root: string; replies: number; lastAt: number; la
 export interface UnreadCounts { conversation: string; unread: number; mentions: number; threadUnread: number }
 export interface ThreadUnread { root: string; unread: number; mentions: number }
 
+/** Minimal receipt retained for a forwarded message. The message body stays at its provider. */
+export interface ForwardOrigin { conversation: string; message: string; conversationName: string; authorName: string; sentAt: number }
+export interface ForwardDelivery {
+  address: string; message?: string; task?: string; origin: ForwardOrigin;
+}
 export interface ChatRepository {
+  /** Binds a caller's operation once and returns the fingerprint the first writer claimed. */
+  bindForward(workspace: string, user: string, operation: string, fingerprint: string): Promise<string>;
+  forwardDeliveries(workspace: string, user: string, operation: string): Promise<ForwardDelivery[]>;
+  recordForward(workspace: string, user: string, operation: string, delivery: ForwardDelivery): Promise<void>;
+  forwardOrigins(workspace: string, messages: string[]): Promise<{ message: string; origin: ForwardOrigin }[]>;
   /**
    * One transaction of the organizations it names, usually one. On PostgreSQL Chat's transactions take turns by
    * organization, and take those locks when they begin, so a statement that reaches an organization it did not name is

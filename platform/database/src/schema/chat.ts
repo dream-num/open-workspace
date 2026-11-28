@@ -181,6 +181,20 @@ const appMessages = `
   ALTER TABLE chat_conversations ADD COLUMN encrypted INTEGER;
 `;
 const stateSequence = "ALTER TABLE chat_messages ADD COLUMN state_sequence BIGINT;";
+const forwardReceipts = `
+CREATE TABLE chat_forward_operations (
+  workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, operation TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id, operation)
+);
+CREATE TABLE chat_forward_deliveries (
+  workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, operation TEXT NOT NULL, address TEXT NOT NULL,
+  message_id TEXT, task_id TEXT, origin_json TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, user_id, operation, address),
+  FOREIGN KEY (workspace_id, user_id, operation) REFERENCES chat_forward_operations(workspace_id, user_id, operation)
+);
+CREATE UNIQUE INDEX chat_forward_message ON chat_forward_deliveries(workspace_id, message_id);
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -189,10 +203,11 @@ export const chatMigrations: Migration[] = [
   { id: 114, name: "chat: keep a voice message's recording with its message", sqlite: voice, postgres: voice },
   { id: 235, name: "chat: index app posts and conversation encryption", sqlite: appMessages, postgres: appMessages },
   { id: 239, name: "chat: remember the latest task state sequence", sqlite: stateSequence, postgres: stateSequence },
+  { id: 287, name: "chat: record retry-safe forwards and their original message", sqlite: forwardReceipts, postgres: forwardReceipts },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
-export const chatTables = ["chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
+export const chatTables = ["chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -545,6 +560,24 @@ export const chatStatements: ChatStatements = {
   *uploadFolder(workspace, user, conversation) {
     const [row] = yield q("SELECT folder_id FROM chat_upload_folders WHERE workspace_id = ? AND user_id = ? AND conversation_id = ?", workspace, user, conversation);
     return text(row?.folder_id);
+  },
+  *bindForward(workspace, user, operation, digest) {
+    yield q("INSERT INTO chat_forward_operations (workspace_id, user_id, operation, fingerprint) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING", workspace, user, operation, digest);
+    const [row] = yield q("SELECT fingerprint FROM chat_forward_operations WHERE workspace_id = ? AND user_id = ? AND operation = ?", workspace, user, operation);
+    return String(row!.fingerprint);
+  },
+  *forwardDeliveries(workspace, user, operation) {
+    const rows = yield q("SELECT address, message_id, task_id, origin_json FROM chat_forward_deliveries WHERE workspace_id = ? AND user_id = ? AND operation = ?", workspace, user, operation);
+    return rows.map(row => ({ address: String(row.address), ...(typeof row.message_id === "string" && { message: row.message_id }), ...(typeof row.task_id === "string" && { task: row.task_id }), origin: JSON.parse(String(row.origin_json)) }));
+  },
+  *recordForward(workspace, user, operation, delivery) {
+    yield q("INSERT INTO chat_forward_deliveries (workspace_id, user_id, operation, address, message_id, task_id, origin_json) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+      workspace, user, operation, delivery.address, delivery.message, delivery.task, JSON.stringify(delivery.origin));
+  },
+  *forwardOrigins(workspace, messages) {
+    if (!messages.length) return [];
+    const rows = yield q(`SELECT message_id, origin_json FROM chat_forward_deliveries WHERE workspace_id = ? AND message_id IN (${list(messages)})`, workspace, ...messages);
+    return rows.map(row => ({ message: String(row.message_id), origin: JSON.parse(String(row.origin_json)) }));
   },
   *claimUploadFolder(workspace, user, conversation, folder, previous) {
     const rows = previous === undefined

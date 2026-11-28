@@ -115,6 +115,8 @@ export function isTrashed(files: WorkspaceFile[], file: WorkspaceFile) {
  * they may do with it. A workspace kept in the browser alone has no one else, and shows plain entries.
  */
 export interface FileAccess {
+  /** An enrolled first-day original that belongs to this caller in their personal Drive (SET-023). */
+  firstDaySample?: true;
   owner: { id: string; name?: string; me: boolean };
   role: Role;
   capabilities: FileCapabilities;
@@ -257,6 +259,7 @@ export const fileEntrySchema = {
       properties: { provider: { type: "string", description: "The connector that reaches it." }, id: { type: "string", description: "The file's id at the source." }, path: { type: "string", description: "Where it was at the source when it was mounted." } },
     },
     preview: { type: "string", description: "A few lines of its text." },
+    firstDaySample: { const: true, description: "An enrolled first-day original in the caller’s personal Drive." },
     owner: { type: "object", description: "Whose it is: their id and name, and whether it is the caller.", properties: { id: { type: "string" }, name: { type: "string" }, me: { type: "boolean" } } },
     role: { enum: ["viewer", "commenter", "editor", "manager"], description: "The caller's role on it." },
     capabilities: { type: "object", description: "What the caller may do with it, as canEdit, canShare and the like." },

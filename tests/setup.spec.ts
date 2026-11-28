@@ -157,11 +157,23 @@ test("SUT-12: with reduced motion every step is still and complete; without it, 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toBeVisible();
-    expect(await page.locator(".setup-page").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+    await makeAdministrator(page);
+    const rail = page.getByRole("navigation", { name: "Steps of the set-up" });
+    const step = page.locator(".setup-page");
+    await rail.getByRole("button", { name: "A model for speech" }).click();
+    await expect(step.getByRole("heading", { name: "A model for speech" })).toBeVisible();
+    expect(await step.evaluate((element) => element.getAnimations().length)).toBe(0);
+
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.getByRole("navigation", { name: "Steps of the set-up" }).waitFor();
-    expect(await page.locator(".setup-page").evaluate((element) => getComputedStyle(element).animationName)).toBe("setup-turn");
-    expect(await page.locator(".setup-page").evaluate((element) => getComputedStyle(element).animationDuration)).toBe("0.24s");
+    await rail.getByRole("button", { name: "A model that works" }).click();
+    await expect(step.getByRole("heading", { name: "A model that works" })).toBeVisible();
+    await expect(step).toHaveCSS("animation-name", "setup-turn");
+    await expect(step).toHaveCSS("animation-duration", "0.24s");
+    await step.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    });
+    await expect(step).toHaveCSS("opacity", "1");
+    await expect(step).toHaveCSS("transform", /^(?:none|matrix\(1, 0, 0, 1, 0, 0\))$/);
   } finally {
     await server.stop();
   }

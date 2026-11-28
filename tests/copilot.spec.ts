@@ -212,9 +212,7 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
   });
 }
 
-test("the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09)", async ({ page, request }) => {
-  const selected = "The pilot opens Friday.";
-  const privateLine = "Internal budget is 9317.";
+async function selectOpeningPassage(page: Page, request: APIRequestContext, selected: string, privateLine: string) {
   const original = selected + "\n" + privateLine;
   const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Pilot plan", text: original });
   await page.goto(`/#/file/${id}`);
@@ -222,10 +220,17 @@ test("the assistant summarizes the selected Docs passage without reading its nei
   await page.locator(".univer-host canvas:visible").last().click({ position: { x: 550, y: 100 } });
   for (let i = 0; i < original.length; i++) await page.keyboard.press("ArrowLeft");
   for (let i = 0; i < selected.length; i++) await page.keyboard.press("Shift+ArrowRight");
-  const side = await openPanel(page);
   const unit = await request.post(`${SERVER}/workspace-api/files/${id}/unit`, { data: {} });
   expect(unit.status()).toBe(200);
   const range = { start: 0, end: selected.length, revision: (await unit.json()).revision };
+  return { id, range, original };
+}
+
+test("the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09)", async ({ page, request }) => {
+  const selected = "The pilot opens Friday.";
+  const privateLine = "Internal budget is 9317.";
+  const { id, range, original } = await selectOpeningPassage(page, request, selected, privateLine);
+  const side = await openPanel(page);
   await script([{ toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] }, { text: "Friday launch." }]);
   await composer(page).fill("Summarize my selected passage.");
   await composer(page).press("Enter");
@@ -240,6 +245,48 @@ test("the assistant summarizes the selected Docs passage without reading its nei
   expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(selected)))).toBe(true);
   expect(JSON.stringify(requests)).not.toContain(privateLine);
   expect(await ok(request)("office.doc.read", { id })).toBe(original);
+});
+
+test("a Docs author drafts new prose in the panel and chooses to insert it into a blank document (COP-03, COP-09)", async ({ page, request }) => {
+  const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Invitation" });
+  await page.goto(`/#/file/${id}`);
+  await saved(page);
+  const side = await openPanel(page);
+  const draft = "Join us Friday for the studio opening.";
+  await script([{ text: draft }]);
+  await composer(page).fill("Draft a one-sentence invitation for our Friday studio opening.");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-text")).toHaveText(draft);
+  expect(await ok(request)("office.doc.read", { id })).toContain("is empty");
+  await script([{ toolCalls: [{ name: "office_doc_write", arguments: { id, text: draft } }] }, { text: "Inserted." }]);
+  await composer(page).fill("Insert the invitation I just reviewed.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.doc.write")).toContainText("Done");
+  await expect(side.locator(".cp-text").last()).toHaveText("Inserted.");
+  await page.reload();
+  await saved(page);
+  expect(await ok(request)("office.doc.read", { id })).toBe(draft);
+});
+
+test("a Docs author reviews a suggested rewrite and asks to apply only that passage (COP-03, COP-09)", async ({ page, request }) => {
+  const selected = "We would like to invite all staff.";
+  const revised = "All staff are invited.";
+  const privateLine = "Private venue budget is 9393.";
+  const { id, range, original } = await selectOpeningPassage(page, request, selected, privateLine);
+  const side = await openPanel(page);
+  await script([{ toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] }, { text: revised }]);
+  await composer(page).fill("Suggest a shorter version of the selected passage.");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-text")).toHaveText(revised);
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+  await script([{ toolCalls: [{ name: "office_doc_write", arguments: { id, range, text: revised, mode: "selection" } }] }, { text: "Applied." }]);
+  await composer(page).fill("Apply this wording to the selected passage.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.doc.write")).toContainText("Done");
+  await expect(side.locator(".cp-text").last()).toHaveText("Applied.");
+  expect(await ok(request)("office.doc.read", { id })).toBe(revised + "\n" + privateLine);
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).text();
+  expect(requests).not.toContain(privateLine);
 });
 
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {

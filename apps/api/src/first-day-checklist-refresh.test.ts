@@ -60,6 +60,11 @@ for (const { database, exchange } of [
   if (database === "postgres" && exchange) {
     assert.equal(first.checklistUpdates, "snapshot");
     assert.equal(first.setupAvailable, true);
+    const reader = await server.app("Read the first-day files", ada, { scope: "read", items: [
+      { type: "open_workspace_grant", actions: ["read", "reach"], resource: { kind: "drive.file" } },
+    ] });
+    const delegated = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, reader.headers);
+    assert.deepEqual(JSON.parse(delegated.body.result.content[0].text), { state: "active", guide: first.guide, checklist: first.checklist, checklistUpdates: "paused" });
     const response = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, ada);
     assert.deepEqual(JSON.parse(response.body.result.content[0].text), { state: "active", guide: first.guide, checklist: first.checklist, checklistUpdates: "paused" });
     await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });

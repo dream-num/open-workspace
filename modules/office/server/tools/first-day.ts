@@ -48,7 +48,7 @@ export function firstDayTools({ files, registry, tasks, license, setup, reopen }
         if (!privateSheet) state.checklistUpdates = "paused";
         else if (!reopen) state.checklistUpdates = "snapshot";
         if (source && state.checklistUpdates) state.setupAvailable = true;
-      } else if (!reopen) state.checklistUpdates = "snapshot";
+      } else if (!reopen) state.checklistUpdates = await canOpenSetup(context) ? "snapshot" : "paused";
     }
     return state;
   };

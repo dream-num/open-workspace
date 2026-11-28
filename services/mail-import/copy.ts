@@ -1,0 +1,67 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { withImportIdentities } from "@open-workspace/mail-server/import-identities";
+import { withExportArchive } from "./export-archive.ts";
+
+interface Source {
+  server: { host: string; port: number; security: "tls" | "starttls" | "none" };
+  user: string;
+  password: string;
+}
+interface Target { url: string; account: string; user: string; password: string }
+interface Counts { created: number; fetched: number; updated: number; deleted: number; skipped: number; failed: number }
+
+const loopback = (host: string) => ["127.0.0.1", "::1", "[::1]"].includes(host);
+
+/** Only documented count lines leave the process. Errors and verbose upstream output can contain private mail. */
+async function vandelay(binary: string, args: string[], password: string, signal?: AbortSignal) {
+  const child = spawn(binary, args, { env: { PATH: process.env.PATH, VANDELAY_PASSWORD: password }, stdio: ["ignore", "pipe", "pipe"] });
+  const stopped = once(child, "close");
+  const cancel = () => child.kill("SIGTERM");
+  signal?.addEventListener("abort", cancel, { once: true });
+  if (signal?.aborted) cancel();
+  const counts = new Map<string, Counts>();
+  for (const stream of [child.stdout, child.stderr]) {
+    createInterface({ input: stream }).on("line", (line) => {
+      const match = /^(mailbox|email): created=(\d+) fetched=(\d+) updated=(\d+) deleted=(\d+) skipped=(\d+) failed=(\d+)$/i.exec(line);
+      if (match) {
+        const [created, fetched, updated, deleted, skipped, failed] = match.slice(2).map(Number);
+        counts.set(match[1].toLowerCase(), { created, fetched, updated, deleted, skipped, failed });
+      }
+    });
+  }
+  try {
+    const [code] = await stopped;
+    signal?.throwIfAborted();
+    if (code !== 0) throw new Error(`Vandelay ${args[0]} stopped (exit ${code}). The private archive is available for resumption.`);
+    return counts;
+  } finally { signal?.removeEventListener("abort", cancel); }
+}
+
+/** Copy one standard IMAP account using a pinned binary and a private, per-job working directory supplied by the caller. */
+export async function copyMailbox(options: {
+  binary: string; archive: string; source: Source; target: Target; signal?: AbortSignal;
+  /** Import only these IMAP folder patterns, for a staged migration. */
+  include?: string[];
+}) {
+  const { binary, archive, source, target, signal } = options;
+  const { host, port, security } = source.server;
+  const targetUrl = new URL(target.url);
+  if (targetUrl.protocol !== "https:" && !(targetUrl.protocol === "http:" && loopback(targetUrl.hostname))) {
+    throw new Error("The JMAP target requires HTTPS outside the loopback interface.");
+  }
+  if (security === "none" && !loopback(host)) throw new Error("The IMAP source requires TLS outside the loopback interface.");
+  const sourceHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const url = `${security === "tls" ? "imaps" : "imap"}://${sourceHost}:${port}`;
+  const reads = await vandelay(binary, [
+    "import", "imap", archive, "--url", url, "--auth-basic", source.user, "--threads", "1",
+    ...(security === "none" ? ["--allow-cleartext"] : []), ...(options.include ?? []).flatMap((folder) => ["--include", folder]),
+  ], source.password, signal);
+  signal?.throwIfAborted();
+  const writes = await withImportIdentities(source.server, source.user, source.password, (identify) =>
+    withExportArchive(archive, identify, (snapshot) => vandelay(binary, [
+      "export", snapshot, "--url", target.url, "--account-id", target.account, "--auth-basic", target.user, "--objects", "Mailbox,Email", "--threads", "1",
+    ], target.password, signal)));
+  return { read: Object.fromEntries(reads), written: Object.fromEntries(writes) };
+}

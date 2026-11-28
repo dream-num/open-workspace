@@ -103,6 +103,8 @@ Built on 2026-11-25 without a capture of Gmail: the screens the work package nam
 | Admin › Apps › Mail › Delivery | The console's filters (sender, recipient, Message-ID, two dates) and table (sent, sender, recipient, state, the server's answer, last change) | The console's own pattern, as the audit log's |
 | A phone | Under 720px the body, cards and delivery lose their 56px indent and dialogs their large radius | Not compared |
 
+In the [native mail scenario](../../apps/api/src/testing-mail-shared.ts), production Chrome at 1440 × 900 displayed the three recipients of one shared submission in Admin › Apps › Mail. One row showed local delivery, another showed a retry with the SMTP peer’s 451, and the third showed the unknown recipient’s 550. This was observed with both SQLite and PostgreSQL.
+
 ## Bring mail in
 
 Admin › Apps › Mail lets an administrator test a connected IMAP source and its existing Stalwart destination, review both full addresses, and then choose **Start import**. For an old mailbox with a separate login, **Use a sign-in for this import only** asks for the member and server, then opens the private password or OAuth token field. A successful check removes the credential field from the page. The migration keeps its folder counts and failure coordinates after a refresh. Ending a job opens a separate confirmation to erase its private working copy. The source and target mailboxes remain available.

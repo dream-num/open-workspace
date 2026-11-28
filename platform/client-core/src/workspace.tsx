@@ -162,9 +162,9 @@ export function Workspace() {
   }
 
   const joined = who?.principal?.workspace;
-  if (joined && route === `/welcome/${encodeURIComponent(joined.id)}`) {
+  if (joined && scope && route === `/welcome/${encodeURIComponent(joined.id)}`) {
     return <Suspense fallback={<main className="message" role="status"/>}>
-      <MemberWelcome workspace={joined} name={who!.principal!.user.name} servicesOff={who?.servicesOff}/>
+      <MemberWelcome key={scope} scope={scope} workspace={joined} name={who!.principal!.user.name} servicesOff={who?.servicesOff}/>
     </Suspense>;
   }
   // An app or a device asking for access to the account is answered before anything of the workspace is shown.

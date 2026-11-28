@@ -1,19 +1,30 @@
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { invitationArrival, type InvitationArrival, type WorkspaceSummary } from "@open-workspace/core/organization";
-import { invitationRoute } from "./account";
+import { invitationRoute, sessionEnded, sessionScope } from "./account";
 import { apps, turnedOff } from "./apps";
 import { callCapability } from "./capabilities";
 import { useT } from "./i18n";
 import { SignInCard } from "./SignInCard";
 
 /** The link has been consumed. A fresh check chooses the destination only when the member continues. */
-export default function MemberWelcome({ workspace, name, servicesOff }: { workspace: WorkspaceSummary; name: string; servicesOff?: readonly string[] }) {
+export default function MemberWelcome({ workspace, name, scope, servicesOff }: { workspace: WorkspaceSummary; name: string; scope: string; servicesOff?: readonly string[] }) {
   const t = useT();
   const [opening, setOpening] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   async function enter() {
     setOpening(true);
     const arrival = await callCapability<InvitationArrival>(invitationArrival.id).catch(() => undefined);
-    const route = invitationRoute(arrival?.workspace === workspace.id ? { workspace, destination: arrival.destination } : null, workspace.id);
+    const here = () => mounted.current && window.location.hash === "#/welcome/" + encodeURIComponent(workspace.id);
+    if (!here()) return;
+    // The request can outlive a navigation or a sign-in in another tab. Only this same welcome may navigate.
+    const fresh = await sessionEnded();
+    if (!here()) return;
+    if (sessionScope(fresh) !== scope || arrival && arrival.workspace !== workspace.id) { setOpening(false); return; }
+    const route = invitationRoute(arrival ? { workspace, destination: arrival.destination } : null, workspace.id);
     window.history.replaceState(null, "", window.location.pathname + "#" + route);
     window.location.reload();
   }

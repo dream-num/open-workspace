@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { backup, DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 
 type Identities = (folder: string, uidValidity: number, uids: number[]) => Promise<Map<number, string>>;
 
@@ -18,7 +18,9 @@ export async function withExportArchive<T>(archive: string, identify: Identities
         CREATE TEMP TABLE candidates AS
           SELECT im.folder, im.uidvalidity, im.uid, e.id, NULL AS original
           FROM sync_id_imap im JOIN emails e ON e.id=im.local_id
-          JOIN (SELECT blob_id, received_at FROM emails GROUP BY blob_id,received_at HAVING COUNT(*)>1) copies
+          JOIN (SELECT candidate.blob_id, candidate.received_at FROM emails candidate
+            JOIN sync_id_imap source ON source.type_name='email' AND source.local_id=candidate.id
+            GROUP BY candidate.blob_id,candidate.received_at HAVING COUNT(DISTINCT source.folder)>1) copies
             ON copies.blob_id=e.blob_id AND copies.received_at=e.received_at
           WHERE im.type_name='email';
         CREATE INDEX candidate_folders ON candidates(folder,uidvalidity,uid);`);
@@ -50,7 +52,7 @@ export async function withExportArchive<T>(archive: string, identify: Identities
       const remove = db.prepare("DELETE FROM emails WHERE id=?");
       db.exec("BEGIN");
       for (const group of repeated.iterate()) {
-        const rows = appearances.all(group.original as SQLInputValue, group.blob_id as SQLInputValue, group.received_at as SQLInputValue);
+        const rows = appearances.all(group.original, group.blob_id, group.received_at);
         const boxes = new Set<number>(), keywords = new Set<string>();
         let allSeen = true;
         for (const row of rows) {

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -124,13 +125,15 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
       const { query } = await jmap(login, [["Email/query", { accountId, filter: { operator: "OR", conditions: [...names.keys()].map((inMailbox) => ({ inMailbox })) } }, "query"]]);
       const { messages } = await jmap(login, [["Email/get", { accountId, ids: query.ids,
         properties: ["id", "blobId", "mailboxIds", "keywords", "receivedAt", "messageId", "hasAttachment"] }, "messages"]]);
-      return Promise.all(messages.list.map(async (email: { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }) => {
+      const output = [];
+      for (const email of messages.list as { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }[]) {
         const raw = await fetch(`${base}/jmap/download/${accountId}/${email.blobId}/mail.eml`, { headers: headers(login) });
         assert.equal(raw.status, 200);
-        return { id: email.id, message: email.messageId[0], hash: hash(new Uint8Array(await raw.arrayBuffer())), arrival: email.receivedAt,
+        output.push({ id: email.id, message: email.messageId[0], hash: hash(new Uint8Array(await raw.arrayBuffer())), arrival: email.receivedAt,
           folders: Object.keys(email.mailboxIds).map((id) => names.get(id)).sort(), flags: Object.keys(email.keywords).filter((key) => ["$answered","$flagged","$seen"].includes(key)).sort(),
-          attachment: email.hasAttachment };
-      }));
+          attachment: email.hasAttachment });
+      }
+      return output;
     }
     await seed("original", [first, second], false);
     await seed("read", [first], true);
@@ -139,15 +142,58 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     const archive = join(directory, "account.sqlite");
     const options = { binary, archive, source: { server: { host: "127.0.0.1", port, security: "none" as const }, user: alice, password: connection.passwords.alice },
       target: { url: base, account: targetId, user: bob, password: connection.passwords.bob }, include: ["^Migration($|/)"] };
-    // A destination outage occurs after the IMAP stage has checkpointed all three folder appearances.
-    const unavailable = await unusedPort();
-    await assert.rejects(copyMailbox({ ...options, target: { ...options.target, url: `http://127.0.0.1:${unavailable}` } }), /Vandelay export stopped/);
-    assert.equal((await snapshot(bob, targetId)).length, 0);
+    // Interrupt the actual exporter at the second Email/import, after one reply was committed on the real target.
+    const interrupt = new AbortController();
+    let imported = 0;
+    const proxy = createHttpServer(async (request, response) => {
+      try {
+        const parts: Buffer[] = [];
+        for await (const part of request) parts.push(Buffer.from(part));
+        const body = Buffer.concat(parts);
+        const post = request.method === "POST";
+        const submission = request.url === "/jmap/" && post && JSON.parse(body.toString()).methodCalls.some(([name]: Call) => name === "Email/import");
+        if (submission && imported === 1) {
+          interrupt.abort();
+          response.writeHead(503).end();
+          return;
+        }
+        const upstream = await fetch(base + request.url, { method: request.method, headers: {
+          authorization: request.headers.authorization ?? "", "content-type": request.headers["content-type"] ?? "application/octet-stream",
+        }, ...(post && { body }) });
+        let bytes = Buffer.from(await upstream.arrayBuffer());
+        if (request.url === "/.well-known/jmap" && upstream.ok) {
+          const session = JSON.parse(bytes.toString());
+          for (const key of ["apiUrl", "uploadUrl", "downloadUrl"]) session[key] = session[key].replace(base, proxyUrl);
+          bytes = Buffer.from(JSON.stringify(session));
+        }
+        if (submission && upstream.ok) {
+          const result = JSON.parse(bytes.toString()).methodResponses.find(([name]: Call) => name === "Email/import");
+          imported += Object.keys(result?.[1].created ?? {}).length;
+        }
+        response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/octet-stream" }).end(bytes);
+      } catch { response.writeHead(500).end(); }
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    const address = proxy.address();
+    assert.ok(address && typeof address === "object");
+    const proxyUrl = `http://127.0.0.1:${address.port}`;
+    try {
+      await assert.rejects(copyMailbox({ ...options, signal: interrupt.signal, target: { ...options.target, url: proxyUrl } }), { name: "AbortError" });
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+    assert.equal(imported, 1);
+    const partial = await snapshot(bob, targetId);
+    assert.equal(partial.length, 1);
     const initial = await copyMailbox(options);
-    assert.equal(initial.written.email.created, 2);
+    assert.equal(initial.written.email.created, 1);
+    assert.equal(initial.written.email.skipped, 1);
     const withoutAccountIds = (rows: Awaited<ReturnType<typeof snapshot>>) => rows.map(({ id, ...message }) => message).sort((a, b) => a.message.localeCompare(b.message));
     const copied = await snapshot(bob, targetId);
     assert.deepEqual(withoutAccountIds(copied), withoutAccountIds(before));
+    assert.ok(copied.some((message) => message.id === partial[0].id));
     assert.deepEqual(await snapshot(alice, sourceId), before);
     assert.ok(copied.every((message) => message.arrival === arrival && message.attachment));
     const replay = await copyMailbox(options);
@@ -160,6 +206,15 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     assert.equal(after.length, 3);
     assert.deepEqual(after.filter((message) => copied.some((earlier) => earlier.id === message.id)), copied);
     assert.deepEqual(withoutAccountIds(after), withoutAccountIds(await snapshot(alice, sourceId)));
+    // Two independent deliveries can have the same Message-ID, MIME bytes and arrival time. Their distinct source
+    // OBJECTIDs must produce two separate JMAP emails even when the source folders differ.
+    await seed("independent", [first], false);
+    await seed("independent", [second], false);
+    const distinct = await copyMailbox(options);
+    assert.equal(distinct.written.email.created, 2);
+    const independents = (await snapshot(bob, targetId)).filter((email) => email.message === `independent@${domain}`);
+    assert.equal(new Set(independents.map((email) => email.id)).size, 2);
+    assert.deepEqual(independents.map((email) => email.folders).sort(), [["Archive"], ["Receipts"]]);
     assert.ok(!(await readdir(directory)).some((name) => name.startsWith(".mail-export-")));
   } finally {
     await stop();

@@ -60,12 +60,12 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     if (!task || task.state === "failed") return row.completedTracks.length ? "partial" : "failed";
     return row.state;
   }
-  async function get(context: ExecutionContext, id: string): Promise<Transcript> {
+  async function read(context: ExecutionContext, id: string): Promise<{ transcript: Transcript; call: string }> {
     await permissions.artifact(context, transcriptResource(context.workspace, id), "transcript.read");
     const row = await repository.get(context.workspace, id);
     if (!row) throw unavailable();
     await permissions.artifact(context, row.recordingRef, "recording.read");
-    return { id, state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments, recordingRef: row.recordingRef, sourceRevision: row.sourceRevision };
+    return { transcript: { id, state: await stateOf(row), revision: row.revision, language: row.language, segments: row.segments, recordingRef: row.recordingRef, sourceRevision: row.sourceRevision }, call: row.call };
   }
   async function find(context: ExecutionContext, recording: string, sourceRevision: number) {
     await permissions.artifact(context, recordingResource(context.workspace, recording), "recording.read");
@@ -125,5 +125,5 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     await commit(row, { ...row, revision: row.revision + 1, state: "ready" });
     return { transcript: id };
   }
-  return { create, find, get, process };
+  return { create, find, read, get: async (context: ExecutionContext, id: string) => (await read(context, id)).transcript, process };
 }

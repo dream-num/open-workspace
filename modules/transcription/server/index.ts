@@ -30,7 +30,7 @@ export const transcription: ServerModule = {
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS);
     const service = meetingTranscripts(services.get(TRANSCRIPTS), services.get(RECORDING_SPEECH_SOURCE), services.get(ARTIFACT_PERMISSIONS), models, tasks, services.get(EVENTS), services.find(REGION_POLICY));
-    services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.get });
+    services.provide(MEETING_TRANSCRIPT_SOURCE, { read: service.read });
     tasks.defineQueue({ name: "transcription", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1,
       breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind: processKind, queue: "transcription", description: "Transcribe the authorized recording one microphone at a time.",

@@ -53,6 +53,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       return minutesDocuments.get(JSON.stringify([workspace, user, summary, revision]));
     },
     async rememberMinutesDocument(workspace, user, summary, revision, file) {
+      writing();
       const key = JSON.stringify([workspace, user, summary, revision]);
       if (minutesDocuments.has(key) || [...minutesDocuments.values()].includes(file)) throw new Error("This minutes document is already associated.");
       minutesDocuments.set(key, file);

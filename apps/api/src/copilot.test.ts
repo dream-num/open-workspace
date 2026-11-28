@@ -932,3 +932,22 @@ copilotScenario("SUT-05: three introduction exchanges propose the person's ident
   assert.equal(outside.result?.isError, true);
   assert.equal((await server.capability("copilot.run.start", { prompt: "Continue in setup help", session: first.session, context: envelope("admin", "admin.setup", []) })).status, 409);
 });
+
+copilotScenario("SUT-05: a member cannot enter the administrator's introduction or read its turns", async (context, db) => {
+  const { person, capability, database } = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES });
+  await database.accounts.addAdministrator("ada@example.com", Date.now());
+  const owner = await person("ada", "owner");
+  await database.accounts.claimAdministrator("ada@example.com", "ada");
+  const member = await person("grace", "member");
+  const admin = { capability: (id: string, input: object = {}) => capability(id, input, owner) };
+  await connect(admin);
+  const input = { prompt: "Introduce yourself.", context: envelope("copilot", "copilot.setup.identity", []) };
+  const denied = await capability("copilot.run.start", input, member);
+  assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  await script([{ text: "I'm Ada's agent." }]);
+  const started = await admin.capability("copilot.run.start", input);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  await until(admin, started.body.id, ended);
+  assert.equal((await capability("copilot.run.read", { id: started.body.id }, member)).status, 404);
+  assert.equal((await capability("copilot.session.read", { id: started.body.session }, member)).status, 404);
+});

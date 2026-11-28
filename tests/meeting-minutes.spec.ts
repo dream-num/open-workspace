@@ -7,7 +7,7 @@ import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
 test("a meeting organizer requests minutes, plays their original evidence and reopens the saved draft", async ({ page }) => {
-  const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,minutes,models", "embedded");
+  const server = await freshServer(CORE + ",files,drive,office,exchange,rtc,meet,recording,transcription,minutes,models", "embedded");
   const stub = await startModelStub();
   const db = await openWorkspaceDatabase(server.databaseUrl ? "postgres" : "sqlite", { directory: server.data, url: server.databaseUrl });
   try {
@@ -64,5 +64,15 @@ test("a meeting organizer requests minutes, plays their original evidence and re
     const image = test.info().outputPath("meeting-minutes-desktop.png");
     await panel.screenshot({ path: image });
     await test.info().attach("meeting-minutes-desktop", { path: image, contentType: "image/png" });
+    await panel.getByRole("button", { name: "Create private Doc" }).click();
+    const openDoc = panel.getByRole("link", { name: "Open minutes document" });
+    const link = await openDoc.getAttribute("href", { timeout: 30_000 });
+    expect(link).toMatch(/^#\/file\/[a-f0-9-]+$/);
+    await openDoc.click();
+    await expect(page).toHaveTitle(/Meeting minutes/);
+    await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    await page.goBack();
+    await expect(openDoc).toHaveAttribute("href", link!);
+    expect(await generations()).toBe(1);
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });

@@ -18,12 +18,18 @@ function latch() {
   return { promise, resolve };
 }
 
+interface TeamMailbox {
+  owner: string; source: string; target: string; password: string;
+  addLater(): Promise<void>; verify(copied: number): Promise<void>;
+}
+
 /** Exercise the normal queue, capability registry, access checks and sealed source on an actual native mail server. */
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
   search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>;
     browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
+  teamMailboxes(): Promise<TeamMailbox[]>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
 }) {
@@ -121,10 +127,10 @@ export async function qualifyMigration(t: TestContext, options: {
   const queued: MailImportView = JSON.parse(launched.content[0].text);
   assert.ok(queued.task);
   assert.equal((await capability("mail.import.run", { id, revision: 0 }, admin)).status, 409);
-  async function terminal() {
+  async function terminal(importId = id) {
     const deadline = Date.now() + 35_000;
     for (;;) {
-      const item = await ok<MailImportView>("mail.import.get", { id });
+      const item = await ok<MailImportView>("mail.import.get", { id: importId });
       if (!item.pending) return item;
       assert.ok(Date.now() < deadline, JSON.stringify({ state: item.state, pending: item.pending }));
       await wait(100);
@@ -364,6 +370,84 @@ export async function qualifyMigration(t: TestContext, options: {
     await assert.rejects(stat(directory + "/" + waiting.archive), { code: "ENOENT" });
     await options.checkPersonal();
     if (options.personalBrowser && origin) await options.personalBrowser({ origin, cookie: recipient.cookie, allowImport });
+  });
+  await t.test("two member mappings keep separate target mail and independent incremental copies", async () => {
+    const people = await options.teamMailboxes();
+    assert.equal(people.length, 2);
+    const enrollments = [];
+    for (const person of people) {
+      const id = randomUUID(), pair = { id, sourceOwner: person.owner, source: person.source, target: person.target, sourceServer: serverInput };
+      const created = await ok<MailImportView>("mail.import.create", pair);
+      assert.equal(created.state, "awaiting_source");
+      const connected = await call("POST", mailImportPrivateSourceRoute, { id, revision: created.revision, login: person.source,
+        authentication: "password", credential: person.password }, admin);
+      assert.equal(connected.status, 200);
+      assert.equal(connected.body.state, "ready");
+      enrollments.push({ id, person });
+      await person.verify(0);
+    }
+    const [first, second] = enrollments;
+    const expected = enrollments.map(({ id, person }) => [id, person.source, person.target]);
+    const listing = await tool("mail_import_list", {});
+    assert.ok(!listing.isError);
+    const listed = JSON.parse(listing.content[0].text) as MailImportView[];
+    assert.deepEqual(listed.filter(row => enrollments.some(item => item.id === row.id))
+      .map(row => [row.id, row.source, row.target]).sort(), expected.sort());
+    // An enrollment ID cannot be reassigned to the other member's destination.
+    const swapped = await capability("mail.import.create", { id: first.id, sourceOwner: first.person.owner, source: first.person.source,
+      target: second.person.target, sourceServer: serverInput }, admin);
+    assert.equal(swapped.status, 409);
+
+    async function copy(id: string, expectedCopies: number) {
+      const previous = await ok<MailImportView>("mail.import.get", { id });
+      const started = await tool("mail_import_run", { id, revision: previous.revision });
+      assert.ok(!started.isError, started.content[0]?.text);
+      const accepted = JSON.parse(started.content[0].text) as MailImportView;
+      assert.ok(accepted.task);
+      const current = await terminal(id);
+      assert.equal(current.state, "complete");
+      assert.equal(current.task, accepted.task);
+      assert.equal(current.failures.length, 0);
+      assert.equal(current.folders.reduce((sum, folder) => sum + folder.copied, 0), expectedCopies);
+      return current;
+    }
+    await copy(first.id, 1);
+    await first.person.verify(1);
+    await second.person.verify(0);
+    await copy(second.id, 1);
+    await second.person.verify(1);
+    for (const { person } of enrollments) await person.addLater();
+    const firstComplete = await copy(first.id, 1);
+    await first.person.verify(2);
+    await second.person.verify(1);
+    await ok("mail.import.end", { id: first.id, revision: firstComplete.revision });
+    assert.equal((await terminal(first.id)).state, "ended");
+    await copy(second.id, 1);
+    const secondComplete = await copy(second.id, 0);
+    await ok("mail.import.end", { id: second.id, revision: secondComplete.revision });
+    assert.equal((await terminal(second.id)).state, "ended");
+    for (const { person: mailbox } of enrollments) {
+      await mailbox.verify(2);
+      await ok("mail.admin.binding.set", { user: mailbox.owner, address: mailbox.target, bound: true });
+    }
+    for (const [own, other] of [[first, second], [second, first]]) {
+      const actor = await person(own.person.owner, "member");
+      const query = { folder: "all", mailbox: own.person.target };
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const { messages } = await ok<{ messages: { subject: string }[] }>("mail.message.search", query, actor);
+        assert.ok(messages.length <= 2);
+        if (messages.length === 2) {
+          assert.deepEqual(messages.map(row => row.subject).sort(), ["Migration late-" + own.person.owner, "Migration shared-message-id"]);
+          break;
+        }
+        assert.ok(Date.now() < deadline, "The recipient's migrated mail was not indexed.");
+        await wait(100);
+      }
+      const otherMailbox = { ...query, mailbox: other.person.target };
+      assert.equal((await capability("mail.message.search", otherMailbox, actor)).status, 403);
+      assert.ok((await tool("mail_message_search", otherMailbox, actor)).isError);
+    }
   });
   if (options.browser && origin) {
     await options.browser({ origin, cookie: admin.cookie });

@@ -34,11 +34,11 @@ async function unusedPort() {
   return address.port;
 }
 
-function message(id: string, sender = alice) {
+function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = "An unchanged body.") {
   return Buffer.from([
-    `From: Alice <${sender}>`, `To: Bob <${bob}>`, `Subject: Migration ${id}`, `Message-ID: <${id}@${domain}>`,
+    `From: Alice <${sender}>`, `To: ${recipient}`, `Subject: Migration ${id}`, `Message-ID: <${id}@${domain}>`,
     "Date: Mon, 8 Mar 2021 12:00:00 +0000", "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="test"',
-    "", "--test", "Content-Type: text/plain; charset=utf-8", "", "An unchanged body.", "--test",
+    "", "--test", "Content-Type: text/plain; charset=utf-8", "", body, "--test",
     "Content-Type: image/png", "Content-ID: <inline>", "Content-Disposition: inline", "Content-Transfer-Encoding: base64", "", "AQID",
     "--test", 'Content-Type: application/octet-stream; name="data.bin"', "Content-Disposition: attachment", "Content-Transfer-Encoding: base64",
     "", "BAUG", "--test--", "",
@@ -74,8 +74,9 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         ? new Response(await readFile(archivePath!)) : fetch(input, options),
     });
     const base = `http://127.0.0.1:${connection.port}`;
+    const additionalPasswords = new Map<string, string>();
     function headers(login: string) {
-      const secret = login === "admin" ? connection.secret : connection.passwords[login.split("@")[0]];
+      const secret = login === "admin" ? connection.secret : additionalPasswords.get(login) ?? connection.passwords[login.split("@")[0]];
       return { authorization: `Basic ${Buffer.from(`${login}:${secret}`).toString("base64")}` };
     }
     async function jmap(login: string, calls: Call[]) {
@@ -146,6 +147,50 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
           attachment: email.hasAttachment });
       }
       return output;
+    }
+    async function teamMailboxes(engine: string) {
+      const { domains } = await jmap("admin", [["x:Domain/get", { ids: null, properties: ["name"] }, "domains"]]);
+      const domainId = domains.list.find((item: { name: string }) => item.name === domain)?.id;
+      assert.ok(domainId);
+      async function mailbox(name: string) {
+        const address = name + "@" + domain, password = randomUUID();
+        const { made } = await jmap("admin", [["x:Account/set", { create: { user: { "@type": "User", name, domainId,
+          credentials: { 0: { "@type": "Password", secret: password } } } } }, "made"]]);
+        assert.ok(made.created.user.id);
+        additionalPasswords.set(address, password);
+        const account = (await session(address)).primaryAccounts["urn:ietf:params:jmap:mail"];
+        assert.ok(account);
+        return { address, password, account };
+      }
+      const people = [];
+      // Both sources will have a first message with the same Message-ID in an identically named folder.
+      for (const owner of ["ada", "grace"]) {
+        const from = await mailbox(engine + "-old-" + owner), to = await mailbox(engine + "-new-" + owner);
+        const { boxes } = await jmap(from.address, [["Mailbox/set", { accountId: from.account, create: {
+          parent: { name: "Migration" }, archive: { name: "Archive", parentId: "#parent" },
+        } }, "boxes"]]);
+        const folder = boxes.created.archive.id;
+        const expected: string[] = [];
+        async function add(id: string) {
+          const bytes = message(id, from.address, to.address, owner + " private " + id);
+          await seed(id, [folder], true, bytes, from.address, from.account);
+          expected.push(hash(bytes));
+        }
+        await add("shared-message-id");
+        people.push({ owner, source: from.address, target: to.address, password: from.password,
+          addLater: () => add("late-" + owner),
+          async verify(copied: number) {
+            const originals = await snapshot(from.address, from.account), received = await snapshot(to.address, to.account);
+            assert.deepEqual(originals.map(row => row.hash).sort(), [...expected].sort());
+            assert.deepEqual(received.map(row => row.hash).sort(), expected.slice(0, copied).sort());
+            for (const row of [...originals, ...received]) {
+              assert.deepEqual(row.folders, ["Archive"]);
+              assert.deepEqual(row.flags, ["$answered", "$seen"]);
+              assert.equal(row.arrival, arrival);
+            }
+          } });
+      }
+      return people;
     }
     await seed("original", [first, second], false);
     await seed("read", [first], true);
@@ -366,7 +411,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const socket = worker.server.address();
         assert.ok(socket && typeof socket === "object");
         await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl: "http://127.0.0.1:" + socket.port, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
-          serverSecret: connection.secret,
+          serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine),
           ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && { webRoot: process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT, webPort: await unusedPort(),
             personalBrowser: async (options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }) =>
               (await import("../../tests/support/personal-mail-import-browser.ts")).personalMigrationPage({

@@ -11,7 +11,7 @@ import { connect as secureConnect } from "node:tls";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { addMailTest, releaseUrl, startMailTest, STALWART } from "../../apps/server/bin/mail.mjs";
+import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "../../apps/server/bin/mail.mjs";
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
 import { createImportWorker } from "./server.ts";
 import { copyMailbox } from "./copy.ts";
@@ -91,10 +91,8 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     }
     async function start() {
       child = await startMailTest(workspace, {});
-      for (let attempt = 0; ; attempt++) {
-        try { await jmap("admin", [["x:Domain/get", { ids: null, properties: ["name"] }, "domains"]]); break; }
-        catch (error) { if (attempt === 100) throw error; await new Promise((resolve) => setTimeout(resolve, 50)); }
-      }
+      assert.ok(child);
+      await waitForMailTest(child, connection);
     }
     await start();
     const port = await unusedPort(), oauthPort = await unusedPort();

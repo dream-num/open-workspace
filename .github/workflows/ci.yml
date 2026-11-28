@@ -219,8 +219,9 @@ jobs:
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
 
+      # Both suites use the prepared services and report their own results on the same runner.
       - name: Real Stalwart delivery, vacation replies and Vandelay migration
-        if: matrix.shard == 1 && needs.changes.outputs.native_mail == 'true'
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && needs.changes.outputs.native_mail == 'true' }}
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_STALWART: "1"

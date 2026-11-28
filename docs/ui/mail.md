@@ -125,3 +125,15 @@ The gear in Web Mail opens **Mail settings › Import old mail** for the selecte
 Gmail also starts the transfer of old messages from the destination account's settings. Its documented path passes through the Accounts and import tab. The personal Stalwart form uses the IMAP host and transport the organization permits. [Gmail Help](https://support.google.com/mail/answer/21289?hl=en)
 
 The [member browser qualification](../../tests/support/personal-mail-import-browser.ts) measured the dialog at 560 CSS px wide in a 1440 × 900 viewport and 356 CSS px wide at 390 × 844. At that phone width the Start import control measured 102.89 × 36 CSS px. Production Chrome opened the settings by keyboard, performed the private login, started and ended the actual worker, and returned focus to the gear on SQLite and PostgreSQL.
+
+## Vacation responder (MAIL-028)
+
+Open a bound personal Stalwart inbox and choose **Mail settings → Vacation responder**. An empty start applies immediately. The last day is inclusive in the reader’s workspace time zone. Leaving it empty keeps replies enabled until the reader turns them off. A program-supplied time within a day stays exact during a text edit. A concurrent change in another client requires reloading. A custom active delivery filter takes precedence, and rich-text replies can be switched on or off without replacing their content.
+
+| Control | Gmail General settings, signed-in Chrome, 2026-11-29 | Open Workspace, production Chrome |
+| --- | --- | --- |
+| On/off | Two radios. The on control measured 13 × 15 CSS px. | Labeled radios open from the mailbox settings menu. Keyboard focus returns to that menu on Save or Escape. |
+| Date and text | First and optional last day each 138 × 24 px, 14 px text. The message editor measured 600 × 92 px with 13 px text. | Both date inputs fit side by side at 390 px. The textarea measured 94 px high. Dates use the displayed zone, including its changes of offset. |
+| Save and layout | The General settings Save Changes button measured 106 × 24 px. Gmail also offers a contacts-only reply. | A 640 px dialog at 1440 × 900 and a 356 px dialog at 390 × 844. The phone Save changes button measured 137 × 36 px. Stalwart supplies the eligibility rules for senders. This version offers plain text and no contacts-only selector. |
+
+The desktop Gmail controls were measured without changing the account. The production Chrome screenshots and the independently received automatic reply used disposable mailboxes. The browser opens the form again after saving and checks that 7 November 2027 in New York runs from 04:00 UTC to 05:00 UTC on the following day. See the [browser scenario](../../tests/support/vacation-page.ts), the [native Stalwart qualification](../../tests/support/mail-vacation-native.ts), and [Google’s vacation settings](https://support.google.com/mail/answer/25922?hl=en).

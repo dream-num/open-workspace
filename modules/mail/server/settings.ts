@@ -25,6 +25,8 @@ export const mailSettings: ConfigDefinition[] = [
   setting({ key: "mail.stalwart.secret", type: "secret", label: "Mail server administrator's secret",
     description: "The administrator's password. Kept sealed on the server; it never reaches the page or a log." }),
 
+  setting({ key: "mail.import.personal", type: "boolean", default: false, label: "Members can import their own mail",
+    description: "Allow a member to copy mail using their own source sign-in into a personal Stalwart mailbox assigned to them. The allowed IMAP servers and data residency policy still apply." }),
   setting({ key: "mail.import.url", type: "url", scopes: [], label: "Private mail import worker",
     description: "The deployment's trusted mail migration worker. The workspace hands it mailbox credentials for a run. HTTPS is required outside loopback." }),
   setting({ key: "mail.import.secret", type: "secret", scopes: [], label: "Mail import worker credential",
@@ -160,6 +162,7 @@ export function mailSettingsOf(reader: SettingsReader) {
   const endpointOf = async (workspace: string, key: string) => testEndpoints[key] ?? (await value<string>(workspace, key));
   return {
     selfHosted, mode,
+    personalImports: (workspace: string) => value<boolean>(workspace, "mail.import.personal"),
     async importWorker(workspace: string) {
       const input = await value<string>(workspace, "mail.import.url");
       const secret = await reader.secret("mail.import.secret", { organization: workspace });

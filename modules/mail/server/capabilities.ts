@@ -1,6 +1,6 @@
 import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
-import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema } from "@open-workspace/core/mail-import";
+import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
 import type { MailImports } from "./imports.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -244,7 +244,29 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     },
   });
 
+  const importSteps = {
+    run: "Start or resume the selected mailbox migration as a background task. The source is read only.",
+    retry: "Retry only messages that failed in the previous migration run, using their private source positions.",
+    stop: "Stop the running copy, keep its resumable checkpoint in the private worker, and return the pending task and migration state.",
+    end: "End this migration and permanently erase its working copy. The source and target mailboxes keep their mail.",
+  } as const;
+  const importOperations = ["run", "retry", "stop", "end"] as const;
   const migrations: Capability[] = imports ? [
+    { definition: { ...base, id: "mail.import.personal.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: "mail.mailbox", target: "target" }], input: personalImportListInput,
+      description: "Show whether the caller can import old mail into this personal mailbox and report just their own import tasks there.",
+      output: { type: "object", required: ["canStart", "imports"], properties: { canStart: { type: "boolean" }, imports: { type: "array", items: mailImportViewSchema } } } },
+      run: (input, context) => imports.personalList(context, String(input.target)) },
+    { definition: { ...base, id: "mail.import.personal.create", kind: "command", effect: "external", openWorld: true, idempotent: true, requires: { scopes: ["write"] },
+      acts: [{ act: "create", resource: "mail.mailbox", target: "target", reaches: ["outside"] }], input: personalImportCreateInput, output: mailImportViewSchema,
+      description: "Prepare an IMAP import into the caller's own assigned Stalwart mailbox where the organization allows it. The member enters the source credential directly in Web Mail." },
+      run: (input, context) => imports.createPersonal(context, input as unknown as PersonalMailImport) },
+    ...importOperations.map((action): Capability => ({
+      definition: { ...base, id: "mail.import.personal." + action, kind: "command", effect: action === "end" ? "destructive" : "external", openWorld: true, idempotent: false,
+        requires: { scopes: ["write"] }, acts: [{ act: action === "end" ? "disconnect" : "edit", resource: "mail.mailbox", target: "target", reaches: ["outside"] }],
+        input: personalImportChangeInput, output: mailImportViewSchema, description: "For the caller’s own enrollment on this mailbox. " + importSteps[action] },
+      run: (input, context) => imports.change(context, input as { id: string; revision: number }, action, String(input.target)),
+    })),
     administrative({ id: "mail.import.list", description: "List this organization's mail migrations, with their addresses and safe progress.",
       kind: "query", effect: "none", idempotent: true, acts: [{ act: "read", resource: "mail.import" }], input: empty, output: { type: "array", items: mailImportViewSchema } },
     (_input, context) => imports.list(context)),
@@ -255,13 +277,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "mail.import", reaches: ["outside"] }], input: mailImportCreateInput, output: mailImportViewSchema },
     (input, context) => imports.create(context, input as Parameters<MailImports["create"]>[1])),
-    ...(["run", "retry", "stop", "end"] as const).map(action => administrative({
-      id: "mail.import." + action, description: {
-        run: "Start or resume the selected mailbox migration as a background task. The source is read only.",
-        retry: "Retry only messages that failed in the previous migration run, using their private source positions.",
-        stop: "Stop the running copy, keep its resumable checkpoint in the private worker, and return the pending task and migration state.",
-        end: "End this migration and permanently erase its working copy. The source and target mailboxes keep their mail.",
-      }[action], kind: "command", effect: action === "end" ? "destructive" : "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] },
+    ...importOperations.map(action => administrative({
+      id: "mail.import." + action, description: importSteps[action], kind: "command", effect: action === "end" ? "destructive" : "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] },
       acts: [{ act: action === "end" ? "disconnect" : "edit", resource: "mail.import", target: "id", reaches: ["outside"] }], input: mailImportChangeInput, output: mailImportViewSchema,
     }, (input, context) => imports.change(context, input as { id: string; revision: number }, action))),
   ] : [];

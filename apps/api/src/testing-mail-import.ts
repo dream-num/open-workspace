@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
+import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -20,7 +20,7 @@ function latch() {
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
-  password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>;
+  password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(): Promise<void>;
 }) {
   const { engine, source, target } = options;
   const { directory, token } = options;
@@ -177,6 +177,69 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.equal((await terminalOne()).state, "ended");
   await assert.rejects(stat(secretFile), { code: "ENOENT" });
   await options.checkTarget();
+  await t.test("MAIL-107: a member imports into their assigned mailbox only while policy permits, and can erase it afterwards", async () => {
+    const recipient = await person("grace", "member", "default", 180_000);
+    await ok("mail.admin.binding.set", { user: "grace", address: target, bound: true });
+    const newId = randomUUID(), input = { id: newId, source, target, sourceServer: serverInput };
+    const list = (who: Headers) => ok<{ canStart: boolean; imports: MailImportView[] }>("mail.import.personal.list", { target }, who);
+    assert.deepEqual(await list(recipient), { canStart: false, imports: [] });
+    assert.equal((await capability("mail.import.personal.create", input, recipient)).status, 403);
+    await ok("admin.setting.change", { key: "mail.import.personal", value: true, expectedVersion: 0 });
+    assert.equal((await capability("mail.import.personal.create", input, member)).status, 403);
+    assert.equal((await capability("mail.import.personal.create", { ...input, sourceOwner: "ada" }, recipient)).status, 400);
+    assert.equal((await list(recipient)).canStart, true);
+    const requested = await tool("mail_import_personal_create", input, recipient);
+    assert.ok(!requested.isError, requested.content[0]?.text);
+    assert.equal((JSON.parse(requested.content[0].text) as MailImportView).state, "awaiting_source");
+    assert.deepEqual((await list(member)).imports, []);
+    const privateInput = { ...login, id: newId };
+    assert.equal((await call("POST", mailPersonalImportPrivateSourceRoute, privateInput, member)).status, 404);
+    assert.equal((await call("POST", mailPersonalImportPrivateSourceRoute, { ...privateInput, id: one }, recipient)).status, 404);
+    assert.equal((await call("POST", mailImportPrivateSourceRoute, privateInput, admin)).status, 403);
+    const program = await app("Personal mailbox automation", recipient);
+    assert.equal((await call("POST", mailPersonalImportPrivateSourceRoute, privateInput, program.headers)).status, 403);
+    // Lose the target after successfully staging a new native credential, before the workspace can authorize it.
+    const gate = { staged: latch(), release: latch() };
+    held = gate;
+    const pending = call("POST", mailPersonalImportPrivateSourceRoute, privateInput, recipient);
+    try {
+      await Promise.race([gate.staged.promise, pending.then(response => { throw new Error("Credential was not staged: " + response.status); })]);
+      await ok("mail.admin.binding.set", { user: "grace", address: target, bound: false });
+    } finally { gate.release.resolve(); }
+    assert.equal((await pending).status, 409);
+    const waiting = await database.mail.importRecord("default", newId);
+    assert.ok(waiting?.personal && !waiting.sourceVersion);
+    assert.ok(!(await readdir(directory + "/" + waiting.archive)).some(name => name.endsWith(".sealed")));
+    await ok("mail.admin.binding.set", { user: "grace", address: target, bound: true });
+    const connected = await call("POST", mailPersonalImportPrivateSourceRoute, privateInput, recipient);
+    assert.equal(connected.status, 200, JSON.stringify(connected.body));
+    await options.beforePersonal();
+    const run = { id: newId, target, revision: connected.body.revision };
+    assert.equal((await capability("mail.import.personal.run", run, member)).status, 404);
+    assert.equal((await capability("mail.import.personal.run", { ...run, target: source }, recipient)).status, 404);
+    const queued = await tool("mail_import_personal_run", run, recipient);
+    assert.ok(!queued.isError, queued.content[0]?.text);
+    async function settled() {
+      const deadline = Date.now() + 35_000;
+      for (;;) {
+        const [result] = (await list(recipient)).imports;
+        if (result && !result.pending) return result;
+        assert.ok(Date.now() < deadline, "Personal import did not settle");
+        await wait(100);
+      }
+    }
+    const done = await settled();
+    assert.equal(done.state, "complete", JSON.stringify(done));
+    assert.ok(done.folders.some(row => row.copied > 0));
+    await options.checkPersonal();
+    await ok("admin.setting.change", { key: "mail.import.personal", value: false, expectedVersion: 1 });
+    assert.equal((await list(recipient)).canStart, false);
+    assert.equal((await capability("mail.import.personal.run", { ...run, revision: done.revision }, recipient)).status, 403);
+    await ok("mail.import.personal.end", { ...run, revision: done.revision }, recipient);
+    assert.equal((await settled()).state, "ended");
+    await assert.rejects(stat(directory + "/" + waiting.archive), { code: "ENOENT" });
+    await options.checkPersonal();
+  });
   if (options.browser) {
     const origin = await server.app.listen({ port: options.webPort, host: "127.0.0.1" });
     await options.browser({ origin, cookie: admin.cookie });

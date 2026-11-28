@@ -369,6 +369,8 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
               ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
             }) }),
           beforeCopy: () => seed(marker, [second], true),
+          beforePersonal: () => seed(marker + "-personal", [first], false),
+          async checkPersonal() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker + "-personal"))).length, 1); },
           async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker))).length, 1); } });
       });
     }

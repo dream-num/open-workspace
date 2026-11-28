@@ -1,0 +1,67 @@
+import type { JsonSchema } from "@open-workspace/core/capability";
+import { instantSchema, plainDateSchema, timeZoneSchema, type Instant, type PlainDate, type TimeZoneId, type WeekDay } from "@open-workspace/core/localization";
+
+/** Minutes since midnight in the organizer's zone. The exclusive end of 1440 means midnight the next day. */
+export interface BookingWindow { weekday: WeekDay; startMinute: number; endMinute: number }
+
+export interface AppointmentSettings {
+  title: string;
+  description?: string;
+  timeZone: TimeZoneId;
+  windows: BookingWindow[];
+  durationMinutes: number;
+  minimumLeadMinutes: number;
+  /** The final bookable organizer-local date is today plus this many calendar days. */
+  advanceDays: number;
+  bufferMinutes: number;
+  dailyLimit?: number;
+}
+
+export interface AppointmentSchedule extends AppointmentSettings {
+  id: string;
+  calendar: string;
+  version: number;
+  /** Present only while published. Withdrawing and republishing produces a fresh public link. */
+  publicId?: string;
+}
+
+export interface AppointmentSlot { start: Instant; end: Instant }
+/** The visitor's zone and local date select the UTC starts returned here. No busy or guest data crosses this boundary. */
+export interface PublicAppointmentPage {
+  title: string;
+  description?: string;
+  timeZone: TimeZoneId;
+  durationMinutes: number;
+  viewerTimeZone: TimeZoneId;
+  date: PlainDate;
+  slots: AppointmentSlot[];
+}
+
+export interface GuestBookingInput { requestId: string; start: Instant; name: string; email: string }
+export interface GuestBookingReceipt extends AppointmentSlot { title: string; timeZone: TimeZoneId }
+
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema =>
+  ({ type: "object", properties, required, additionalProperties: false });
+const whole = (minimum: number, maximum?: number): JsonSchema =>
+  ({ type: "integer", minimum, ...(maximum === undefined ? {} : { maximum }) });
+const text = (maxLength: number): JsonSchema => ({ type: "string", minLength: 1, maxLength });
+const uuid = { type: "string", format: "uuid" };
+
+const settings = {
+  title: text(1024), description: { type: "string", maxLength: 8000 }, timeZone: timeZoneSchema,
+  windows: { type: "array", items: object({ weekday: whole(1, 7), startMinute: whole(0, 1439), endMinute: whole(1, 1440) }), maxItems: 7 * 1440 },
+  durationMinutes: whole(1, 1440), minimumLeadMinutes: whole(0), advanceDays: whole(0),
+  bufferMinutes: whole(0, 1440), dailyLimit: whole(1),
+};
+const requiredSettings = ["title", "timeZone", "windows", "durationMinutes", "minimumLeadMinutes", "advanceDays", "bufferMinutes"];
+const interval = { start: instantSchema, end: instantSchema };
+export const appointmentSchemas = {
+  settings: object(settings, requiredSettings),
+  schedule: object({ ...settings, id: uuid, calendar: text(200), version: whole(1), publicId: uuid }, [...requiredSettings, "id", "calendar", "version"]),
+  date: object({ date: plainDateSchema, timeZone: timeZoneSchema }),
+  page: object({ title: settings.title, description: settings.description, timeZone: timeZoneSchema, viewerTimeZone: timeZoneSchema,
+    date: plainDateSchema, durationMinutes: settings.durationMinutes, slots: { type: "array", items: object(interval) } },
+  ["title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
+  book: object({ requestId: uuid, start: instantSchema, name: text(200), email: { type: "string", format: "email", maxLength: 254 } }),
+  receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
+};

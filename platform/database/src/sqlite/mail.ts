@@ -39,7 +39,19 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
       tries = excluded.tries, next_at = excluded.next_at, queue_id = excluded.queue_id, host = excluded.host`);
   const pruneDeliveries = sql("DELETE FROM mail_delivery WHERE workspace_id = ? AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = ? AND created_at < ?)");
   const pruneSends = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND created_at < ?");
+  const oneImport = sql("SELECT record FROM mail_imports WHERE workspace_id=? AND id=?");
+  const allImports = sql("SELECT record FROM mail_imports WHERE workspace_id=? ORDER BY id");
+  const addImport = sql("INSERT INTO mail_imports(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
+  const updateImport = sql("UPDATE mail_imports SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
   return repositoryOf<MailRepository>(database, {
+    importRecord: (workspace, id) => {
+      const row = oneImport.get(workspace, id) as { record: string } | undefined;
+      return row && JSON.parse(row.record);
+    },
+    imports: (workspace) => (allImports.all(workspace) as { record: string }[]).map((row) => JSON.parse(row.record)),
+    putImport: (record, expected) => (expected === null
+      ? addImport.run(record.workspace, record.id, record.revision, JSON.stringify(record))
+      : updateImport.run(record.revision, JSON.stringify(record), record.workspace, record.id, expected)).changes > 0,
     bindings: (workspace, user) => ((user === undefined ? allBindings.all(workspace) : bindingsOf.all(workspace, user)) as MailBindingRow[]).map(bindingRow),
     putBinding: (binding) => void putBinding.run(...bindingValues(binding)),
     removeBinding: (workspace, user, address) => removeBinding.run(workspace, user, address).changes > 0,

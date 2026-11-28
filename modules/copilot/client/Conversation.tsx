@@ -9,7 +9,7 @@ import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, S
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, matchesPassage, type DocAction, type ChatAction, type MailAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, documentPassage, matchesPassage, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -211,7 +211,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const blocked = typeof available === "string";
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
-  const deliver = (text: string, input: PromptInput, action?: ChatAction | MailAction | DocAction) => {
+  const deliver = (text: string, input: PromptInput, action?: SurfaceAction) => {
     if (!text.trim() || blocked) return false;
     // Sending settles a proposal: what stands in the composer goes, and the words as said are let go.
     settled.current += 1;
@@ -223,7 +223,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     field.current?.focus();
     return true;
   };
-  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", action?: ChatAction | MailAction | DocAction) => {
+  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", action?: SurfaceAction) => {
     // The voice input keeps its last word, "Transcript ready to review", until it is used again. Once the composer
     // has sent that text the word is no longer true, and the component has no way to be told: it starts afresh.
     if (deliver(text, input, action)) setSends((count) => count + 1);
@@ -296,7 +296,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
-          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", key === "suggestRewrite" || key === "summarizePassage" || key === "summarizeConversation" || key === "draftReply" || key === "summarizeChat" || key === "draftChatReply" ? key : undefined)}>
+          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>
             {t(`copilot.suggest.${key}`)}</button>)}
         </div>}
       </div>}

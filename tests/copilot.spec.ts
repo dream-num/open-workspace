@@ -163,6 +163,55 @@ test("from an app without a context provider the panel says Copilot does not see
   await expect(panel(page)).toHaveCount(0);
 });
 
+for (const [action, label] of [["explainSelection", "Explain the selected cells"], ["summarizeSheet", "Summarize this sheet"]] as const) {
+  test(`the Sheets shortcut ${action} reads only the chosen cells or tab and cannot edit`, async ({ page, request }) => {
+    const selected = "Selected sales";
+    const neighbor = "Unselected city";
+    const otherTab = "Private forecasts";
+    const file = await tool(request, "office_document_create", { kind: "sheet", name: "Quarterly sales", rows: [[selected, neighbor]] });
+    await tool(request, "office_sheet_write", { id: file.id, sheet: otherTab, cell: "A1", rows: [["Other worksheet value"]] });
+    const sheets = (await tool(request, "office_sheet_read", { id: file.id })).sheets;
+    const sheet = sheets[0].name;
+    expect(sheets.map((item: { name: string }) => item.name)).toContain(otherTab);
+    await page.goto(`/#/file/${file.id}`);
+    const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+    await expect(grid).toBeVisible();
+    await grid.click({ position: { x: 76, y: 35 } });
+    const resolved = page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok());
+    const side = await openPanel(page);
+    const { selection } = await (await resolved).json();
+    expect(selection.sheet).toBe(sheet);
+    expect(selection.range).toMatch(/^A1(:A1)?$/);
+    const read = { id: file.id, sheet, ...(action === "explainSelection" && { range: selection.range }) };
+    const answer = "The selected sales figure is explained.";
+    await script([
+      { toolCalls: [{ name: "office_sheet_read", arguments: { ...read, sheet: "Another" } }] },
+      { toolCalls: [{ name: "office_sheet_read", arguments: { ...read, includeSheets: true } }] },
+      { toolCalls: [{ name: "office_sheet_read", arguments: { ...read, range: "A1:Z20" } }] },
+      { toolCalls: [{ name: "office_sheet_write", arguments: { id: file.id, cell: "A1", rows: [["Changed"]] } }] },
+      { toolCalls: [{ name: "office_sheet_read", arguments: read }] },
+      { text: answer },
+    ]);
+    await side.getByRole("listitem").filter({ hasText: label }).click();
+    await expect(side.locator(".cp-text")).toHaveText(answer);
+    const exchanges: { tools: string[]; messages: { role: string; content: string }[] }[] =
+      (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()).filter((entry: { messages?: unknown[] }) => entry.messages);
+    expect(exchanges[0].tools).toEqual(["office_sheet_read"]);
+    const replies = exchanges.at(-1)!.messages.filter(message => message.role === "tool");
+    expect(replies.filter(reply => reply.content.includes("only its selected worksheet"))).toHaveLength(3);
+    const model = JSON.stringify(exchanges);
+    expect(model).toContain(selected);
+    expect(model).not.toContain(otherTab);
+    expect(model).not.toContain("Other worksheet value");
+    if (action === "explainSelection") expect(model).not.toContain(neighbor);
+    else expect(model).toContain(neighbor);
+    expect((await ok(request)("office.sheet.read", { id: file.id, sheet, range: "A1", includeSheets: false }))).toMatchObject({ sheets: [], values: [[selected]] });
+    const missing = await capability(request, "office.sheet.read", { id: file.id, sheet: "Removed worksheet", includeSheets: false });
+    expect(missing.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(missing.body)).not.toContain(otherTab);
+  });
+}
+
 test("in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09)", async ({ page, request }) => {
   const id = await budget(request, page);
   const side = await openPanel(page);

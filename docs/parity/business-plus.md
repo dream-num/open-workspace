@@ -255,7 +255,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | copilot.run.start, office.sheet.read, office.sheet.write | copilot.spec.ts :: in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09) | partial | The assistant reads a range and writes a working total formula. Chart generation and broader data analysis remain to be qualified. |
+| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | copilot.run.start, office.sheet.read, office.sheet.write | copilot.spec.ts :: in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09) | partial | The assistant reads a range and writes a working total formula. The explanation and summary shortcuts read only the selected cells or current tab, with no edit tool or other worksheet inventory. Chart generation and broader data analysis remain to be qualified. |
 | Call a model from a cell | [Google](https://support.google.com/docs/answer/15877199) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Predict values while filling a range | [Google](https://support.google.com/docs?p=gemini-enhanced-smart-fill) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 

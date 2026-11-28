@@ -396,7 +396,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
 
   /** The instance's accounts as the administrator sees them: people and groups. */
   async function registry() {
-    return result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
+    return result(await admin([["x:Account/get", { ids: null, properties: ["@type", "name", "domainId", "emailAddress", "memberGroupIds"] }, "a"]]), "a").list as
       { id: string; "@type"?: string; name: string; emailAddress?: string; memberGroupIds?: Record<string, boolean> | string[] }[];
   }
   const groupIds = (value: Record<string, boolean> | string[] | undefined) => Array.isArray(value) ? value : Object.keys(value ?? {}).filter((key) => (value as Record<string, boolean>)[key]);

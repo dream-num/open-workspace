@@ -9,7 +9,7 @@ The workspace decides who may record, which tracks, and where they may be sent (
 From a checkout with the workspace's development dependencies installed, build the recorder package on its own:
 
 ```sh
-node apps/server/build-recorder.mjs
+node apps/server/build-service.mjs recorder
 npm pack ./services/recorder/dist
 ```
 

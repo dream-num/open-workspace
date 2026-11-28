@@ -6,22 +6,13 @@ import { API } from "@open-workspace/core/api";
 import { addDays, createTimeService, isPlainDate } from "@open-workspace/intl/time";
 import type { AppointmentSlot, GuestBookingInput, GuestBookingReceipt, ManagedBooking, PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { appointmentIdSchema } from "@open-workspace/calendar-contracts/booking";
+import { bookingRequestId } from "./booking-request";
 import { appointmentTime } from "./format";
 import "./booking.css";
 
 const time = createTimeService();
 const publicId = new RegExp(appointmentIdSchema.pattern);
 const endpoint = `${API}/bookings`;
-
-function guestRequestId() {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  // Browsers also provide random bytes on a private network address served over HTTP.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
-}
 
 async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", signal,
@@ -98,7 +89,7 @@ function Available({ id }: { id: string }) {
     const guest = name.trim(), address = email.trim();
     if (!guest || !address) { setNotice(t("calendar.booking.details")); return; }
     if (proposed.current?.expectedVersion !== page.version || proposed.current.start !== slot.start || proposed.current.name !== guest || proposed.current.email !== address) {
-      proposed.current = { expectedVersion: page.version, start: slot.start, name: guest, email: address, requestId: guestRequestId() };
+      proposed.current = { expectedVersion: page.version, start: slot.start, name: guest, email: address, requestId: bookingRequestId() };
     }
     setPending(true); setNotice("");
     try { setReceipt(await request<GuestBookingReceipt>(`${endpoint}/${id}`, proposed.current)); }

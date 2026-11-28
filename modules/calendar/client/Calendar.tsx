@@ -9,6 +9,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, EllipsisVertical, ListChecks, 
 import type { Instant, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { createTimeService, dateOf, localMilliseconds, parsePlainDate } from "@open-workspace/intl/time";
 import { calendarApi, members, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence } from "./api";
+import { AppointmentSchedules } from "./AppointmentSchedules";
 import { EventDetails, NewCalendarDialog, SharingDialog } from "./Dialogs";
 import { EventDialog, type Draft } from "./EventDialog";
 import { dateText, datesText, hourText, offsetLabel, timeText } from "./format";
@@ -40,6 +41,7 @@ type Dialog =
   | { kind: "edit"; event: EventView; occurrence: Occurrence }
   | { kind: "sharing"; calendar: CalendarView }
   | { kind: "newCalendar" }
+  | { kind: "appointments"; create?: true }
   | { kind: "todo"; todo?: Todo; draft?: TodoDraft };
 
 /** Someone whose free and busy is drawn beside one's own events. */
@@ -173,6 +175,7 @@ export default function Calendar({ app, route }: AppPageProps) {
   };
   const toggleDone = () => { const next = !showDone; setShowDone(next); localStorage.setItem(doneKey(me), next ? "shown" : "hidden"); };
   const mine = calendars.filter((calendar) => calendar.owner.id === me);
+  const canSchedule = mine.length > 0 && who?.principal?.workspace?.role !== "guest";
   const theirs = calendars.filter((calendar) => calendar.owner.id !== me);
 
   const title = place.view === "month" ? dateText(place.date, locale, { month: "long", year: "numeric" })
@@ -227,6 +230,7 @@ export default function Calendar({ app, route }: AppPageProps) {
           {creating && <div className="cal-create-menu" role="menu" aria-label={t("calendar.create")}>
             <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date } }); }}>{t("calendar.createEvent")}</button>
             <button type="button" role="menuitem" disabled={Boolean(todosOff)} title={todosOff} onClick={() => { setCreating(false); setDialog({ kind: "todo", draft: { date: place.date } }); }}>{t("calendar.createTask")}</button>
+            {canSchedule && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "appointments", create: true }); }}>{t("calendar.schedule.new")}</button>}
           </div>}
         </div>
         <section className="cal-mini" aria-label={t("calendar.smallMonth")}>
@@ -254,6 +258,10 @@ export default function Calendar({ app, route }: AppPageProps) {
             <button type="button" className="cal-round tiny" aria-label={t("calendar.hidePerson", { name: other.name })} onClick={() => setOthers(others.filter((entry) => entry.id !== other.id))}><X size={14}/></button>
           </li>)}</ul>}
         </div>
+        {canSchedule && <section className="cal-list" aria-label={t("calendar.schedule.pages")}>
+          <h2><button type="button" className="cal-pages-button" onClick={() => setDialog({ kind: "appointments" })}>{t("calendar.schedule.pages")}</button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={18}/></button></h2>
+        </section>}
         <CalendarList heading={t("calendar.myCalendars")} calendars={mine} unchecked={unchecked} onToggle={toggle} onSettings={(calendar) => setDialog({ kind: "sharing", calendar })}/>
         {!todosOff && <label className="cal-show-done"><input type="checkbox" checked={showDone} onChange={toggleDone}/>{t("calendar.tasks.showCompleted")}</label>}
         <CalendarList heading={t("calendar.otherCalendars")} calendars={theirs} unchecked={unchecked} onToggle={toggle}
@@ -276,6 +284,7 @@ export default function Calendar({ app, route }: AppPageProps) {
     {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
       onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}
     {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
+    {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
     {dialog?.kind === "newCalendar" && <NewCalendarDialog onClose={() => setDialog(undefined)} onMade={() => { setDialog(undefined); loadCalendars(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}

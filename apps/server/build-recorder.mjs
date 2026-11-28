@@ -1,6 +1,6 @@
 import { chmod, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { readManifest } from "../../scripts/workspace.mjs";
@@ -28,4 +28,4 @@ export async function buildRecorder(outDir = join(service, "dist")) {
   }, null, 2) + "\n");
 }
 
-if (import.meta.main) await buildRecorder();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await buildRecorder();

@@ -1,0 +1,83 @@
+import { useEffect, useRef, useState } from "react";
+import type { MailImportView } from "@open-workspace/core/mail-import";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { useT } from "@open-workspace/client-core/i18n";
+import { errorText } from "@open-workspace/client-core/shell";
+import "./mail-import.css";
+import type { MailOverview } from "@open-workspace/mail-contracts";
+
+export function MailImports({ overview }: { overview: MailOverview }) {
+  const t = useT();
+  const sources = (overview.connected?.accounts ?? []).filter(account => account.provider === "imap" && account.state === "active");
+  const [source, setSource] = useState(""), [target, setTarget] = useState("");
+  const [imports, setImports] = useState<MailImportView[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<{ id: string; revision: number }>();
+  const creation = useRef<{ pair: string; id: string } | undefined>(undefined);
+  const pending = imports.some(item => item.pending);
+  const generation = useRef(0);
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      const request = ++generation.current;
+      try {
+        const items = await callCapability<MailImportView[]>("mail.import.list");
+        if (mounted && request === generation.current) setImports(items);
+      } catch (failure) { if (mounted && request === generation.current) setError(errorText(failure)); }
+    };
+    void load();
+    const timer = pending ? window.setInterval(() => void load(), 1500) : undefined;
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, [pending]);
+  async function run(operation: string, input: object) {
+    setBusy(true);
+    setError("");
+    try {
+      const item = await callCapability<MailImportView>("mail.import." + operation, input);
+      generation.current++;
+      setImports(rows => [...rows.filter(row => row.id !== item.id), item].sort((a, b) => a.id.localeCompare(b.id)));
+      setConfirm(undefined);
+    } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
+  }
+  const selected = sources.find(account => JSON.stringify([account.user, account.address]) === source);
+  const targets = [...new Set([...(overview.bindings ?? []), ...overview.testMailboxes].map(mailbox => mailbox.address))];
+  return <>
+    <form className="ad-form" onSubmit={event => {
+      event.preventDefault();
+      if (!selected || !target.trim()) return;
+      const pair = JSON.stringify([selected.user, selected.address, target.trim()]);
+      if (creation.current?.pair !== pair) creation.current = { pair, id: crypto.randomUUID() };
+      void run("create", { id: creation.current.id, sourceOwner: selected.user, source: selected.address, target: target.trim() });
+    }}>
+      <label className="ad-field">{t("mail.import.source")}<select required value={source} onChange={event => setSource(event.target.value)}>
+        <option value="">{t("mail.import.choose")}</option>
+        {sources.map(account => <option key={JSON.stringify([account.user, account.address])} value={JSON.stringify([account.user, account.address])}>{account.name} · {account.address}</option>)}
+      </select></label>
+      <label className="ad-field">{t("mail.import.target")}<input required type="email" value={target} list="mail-import-targets" onChange={event => setTarget(event.target.value)}/></label>
+      <datalist id="mail-import-targets">{targets.map(address => <option key={address} value={address}/>)}</datalist>
+      <button className="ad-button" disabled={busy || !selected || !target.trim()}>{t("mail.import.test")}</button>
+    </form>
+    {!sources.length && <p className="ad-hint">{t("mail.import.noSource")}</p>}
+    {error && <p role="alert" className="ad-error">{error}</p>}
+    {imports.map(item => <section key={item.id} aria-label={item.source + " → " + item.target}>
+      <h3>{item.source} → {item.target}</h3>
+      <p role="status">{t("mail.import.state." + item.state)}{item.pending && " · " + t("mail.import.pending." + item.pending)}{item.reason && " · " + t("mail.import.reason." + item.reason)}</p>
+      {item.folders.length > 0 && <table className="ad-table mail-import-counts"><thead><tr>
+        {["folder", "sourceCount", "targetCount", "copied", "skipped", "failed"].map(key => <th key={key}>{t("mail.import." + key)}</th>)}
+      </tr></thead><tbody>{item.folders.map(folder => <tr key={folder.folder}><th scope="row">{folder.folder}</th>
+        {(["source", "target", "copied", "skipped", "failed"] as const).map(key => <td key={key}><span className="mail-import-count-label" aria-hidden="true">
+          {t("mail.import." + (key === "source" || key === "target" ? key + "Count" : key))}</span>{folder[key]}</td>)}</tr>)}</tbody></table>}
+      {item.failures.length > 0 && <ul>{item.failures.map(failure => <li key={failure.folder + "-" + failure.uid}>
+        {t("mail.import.failure", { folder: failure.folder, uid: failure.uid, size: failure.size, reason: t("mail.import.reason." + failure.reason) })}</li>)}</ul>}
+      {item.state !== "ended" && <div className="ad-actions">
+        {!item.pending && <button className="ad-button" disabled={busy} onClick={() => void run("run", { id: item.id, revision: item.revision })}>{t(item.state === "ready" ? "mail.import.start" : "mail.import.again")}</button>}
+        {!item.pending && item.failures.length > 0 && <button className="ad-button" disabled={busy} onClick={() => void run("retry", { id: item.id, revision: item.revision })}>{t("mail.import.retry")}</button>}
+        {(item.pending === "run" || item.pending === "retry") && <button className="ad-button" disabled={busy} onClick={() => void run("stop", { id: item.id, revision: item.revision })}>{t("mail.import.stop")}</button>}
+        {item.pending !== "end" && <button className="ad-button" disabled={busy} onClick={() => setConfirm({ id: item.id, revision: item.revision })}>{t("mail.import.end")}</button>}
+      </div>}
+      {confirm?.id === item.id && <div><p>{t("mail.import.eraseHelp")}</p><div className="ad-actions">
+        <button className="ad-button" disabled={busy} onClick={() => void run("end", confirm)}>{t("mail.import.erase")}</button>
+        <button className="ad-button" disabled={busy} onClick={() => setConfirm(undefined)}>{t("mail.import.cancel")}</button>
+      </div></div>}
+    </section>)}
+  </>;
+}

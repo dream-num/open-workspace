@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -6,9 +6,9 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { AppPanels } from "@open-workspace/client-core/panels";
-import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Tag, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
@@ -21,6 +21,10 @@ import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import "./mail.css";
+
+const SignatureDialog = lazy(() => import("./SignatureDialog.tsx"));
+const VacationDialog = lazy(() => import("./VacationDialog.tsx"));
+const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
 
 /*
  * Web Mail (E2; MAIL-020 to MAIL-023, MAIL-027), after Gmail as measured on 2026-11-20 and 2026-11-23
@@ -350,9 +354,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   // On a phone the navigation opens over the list, so it starts closed there.
   const [drawer, setDrawer] = useState(() => typeof window === "undefined" || window.innerWidth > 720);
   const [draft, setDraft] = useState<Draft>();
+  const openingDraft = useRef(0);
   const [notice, setNotice] = useState("");
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
+  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature"; mailbox: string }>();
+  const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
   const answers = useRef(mailboxAnswers()).current;
@@ -374,6 +381,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 
+  useEffect(() => () => { openingDraft.current++; }, [address]);
   useEffect(() => {
     if (!place.mailbox && address && mailboxes) location.replace(routeOf({ ...place, mailbox: address }));
   }, [place.mailbox, address, mailboxes]);
@@ -395,7 +403,8 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, messages: [], total: 0, position: 0 }); return; }
     void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
-  useEffect(loadList, [loadList]);
+  // Returning from a conversation reads the current folder even when its live update was missed.
+  useEffect(() => { if (!place.message) loadList(); }, [loadList, place.message]);
 
   // E2: each folder's and label's counts, where the provider counts; kept to the mailbox that asked.
   const loadFolders = useCallback(() => {
@@ -428,6 +437,7 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   useEffect(() => {
     if (!address || !place.message || !mailboxes) { setThread(undefined); return; }
+    setListProblem("");
     void answers.ask("thread", address, () => mailApi.thread(address, place.message!)).then((answer) => {
       if (!answer) return;
       setThread(answer.value);
@@ -444,14 +454,27 @@ export default function WebMail({ app, route }: AppPageProps) {
   };
   const canAdd = Boolean(status?.connect?.some((option) => option.available));
   const choose = (mailbox: Mailbox) => {
+    openingDraft.current++;
     if (draft) { drafts.put(draft); setDraft(undefined); }
     setOptions(false);
+    setSettingsDialog(undefined);
     go({ mailbox: mailbox.address, view: "inbox", query: "" });
   };
-  const compose = (next?: Partial<Draft>) => {
+  const compose = async (next?: Partial<Draft>) => {
     if (!current) return;
+    const request = ++openingDraft.current;
     const kept = next ? undefined : drafts.get(current.address);
-    setDraft(kept ?? { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next });
+    if (kept) { setDraft(kept); return; }
+    const fresh: Draft = { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next };
+    if (current.personalSettings) {
+      try {
+        const signature = await mailApi.signature(current.address);
+        if (signature.text) fresh.text = "\n\n" + signature.text;
+      } catch (failure) {
+        if (request === openingDraft.current) setNotice(t("mail.signature.missing", { reason: errorText(failure) }));
+      }
+    }
+    if (request === openingDraft.current) setDraft(fresh);
   };
   const reply = (message: MailMessage, all: boolean) => {
     if (!current) return;
@@ -508,13 +531,15 @@ export default function WebMail({ app, route }: AppPageProps) {
   /** A draft in the Drafts opened again in the composer, as Gmail opens one, from the mailbox it is in. */
   const openDraft = (id: string) => {
     if (!current) return;
+    const request = ++openingDraft.current;
     void mailApi.draft(current.address, id).then(({ draft: kept }) => {
+      if (request !== openingDraft.current) return;
       if (draft) drafts.put(draft);
       setDraft({
         send: newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
-    }, (failure) => setNotice(errorText(failure)));
+    }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });
   };
   const keepsDrafts = Boolean(current?.abilities?.some((entry) => entry.ability === "drafts" && entry.available));
   // The counts shown are the mailbox in use's only.
@@ -536,6 +561,11 @@ export default function WebMail({ app, route }: AppPageProps) {
       {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
     </div>
     <div className="ph-bar-end">
+      {current?.personalSettings && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
+        <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
+        <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
+        <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
+      </Popover>}
       <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
       {mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} onChoose={choose} onAdd={canAdd ? () => setAdding({}) : undefined}/>}
@@ -545,7 +575,16 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
   if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
-  const dialog = adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
+  const closeSettings = () => {
+    setSettingsDialog(undefined);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ml-settings .popover-trigger")?.focus());
+  };
+  const dialog = settingsDialog && current?.address === settingsDialog.mailbox
+    ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
+      ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
+      : settingsDialog.type === "signature" ? <SignatureDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
+      : <PersonalImportDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>}</Suspense>
+    : adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
   if (!mailboxes.length && !place.mailbox) {
     const off = status.mode === "off" && !canAdd;

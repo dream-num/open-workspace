@@ -5,7 +5,9 @@
   "type": "module",
   "description": "Mail's contract: the provider with its declared abilities, mailboxes, bindings, sends and delivery records, its events and what Admin reads",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./signature": "./signature.ts",
+    "./vacation": "./vacation.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*"

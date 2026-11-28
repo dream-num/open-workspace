@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
  * Web Mail's folders, labels and drafts (E2's second part; MAIL-023), against the JMAP stand-in of tests/support,
@@ -25,29 +25,52 @@ async function startStandIn() {
   standIn = child;
   return /(http:\/\/\S+)/.exec(line)![1];
 }
-async function setting(page: Page, key: string, value: unknown) {
+async function setting(page: Page, key: string, value?: unknown) {
   const settings = await call<{ key: string; own?: { version: number } }[]>(page, "admin.setting.list", { scope: "organization" });
   await call(page, "admin.setting.change", { key, value, expectedVersion: settings.find((entry) => entry.key === key)?.own?.version ?? 0 });
 }
 
 test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox, and a draft kept in Drafts (MAIL-023)", async ({ browser }) => {
-  // On CI a conversation deleted from All Mail stays in its list for 20 seconds and more; against the development
-  // server it leaves at once. Until the cause is found the scenario is not run.
-  test.fixme(true, "a conversation deleted from All Mail stays listed on CI; passes against the development server");
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;
+  let inFixtureOrganization = false;
+  const createdBindings: { user: string; address: string }[] = [];
   try {
+    const organization = await call<{ id: string }>(hedy, "organization.organization.create", { name: "Mail folder acceptance" });
+    await workIn(hedy, organization.id);
+    inFixtureOrganization = true;
+    for (const [page, email] of [[ada, "ada@example.com"], [grace, "grace@example.com"]] as const) {
+      const invitation = await call<{ id: string }>(hedy, "organization.invitation.create", { email, role: "member" });
+      expect((await page.request.post(api("invitations/" + invitation.id))).ok()).toBe(true);
+      await workIn(page, organization.id);
+    }
     const address = await startStandIn();
     await setting(hedy, "mail.stalwart.mode", "test");
     await setting(hedy, "mail.stalwart.url", address);
     await setting(hedy, "mail.stalwart.secret", SECRET);
     const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
     const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    for (const binding of [{ user: idOf("Ada Lovelace"), address: ALICE }, { user: idOf("Grace Hopper"), address: BOB }]) {
+      await call(hedy, "mail.admin.binding.set", { ...binding, bound: true });
+      createdBindings.push(binding);
+    }
 
     // Ada's inbox is open and empty; Grace writes to her, and the message appears without a reload.
+    // Keep the initial Inbox live, then withhold its optional notification for the user's own Delete.
+    let holdMail = false;
+    let sawTrash = false;
+    await ada.routeWebSocket(/\/workspace-api\/live$/, socket => {
+      const server = socket.connectToServer();
+      server.onMessage(frame => {
+        const { event } = JSON.parse(String(frame));
+        if (holdMail && event?.type.startsWith("mail.")) {
+          if (event.type === "mail.message.moved" && event.data.to === "trash") sawTrash = true;
+          return;
+        }
+        socket.send(frame);
+      });
+    });
     await visit(ada, "#/mail");
     await expect(ada.getByRole("button", { name: `Mailbox: ${ALICE}` })).toBeVisible();
     const folders = ada.getByRole("navigation", { name: "Mail folders" });
@@ -59,7 +82,12 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await expect(folders.getByLabel("1 unread")).toBeVisible();
 
     // A label made from the conversation's Labels menu is put on it and listed in the navigation.
-    await list.getByRole("link", { name: /Quarterly numbers/ }).click();
+    const conversation = await list.getByRole("link", { name: /Quarterly numbers/ }).getAttribute("href");
+    expect(conversation).toBeTruthy();
+    // A denied mailbox must not leave its error on an authorized, directly opened conversation.
+    await ada.evaluate(mailbox => { location.hash = "#/mail/" + encodeURIComponent(mailbox) + "/inbox"; }, BOB);
+    await expect(ada.getByRole("alert")).toBeVisible();
+    await ada.evaluate(route => { location.hash = route; }, conversation!);
     await expect(ada.getByRole("heading", { name: "Quarterly numbers", level: 2 })).toBeVisible();
     await ada.getByRole("button", { name: "Labels" }).click();
     await ada.getByRole("menu", { name: "Label as:" }).getByRole("menuitem", { name: "Create new label" }).click();
@@ -86,9 +114,12 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
 
     // Delete puts it in the Trash, from which Move to Inbox brings it back.
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
+    holdMail = true;
     await ada.getByRole("button", { name: "Delete" }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Conversation moved to Trash." })).toBeVisible();
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toHaveCount(0, { timeout: 20_000 });
+    await expect.poll(() => sawTrash).toBe(true);
+    holdMail = false;
     await folders.getByRole("link", { name: "Trash" }).click();
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
     await ada.getByRole("button", { name: "Move to Inbox" }).click();
@@ -129,10 +160,14 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await ada.setViewportSize({ width: 1440, height: 900 });
   } finally {
-    for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+    for (const binding of createdBindings) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    if (inFixtureOrganization) {
+      for (const key of ["mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret"]) {
+        await setting(hedy, key).catch(() => undefined);
+      }
+    }
     await closeAccounts(accounts);
   }
 });

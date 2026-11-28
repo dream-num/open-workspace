@@ -122,7 +122,14 @@ const queue = (big: string) => `
 /** E4's step: what the mail server's own queue says of each recipient (MAIL-031), beside its JMAP delivery status. */
 export const mailQueueMigration: Migration = { id: 224, name: "what the mail server's queue says of each recipient's delivery", sqlite: queue("INTEGER"), postgres: queue("BIGINT") };
 
-export const mailTables = ["mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
+const mailImports = `CREATE TABLE mail_imports (
+  workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+  id TEXT NOT NULL, revision INTEGER NOT NULL, record TEXT NOT NULL,
+  PRIMARY KEY (workspace_id,id)
+);`;
+export const mailImportMigration: Migration = { id: 285, name: "private per-workspace mail migration jobs", sqlite: mailImports, postgres: mailImports };
+
+export const mailTables = ["mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {

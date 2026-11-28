@@ -112,6 +112,8 @@ function caller(request) {
 }
 
 const MAIL = "urn:ietf:params:jmap:mail";
+const VACATION = "urn:ietf:params:jmap:vacationresponse";
+const SIEVE = "urn:ietf:params:jmap:sieve";
 const SUBMISSION = "urn:ietf:params:jmap:submission";
 const STALWART = "urn:stalwart:jmap";
 
@@ -119,7 +121,7 @@ const STALWART = "urn:stalwart:jmap";
 const groupsOf = (account) => Object.keys(account.memberGroupIds ?? {}).map((groupId) => state.accounts.find((entry) => entry.id === groupId)).filter(Boolean);
 
 function session(who) {
-  const accounts = who.account ? { [who.account.id]: { name: who.account.emailAddress, isPersonal: true, isReadOnly: false, accountCapabilities: { [MAIL]: {}, [SUBMISSION]: {} } } } : {};
+  const accounts = who.account ? { [who.account.id]: { name: who.account.emailAddress, isPersonal: true, isReadOnly: false, accountCapabilities: { [MAIL]: {}, [SUBMISSION]: {}, [VACATION]: {}, [SIEVE]: {} } } } : {};
   // A member sees each of its groups as an account shared with it, named by the group's address.
   for (const group of who.account ? groupsOf(who.account) : []) accounts[group.id] = { name: group.emailAddress, isPersonal: false, isReadOnly: false, accountCapabilities: { [MAIL]: {} } };
   return {
@@ -386,6 +388,18 @@ function run(name, args, who, responses, created) {
   if (!account) return ["error", { type: "accountNotFound" }];
   const own = account === who.account;
   switch (name) {
+    case "SieveScript/query": return { accountId: account.id, ids: [], queryState: "1" };
+    case "SieveScript/get": return { accountId: account.id, list: [], notFound: [], state: "1" };
+    case "VacationResponse/get": return { accountId: account.id, state: String(account.vacationVersion ?? 0),
+      list: [{ id: "singleton", isEnabled: false, ...account.vacation }], notFound: [] };
+    case "VacationResponse/set": {
+      if (!own) return ["error", { type: "forbidden" }];
+      if (args.ifInState !== String(account.vacationVersion ?? 0)) return ["error", { type: "stateMismatch" }];
+      account.vacation = { ...account.vacation, ...args.update.singleton };
+      account.vacationVersion = (account.vacationVersion ?? 0) + 1;
+      save();
+      return { accountId: account.id, newState: String(account.vacationVersion), updated: { singleton: null } };
+    }
     case "Mailbox/get": return { accountId: account.id, list: mailboxesOf(account).map((box) => ({ ...box, role: box.role ?? null, totalEmails: account.emails.filter((email) => email.mailboxIds[box.id]).length, unreadEmails: account.emails.filter((email) => email.mailboxIds[box.id] && !email.keywords.$seen).length })), notFound: [], state: "1" };
     case "Mailbox/set": {
       // RFC 8621, section 2.5: made with a name and maybe a role, renamed, and destroyed only empty unless asked otherwise.
@@ -420,11 +434,17 @@ function run(name, args, who, responses, created) {
     }
     case "Identity/get": {
       const made = state.identities.filter((identity) => identity.accountId === account.id);
-      return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name }, ...made.map(({ accountId: _accountId, ...identity }) => identity)], notFound: [], state: "1" };
+      return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name, textSignature: account.signature ?? "" }, ...made.map(({ accountId: _accountId, ...identity }) => identity)], notFound: [], state: String(account.identityVersion ?? 0) };
     }
     case "Identity/set": {
       // An account may send as its own address and, as Stalwart lets members since its issue 485, as its groups'.
-      const out = { accountId: account.id, created: {}, notCreated: {} };
+      if (args.ifInState !== undefined && args.ifInState !== String(account.identityVersion ?? 0)) return ["error", { type: "stateMismatch" }];
+      const out = { accountId: account.id, created: {}, notCreated: {}, updated: {}, notUpdated: {} };
+      for (const [key, value] of Object.entries(args.update ?? {})) {
+        if (!own || key !== `identity-${account.id}` || typeof value.textSignature !== "string") { out.notUpdated[key] = { type: "forbidden" }; continue; }
+        account.signature = value.textSignature;
+        out.updated[key] = null;
+      }
       for (const [key, value] of Object.entries(args.create ?? {})) {
         const email = String(value.email ?? "").toLowerCase();
         if (!own || ![account.emailAddress, ...groupsOf(account).map((group) => group.emailAddress)].includes(email)) { out.notCreated[key] = { type: "forbiddenFrom", description: `${account.emailAddress} may not send as ${email}.` }; continue; }
@@ -432,6 +452,7 @@ function run(name, args, who, responses, created) {
         state.identities.push(identity);
         out.created[key] = { id: identity.id };
       }
+      if (Object.keys(out.created).length || Object.keys(out.updated).length) account.identityVersion = (account.identityVersion ?? 0) + 1;
       save();
       return out;
     }

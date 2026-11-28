@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 /*
  * `open-workspace add mail --test` (E1, MAIL-011; decision 0027): a Stalwart instance on this machine for the
@@ -19,7 +20,8 @@ import { join } from "node:path";
 export const STALWART = {
   version: "1.2.0",
   assets: {
-    // stalwart-aarch64-apple-darwin.tar.gz of v1.2.0, published 2026-11-23.
+    // SHA-256 digests of the official v1.2.0 release assets.
+    "linux-x64": { file: "stalwart-x86_64-unknown-linux-gnu.tar.gz", sha256: "ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8" },
     "darwin-arm64": { file: "stalwart-aarch64-apple-darwin.tar.gz", sha256: "7c06bbdff6d3e9ee83d31a2d9ceb21f6dd69173970c57a84870740b326491b26" },
   },
 };
@@ -85,14 +87,14 @@ async function install(data, platform, release, fetcher, log) {
 /** Runs the instance. In recovery mode it serves only its management on the loopback port; otherwise its listeners. */
 function run(binary, data, connection, recovery) {
   const env = {
-    ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost",
+    ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
   return spawn(binary, ["--config", join(directory(data), "config.json")], { env, stdio: ["ignore", "ignore", "pipe"] });
 }
 
 async function stop(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, "exit");
   child.kill("SIGTERM");
   await exited;
@@ -101,9 +103,9 @@ async function stop(child) {
 /** A JMAP request as the instance's administrator. */
 function admin(connection, fetcher) {
   const authorization = `Basic ${Buffer.from(`${connection.user}:${connection.secret}`).toString("base64")}`;
-  return async (methodCalls) => {
+  return async (methodCalls, signal) => {
     const response = await fetcher(`http://127.0.0.1:${connection.port}/jmap/`, {
-      method: "POST", headers: { authorization, "content-type": "application/json" },
+      method: "POST", signal, headers: { authorization, "content-type": "application/json" },
       body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"], methodCalls }),
     });
     if (!response.ok) throw new Error(`Stalwart answered ${response.status}.`);
@@ -114,19 +116,32 @@ function admin(connection, fetcher) {
   };
 }
 
-async function ready(child, request, seconds = 30) {
-  let errors = "";
-  child.stderr?.on("data", (chunk) => { errors = (errors + chunk).slice(-2000); });
-  const until = Date.now() + seconds * 1000;
-  for (;;) {
-    if (child.exitCode !== null) throw new Error(`Stalwart stopped (${child.exitCode}).${errors ? `\n${errors}` : ""}`);
-    try {
-      await request([["x:Domain/get", { ids: null, properties: ["name"] }, "ready"]]);
-      return;
-    } catch {
-      if (Date.now() > until) throw new Error(`Stalwart did not answer within ${seconds} seconds.${errors ? `\n${errors}` : ""}`);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+/** A spawn can precede the JMAP listener. Provisioning and callers that need mail immediately use the same check. */
+export async function waitForMailTest(child, connection, fetcher = globalThis.fetch) {
+  const request = admin(connection, fetcher);
+  const stopped = new AbortController();
+  const onStop = () => stopped.abort();
+  child.once("exit", onStop);
+  child.once("error", onStop);
+  child.stderr?.resume();
+  const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]);
+  try {
+    while (!signal.aborted && child.exitCode === null && child.signalCode === null) {
+      try {
+        const { ready } = await request([["x:Domain/get", { ids: null, properties: ["name"] }, "ready"]], signal);
+        if (!signal.aborted && Array.isArray(ready?.list)) return;
+      } catch {
+        // A restarting listener can refuse connections before it serves authenticated requests.
+      }
+      await delay(250, undefined, { signal }).catch(() => {});
     }
+    if (stopped.signal.aborted || child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Stalwart stopped before JMAP was ready (${child.signalCode ?? child.exitCode ?? "spawn failed"}).`);
+    }
+    throw new Error("Stalwart did not answer the authenticated JMAP readiness check within 30 seconds.");
+  } finally {
+    child.removeListener("exit", onStop);
+    child.removeListener("error", onStop);
   }
 }
 
@@ -212,14 +227,14 @@ export async function addMailTest(options) {
 
   const recovery = run(binary, data, connection, true);
   try {
-    await ready(recovery, request);
+    await waitForMailTest(recovery, connection, fetcher);
     await provision(request, connection, log);
   } finally {
     await stop(recovery);
   }
   const instance = run(binary, data, connection, false);
   try {
-    await ready(instance, request);
+    await waitForMailTest(instance, connection, fetcher);
     await exchange(connection, fetcher, options.loadClient ?? installedClient);
   } finally {
     await stop(instance);
@@ -246,7 +261,7 @@ export async function startMailTest(data, env = process.env) {
   env.WORKSPACE_MAIL_STALWART_SECRET ??= connection.secret;
   const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
   const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
-    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost" },
+    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
     stdio: ["ignore", logFile.fd, logFile.fd],
   });
   child.on("exit", () => { void logFile.close(); });

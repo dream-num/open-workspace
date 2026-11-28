@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { qualifyVacation } from "./testing-mail-vacation.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
 /*
@@ -28,6 +29,10 @@ async function launch(context: TestContext) {
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(engine + ": personal automatic replies and sender signatures follow the mailbox grant and provider version (MAT-16, MAT-17)", {
+    skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
+  }, async t => qualifyVacation(t, engine, { url: await launch(t), secret: SECRET }));
+
   test(`${engine}: Mail is not configured until an administrator connects the local test, which only administrators reach and test (MAT-01)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     const url = await launch(t);

@@ -7,6 +7,7 @@
   "exports": {
     ".": "./index.ts",
     "./fixture": "./fixture.ts",
+    "./import-identities": "./import-identities.ts",
     "./memory": "./memory.ts",
     "./msg-fixture": "./msg-fixture.ts",
     "./repository": "./repository.ts",
@@ -15,6 +16,7 @@
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/intl": "workspace:*",
     "@open-workspace/mail-contracts": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },

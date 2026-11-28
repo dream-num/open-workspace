@@ -47,6 +47,16 @@ Open Workspace {{version}}. Use this when an administrator wants Web Mail to wor
 6. **Delegated Gmail mailboxes**, only if wanted: the Google service account's JSON key is `setting:mail.google.serviceAccount`, typed by the administrator into the field **Google service account's key, for delegated mailboxes**.
 7. People connect their own mailbox in Mail (`capability:mail.account.connect` answers the address they open in their browser). You never connect a mailbox for someone else.
 
+### Bring an existing IMAP mailbox into Stalwart
+
+To allow members to use **Mail settings › Import old mail** for their own assigned Stalwart mailbox, enable `setting:mail.import.personal`. Personal enrollment starts disabled.
+
+1. The deployment operator configures the optional private import worker with `setting:mail.import.url` and `setting:mail.import.secret`. The shared secret is set directly on the deployment and its worker. Do not request or pass a password through an agent.
+2. Confirm the person, their already-connected IMAP source address, and the destination mailbox on this organization's own Stalwart. Read existing jobs with `capability:mail.import.list`. With the administrator's approval, `capability:mail.import.create` tests both mailboxes and returns a ready import. Retry a lost response with the same client-generated UUID and the same pair. A source that has no existing connection can instead be selected by its allowed IMAP host and a current member. Its import waits for the administrator to enter a password or OAuth token personally in **Bring mail in**. Never request or pass that value.
+3. Show both addresses to the administrator. On confirmation, call `capability:mail.import.run` with the import id and latest revision. Read `capability:mail.import.get` for per-folder source, target, copied, already copied and failed counts. The source owner receives a notice.
+4. `capability:mail.import.stop` interrupts this copy and retains the working archive. A later run copies newly arrived mail. `capability:mail.import.retry` retries just the reported failures. Every change needs the latest revision.
+5. After checking the result, ask the administrator before calling `capability:mail.import.end`. This permanently erases the private working copy. Mail already delivered to the target and the original personal connection remain available.
+
 ### Regions
 
 Where the organization's residency policy limits where mail is kept, declare where each provider keeps it, by a region's id as `capability:region.region.list` names it: `setting:mail.google.region`, `setting:mail.microsoft.region`, `setting:mail.imap.region`. Left empty, a region is not declared, and such a policy does not let people connect mailboxes there. Declare only what the provider's own console says; do not guess a region.

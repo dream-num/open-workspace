@@ -7,10 +7,12 @@ import type { CallExits, CallTracks } from "@open-workspace/server-core/call-exi
 import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
 import type { Calls } from "@open-workspace/server-core/calls";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import { memoryRecordings } from "./repository.ts";
 import { RecorderError, type RecorderClient } from "./recorder-client.ts";
 import type { RecordingResidency } from "./residency.ts";
-import { createRecordings, gapsOf } from "./service.ts";
+import { createRecordings, FINALIZE_KIND, gapsOf, RECORDING_QUEUE, type RecordingServiceOptions } from "./service.ts";
 
 /*
  * The recording service alone, with stand-ins for what it reaches through ports: what a test of the whole server
@@ -19,7 +21,7 @@ import { createRecordings, gapsOf } from "./service.ts";
  */
 
 const ada: ExecutionContext = { workspace: "acme", actor: { id: "ada", name: "Ada", kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r" };
-function harness(tracks: Partial<CallTracks> | undefined, settings: Record<string, unknown> = {}, residency?: RecordingResidency) {
+function harness(tracks: Partial<CallTracks> | undefined, settings: Record<string, unknown> = {}, options: Pick<RecordingServiceOptions, "residency" | "tasks"> = {}) {
   const asked: string[] = [];
   const configuration = {
     async value(key: string) { return ({ "recording.recorderUrl": "http://recorder.internal", "recording.allowed": true, "recording.exitAddresses": ["127.0.0.1"], ...settings })[key]; },
@@ -36,8 +38,8 @@ function harness(tracks: Partial<CallTracks> | undefined, settings: Record<strin
   } as unknown as CallExits;
   const recorder = { async call(method: string) { asked.push(method); throw new RecorderError("unreachable", "The recorder did not answer."); } } as unknown as RecorderClient;
   const repository = memoryRecordings();
-  const recordings = createRecordings({ repository, configuration, permissions, calls, exits, events: { async publish() { return {} as never; } }, log() {}, recorder, ...(residency ? { residency } : {}) });
-  return { recordings, repository, asked };
+  const recordings = createRecordings({ repository, configuration, permissions, calls, exits, events: { async publish() { return {} as never; } }, log() {}, recorder, ...options });
+  return { recordings, repository, recorder, asked };
 }
 
 test("a call whose media is end-to-end encrypted is not recorded by a server, and says so (RAT-18, RTC-035)", async () => {
@@ -67,6 +69,33 @@ test("starting twice answers the recording in progress (RAT-19)", async () => {
   assert.equal((await repository.ofCalls("acme", ["c1"], 10)).length, 1);
 });
 
+test("a stop that loses a revision leaves no finalization task for a worker to take (RTC-040, RTC-062)", async (t) => {
+  const queue = memoryTasks();
+  const tasks = createTasks({ repository: queue });
+  const { recordings, repository, recorder } = harness({}, {}, { tasks });
+  tasks.defineQueue({ name: RECORDING_QUEUE, concurrency: 1, timeoutMs: 1000, maxWaiting: 10, maxWaitingPerOrganization: 10, organizationShare: 1 });
+  tasks.define({ kind: FINALIZE_KIND, queue: RECORDING_QUEUE, description: "Finalize the recording",
+    run: ({ recording }: { recording: string }, { context, signal }) => recordings.finalize(recording, context, signal) });
+  const current = await repository.add({ workspace: ada.workspace, id: "r1", call: "c1", origin: { type: "meet.meeting", id: "m1" },
+    startedBy: ada.actor, mode: "audio", operationId: "start", state: "recording", requestedAt: 1, startedAt: 1, updatedAt: 1,
+    revision: 1, tracks: [], marks: [], objects: [], gaps: [] });
+  const waiting: number[] = [];
+  t.mock.method(recorder, "call", async () => {
+    // A media update wins while the first stop waits for the recorder. Observe the real queue before the retry.
+    waiting.push(await queue.waiting(RECORDING_QUEUE, ada.workspace));
+    if (waiting.length === 1) await repository.put({ ...current, revision: 2 }, current.revision);
+    return { elapsedMs: 20 };
+  });
+
+  await recordings.stop(ada, current.call);
+  await recordings.stop(ada, current.call);
+  assert.deepEqual(waiting, [0, 0], "no worker can take a task from the lost revision");
+  const stopped = await repository.get(ada.workspace, current.id);
+  assert.equal(stopped?.state, "finalizing");
+  const queued = await queue.list({ workspace: ada.workspace, queue: RECORDING_QUEUE, limit: 10 });
+  assert.deepEqual(queued.map(({ id, input }) => ({ id, input })), [{ id: stopped.task, input: { recording: current.id } }]);
+});
+
 test("gaps are the spans no valid segment covers, and nothing outside the span asked for (RTC-039, RTC-042)", () => {
   assert.deepEqual(gapsOf([], 0, 100), [{ startMs: 0, endMs: 100 }]);
   assert.deepEqual(gapsOf([{ startMs: 0, endMs: 100 }], 0, 100), []);
@@ -81,7 +110,7 @@ test("a recording already kept is held to the residency policy as it stands now:
     async storing() { return narrowed ? new WorkspaceError("forbidden", "Data of acme may not be stored in region eu-central.") : undefined; },
     async placements() { return []; }, async region() { return undefined; },
   } as unknown as RecordingResidency;
-  const { recordings, repository } = harness({}, {}, residency);
+  const { recordings, repository } = harness({}, {}, { residency });
   await recordings.start(ada, { call: "c1", operationId: randomUUID() });
   const [kept] = await repository.ofCalls("acme", ["c1"], 10);
   assert.ok(kept);

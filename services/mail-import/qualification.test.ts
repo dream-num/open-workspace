@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { addMailTest, releaseUrl, startMailTest, STALWART } from "../../apps/server/bin/mail.mjs";
+import { copyMailbox } from "./copy.ts";
+
+const execute = promisify(execFile);
+const archivePath = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
+const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
+const domain = "openworkspace.test";
+const alice = `alice@${domain}`, bob = `bob@${domain}`;
+const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+type Call = [string, Record<string, unknown>, string];
+
+async function unusedPort() {
+  const socket = createServer();
+  socket.listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const address = socket.address();
+  assert.ok(address && typeof address === "object");
+  await new Promise<void>((resolve) => socket.close(() => resolve()));
+  return address.port;
+}
+
+function message(id: string) {
+  return Buffer.from([
+    `From: Alice <${alice}>`, `To: Bob <${bob}>`, `Subject: Migration ${id}`, `Message-ID: <${id}@${domain}>`,
+    "Date: Mon, 8 Mar 2021 12:00:00 +0000", "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="test"',
+    "", "--test", "Content-Type: text/plain; charset=utf-8", "", "An unchanged body.", "--test",
+    "Content-Type: image/png", "Content-ID: <inline>", "Content-Disposition: inline", "Content-Transfer-Encoding: base64", "", "AQID",
+    "--test", 'Content-Type: application/octet-stream; name="data.bin"', "Content-Disposition: attachment", "Content-Transfer-Encoding: base64",
+    "", "BAUG", "--test--", "",
+  ].join("\r\n"));
+}
+
+test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
+  skip: !archivePath || !vandelayPath ? "set both official macOS ARM64 archive paths" : false, timeout: 120_000,
+}, async () => {
+  assert.equal(`${process.platform}-${process.arch}`, "darwin-arm64");
+  const directory = await mkdtemp(join(tmpdir(), "workspace-vandelay-"));
+  const workspace = join(directory, "workspace");
+  let child: Awaited<ReturnType<typeof startMailTest>>;
+  async function stop() {
+    if (child && child.exitCode === null && !child.signalCode) {
+      const close = once(child, "exit"); child.kill("SIGTERM"); await close;
+    }
+    child = undefined;
+  }
+  try {
+    assert.equal(hash(await readFile(vandelayPath!)), "239da7b19d3c1b92c7e8d27556f45870c1c29826015dfcc009e5f1e80c8240a0");
+    await execute("tar", ["-xzf", vandelayPath!, "-C", directory, "vandelay-aarch64-apple-darwin/vandelay"]);
+    const binary = join(directory, "vandelay-aarch64-apple-darwin", "vandelay");
+    assert.match((await execute(binary, ["--version"])).stdout, /1\.0\.8/);
+    const asset = STALWART.assets["darwin-arm64"];
+    const connection = await addMailTest({
+      data: workspace, log: () => {}, loadClient: () => import("@open-workspace/mail-server/stalwart"),
+      fetch: async (input: Parameters<typeof fetch>[0], options?: RequestInit) => String(input) === releaseUrl(STALWART.version, asset.file)
+        ? new Response(await readFile(archivePath!)) : fetch(input, options),
+    });
+    const base = `http://127.0.0.1:${connection.port}`;
+    function headers(login: string) {
+      const secret = login === "admin" ? connection.secret : connection.passwords[login.split("@")[0]];
+      return { authorization: `Basic ${Buffer.from(`${login}:${secret}`).toString("base64")}` };
+    }
+    async function jmap(login: string, calls: Call[]) {
+      const response = await fetch(base + "/jmap/", { method: "POST", headers: { ...headers(login), "content-type": "application/json" },
+        body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", "urn:stalwart:jmap", "urn:ietf:params:jmap:mail"], methodCalls: calls }) });
+      assert.equal(response.status, 200);
+      const { methodResponses } = await response.json();
+      for (const [method, answer] of methodResponses) {
+        assert.notEqual(method, "error", answer.type);
+        for (const field of ["notCreated", "notUpdated", "notImported"]) assert.deepEqual(Object.keys(answer[field] ?? {}), []);
+      }
+      return Object.fromEntries(methodResponses.map(([, answer, id]: Call) => [id, answer]));
+    }
+    async function start() {
+      child = await startMailTest(workspace, {});
+      for (let attempt = 0; ; attempt++) {
+        try { await jmap("admin", [["x:Domain/get", { ids: null, properties: ["name"] }, "domains"]]); break; }
+        catch (error) { if (attempt === 100) throw error; await new Promise((resolve) => setTimeout(resolve, 50)); }
+      }
+    }
+    await start();
+    const port = await unusedPort();
+    await jmap("admin", [
+      ["x:Imap/set", { update: { singleton: { allowPlainTextAuth: true } } }, "config"],
+      ["x:NetworkListener/set", { create: { source: { name: "migration-source", protocol: "imap", bind: { [`127.0.0.1:${port}`]: true }, useTls: false } } }, "listener"],
+    ]);
+    await stop(); await start();
+    async function session(login: string) {
+      const response = await fetch(base + "/.well-known/jmap", { headers: headers(login) });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    const source = await session(alice), target = await session(bob);
+    const sourceId = source.primaryAccounts["urn:ietf:params:jmap:mail"], targetId = target.primaryAccounts["urn:ietf:params:jmap:mail"];
+    assert.equal(new URL(target.apiUrl).origin, base);
+    const { boxes } = await jmap(alice, [["Mailbox/set", { accountId: sourceId, create: {
+      parent: { name: "Migration" }, first: { name: "Archive", parentId: "#parent" }, second: { name: "Receipts", parentId: "#parent" },
+    } }, "boxes"]]);
+    const first = boxes.created.first.id, second = boxes.created.second.id;
+    const arrival = "2021-03-08T12:34:56Z";
+    async function seed(id: string, folders: string[], seen: boolean) {
+      const uploadUrl = source.uploadUrl.replace("{accountId}", sourceId);
+      const uploaded = await fetch(uploadUrl, { method: "POST", headers: { ...headers(alice), "content-type": "message/rfc822" }, body: message(id) });
+      assert.ok(uploaded.ok);
+      const { blobId } = await uploaded.json();
+      await jmap(alice, [["Email/import", { accountId: sourceId, emails: { item: {
+        blobId, mailboxIds: Object.fromEntries(folders.map((id) => [id, true])), keywords: seen ? { $seen: true, $answered: true } : { $flagged: true }, receivedAt: arrival,
+      } } }, "import"]]);
+    }
+    async function snapshot(login: string, accountId: string) {
+      const { boxes } = await jmap(login, [["Mailbox/get", { accountId, ids: null, properties: ["id", "name", "parentId"] }, "boxes"]]);
+      const parent = boxes.list.find((row: { name: string }) => row.name === "Migration");
+      if (!parent) return [];
+      const names = new Map<string,string>(boxes.list.filter((row: { parentId: string }) => row.parentId === parent.id).map((row: { id: string; name: string }) => [row.id, row.name]));
+      const { query } = await jmap(login, [["Email/query", { accountId, filter: { operator: "OR", conditions: [...names.keys()].map((inMailbox) => ({ inMailbox })) } }, "query"]]);
+      const { messages } = await jmap(login, [["Email/get", { accountId, ids: query.ids,
+        properties: ["id", "blobId", "mailboxIds", "keywords", "receivedAt", "messageId", "hasAttachment"] }, "messages"]]);
+      return Promise.all(messages.list.map(async (email: { id: string; blobId: string; mailboxIds: Record<string,boolean>; keywords: Record<string,boolean>; receivedAt: string; messageId: string[]; hasAttachment: boolean }) => {
+        const raw = await fetch(`${base}/jmap/download/${accountId}/${email.blobId}/mail.eml`, { headers: headers(login) });
+        assert.equal(raw.status, 200);
+        return { id: email.id, message: email.messageId[0], hash: hash(new Uint8Array(await raw.arrayBuffer())), arrival: email.receivedAt,
+          folders: Object.keys(email.mailboxIds).map((id) => names.get(id)).sort(), flags: Object.keys(email.keywords).filter((key) => ["$answered","$flagged","$seen"].includes(key)).sort(),
+          attachment: email.hasAttachment };
+      }));
+    }
+    await seed("original", [first, second], false);
+    await seed("read", [first], true);
+    const before = await snapshot(alice, sourceId);
+    assert.equal(before.length, 2);
+    const archive = join(directory, "account.sqlite");
+    const options = { binary, archive, source: { server: { host: "127.0.0.1", port, security: "none" as const }, user: alice, password: connection.passwords.alice },
+      target: { url: base, account: targetId, user: bob, password: connection.passwords.bob }, include: ["^Migration($|/)"] };
+    // A destination outage occurs after the IMAP stage has checkpointed all three folder appearances.
+    const unavailable = await unusedPort();
+    await assert.rejects(copyMailbox({ ...options, target: { ...options.target, url: `http://127.0.0.1:${unavailable}` } }), /Vandelay export stopped/);
+    assert.equal((await snapshot(bob, targetId)).length, 0);
+    const initial = await copyMailbox(options);
+    assert.equal(initial.written.email.created, 2);
+    const withoutAccountIds = (rows: Awaited<ReturnType<typeof snapshot>>) => rows.map(({ id, ...message }) => message).sort((a, b) => a.message.localeCompare(b.message));
+    const copied = await snapshot(bob, targetId);
+    assert.deepEqual(withoutAccountIds(copied), withoutAccountIds(before));
+    assert.deepEqual(await snapshot(alice, sourceId), before);
+    assert.ok(copied.every((message) => message.arrival === arrival && message.attachment));
+    const replay = await copyMailbox(options);
+    assert.equal(replay.written.email.created, 0);
+    assert.equal(replay.written.email.skipped, 2);
+    assert.deepEqual(await snapshot(bob, targetId), copied);
+    await seed("arrived-later", [second], false);
+    assert.equal((await copyMailbox(options)).written.email.created, 1);
+    const after = await snapshot(bob, targetId);
+    assert.equal(after.length, 3);
+    assert.deepEqual(after.filter((message) => copied.some((earlier) => earlier.id === message.id)), copied);
+    assert.deepEqual(withoutAccountIds(after), withoutAccountIds(await snapshot(alice, sourceId)));
+    assert.ok(!(await readdir(directory)).some((name) => name.startsWith(".mail-export-")));
+  } finally {
+    await stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

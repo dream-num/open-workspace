@@ -46,9 +46,13 @@ function message(id: string) {
 }
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
-  skip: !archivePath || !vandelayPath ? "set both official macOS ARM64 archive paths" : false, timeout: 120_000,
+  skip: !archivePath || !vandelayPath ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
 }, async (t) => {
-  assert.equal(`${process.platform}-${process.arch}`, "darwin-arm64");
+  const platform = `${process.platform}-${process.arch}`;
+  assert.ok(platform === "darwin-arm64" || platform === "linux-x64", "Run the pinned native qualification on macOS ARM64 or Linux x86-64.");
+  const native = platform === "darwin-arm64"
+    ? { folder: "vandelay-aarch64-apple-darwin", sha256: "239da7b19d3c1b92c7e8d27556f45870c1c29826015dfcc009e5f1e80c8240a0" }
+    : { folder: "vandelay-x86_64-unknown-linux-gnu", sha256: "adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0" };
   const directory = await mkdtemp(join(tmpdir(), "workspace-vandelay-"));
   const workspace = join(directory, "workspace");
   let child: Awaited<ReturnType<typeof startMailTest>>;
@@ -59,11 +63,11 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     child = undefined;
   }
   try {
-    assert.equal(hash(await readFile(vandelayPath!)), "239da7b19d3c1b92c7e8d27556f45870c1c29826015dfcc009e5f1e80c8240a0");
-    await execute("tar", ["-xzf", vandelayPath!, "-C", directory, "vandelay-aarch64-apple-darwin/vandelay"]);
-    const binary = join(directory, "vandelay-aarch64-apple-darwin", "vandelay");
+    assert.equal(hash(await readFile(vandelayPath!)), native.sha256);
+    await execute("tar", ["-xzf", vandelayPath!, "-C", directory, native.folder + "/vandelay"]);
+    const binary = join(directory, native.folder, "vandelay");
     assert.match((await execute(binary, ["--version"])).stdout, /1\.0\.8/);
-    const asset = STALWART.assets["darwin-arm64"];
+    const asset = STALWART.assets[platform];
     const connection = await addMailTest({
       data: workspace, log: () => {}, loadClient: () => import("@open-workspace/mail-server/stalwart"),
       fetch: async (input: Parameters<typeof fetch>[0], options?: RequestInit) => String(input) === releaseUrl(STALWART.version, asset.file)

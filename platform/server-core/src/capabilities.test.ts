@@ -879,6 +879,9 @@ test("an administrator's own agent, in a conversation with them, administers wha
   // Before it is approved, an act of it is asked about as any.
   assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 0)))).detail.request?.state, "waiting");
   await requests.decide(signedIn(), plan.id, "approve");
+  const pinned = askFirst(withinPlan(talking(), plan.id, 0), "Use the original confirmation", undefined, undefined, "different-request");
+  assert.equal((await refused(registry.execute("notes.setting.change", acts[0], pinned))).code, "conflict", "an approved plan does not replace the bound request");
+
   // An act runs only at its own place, and only in the run that asked.
   assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking(), plan.id, 1)))).detail.request?.state, "waiting", "not at another act's place");
   assert.equal((await refused(registry.execute("notes.setting.change", acts[0], withinPlan(talking("copilot.run:r2"), plan.id, 0)))).detail.request?.state, "waiting", "not in another run");

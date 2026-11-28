@@ -132,6 +132,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     return loaded?.session.collaboration?.people?.(setPeople);
   }, [loaded]);
 
+  const [saveState, setSaveState] = useState<SaveState>("saved");
   const workspace = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   // What is selected in the open file, for a reader such as Copilot: the editor says it when it can (surface.ts).
   useEffect(() => {
@@ -140,14 +141,14 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     const app = appOfKind(kind);
     const ref = { workspace, type: FILE_RESOURCE, id: file.id };
     return provideSurface(() => {
-      const own = describe();
+      const own = describe(saveState === "saved");
       return {
         moduleId: app?.service ?? app?.id ?? "workspace", surfaceId: `${kind}:${file.id}`, resources: [ref], revision: String(contentRevision(file)),
         providerId: own.providerId, ...(own.selection === undefined ? {} : { selection: own.selection }), ...(own.viewState === undefined ? {} : { viewState: own.viewState }),
         ...(own.contentRefs?.length ? { contentRefs: own.contentRefs.map((entry) => ({ ...entry, resource: ref })) } : {}),
       };
     }, "editor");
-  }, [loaded, file, kind, workspace]);
+  }, [loaded, file, kind, workspace, saveState]);
   const [stage, setStage] = useState(0);
   const [, setRevision] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -163,7 +164,6 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
-  const [saveState, setSaveState] = useState<SaveState>("saved");
   const [title, setTitle] = useState(file.name);
   const [attempt, setAttempt] = useState(0);
   /** How often the document was opened again by itself after a conflict with the server. */

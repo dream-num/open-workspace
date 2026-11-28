@@ -79,7 +79,7 @@ export interface EditorSession {
    * What is selected and shown, for a reader such as Copilot (the context protocol, platform/client-core/src/surface.ts).
    * Absent: a reader knows which file is open and says it does not see inside it.
    */
-  surface?: () => EditorSurface;
+  surface?: (saved: boolean) => EditorSurface;
 }
 
 /** Where a collaborated document stands with the server. */

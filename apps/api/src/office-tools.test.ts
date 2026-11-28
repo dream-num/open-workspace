@@ -109,6 +109,83 @@ function scenario(title: string, exercise: (context: TestContext, variables: Rec
   }
 }
 
+scenario("a document passage is read at its saved revision over HTTP and MCP", async (context, variables) => {
+  const { call, http, mcp } = await workspace(context, variables);
+  const text = "Private opening\nLaunch 🚀\nFriday\nPrivate closing";
+  const { id } = await http("office.document.create", { kind: "doc", name: "Launch notes", text });
+  const unit = await call("POST", `/workspace-api/files/${id}/unit`, {});
+  assert.equal(unit.status, 200);
+  const start = text.indexOf("Launch");
+  const end = text.indexOf("\nPrivate closing");
+  const range = { start, end, revision: unit.body.revision };
+  const expected = "Launch 🚀\nFriday";
+  assert.equal(await http("office.doc.read", { id, range }), expected);
+  assert.deepEqual(await mcp("office.doc.read", { id, range }), { refused: false, output: expected });
+  for (const invalid of [{ end: text.length + 8 }, { start: end }, { start: text.indexOf("🚀") + 1 }, { segment: "unknown" }]) {
+    const result = await mcp("office.doc.read", { id, range: { ...range, ...invalid } });
+    assert.equal(result.refused, true, JSON.stringify(invalid));
+  }
+  await http("office.doc.write", { id, text: "New opening", mode: "replace" });
+  const stale = await call("POST", "/workspace-api/capabilities/office.doc.read", { id, range });
+  assert.deepEqual([stale.status, stale.body.code], [412, "precondition_failed"]);
+  assert.equal((await mcp("office.doc.read", { id, range })).refused, true);
+  assert.equal(await http("office.doc.read", { id }), "New opening");
+});
+
+scenario("rewriting a selected passage changes only its saved range over HTTP and MCP", async (context, variables) => {
+  const { call, http, mcp } = await workspace(context, variables);
+  for (const kind of ["doc", "smartdoc"]) {
+    const initial = "Private opening\nLaunch on Friday\nPrivate closing";
+    const text = kind === "smartdoc" ? initial.replaceAll("\n", "\n\n") : initial;
+    const { id } = await http("office.document.create", { kind, name: "Pilot", text });
+    const unit = async () => (await call("POST", `/workspace-api/files/${id}/unit`, {})).body.revision;
+    const range = { start: initial.indexOf("Launch"), end: initial.indexOf("\nPrivate closing"), revision: await unit() };
+    const content = "Start Friday";
+    const source = await http("office.doc.read", { id, range });
+    assert.equal(source, "Launch on Friday");
+    const update = { id, text: content, mode: "selection", range };
+    assert.equal((await mcp("office.doc.write", { ...update, mode: "replace" })).refused, true);
+    assert.equal((await mcp("office.doc.write", { id, text: content, mode: "selection" })).refused, true);
+    for (const text of ["bad\u0002", "broken\uD800"]) assert.equal((await mcp("office.doc.write", { ...update, text })).refused, true);
+    assert.equal(await http("office.doc.read", { id }), initial);
+    assert.deepEqual(await mcp("office.doc.write", update), { refused: false, output: content });
+    assert.equal(await http("office.doc.read", { id }), initial.replace(source, content));
+    const stale = await call("POST", "/workspace-api/capabilities/office.doc.write", { ...update, text: "Obsolete" });
+    assert.deepEqual([stale.status, stale.body.code], [412, "precondition_failed"]);
+    assert.equal(await http("office.doc.write", { id, range: { ...range, end: range.start + content.length, revision: await unit() }, text: "Starts\r\ntoday 🚀" }), "Starts\ntoday 🚀");
+    assert.equal(await http("office.doc.read", { id }), initial.replace(source, "Starts\ntoday 🚀"));
+  }
+});
+
+scenario("two simultaneous rewrites of the same passage keep one result and its neighbours", async (context, variables) => {
+  const { call, http } = await workspace(context, variables);
+  const { id } = await http("office.document.create", { kind: "doc", name: "Shared", text: "Before SENTENCE After" });
+  const unit = await call("POST", `/workspace-api/files/${id}/unit`, {});
+  const range = { start: 7, end: 15, revision: unit.body.revision };
+  const answers = await Promise.all(["First", "Second"].map(text =>
+    call("POST", "/workspace-api/capabilities/office.doc.write", { id, range, text })));
+  const winners = answers.filter(reply => reply.status === 200);
+  assert.equal(winners.length, 1, JSON.stringify(answers));
+  assert.ok(answers.some(reply => [409, 412].includes(reply.status)));
+  assert.equal(await http("office.doc.read", { id }), `Before ${winners[0].body} After`);
+});
+
+scenario("a document viewer can read a passage but cannot rewrite it", async (context, variables) => {
+  const { capability, mcp, person, app } = await accountsServer(context, { ...variables, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const writer = await person("ada", "member");
+  const reader = await person("grace", "member");
+  const { id } = (await capability("office.document.create", { kind: "doc", name: "Invitation", text: "Hello" }, writer)).body;
+  assert.equal((await capability("drive.access.grant", { id, subject: { kind: "user", id: "grace" }, role: "viewer" }, writer)).status, 200);
+  const range = { start: 0, end: 5, revision: 1 };
+  assert.equal(JSON.parse((await capability("office.doc.read", { id, range }, reader)).body), "Hello");
+  const input = { id, range, text: "Change" };
+  assert.equal((await capability("office.doc.write", input, reader)).status, 403);
+  const assistant = await app("Reader assistant", reader);
+  const denied = await mcp("tools/call", { name: "office_doc_write", arguments: input }, assistant.headers);
+  assert.equal(denied.body.result.isError, true);
+  assert.equal(JSON.parse((await capability("office.doc.read", { id }, writer)).body), "Hello");
+});
+
 scenario("a program makes the slides of a presentation and changes them, over HTTP and MCP (T1)", async (context, variables) => {
   const { http, mcp, made } = await workspace(context, variables);
   const deck = await made("slide", "Quarterly review");

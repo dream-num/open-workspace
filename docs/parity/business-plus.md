@@ -244,18 +244,18 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: the assistant reads the open doc on demand before answering (COP-03, COP-09) | partial | The configured model can read the open document and append a requested summary. Selected passages can also be summarized without copying adjacent text. The author can review and apply wording to just the selection. Cross-file references still need qualification. |
+| Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: a Docs author reviews a suggested rewrite and asks to apply only that passage (COP-03, COP-09) | partial | Desktop authors review and insert a new draft or apply a wording change through the saved range. A dedicated assistant action that enforces this range even when the model proposes a broader write is being qualified. |
 | Create an image in a document | [Google](https://support.google.com/docs/answer/15559738) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create audio from a document | [Google](https://support.google.com/docs/answer/16386234) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create a document from instructions | [Google](https://support.google.com/docs/answer/15541387) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | copilot.run.start, office.doc.read | copilot.spec.ts :: the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09) | partial | The configured model can summarize a selected passage in the side panel. Inserting and refreshing an inline summary block remain open. |
 
 ### AI features — Sheets
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | copilot.run.start, office.sheet.read, office.sheet.write | copilot.spec.ts :: in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09) | partial | The assistant reads a range and writes a working total formula. Chart generation and broader data analysis remain to be qualified. |
 | Call a model from a cell | [Google](https://support.google.com/docs/answer/15877199) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Predict values while filling a range | [Google](https://support.google.com/docs?p=gemini-enhanced-smart-fill) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 
@@ -263,7 +263,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | copilot.run.start, office.slide.read | copilot.spec.ts :: the assistant reads the open slide on demand before answering (COP-03, COP-09) | partial | The assistant reads the open deck to answer a question. Generating and editing slides from an in-app prompt remain to be qualified. |
 | Create an illustration in a slide | [Google](https://support.google.com/docs/answer/13951829) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Isolate an image subject | [Google](https://support.google.com/docs/answer/14665097) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Revise the wording on a slide | [Google](https://support.google.com/docs/answer/16488002) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |

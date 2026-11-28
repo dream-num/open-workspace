@@ -32,7 +32,7 @@ The first-day checklist stores its editable setup rows in the original native wo
 Document tools declare their acts on the Drive file. Queued submission declares the widest tool permission, editing a Drive file. Retrieving the result reads a workspace task. Page rendering and spreadsheet import previews act on supplied Office input, and export metadata is read from the export record (AGP-024, AGP-025).
 
 - `office.review.get` and `office.review.update`, a document's "Agent changes need review", and `office.worktree.list`, `get`, `open`, `preview`, `submit`, `review`, `merge` and `discard`, offered where the organization offers worktrees; `DOCUMENT_REVIEW` in `platform/server-core`, which the files module asks before it keeps an agent's content
-- `office.*` capabilities; among them `office.range.list`, `read`, `append`, `try`, `name` and `remove`, the binding provider for sheets that `modules/sites` uses, run through the catalog's pipeline as the visitor; a context provider for Copilot
+- `office.*` capabilities; among them `office.range.list`, `read`, `append`, `try`, `name` and `remove`, the binding provider for sheets that `modules/sites` uses, run through the catalog's pipeline as the visitor. Sheets, Docs, Smart Docs and Slides describe the open file to Copilot with a reference to its permission-checked read capability. The model receives content when it asks to read it. A selection in Docs or Smart Docs points to the text range in its acknowledged collaboration revision. A standalone snapshot or a pending edit offers no remote passage reference. Reading or rewriting that range after the document changes asks the person to select it again. A passage rewrite changes only that text and returns the replacement
 
 ## Plan
 

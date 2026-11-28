@@ -92,6 +92,16 @@ export const invitationDestinationSchema = {
   },
 } as const;
 
+/** A signed-in member's first-day destination in the active organization (SET-022, SET-025). */
+export interface InvitationArrival { destination?: InvitationDestination }
+
+export const invitationArrival = {
+  id: "organization.invitation.arrival",
+  description: "Find the current caller's accepted invitation destination in this organization. Returns an empty object if the document or space cannot be opened.",
+  input: { type: "object", additionalProperties: false, properties: {} },
+  output: { type: "object", additionalProperties: false, properties: { destination: invitationDestinationSchema } },
+} as const;
+
 /** Input for a partner invitation. The ordinary invitation needs only the email address. */
 export interface CreateInvitationInput {
   email: string;

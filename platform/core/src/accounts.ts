@@ -51,7 +51,8 @@ export const accountRoutes = {
  * ticket that lets the person choose a new password once without the old one. `code`: the second step is asked, with
  * its ticket.
  */
-export type AccountStep = { step: "done"; reset?: string } | { step: "code"; ticket: string };
+/** Only an account just created from an invitation receives the joined organization for its short welcome. */
+export type AccountStep = { step: "done"; reset?: string; joinedWorkspace?: string } | { step: "code"; ticket: string };
 
 /** Why signing in with the account's own ways is refused, beside a wrong password, which says nothing more. */
 export type AccountRefusal =

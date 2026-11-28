@@ -8,6 +8,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf, type ChangeRequest, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
+import { IDENTITY } from "@open-workspace/server-core/identity";
 import { MEMBERSHIPS, type Memberships } from "@open-workspace/server-core/memberships";
 import { LOCALIZATION, type LocalizationService } from "@open-workspace/server-core/localization";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -208,7 +209,7 @@ export function adminCapabilities(configuration: ConfigurationService, localizat
 }
 
 export const admin: ServerModule = {
-  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION, SETUP_REPOSITORY], provides: [SETUP], optional: [TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES], events: [groupSettingChanged, brandChanged, setupStepChanged] },
+  manifest: { id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [CONFIGURATION, SETUP_REPOSITORY], provides: [SETUP], optional: [{ ...IDENTITY, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES], events: [groupSettingChanged, brandChanged, setupStepChanged] },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("admin", new URL("../skills/", import.meta.url));
@@ -217,7 +218,8 @@ export const admin: ServerModule = {
     const brand = brandService({ configuration: services.get(CONFIGURATION), events: services.find(EVENTS), blobs: services.find(BLOB_STORAGE)?.area(BRAND_AREA) });
     brand.serve(context);
     // The first set-up's steps, as the loaded modules declare them, and each organization's state of each (FR1).
-    const setup = setupService({ repository: services.get(SETUP_REPOSITORY), modules: context.modules ?? [], probes: services.find(SETUP_PROBES), events: services.find(EVENTS) });
+    const setup = setupService({ repository: services.get(SETUP_REPOSITORY), modules: context.modules ?? [], probes: services.find(SETUP_PROBES), events: services.find(EVENTS),
+      memberships: services.find(MEMBERSHIPS), identity: () => services.find(IDENTITY) });
     services.provide(SETUP, setup.setup);
     setup.serve(context.app);
     return { capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS)), ...work, ...indexingCapabilities(services.find(INDEXING_CONTROLS)), ...brand.capabilities,

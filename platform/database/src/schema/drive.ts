@@ -28,8 +28,23 @@ const teamDrives = `
     SELECT workspace_id, id, owner, 'manager' FROM files WHERE kind = 'project' AND parent_id IS NULL;
 `;
 
+// File ids survive deletion so a later visit cannot silently replace someone's sample.
+const firstDayFiles = `CREATE TABLE drive_first_day_files (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL, guide TEXT NOT NULL UNIQUE, checklist TEXT NOT NULL UNIQUE,
+  PRIMARY KEY (workspace_id, user_id)
+);`;
+
+// Also records a withdrawal before either native file exists. A pair from migration 282 stays active until withdrawn.
+const firstDayWithdrawals = `CREATE TABLE drive_first_day_withdrawals (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id)
+);`;
+
 export const driveMigrations: Migration[] = [
   { id: 16, name: "team drives and their members", sqlite: teamDrives, postgres: teamDrives },
+  { id: 282, name: "personal first-day file pairs", sqlite: firstDayFiles, postgres: firstDayFiles },
+  { id: 283, name: "withdrawn personal first-day files", sqlite: firstDayWithdrawals, postgres: firstDayWithdrawals },
 ];
 
 export interface TeamDriveRow {

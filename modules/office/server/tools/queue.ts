@@ -18,12 +18,12 @@ function jobId(capability: string, input: Record<string, unknown>, context: Exec
   return context.idempotencyKey && fingerprintOf(capability, [context.workspace, context.actor.kind, context.actor.id, context.delegation?.grant ?? null, context.idempotencyKey, input]);
 }
 
-async function waitForTask(tasks: Tasks, id: string) {
+export async function waitForTask(tasks: Tasks, id: string) {
   const deadline = Date.now() + 10 * 60_000;
   while (Date.now() < deadline) {
     const task = await tasks.get(id);
     if (!task) throw new WorkspaceError("not_found", "The document task no longer exists.");
-    if (task.state === "done" || task.state === "failed") return;
+    if (task.state === "done" || task.state === "failed") return task;
     if (task.state === "cancelled") throw new WorkspaceError("conflict", "The document task was cancelled.");
     await wait(100);
   }

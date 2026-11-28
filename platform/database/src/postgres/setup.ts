@@ -12,5 +12,5 @@ export function postgresSetup(database: PostgresDatabase): SetupRepository {
     },
     async put(on, entry) { await on.query(numbered(putSetupStep), setupValues(entry)); },
     async remove(on, workspace, step) { await on.query("DELETE FROM setup_steps WHERE workspace_id = $1 AND step = $2", [workspace, step]); },
-  }, { lock: "setup" });
+  }, { lock: "setup", readJoins: ["steps"] });
 }

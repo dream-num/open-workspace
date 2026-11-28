@@ -85,5 +85,5 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
       else if (before) { where.push("(at, id) < (?, ?)"); values.push(before.at, before.id); }
       return (database.prepare(`SELECT * FROM models_usage WHERE ${where.join(" AND ")} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit) as UsageRow[]).map(usageRow);
     },
-  });
+  }, { readJoins: ["defaults"] });
 }

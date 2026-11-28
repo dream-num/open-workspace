@@ -119,6 +119,8 @@ export interface AccountsRepository {
    * deployment's command; an address becomes its person's when they first sign in with it verified.
    */
   administrators(): Promise<{ email: string; userId?: string; addedAt: number }[]>;
+  /** Whether at least one administrator has an external sign-in or a configured local password or passkey. */
+  hasAdministratorSignIn(): Promise<boolean>;
   addAdministrator(email: string, now: number): Promise<void>;
   /** Ties an administrator's address to the person who signed in with it, once. */
   claimAdministrator(email: string, userId: string): Promise<void>;

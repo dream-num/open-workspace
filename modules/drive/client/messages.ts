@@ -1,6 +1,19 @@
 // Drive's messages in English, their source (ICU MessageFormat).
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "drive.setup.samples": "Samples in My Drive",
+  "drive.setup.samplesCreate": "Create sample files",
+  "drive.setup.samplesCreating": "Creating files…",
+  "drive.setup.sampleGuide": "Getting-started document",
+  "drive.setup.sampleSnapshot": "This checklist is a snapshot. This server cannot check who can see it while saving an update.",
+  "drive.setup.samplePaused": "Automatic updates are paused for this checklist.",
+  "drive.setup.sampleAdminSteps": "See the current steps in Admin",
+  "drive.setup.sampleChecklist": "Setup checklist sheet",
+  "drive.setup.samplesRemove": "Move samples to Trash",
+  "drive.setup.samplesRemoved": "Samples removed from setup. You can restore trashed files in Drive.",
+  "drive.setup.sampleRemoveError": "Your samples could not be removed. Try again.",
+  "drive.setup.sampleReadError": "Your sample files could not be loaded.",
+  "drive.setup.sampleCreateError": "Your sample files could not be created. Try again.",
   "drive.aProjectKeepsTheFilesOf": "A shared drive keeps an organization's files together, apart from My files.",
   "drive.aProjectStaysAtTheTop": "A shared drive stays at the top level.",
   "drive.actions": "Actions",

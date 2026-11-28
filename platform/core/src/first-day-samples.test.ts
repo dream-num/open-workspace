@@ -30,14 +30,17 @@ test("only active sets can return accessible sample ids, and withdrawal returns 
   assert.equal(await status("get", { state: "new", guide: "stale" }), 400);
   assert.equal(await status("ensure", { state: "new" }), 400);
   for (const name of ["get", "ensure"]) {
-    for (const visible of [active, { state: "active", guide: "doc-id" }, { state: "active" }, { state: "withdrawn" }])
+    for (const visible of [active, { ...active, checklistUpdates: "snapshot" }, { state: "active", guide: "doc-id" }, { state: "active" }, { state: "withdrawn" }])
       assert.equal(await status(name, visible), 200);
-    for (const invalid of [{ state: "active", guide: "" }, { state: "withdrawn", checklist: "old" }, { ...active, url: "https://example.test" }])
+    for (const invalid of [{ state: "active", checklistUpdates: "snapshot" }, { ...active, checklistUpdates: "live" }, { state: "active", guide: "" }, { state: "withdrawn", checklist: "old" }, { ...active, url: "https://example.test" }])
       assert.equal(await status(name, invalid), 400);
   }
   assert.equal(await status("remove", { state: "withdrawn" }), 200);
   assert.equal(await status("remove", active), 400);
   assert.equal(await status("remove", { state: "withdrawn", guide: "old" }), 400);
+  assert.equal(await status("get", { state: "active", checklist: "s", checklistUpdates: "paused", setupAvailable: true }), 200);
+  assert.equal(await status("get", { state: "active", checklist: "s", setupAvailable: true }), 400);
+
 });
 
 test("only preparation reads administration and follows its channel policy", () => {

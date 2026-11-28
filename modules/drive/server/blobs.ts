@@ -62,6 +62,14 @@ export async function textOf(stream: AsyncIterable<Uint8Array>) {
 export function releasing(repository: FilesRepository, release: (keys: string[]) => Promise<void>): FilesRepository {
   const wrap = (store: FilesRepository, freed: string[] | undefined): FilesRepository => {
     const settle = async (keys: string[]) => { if (freed) freed.push(...keys); else if (keys.length) await release(keys); };
+    async function transaction<T>(begin: FilesRepository["atomically"], change: (store: FilesRepository) => Promise<T>) {
+      // Bytes released by a nested save wait for the outer transaction to commit.
+      if (freed) return begin(inside => change(wrap(inside, freed)));
+      const mine: string[] = [];
+      const result = await begin(inside => change(wrap(inside, mine)));
+      if (mine.length) await release(mine);
+      return result;
+    }
     return {
       ...store,
       async putContent(workspace, id, content) {
@@ -78,14 +86,8 @@ export function releasing(repository: FilesRepository, release: (keys: string[])
         await store.remove(workspace, ids);
         await settle(named);
       },
-      async atomically(change) {
-        // Inside a transaction, a transaction asked for is part of it: what it frees waits for the outer one.
-        if (freed) return store.atomically((inside) => change(wrap(inside, freed)));
-        const mine: string[] = [];
-        const result = await store.atomically((inside) => change(wrap(inside, mine)));
-        if (mine.length) await release(mine);
-        return result;
-      },
+      atomically: change => transaction(store.atomically.bind(store), change),
+      checklistTransaction: store.checklistTransaction && (change => transaction(store.checklistTransaction!.bind(store), change)),
     };
   };
   return wrap(repository, undefined);

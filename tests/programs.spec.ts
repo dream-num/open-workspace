@@ -55,6 +55,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Protected places the caller manages (EN2); protecting and approving are people's, not tools.
     "authorization_protection_list",
     "drive_file_list", "drive_file_search", "drive_file_read", "drive_folder_create", "drive_file_update", "drive_file_trash", "drive_file_restore", "drive_file_copy",
+    // Personal samples can be read and withdrawn. Creating them follows the administration channel policy.
+    "drive_samples_get", "drive_samples_remove",
     // A move's files checked against its source (EN1).
     "drive_move_verify",
     // A person's unsaved changes kept beside a file after a conflict or a failed save (EN1).

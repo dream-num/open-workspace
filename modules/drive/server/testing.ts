@@ -18,6 +18,19 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
   // Two organizations every store knows: the database's first one, and one the test made.
   const [one, two] = ["default", "other"];
 
+  test(`${name}: first-day checklist owners page past withdrawals in the selected organization`, async () => {
+    const store = await make();
+    for (const [workspace, owner] of [[one, "dee"], [one, "bert"], [two, "ben"], [one, "cat"], [one, "ada"]]) {
+      await store.claimFirstDayPair(workspace, owner, { guide: `${workspace}-${owner}-doc`, checklist: `${workspace}-${owner}-sheet` });
+    }
+    await store.withdrawFirstDay(one, "bert");
+    const first = await store.firstDayOwners(one, "", 2);
+    assert.deepEqual(first, ["ada", "cat"]);
+    assert.deepEqual(await store.firstDayOwners(one, first[1], 2), ["dee"]);
+    assert.deepEqual(await store.firstDayOwners(one, "dee", 2), []);
+    assert.deepEqual(await store.firstDayOwners(two, "", 2), ["ben"]);
+  });
+
   test(`${name}: team Drive membership and policy stay in their organization`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

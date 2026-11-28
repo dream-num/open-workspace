@@ -1,7 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
-import { agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
+import { administratorSignIn, agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -147,6 +147,7 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async claimAdministrator(on, email, userId) {
       await on.query("UPDATE administrators SET user_id = $1 WHERE email = $2 AND user_id IS NULL", [userId, email.toLowerCase()]);
     },
+    hasAdministratorSignIn: async on => !!(await on.query(administratorSignIn)).rowCount,
     isAdministrator: async (on, userId) => (await on.query("SELECT 1 FROM administrators WHERE user_id = $1", [userId])).rowCount! > 0,
     agentAccount: async (on, workspace, id) => {
       const row = (await on.query<AgentAccountRow>(`${agentAccountSelect} WHERE a.workspace_id = $1 AND a.id = $2`, [workspace, id])).rows[0];
@@ -177,5 +178,5 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
       await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity" });
+  }, { lock: "identity", readJoins: ["hasAdministratorSignIn", "isAdministrator"] });
 }

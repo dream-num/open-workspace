@@ -86,5 +86,5 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       "SELECT meter, COALESCE(SUM(cost_micros), 0) AS micros FROM models_usage WHERE workspace_id = $1 AND at >= $2 GROUP BY meter", [workspace, since])).rows.map((row) => [row.meter, Number(row.micros)])),
     audioSeconds: async (on, workspace, since) =>
       Number((await on.query<{ seconds: number | string }>("SELECT COALESCE(SUM(audio_seconds), 0) AS seconds FROM models_usage WHERE workspace_id = $1 AND at >= $2", [workspace, since])).rows[0].seconds),
-  }, { lock: "models", late: ["usage"] });
+  }, { lock: "models", late: ["usage"], readJoins: ["defaults"] });
 }

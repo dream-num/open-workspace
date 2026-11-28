@@ -222,5 +222,5 @@ export function postgresApps(database: PostgresDatabase): AppsRepository {
       await on.query("DELETE FROM credential_attempts WHERE blocked_until <= $1 AND last_at <= $2", [now, now - 24 * 60 * 60 * 1000]);
       await on.query("DELETE FROM service_account_assertions WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"] });
+  }, { lock: "identity", joinMethods: [...platformAppMethods, "endTrustsIn"], readJoins: ["grantItemsOf", "grantReceipts", "trust"] });
 }

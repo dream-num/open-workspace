@@ -19,6 +19,7 @@ Open Workspace {{version}}. Use this when a workspace was just installed, or whe
 
 ## Check first
 
+- With Drive and Office installed, `capability:drive.samples.ensure` creates the administrator's personal getting-started document and a sheet of their outstanding setup steps, or recovers the same files. No model is required. Use `capability:drive.samples.get` to read the current personal links.
 - `capability:admin.setup.get`: every step of the installed modules for the organization, in order, with what it decides, the capabilities that do it in the order to call them, whether it is required, its state (`todo`, `done`, `later`, `dismissed`), the steps it waits for and, for one left for later, what is absent meanwhile. `left` counts what is neither done nor dismissed.
 
 ## Steps

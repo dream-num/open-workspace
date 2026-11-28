@@ -104,6 +104,8 @@ export interface Authorization {
   explain(context: ExecutionContext, resource: ResourceRef): Promise<AccessExplanation>;
   /** Who has access and the settings in effect. Needs `list_access`; the caller's own part is in `explain`. */
   access(context: ExecutionContext, resource: ResourceRef): Promise<AccessList>;
+  /** Checks for any additional audience on the resource or its ancestors in a resolved personal placement. */
+  privateTo?(user: string, resource: ResourceRef, placement: Placement): Promise<boolean>;
   /**
    * Who would gain a role on a resource, or a higher one, were it placed at `after` instead of at `before`, where it is:
    * moving a file into a folder shared with others is sharing it (AGP-024, issue #481). Counted by subject, from the

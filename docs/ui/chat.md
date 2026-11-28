@@ -161,3 +161,5 @@ The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) tak
 ### Forwarding a single message
 
 The desktop message toolbar puts Forward in More options. The popup follows the measured Google Chat More menu above (183px minimum width, 16px corners, 8px vertical padding and 32px rows). The recipient field uses the workspace's shared picker. Before sending, the sender reviews the rendered text and the access of each attachment for each destination. A delivered native copy includes the original conversation, author and local time. Its source link is visible to readers who can still open the original.
+
+The organization’s file-copy controls are in Admin › Apps › Chat. The target list uses the same platform and conversation names as the recipient picker. The size and target settings each have their own Save action. At 390px viewport width the form fits without horizontal overflow. The browser test attaches the preview and the phone policy screen to the test report.

@@ -1,5 +1,11 @@
 // Chat's messages in Chinese (ICU MessageFormat), translated from messages.ts.
 export default {
+  "chat.forward.policy": "转发文件副本",
+  "chat.forward.policyTargets": "允许接收文件副本的目标",
+  "chat.forward.policyAll": "所有可接收文件副本的目标",
+  "chat.forward.saveTargets": "保存允许的目标",
+  "chat.forward.policySize": "单个文件的最大字节数（0 表示仅允许链接）",
+  "chat.forward.saveSize": "保存文件大小上限",
   "chat.forward.action": "转发",
   "chat.forward.recipients": "收件人",
   "chat.forward.note": "添加附言（可选）",

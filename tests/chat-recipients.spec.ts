@@ -142,7 +142,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
-test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async ({ browser }) => {
+test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async ({ browser }, info) => {
   const [, ada, grace] = accounts;
   const own = await call<Conversation>(ada, "chat.conversation.self", {});
   const text = `Source for forwarding ${Date.now()}`;
@@ -152,7 +152,11 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   const source = message(timeline(ada), text);
   await source.hover();
   await source.getByRole("button", { name: "More options" }).click();
-  await source.getByRole("button", { name: "Forward", exact: true }).click();
+  const forwardAction = source.getByRole("button", { name: "Forward", exact: true });
+  await expect(forwardAction).toBeVisible();
+  const menu = source.locator(".ch-forward-options .popover-items");
+  expect((await menu.boundingBox())!.width).toBeGreaterThanOrEqual(183);
+  await forwardAction.click();
   const dialog = ada.getByRole("dialog", { name: "Forward", exact: true });
   const picker = dialog.getByRole("combobox", { name: "Recipients" });
   await picker.click();
@@ -166,6 +170,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   await expect(colleague).toContainText(note);
   await expect(colleague).toContainText(text);
   await expect(colleague).toContainText("Some recipients may need access to this file.");
+  await info.attach("forward-preview", { contentType: "image/png", body: await dialog.screenshot() });
   await dialog.getByRole("button", { name: "Send forward" }).click();
   await expect(colleague.getByRole("status")).toHaveText("Delivered");
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -185,4 +190,40 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
     await anonymous.goto((await protectedLink.getAttribute("href"))!);
     await expect(anonymous.getByRole("link", { name: "Continue with Test directory" })).toBeVisible();
   } finally { await anonymous.close(); await remove(ada, file); }
+});
+
+test("BRG-035: an administrator saves forward size and target policy independently on a phone", async ({}, info) => {
+  const [hedy] = accounts;
+  await hedy.setViewportSize({ width: 390, height: 844 });
+  await visit(hedy, "#/admin/p/chat.overview");
+  const policy = hedy.getByRole("region", { name: "Forwarding file copies" });
+  const all = policy.getByRole("checkbox", { name: "All targets that accept file copies" });
+  const limit = policy.getByRole("spinbutton", { name: "Maximum bytes per file (0 for links only)" });
+  await expect(all).toBeVisible();
+  const originalAll = await all.isChecked();
+  const originalSize = await limit.inputValue();
+  async function clickSave(name: string) {
+    const response = hedy.waitForResponse(reply => reply.url().includes("/capabilities/admin.setting.change") && reply.request().method() === "POST");
+    await policy.getByRole("button", { name }).click();
+    expect((await response).ok()).toBe(true);
+    await expect(limit).toBeEnabled();
+  }
+  try {
+    await all.setChecked(!originalAll);
+    await limit.fill("65536");
+    await clickSave("Save file size limit");
+    await expect(all).toBeChecked({ checked: !originalAll });
+    await clickSave("Save allowed targets");
+    await visit(hedy, "#/admin/p/chat.overview");
+    await expect(limit).toHaveValue("65536");
+    await expect(all).toBeChecked({ checked: !originalAll });
+    const bounds = await policy.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    await info.attach("forward-copy-policy-phone", { contentType: "image/png", body: await policy.screenshot() });
+  } finally {
+    await all.setChecked(originalAll);
+    await clickSave("Save allowed targets");
+    await limit.fill(originalSize);
+    await clickSave("Save file size limit");
+  }
 });

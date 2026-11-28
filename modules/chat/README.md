@@ -58,3 +58,5 @@ Set a step's state to `in review` while the step is under review and `done` when
 - Federation is off unless an administrator turns it on
 - Does not depend on Copilot or AG-UI
 - Nextcloud Talk is a reference for design, not code to copy
+
+**Manual forwarding (BR3).** People and programs preview messages per recipient, send once with a stable operation and see the source attribution on native copies. The original link is only for those who may read it. Admin › Apps › Chat sets the allowed outside targets by name and byte limit. Every file remains a protected link unless a permitted user chooses a copy for an eligible app target.

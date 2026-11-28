@@ -1,5 +1,11 @@
 // Chat's messages in English, their source (ICU MessageFormat).
 export default {
+  "chat.forward.policy": "Forwarding file copies",
+  "chat.forward.policyTargets": "Targets allowed to receive copies",
+  "chat.forward.policyAll": "All targets that accept file copies",
+  "chat.forward.saveTargets": "Save allowed targets",
+  "chat.forward.policySize": "Maximum bytes per file (0 for links only)",
+  "chat.forward.saveSize": "Save file size limit",
   "chat.forward.action": "Forward",
   "chat.forward.recipients": "Recipients",
   "chat.forward.note": "Add a note (optional)",

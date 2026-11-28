@@ -20,6 +20,7 @@ export default {
   "chat.forward.sent": "已送达",
   "chat.forward.queued": "已加入发送队列",
   "chat.forward.refused": "未能送达",
+  "chat.forward.refusal.textLimit": "消息和文件链接的总长度超出此目标的限制。请缩短附言或选择其他目标。",
   "chat.forward.refusal.encrypted": "加密消息只能在工作区内转发。",
   "chat.forward.refusal.guest": "访客只能在工作区内转发。",
   "chat.forward.refusal.platform": "这条消息只能发回原平台。",

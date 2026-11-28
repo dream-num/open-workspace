@@ -20,6 +20,7 @@ export default {
   "chat.forward.sent": "Delivered",
   "chat.forward.queued": "Queued for delivery",
   "chat.forward.refused": "Could not deliver",
+  "chat.forward.refusal.textLimit": "The whole message and its file links exceed this destination’s limit. Shorten the note or choose another destination.",
   "chat.forward.refusal.encrypted": "Encrypted messages can only be forwarded inside the workspace.",
   "chat.forward.refusal.guest": "Guests can only forward inside the workspace.",
   "chat.forward.refusal.platform": "This message can only return to its original platform.",

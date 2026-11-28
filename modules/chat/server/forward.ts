@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { MESSAGE_LIMIT } from "@open-workspace/chat-contracts/text";
 import type { ChatMessage, ForwardFile, ForwardInput, ForwardPreview, ForwardRefusal, ForwardReceipt, ForwardSend } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -143,7 +144,9 @@ export function chatForwarding(deps: ForwardDeps) {
       const pins: ForwardCopy[] = [];
       const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins);
       const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
-      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text, ...(refusal ? { refusal } : {}) } });
+      const fits = place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
+      const blocked = refusal ?? (fits ? undefined : "textLimit");
+      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text, ...(blocked ? { refusal: blocked } : {}) } });
     }
     function fingerprint(entries: typeof destinations) {
       const canonical = entries.map(({ place, copies, pins, shown }) => ({

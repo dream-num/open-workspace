@@ -304,6 +304,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const preview = await ok<ForwardPreview>("chat.forward.preview", input, grace);
       assert.deepEqual(preview.destinations.map(entry => entry.files[0].allCanOpen), [true, false, false, false]);
       assert.ok(preview.destinations.every(entry => !entry.refusal && entry.files[0].mode === "link" && entry.text.includes(entry.files[0].url!)));
+      const long = await ok<ForwardPreview>("chat.forward.preview", { ...input, note: "q".repeat(4080) }, grace);
+      assert.equal(long.destinations[0].refusal, "textLimit", "native Chat cannot silently drop the attached link to fit");
+      const discord = await ok<AdministeredTarget>(ops.create.id, { platform: "discord", connection: "webhook",
+        address: webhookAddresses.discord.replace(/.$/, last => last === "1" ? "2" : "1"), conversation: "Delivery limits" });
+      const forDiscord = { ...input, note: "q".repeat(2100), recipients: [{ recipient: { kind: "target", id: discord.id } }] };
+      const exceedsWebhook = await ok<ForwardPreview>("chat.forward.preview", forDiscord, grace);
+      assert.equal(exceedsWebhook.destinations[0].refusal, "textLimit", "the reviewed link would be truncated by this target");
       const approved = { ...input, operation: "quarterly-forward", preview: preview.preview };
       const receipt = await ok<ForwardReceipt>("chat.message.forward", approved, grace);
       const repeated = await mcp("tools/call", { name: toolName("chat.message.forward"), arguments: approved }, grace);

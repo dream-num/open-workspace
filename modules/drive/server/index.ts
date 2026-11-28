@@ -389,9 +389,10 @@ export const files: ServerModule = {
             }
             const savedAt = Math.max(Date.now(), contentRevision(current) + 1);
             const entry = current.kind === "upload" ? { ...current, size: facts.size, modifiedAt: savedAt, savedAt } : current;
+            // An export can already have bytes without a savedAt. Check the content row while the catalog is locked.
+            const personalUpload = entry.kind === "upload" && current.savedAt === undefined && directUpload(caller) && !await store.content(workspace, id);
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
-            const personalUpload = entry.kind === "upload" && current.savedAt === undefined && directUpload(caller);
             await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry), ...(personalUpload ? { personalUpload: true } : {}) }, id);
           });
           state = "named";

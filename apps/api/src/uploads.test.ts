@@ -45,7 +45,7 @@ after(() => standIn?.stop());
 type Engine = "sqlite" | "postgres";
 type Store = "local" | "s3";
 
-async function on(context: TestContext, engine: Engine, store: Store) {
+async function on(context: TestContext, engine: Engine, store: Store, settings: Record<string, string> = {}) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) context.after(() => pg.stop());
   const variables: Record<string, string> = {
@@ -55,7 +55,7 @@ async function on(context: TestContext, engine: Engine, store: Store) {
       WORKSPACE_S3_PREFIX: `k4-${Date.now()}-${randomBytes(3).toString("hex")}`, WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
     } : {}),
   };
-  const server = await accountsServer(context, variables);
+  const server = await accountsServer(context, { ...variables, ...settings });
   const json = (who: Headers) => ({ ...who, "content-type": "application/json" });
   /** A request with bytes, answered with its headers and its body as bytes. */
   const send = async (method: "PUT" | "PATCH" | "HEAD" | "GET" | "DELETE", url: string, who: Headers, headers: Headers = {}, payload?: Buffer) => {
@@ -244,7 +244,7 @@ test("K4: an upload's address asks who is calling, and is gone once given up", a
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`FR3 on ${engine}: only a direct personal upload can supply its source event`, async context => {
-  const { app, call, capability, mcp, part, person, send, start } = await on(context, engine, "local");
+  const { app, call, capability, mcp, part, person, send, start } = await on(context, engine, "local", { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
   const ada = await person("ada", "owner");
   const uploader = await app("Uploader", ada);
   const data = Buffer.from("quarterly data");
@@ -286,4 +286,23 @@ for (const engine of ["sqlite", "postgres"] as const) test(`FR3 on ${engine}: on
     assert.equal((await send("PUT", routes.fileBytes(id), ada, headers, data)).status, 200);
     assert.deepEqual((await marked(id)).filter(Boolean), expected ? [true] : [], "replacing bytes does not become a second first upload");
   }
+
+  const sheet = await capability("office.document.create", { kind: "sheet", name: "Report" }, ada);
+  assert.equal(sheet.status, 200, JSON.stringify(sheet.body));
+  const exported = await capability("office.document.export", { id: sheet.body.id, format: "csv" }, ada);
+  assert.equal(exported.status, 200, JSON.stringify(exported.body));
+  const deadline = Date.now() + 30_000;
+  let task = exported.body;
+  while (!["done", "failed", "cancelled"].includes(task.state)) {
+    assert.ok(Date.now() < deadline, `The export stayed ${task.state}.`);
+    await wait(40);
+    task = (await capability("workspace.task.get", { id: exported.body.id }, ada)).body;
+  }
+  assert.equal(task.state, "done", JSON.stringify(task.error));
+  const artifact = task.output.id as string;
+  const metadata = await call("GET", routes.file(artifact), undefined, ada);
+  assert.equal(metadata.status, 200);
+  assert.equal(metadata.body.savedAt, undefined);
+  assert.equal((await send("PUT", routes.fileBytes(artifact), ada, { "content-type": "application/octet-stream" }, data)).status, 200);
+  assert.deepEqual(await marked(artifact), [undefined], "replacing the bytes of a native export cannot make it a personal upload");
 });

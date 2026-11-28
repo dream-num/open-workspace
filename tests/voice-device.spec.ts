@@ -183,6 +183,7 @@ test("an encrypted conversation: disabled with the reason while only the server'
   await say(page, "bring the");
   await expect(page.locator(".ow-voice-words")).toHaveText("Remind the team about the review on Friday. bring the");
   await say(page, "Bring the numbers.", true);
+  await expect(page.locator(".ow-voice-time")).toHaveText(/[1-9]/);
   await page.getByRole("button", { name: "Send transcript" }).click();
   await expect(page.getByRole("listitem")).toHaveText("Agenda: Remind the team about the review on Friday. Bring the numbers.");
   await expect(status(page)).toHaveText("Sent");
@@ -282,6 +283,7 @@ test("the longest duration and the silence rule hold on the device as they do wi
   await mic.click();
   await expect(status(page)).toHaveText("Listening on this device");
   await say(page, "Send this when I stop.", true);
+  await expect(page.locator(".ow-voice-time")).toHaveText(/[1-9]/);
   await page.evaluate(() => (window as unknown as { fixtureSilence(): void }).fixtureSilence());
   await expect(page.getByRole("listitem")).toHaveText("Send this when I stop.", { timeout: 8_000 });
   await expect.poll(async () => (await audit())[0]?.operation.ending).toBe("sent");

@@ -6,7 +6,12 @@ if [ "$3" != "/" ]; then
 fi
 base="/Library/Application Support/Open Workspace Server"
 unit="/Library/LaunchDaemons/org.open-workspace.server.plist"
-if [ ! -L "$base/Service/current" ]; then
+if [ -L "$base/Service/current" ]; then
+  if [ ! -L /usr/local/bin/open-workspace ] || [ "$(readlink /usr/local/bin/open-workspace)" != "$base/Package/open-workspace" ]; then
+    echo "The installed Open Workspace command is missing or belongs to another installation." >&2
+    exit 1
+  fi
+else
   if [ -e "$unit" ] || [ -L "$unit" ] || [ -e /usr/local/bin/open-workspace ] || [ -L /usr/local/bin/open-workspace ] || launchctl print system/org.open-workspace.server >/dev/null 2>&1; then
     echo "Another installation already owns the Open Workspace daemon or command." >&2
     exit 1

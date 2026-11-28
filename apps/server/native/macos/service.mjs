@@ -66,7 +66,12 @@ if (process.argv[2] === "install") {
 } else if (process.argv[2] === "remove") {
   if (await readlink(cli).catch(missing) !== join(files, "open-workspace")) throw new Error("A different command already owns " + cli + ".");
   if (definition) {
-    await host.run("/bin/launchctl", ["bootout", domain]);
+    // The operator may already have booted out this job before removing the package.
+    const loaded = await host.run("/bin/launchctl", ["print", domain]).then(() => true, error => {
+      if (error.code === 113) return false;
+      throw error;
+    });
+    if (loaded) await host.run("/bin/launchctl", ["bootout", domain]);
     await rm(host.definition);
   }
   await rm(host.directory, { recursive: true, force: true });

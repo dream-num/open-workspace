@@ -16,6 +16,7 @@ const evidence = (document, capabilities = [capability], scenarios = [scenario])
 
 test("a complete row resolves every capability and the collected browser test title", () => {
   assert.deepEqual(evidence(inventory()), []);
+  assert.deepEqual(evidence(inventory().replaceAll("\n", "\r\n")), []);
   assert.match(evidence(inventory({ ids: capability + ", drive.missing" })).join(), /unknown capability drive.missing/);
   assert.match(evidence(inventory(), [], [scenario]).join(), /unknown capability/);
   assert.match(evidence(inventory(), [capability], ["sharing.spec.ts :: another case"]).join(), /unknown or skipped browser scenario/);

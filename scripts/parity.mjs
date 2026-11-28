@@ -15,7 +15,7 @@ const states = ["done", "partial", "missing", "out of scope"];
 export function parityProblems(markdown, capabilities, scenarios) {
   const problems = [];
   const names = new Set();
-  const inventory = /<!-- inventory -->\n([\s\S]*?)\n<!-- end inventory -->/.exec(markdown);
+  const inventory = /<!-- inventory -->\r?\n([\s\S]*?)\r?\n<!-- end inventory -->/.exec(markdown);
   if (!inventory) return ["Missing parity inventory"];
   let section = "";
   for (const line of inventory[1].split(/\r?\n/).map(line => line.trim())) {

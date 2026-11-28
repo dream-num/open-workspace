@@ -63,6 +63,7 @@ export interface MeetingSummary {
   revision: number;
   structuredResult: SummaryItem[];
   documentRef?: ResourceRef;
+  you?: { edit: boolean; export: boolean };
 }
 
 const id = { type: "string", minLength: 1 };
@@ -83,7 +84,7 @@ export const transcriptSchema = object({
   segments: array(object({ segmentId: id, sourceTrack: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id })),
 });
 export const summarySchema = object({
-  id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource,
+  id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource, you: object({ edit: { type: "boolean" }, export: { type: "boolean" } }),
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
     edited: object({ by: id, at: number }),

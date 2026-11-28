@@ -49,7 +49,8 @@ Open Workspace {{version}}. Use this when an administrator wants Web Mail to wor
 
 ### Bring an existing IMAP mailbox into Stalwart
 
-1. Set `setting:mail.import.personal` to enable members to bring their own old mail into their assigned personal Stalwart mailbox. It is off by default.
+To allow members to use **Mail settings › Import old mail** for their own assigned Stalwart mailbox, enable `setting:mail.import.personal`. Personal enrollment starts disabled.
+
 1. The deployment operator configures the optional private import worker with `setting:mail.import.url` and `setting:mail.import.secret`. The shared secret is set directly on the deployment and its worker. Do not request or pass a password through an agent.
 2. Confirm the person, their already-connected IMAP source address, and the destination mailbox on this organization's own Stalwart. Read existing jobs with `capability:mail.import.list`. With the administrator's approval, `capability:mail.import.create` tests both mailboxes and returns a ready import. Retry a lost response with the same client-generated UUID and the same pair. A source that has no existing connection can instead be selected by its allowed IMAP host and a current member. Its import waits for the administrator to enter a password or OAuth token personally in **Bring mail in**. Never request or pass that value.
 3. Show both addresses to the administrator. On confirmation, call `capability:mail.import.run` with the import id and latest revision. Read `capability:mail.import.get` for per-folder source, target, copied, already copied and failed counts. The source owner receives a notice.

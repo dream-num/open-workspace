@@ -29,3 +29,12 @@
   .mail-import-counts tbody td { display: flex; align-items: baseline; gap: 6px; }
   .mail-import-count-label { display: inline; }
 }
+
+.ml-personal-import { border: 0; color: var(--ow-color-on-surface); }
+.ml-personal-import::backdrop { background: rgb(0 0 0 / 32%); }
+.ml-personal-import .ad-form { display: grid; gap: 12px; }
+.ml-personal-import .ad-field { display: grid; gap: 4px; min-width: 0; }
+.ml-personal-import input, .ml-personal-import select { box-sizing: border-box; width: 100%; padding: 7px 10px; font: inherit; }
+.ml-personal-import .ad-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ml-personal-import .ad-button { justify-self: start; min-height: 36px; padding-inline: 16px; border: 1px solid var(--ow-color-outline); border-radius: 20px; background: var(--ow-color-surface); color: var(--ow-color-primary); cursor: pointer; }
+.ml-personal-import h3 { overflow-wrap: anywhere; }

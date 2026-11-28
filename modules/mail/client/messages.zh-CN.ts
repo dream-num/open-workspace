@@ -1,5 +1,9 @@
 // Mail's messages in Simplified Chinese.
 export default {
+  "mail.web.settings": "邮件设置",
+  "mail.import.personalTitle": "导入旧邮件",
+  "mail.import.toPersonal": "导入到 {address}",
+  "mail.import.personalUnavailable": "组织未允许为此邮箱开始个人导入。",
   "mail.import.separate": "仅为此次导入提供登录凭据",
   "mail.import.person": "要导入邮件的成员",
   "mail.import.oldAddress": "原电子邮件地址",

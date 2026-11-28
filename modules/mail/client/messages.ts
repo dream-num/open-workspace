@@ -1,5 +1,9 @@
 // Mail's messages in English, their source (ICU MessageFormat).
 export default {
+  "mail.web.settings": "Mail settings",
+  "mail.import.personalTitle": "Import old mail",
+  "mail.import.toPersonal": "Import into {address}",
+  "mail.import.personalUnavailable": "Your organization does not allow new personal imports for this mailbox.",
   "mail.import.separate": "Use a sign-in for this import only",
   "mail.import.person": "Member whose mail is being imported",
   "mail.import.oldAddress": "Old email address",

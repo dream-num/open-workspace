@@ -5,7 +5,7 @@ import { describeSurface } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { SETUP_CONTEXT, runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
 /*
@@ -24,9 +24,9 @@ const ended = (run: RunView) => run.state === "done" || run.state === "failed" |
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** What the person has open now, as the envelope the server checks. */
-export async function captureContext(setup = false): Promise<ContextEnvelope> {
+export async function captureContext(setup?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now(), ...(setup ? { moduleId: "admin", surfaceId: "#/setup", providerId: SETUP_CONTEXT, resources: [] } : describeSurface()) };
+  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now(), ...(setup ? { moduleId: "admin", surfaceId: "#/setup", providerId: setup, resources: [] } : describeSurface()) };
 }
 
 /** A turn as it was kept, for a conversation opened from the history: its calls, then its answer. */
@@ -74,6 +74,7 @@ function apply(turn: Turn, event: RunEvent): Turn {
     case "run.finished":
       next.run.state = event.state;
       if (event.error) next.run.error = event.error;
+      if (event.identityProposal && next.run.context) next.run.context = { ...next.run.context, identityProposal: event.identityProposal };
       delete next.ask;
       break;
     default:
@@ -86,7 +87,7 @@ function apply(turn: Turn, event: RunEvent): Turn {
 export const running = (conversation: Conversation) => conversation.turns.find((turn) => !ended(turn.run));
 
 /** A setup conversation and the regular panel follow their own sessions, turns and decisions. */
-export function createConversationStore(mode: "regular" | "setup") {
+export function createConversationStore(mode: "regular" | "setup" | "identity") {
   const voiceOwner = Symbol(mode);
   let state: Conversation = { turns: [] };
   const listeners = new Set<() => void>();
@@ -123,7 +124,7 @@ export function createConversationStore(mode: "regular" | "setup") {
         if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
         update(runId, (current) => {
           const { ask: _ask, ...rest } = current;
-          return { ...rest, run: { ...current.run, state: run.state, ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
+          return { ...rest, run: { ...current.run, state: run.state, ...(run.context ? { context: run.context } : {}), ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
         });
       }, () => undefined);
     };
@@ -146,7 +147,8 @@ export function createConversationStore(mode: "regular" | "setup") {
         await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
         return;
       }
-      const setup = mode === "setup" || state.turns[0]?.run.context?.providerId === SETUP_CONTEXT;
+      const setup = setupContext(state.turns[0]?.run.context?.providerId)
+        ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const context = await captureContext(setup);
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...(state.session ? { session: state.session } : {}), context });
       set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0 }] });

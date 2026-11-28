@@ -10,7 +10,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import { administers } from "@open-workspace/core/organization";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
-  AUTONOMOUS_USE, SETUP_CONTEXT, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
+  AUTONOMOUS_USE, IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, endedStates, type RunTime, type TimeFrame, type CopilotRuns, type CurrentWork, type WorkSource, type PromptInput, type ResolvedContext, type RunAsk, type RunEvent, type RunState, type RunStep, type RunTarget, type RunView,
   type SessionSummary, type SessionView, type StartRun,
 } from "@open-workspace/copilot-contracts";
 import { agentCall, type AgentDecision } from "@open-workspace/server-core/agents";
@@ -25,7 +25,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import type { Profiles } from "./profile.ts";
-import { checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
+import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
 import { instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import { serverSkillsForRun, type Skills } from "./skills.ts";
@@ -141,6 +141,7 @@ interface Live {
   conversation?: true;
   /** Organization settings visible to the administrator in a setup conversation. */
   setup?: SetupSettings;
+  identityVersion?: number;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -804,6 +805,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   async function finish(live: Live, result: { answer: string; state: "done" | "failed" | "cancelled"; error?: string }) {
     const { record } = live;
     record.state = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
+    if (record.state === "done" && live.identityVersion !== undefined && live.answer?.given && record.context && "providerId" in record.context) {
+      const draft = identityProposal(live.answer.value, live.identityVersion);
+      if (draft) record.context.identityProposal = draft;
+    }
     record.answer = result.answer || answerOf(live);
     record.endedAt = now();
     if (result.error) record.error = result.error;
@@ -822,7 +827,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       await events?.publish(live.base, "copilot.run.ended", { run: record.id, session: record.session, state: record.state }, { subject: record.session });
     }).catch(() => save(live));
     live.ended = true;
-    emit(live, { type: "run.finished", state: live.record.state, ...(live.record.error ? { error: live.record.error } : {}) });
+    const proposal = live.record.context && "identityProposal" in live.record.context && live.record.context.identityProposal;
+    emit(live, { type: "run.finished", state: live.record.state, ...(proposal ? { identityProposal: proposal } : {}), ...(live.record.error ? { error: live.record.error } : {}) });
     setTimeout(() => lives.delete(runKey(record.workspace, record.id)), KEEP_MS).unref?.();
   }
 
@@ -892,18 +898,20 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // A retry can find the same task without mixing it with an ordinary conversation.
       if (input.session && /^(mention|own)-/.test(input.session)) throw new WorkspaceError("invalid_input", "This conversation is reserved for a task.");
       const sessionId = mention ? taskSession(mention) : input.session ?? randomUUID();
-      const setup = input.context?.providerId === SETUP_CONTEXT;
+      const setup = setupContext(input.context?.providerId);
+      const identity = setup === IDENTITY_CONTEXT;
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
-      if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
+      if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
+      else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];
       const target: RunTarget | undefined = main && { resource: main.ref, ...(main.name ? { name: main.name } : {}), ...(main.revision !== undefined ? { revision: main.revision } : {}) };
       const profile = await profiles.inEffect(context);
       // The time the prompt is read in, fixed now and kept with the run (G8).
       const timing = await timeOf(input, prompt, context, target);
       // The skills named with @ or given, then those whose line fits: text for the model, nothing more (WA6).
-      const chosen = connectorMention ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
+      const chosen = connectorMention || identity ? undefined : await options.skills?.forRun(context, prompt, input.skills ?? []).catch(() => undefined);
       const used = chosen?.used.length ? { skills: chosen.used } : {};
       const preferences = profile.items.instructions;
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
@@ -928,7 +936,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if (found && (mention || found.user !== context.actor.id)) throw new WorkspaceError("not_found", "There is no such conversation of yours.");
         const turns = found ? await store.runs(context.workspace, sessionId, context.actor.id) : [];
         const firstContext = turns[0]?.context;
-        if (turns.length && setup !== Boolean(firstContext && "providerId" in firstContext && firstContext.providerId === SETUP_CONTEXT))
+        if (turns.length && setup !== setupContext(firstContext && "providerId" in firstContext ? firstContext.providerId : undefined))
           throw new WorkspaceError("conflict", "Start a separate conversation for setup help.");
         if (turns.some((run) => !endedStates.includes(run.state))) throw new WorkspaceError("conflict", "Copilot is still answering in this conversation. Stop it or wait for it first.");
         const session: StoredSession = found ?? { id: sessionId, workspace: context.workspace, user: context.actor.id, title: prompt.replace(/\s+/g, " ").slice(0, 80), createdAt: at, updatedAt: at };
@@ -958,20 +966,26 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used });
       try {
         const { maxTurns } = await options.settings(context);
-        if (setup && resolved) {
+        if (setup === SETUP_CONTEXT && resolved) {
           live.setup = await readSetupSettings(registry, acting(live));
           resolved.viewState = { settings: live.setup };
         }
-        const tools = await toolsFor(live, resolved?.moduleId, setup ? setupTool : undefined);
+        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : undefined);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
         if (!setup && !mention && options.requests?.plan && administratorsOwnAgent(acting(live))) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
-        const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: connectorMention ? [] : await options.agents.remembered(context) } : undefined;
+        const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
+        if (identity && agent && earlier.length) {
+          live.identityVersion = agent.stored.version;
+          live.answer = { given: false };
+          tools.push(answerTool(live, identityAnswerSchema));
+        }
         const system = [
-          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention, setup),
+          instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
+          identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
           skillsBlock(chosen?.applied ?? [], context.actor.name),
-          serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
+          identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, acting(live), prompt)),
         ].filter(Boolean).join("\n\n");
         const exists = await repository.run(record.workspace, record.id);
         if (exists && connectorMention) await requireMentionAccess(mention.task, context, true);

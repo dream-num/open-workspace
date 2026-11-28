@@ -280,6 +280,7 @@
 .cp-skill-meta, .cp-skill-how { margin: 0; color: var(--ow-color-on-surface-variant); }
 .cp-skill-switch { display: inline-flex; align-items: center; gap: 8px; }
 .cp-skill-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(247px, 100%), 1fr)); gap: 12px; }
+.setup-step .cp-skill-cards { grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); }
 .cp-skill-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--ow-color-outline); border-radius: 12px; background: var(--ow-color-surface); }
 .cp-skill-card strong { font: var(--ow-font-weight-regular) 22px/28px var(--ow-font-family-display); }
 .cp-link { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); cursor: pointer; text-decoration: none; }
@@ -307,3 +308,6 @@
 .cp-setup-appearance { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
 .cp-setup-appearance .cp-face-controls { min-width: 0; }
 @media (max-width: 600px) { .cp-setup-appearance { grid-template-columns: minmax(0, 1fr); } }
+
+.cp-identity-talk { min-width: 0; overflow-wrap: anywhere; }
+.cp-identity-talk .setup-field input { min-width: 0; padding: 8px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }

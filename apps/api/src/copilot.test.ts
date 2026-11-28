@@ -884,3 +884,70 @@ copilotScenario("SUT-07: setup reads the organization's safe settings and a decl
   const outside = await server.mcp("tools/call", { name: "copilot_run_start", arguments: { prompt: "Open setup help", context: surface } });
   assert.equal(outside.result?.isError, true, "outside callers cannot open the administrator's in-person conversation");
 });
+
+copilotScenario("SUT-05: three introduction exchanges propose the person's identity before they confirm it", async (context, db) => {
+  const server = await localServer(context, db);
+  const surface = envelope("copilot", "copilot.setup.identity", [], { viewState: { password: "untrusted-introduction-field" } });
+  const start = (prompt: string, session?: string) => server.capability("copilot.run.start", { prompt, session, context: surface });
+  const original = (await server.capability("copilot.agent.get")).body;
+  assert.notEqual((await start("Introduce yourself")).status, 200);
+  await connect(server);
+  await script([
+    { text: "May I keep my name and character?" },
+    { toolCalls: [{ name: "give_answer", arguments: { name: "Juniper Grove", persona: "precise" } }] },
+    { text: "Would you like Juniper Grove, with a precise character?" }, { text: "I'm Juniper Grove, ready to help." },
+  ]);
+  const hello = await start("Introduce yourself");
+  assert.equal(hello.status, 200, JSON.stringify(hello.body));
+  const first = await until(server, hello.body.id, ended);
+  assert.equal(first.state, "done");
+  assert.equal(first.context.identityProposal, undefined);
+  const next = await start("Use Juniper Grove and a precise tone", first.session);
+  const second = await until(server, next.body.id, ended);
+  const draft = { name: "Juniper Grove", persona: "precise", expectedVersion: original.version };
+  assert.deepEqual(second.context.identityProposal, draft);
+  assert.equal((await server.capability("copilot.agent.get")).body.version, original.version);
+  const read = await server.mcp("tools/call", { name: "copilot_run_read", arguments: { id: second.id } });
+  assert.ok(!read.error && !read.result?.isError, JSON.stringify(read));
+  const fromMcp = read.result!.structuredContent ?? JSON.parse(read.result!.content![0].text);
+  assert.deepEqual(fromMcp.run.context.identityProposal, draft);
+  const memberName = original.label.split(" · ")[1].split("'s agent")[0];
+  assert.equal((await server.capability("copilot.agent.update", { ...draft, name: memberName })).status, 409);
+  const confirmed = await server.capability("copilot.agent.update", draft);
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.equal((await server.capability("copilot.agent.update", draft)).status, 409);
+  const last = await start("I confirmed the new name and character.", first.session);
+  const finished = await until(server, last.body.id, ended);
+  assert.equal(finished.state, "done");
+  assert.equal(finished.context.identityProposal, undefined);
+  assert.equal((await server.capability("copilot.session.read", { id: first.session })).body.turns.length, 3);
+  const requests = await asked();
+  const intro = requests.filter(request => JSON.stringify(request.messages).includes("first conversation with your administrator"));
+  assert.deepEqual(intro[0].tools, []);
+  assert.ok(intro.slice(1).every(request => request.tools.every(name => name === "give_answer")));
+  assert.ok(JSON.stringify(intro[0].messages[0]).includes(original.name));
+  assert.ok(JSON.stringify(intro.at(-1)!.messages[0]).includes("Juniper Grove"));
+  assert.ok(!JSON.stringify(intro).includes("untrusted-introduction-field"));
+  const outside = await server.mcp("tools/call", { name: "copilot_run_start", arguments: { prompt: "Introduce yourself", context: surface } });
+  assert.equal(outside.result?.isError, true);
+  assert.equal((await server.capability("copilot.run.start", { prompt: "Continue in setup help", session: first.session, context: envelope("admin", "admin.setup", []) })).status, 409);
+});
+
+copilotScenario("SUT-05: a member cannot enter the administrator's introduction or read its turns", async (context, db) => {
+  const { person, capability, database } = await accountsServer(context, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_MODULES: MODULES });
+  await database.accounts.addAdministrator("ada@example.com", Date.now());
+  const owner = await person("ada", "owner");
+  await database.accounts.claimAdministrator("ada@example.com", "ada");
+  const member = await person("grace", "member");
+  const admin = { capability: (id: string, input: object = {}) => capability(id, input, owner) };
+  await connect(admin);
+  const input = { prompt: "Introduce yourself.", context: envelope("copilot", "copilot.setup.identity", []) };
+  const denied = await capability("copilot.run.start", input, member);
+  assert.equal(denied.status, 403, JSON.stringify(denied.body));
+  await script([{ text: "I'm Ada's agent." }]);
+  const started = await admin.capability("copilot.run.start", input);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  await until(admin, started.body.id, ended);
+  assert.equal((await capability("copilot.run.read", { id: started.body.id }, member)).status, 404);
+  assert.equal((await capability("copilot.session.read", { id: started.body.session }, member)).status, 404);
+});

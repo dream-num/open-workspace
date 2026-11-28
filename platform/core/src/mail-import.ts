@@ -1,0 +1,55 @@
+import type { JsonSchema } from "./capability.ts";
+
+/** E8. The Mail module and its optional worker exchange only these states, counters and safe failure codes. */
+export const mailImportStates = ["ready", "running", "stopped", "complete", "failed", "ended"] as const;
+export const mailImportReasons = ["source_unavailable", "target_unavailable", "reconnect", "disk_full", "ambiguous", "interrupted", "worker_unavailable", "copy_failed"] as const;
+export type MailImportState = (typeof mailImportStates)[number];
+export type MailImportReason = (typeof mailImportReasons)[number];
+
+export interface ImportFolder {
+  folder: string;
+  source: number;
+  target: number;
+  copied: number;
+  skipped: number;
+  failed: number;
+}
+export interface MailImportView {
+  id: string;
+  source: string;
+  target: string;
+  state: MailImportState;
+  revision: number;
+  folders: ImportFolder[];
+  /** Populated only after a run has actually contacted both sides. */
+  task?: string;
+  reason?: MailImportReason;
+  failures: { folder: string; uid: number; size: number; reason: MailImportReason }[];
+}
+
+const text: JsonSchema = { type: "string", minLength: 1 };
+const count: JsonSchema = { type: "integer", minimum: 0 };
+const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
+export const mailImportViewSchema: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id", "source", "target", "state", "revision", "folders", "failures"],
+  properties: {
+    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, task: text, reason,
+    folders: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "source", "target", "copied", "skipped", "failed"],
+      properties: { folder: text, source: count, target: count, copied: count, skipped: count, failed: count } } },
+    failures: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "uid", "size", "reason"],
+      properties: { folder: text, uid: { type: "integer", minimum: 1 }, size: count, reason } } },
+  },
+};
+
+/** The source mailbox is an existing sealed Mail binding. An administrator may only request a target on the organization's instance. */
+export const mailImportCreateInput: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id", "sourceOwner", "source", "target"], properties: {
+    id: { type: "string", format: "uuid" }, sourceOwner: text, source: { type: "string", format: "email" }, target: { type: "string", format: "email" },
+  },
+};
+export const mailImportIdInput: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } },
+};
+export const mailImportChangeInput: JsonSchema = {
+  type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id: { type: "string", format: "uuid" }, revision: count },
+};

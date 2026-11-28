@@ -9,8 +9,9 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { ruleActorId, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
+import { ruleActorId, type ChatForwardDispatch, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
@@ -34,6 +35,8 @@ import chinese from "./messages.zh-CN.ts";
 
 export interface ChatTargetServices extends ChatPlatformServices {
   targets: ChatTargetRepository;
+  forward?(): ChatForwardDispatch | undefined;
+  audit?: AuditRepository;
   sender: ChatPlatformSender;
   transport: GuardedOutsideTransport;
   tasks: Tasks;
@@ -247,16 +250,44 @@ export function chatTargets(chat: ChatTargetServices) {
    * never sends.
    */
   tasks.define({ kind: targetSendTask, queue: OUTSIDE_QUEUE, description: "Send a text to a chat target through its webhook or its app.",
-    async run(input: Partial<QueuedText>, { context }) {
-      const { id, text, use } = input;
+    async run(input: Partial<QueuedText>, { context, task, checkpoint, saveCheckpoint }) {
+      const { id, use } = input;
+      let text = input.text;
       if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
+      const review = use.review, delivery = use.delivery;
+      async function finish(result: TargetSent) {
+        if (review && delivery && chat.audit) {
+          await chat.audit.add({ id: `chat-forward-result:${delivery}`, workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel,
+            capability: "chat.message.forward", outcome: result.sent ? "done" : result.why === "not_allowed" ? "forbidden" : "unavailable",
+            requestId: context.requestId, correlationId: context.correlationId, operationId: review.operation, taskId: task.id,
+            operation: { parent: { workspace: context.workspace, type: "chat.conversation", id: review.conversation },
+              resource: { workspace: context.workspace, type: "chat.message", id: review.message }, recipients: [`outside:${id}`],
+              ending: result.sent ? "sent" : result.why, forwardedFiles: review.files } }, { ifAbsent: true });
+        }
+        return result;
+      }
+      // A webhook has no way to look up a lost answer. After a worker dies in flight, do not post a second copy.
+      const prior = checkpoint as { delivery?: string; result?: TargetSent } | undefined;
+      if (delivery && prior?.delivery === delivery) return finish(prior.result ?? failure("unknown"));
       const row = await targets.get(context.workspace, id);
-      if (!row) return failure("removed");
-      if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return failure("not_allowed");
-      if (!await usable(row)) return failure(row.tested?.why === "removed" ? "removed" : "connection_off");
+      if (!row) return finish(failure("removed"));
+      if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return finish(failure("not_allowed"));
+      if (!await usable(row)) return finish(failure(row.tested?.why === "removed" ? "removed" : "connection_off"));
+      if (delivery) {
+        if (!review) return finish(failure("not_allowed"));
+        const verified = await chat.forward?.()?.resolve(context, id, review);
+        if (!verified) return finish(failure("not_allowed"));
+        text = verified.text;
+        await saveCheckpoint({ delivery });
+      }
       const result = await send(context, row, text);
-      if (!result.sent && result.why === "rate_limited") throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
-      return result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
+      if (!result.sent && result.why === "rate_limited") {
+        if (delivery) await saveCheckpoint({});
+        throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
+      }
+      const receipt: TargetSent = result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
+      if (delivery) await saveCheckpoint({ delivery, result: receipt });
+      return finish(receipt);
     },
   });
 
@@ -445,7 +476,7 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       const queued: QueuedSend[] = [];
       for (const found of await allowed(context, ids, use)) {
-        const payload: QueuedText = { id: found.id, text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery } : {}) } };
+        const payload: QueuedText = { id: found.id, text: use.delivery ? "" : text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery, review: use.review } : {}) } };
         queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `forward:${use.delivery}` } : {})).id });
       }
       return queued;

@@ -991,6 +991,7 @@ export function createChat(deps: ChatDeps) {
       const { conversation, member } = await within(context, input.conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
+      if (id.startsWith("fwd-") && !forwardedAudience) throw new WorkspaceError("invalid_input", "That message id is reserved for forwarding.");
       const existing = await repository.message(context.workspace, id);
       if (existing) {
         if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");

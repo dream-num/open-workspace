@@ -4,7 +4,7 @@ import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/m
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CHAT_POSTS, type ChatPostTarget } from "@open-workspace/server-core/chat-posts";
-import { CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
+import { CHAT_FORWARD_DISPATCH, CHAT_TARGETS } from "@open-workspace/server-core/chat-targets";
 import { MENTION_TASKS } from "@open-workspace/server-core/mention-tasks";
 import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -45,7 +45,7 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_POSTS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
+    provides: [CHAT_POSTS, CHAT_FORWARD_DISPATCH], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [CAPABILITIES, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, DOCUMENTS, AUTHORIZATION, EVENTS, CALLS, PASSAGE_SOURCES, MODELS, SERVER_SKILLS, CHAT_TARGETS],
     configuration: chatSettings, events: [...chatEvents, mentionCreatedEvent("chat", CONVERSATION)],
     // What a posted message says for certain, for the knowledge graph (KNO-020): who wrote it and where. Taken from
     // the message, so only those who read it in Chat are shown it, and it leaves the graph with the message.
@@ -111,6 +111,7 @@ export const chat: ServerModule = {
     // Outside targets come from the identity module's connections once they have them (BR2); until then none.
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
     const forward = chatForwarding({ chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
+    services.provide(CHAT_FORWARD_DISPATCH, { resolve: forward.resolveDispatch });
     const calls = rtc && chatCalls({ chat: service, repository, calls: rtc, guestsAllowed: settings.guestsAllowed, events });
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider));

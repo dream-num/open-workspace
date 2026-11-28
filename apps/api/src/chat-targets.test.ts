@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
+import type { ForwardPreview, ForwardReceipt } from "@open-workspace/chat-contracts";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { chatPlatformCapabilities as installations } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
@@ -50,6 +51,7 @@ async function homeserver(context: TestContext) {
 function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
+  const slackTexts: string[] = [];
   let inChannel = true, scoped = true;
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
     // A Slack Connect channel, and a channel of another team, which a link to this workspace's address name may still reach.
@@ -68,7 +70,10 @@ function platforms() {
         return answer(200, channel ? { ok: true, channel } : { ok: false, error: "channel_not_found" });
       }
       if (method === "conversations.list") return answer(200, { ok: true, channels });
-      if (method === "chat.postMessage") return answer(200, inChannel ? { ok: true, ts: "1800000000.000100" } : { ok: false, error: "not_in_channel" });
+      if (method === "chat.postMessage") {
+        if (inChannel) slackTexts.push(JSON.parse(body).text);
+        return answer(200, inChannel ? { ok: true, ts: "1800000000.000100" } : { ok: false, error: "not_in_channel" });
+      }
       return answer(404);
     }
     posts.push({ url, body: JSON.parse(body) });
@@ -86,7 +91,7 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
+  return { transport, removed, posts, slackTexts, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
@@ -261,6 +266,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const narrowed = await ok<AdministeredTarget>(ops.update.id, { id: board.id, audience: { who: "groups", groups: ["sales"] } });
       assert.deepEqual(narrowed.audience, { who: "groups", groups: ["sales"] });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales-board"));
+      // BAT-01/08: choose a named Slack app and a signed Feishu webhook alongside native people. No model is installed.
+      stand.joinChannel();
+      const graceRoom = await ok<{ id: string }>("chat.conversation.self", {}, grace);
+      const file = await ws.call("POST", "/workspace-api/files", { kind: "doc", name: "Quarterly figures", parentId: null }, grace);
+      assert.equal(file.status, 201);
+      const message = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: "A reviewed message", files: [file.body.id] }, grace);
+      const destinations = (await ok<{ results: Recipient[] }>("chat.recipient.search", { query: "sales", kinds: ["target"] }, grace)).results;
+      const outsideRef = (name: string) => ({ recipient: { kind: "target", id: destinations.find(item => item.name === name)!.id } });
+      const input = { conversation: graceRoom.id, message: message.id, note: "For this quarter", recipients: [
+        { recipient: { kind: "me" } }, { recipient: { kind: "member", id: "bob" } }, outsideRef("Univer Slack · #sales"), outsideRef("Feishu · Sales"),
+      ] };
+      const preview = await ok<ForwardPreview>("chat.forward.preview", input, grace);
+      assert.deepEqual(preview.destinations.map(entry => entry.files[0].allCanOpen), [true, false, false, false]);
+      assert.ok(preview.destinations.every(entry => !entry.refusal && entry.files[0].mode === "link" && entry.text.includes(entry.files[0].url!)));
+      const approved = { ...input, operation: "quarterly-forward", preview: preview.preview };
+      const receipt = await ok<ForwardReceipt>("chat.message.forward", approved, grace);
+      const repeated = await mcp("tools/call", { name: toolName("chat.message.forward"), arguments: approved }, grace);
+      assert.equal(repeated.body.result.isError, undefined, JSON.stringify(repeated.body.result));
+      assert.deepEqual(JSON.parse(repeated.body.result.content[0].text), receipt);
+      assert.deepEqual(receipt.deliveries.map(entry => entry.state), ["sent", "sent", "queued", "queued"]);
+      const flush = async () => { await tasks.tick(); await tasks.idle(); };
+      await flush();
+      for (const delivery of receipt.deliveries.slice(2)) assert.deepEqual((await tasks.get(delivery.task!))?.output, { sent: true });
+      assert.equal(stand.slackTexts.filter(text => text.includes("For this quarter")).length, 1);
+      assert.equal(stand.posts.filter(post => post.url === webhookAddresses.feishu && JSON.stringify(post.body).includes("For this quarter")).length, 1);
+      const forwardAudit = await database.work.audit.list({ workspace: "default", limit: 300 });
+      const final = forwardAudit.filter(row => row.operationId === approved.operation && row.operation?.ending === "sent");
+      assert.equal(new Set(final.flatMap(row => row.operation?.recipients ?? [])).size, 4);
+      assert.ok(final.every(row => row.operation!.forwardedFiles?.[0].mode === "link"));
+      // If the original is removed while delivery waits, the worker never sends its old text.
+      const changed = { ...input, recipients: [outsideRef("Univer Slack · #sales")] };
+      const held = await ok<ForwardPreview>("chat.forward.preview", changed, grace);
+      const waiting = await ok<ForwardReceipt>("chat.message.forward", { ...changed, preview: held.preview, operation: "withdraw-forward" }, grace);
+      await ok("chat.message.remove", { conversation: graceRoom.id, message: message.id }, grace);
+      await flush();
+      assert.equal(((await tasks.get(waiting.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.slackTexts.filter(text => text.includes("For this quarter")).length, 1);
       // An installation turned off takes its targets out of the picker.
       await ok(installations.update.id, { id: installation, state: "off" });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales"));

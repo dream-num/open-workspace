@@ -156,7 +156,14 @@ jobs:
         with:
           name: server-install
       - name: Attach the qualified npm server tarball to the release
-        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$TAG" ./open-workspace-server-*.tgz
+        shell: bash
+        run: |
+          set -- open-workspace-server-*.tgz
+          test "$#" -eq 1
+          test -f "$1"
+          if gh release upload --repo "$GITHUB_REPOSITORY" -- "$TAG" "$1"; then exit 0; fi
+          # A retry may find the first upload already completed. Keep that asset and verify every byte.
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "$1" --output - -- "$TAG" | cmp "$1" -
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}

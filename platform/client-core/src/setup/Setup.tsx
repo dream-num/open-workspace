@@ -100,7 +100,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     body = <p role="status">{t("workspace.setup.opening")}</p>;
   } else if (!shown) {
     const waiting = view.steps.filter((step) => step.state === "later" || step.state === "todo").length;
-    body = <section className="setup-step setup-finished">
+    body = <section className="setup-step">
       <h1>{t("workspace.setup.finishedTitle")}</h1>
       <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
       <div className="setup-actions"><button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button></div>

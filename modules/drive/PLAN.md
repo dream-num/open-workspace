@@ -77,6 +77,13 @@ Needs: N1, W11.
 
 Proves: an upload broken off at half goes on from there, in `server/uploads.test.ts` and, through HTTP and MCP on both databases and both stores, in `apps/api/src/uploads.test.ts`; on the page in `tests/uploads.spec.ts`.
 
+## FR3: The first-day files
+
+- [x] Describe durable per-person sample ownership and the live checklist in the [Drive design](DESIGN.md#first-day-samples-fr3).
+- [ ] Settle the sample-set operations shared by the first-day page and programs, and exercise their contract.
+- [ ] Provision and withdraw the marked Docs guide and Sheets checklist without a model. Cover retries, ownership and removal on both databases.
+- [ ] Refresh the same sheet from the caller's current setup list. Exercise the installed browser and HTTP/MCP paths in SUT-10 with a real setup-state change.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

@@ -11,6 +11,8 @@ import { loadMediaDevice } from "./call/device";
 import { audioConstraints, canShareScreen, capture, captureSource, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
 import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaState } from "./call/local";
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
+import { createNoisePreference, type NoisePreference, type OpenMicrophone } from "./call/noise";
+import { NoiseCancellation } from "./NoiseCancellation";
 import { Avatar, MEET_EVENTS, type MeetingView } from "./common";
 import { go } from "./Meet";
 import { AttendanceControl } from "./Attendance";
@@ -117,13 +119,14 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   }, [call, endpointId, kind, id, phone]);
   const media = useCallMedia(ended ? undefined : joined, rejoin, refresh);
   // What this device captures for the call (call/local.ts): opened by this person's own act, and closed with the call.
+  const [noise] = useState(() => createNoisePreference());
   const onPhone = useRef(phone);
   onPhone.current = phone;
   // The call's rules as the call itself answers them, which every change of the call brings up to date.
   const rules = useRef<CallAction[] | undefined>(undefined);
   rules.current = snapshot?.you.actions;
   const [local] = useState(() => createLocalMedia({
-    capture: (source, choice) => captureSource(source, choice, onPhone.current),
+    capture: (source, choice) => captureSource(source, choice, onPhone.current, noise.state().preferred),
     allowed: (source) => rules.current?.includes(actionOfSource(source)),
   }));
   const own = useSyncExternalStore<LocalMediaState>(local.subscribe, local.state, local.state);
@@ -154,7 +157,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   if (!joined) {
     if (kind === "call" || joining) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
     // Joining with the microphone or the camera turned on is the act that opens them in the call (RTC-010).
-    return <GreenRoom meeting={meeting} phone={phone} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
+    return <GreenRoom meeting={meeting} phone={phone} noise={noise} onJoin={(on, choice) => { local.join(on, choice); void enter(); }}/>;
   }
   if (joined.admission.outcome === "wait") return <div className="me"><h1>{t("meet.wait.asking")}</h1><p>{t("meet.wait.text")}</p>
     {problem && <p role="alert">{problem}</p>}<button type="button" className="me-home" onClick={() => void leave()}>{t("meet.wait.cancel")}</button></div>;
@@ -181,7 +184,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     const button = toggleButton(source);
     // On a phone the camera turns instead, and a phone's browser offers no choice of speaker: no settings half there.
     if (phone) return button;
-    return <DeviceGroup source={source} devices={devices} chosen={own.chosen} why={notice ? t(notice) : undefined} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
+    const audioSetting = source === "microphone" && <NoiseCancellation preference={noise} track={own.tracks.microphone} replace={local.replaceMicrophone} busy={own.busy.includes("microphone")} menu/>;
+    return <DeviceGroup audioSetting={audioSetting} source={source} devices={devices} chosen={own.chosen} why={notice ? t(notice) : undefined} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
   };
   const toggleButton = (source: "microphone" | "camera") => {
     const on = own[source] === "on";
@@ -344,10 +348,10 @@ const canChooseSpeaker = () => typeof HTMLMediaElement !== "undefined" && "setSi
  * The microphone or the camera with its settings half: a menu of the devices to switch to in the call, and, beside the
  * microphone, the speakers (docs/ui/meet.md, Control bar). Choosing one is the person's own act (RTC-010).
  */
-function DeviceGroup({ source, devices, chosen, why, onChoose, children }: {
+function DeviceGroup({ source, devices, chosen, why, onChoose, children, audioSetting }: {
   source: "microphone" | "camera"; devices: Devices; chosen: LocalMediaState["chosen"];
   /** Why the devices cannot be chosen now: the call carries no media. */
-  why?: string;
+  why?: string; audioSetting?: ReactNode;
   onChoose(kind: "microphone" | "camera" | "speaker", id: string): void; children: ReactNode;
 }) {
   const t = useT();
@@ -379,12 +383,14 @@ function DeviceGroup({ source, devices, chosen, why, onChoose, children }: {
     {open && <div className="mc-menu" role="menu" aria-label={label}>
       {source === "microphone" ? list("microphone", devices.microphones) : list("camera", devices.cameras)}
       {source === "microphone" && canChooseSpeaker() && list("speaker", devices.speakers)}
+      {audioSetting}
     </div>}
   </div>;
 }
 
 function usePreviewDevice(constraints?: MediaStreamConstraints) {
   const [device, setDevice] = useState<{ stream?: MediaStream; problem?: DeviceProblem }>({});
+  const inUse = useRef<MediaStream | undefined>(undefined);
   useEffect(() => {
     let active = true;
     let stream: MediaStream | undefined;
@@ -394,15 +400,29 @@ function usePreviewDevice(constraints?: MediaStreamConstraints) {
         result.stream?.getTracks().forEach(track => track.stop());
         return;
       }
-      stream = result.stream;
+      inUse.current = stream = result.stream;
       setDevice(result);
     });
     return () => {
       active = false;
+      inUse.current = undefined;
       stream?.getTracks().forEach(track => track.stop());
     };
   }, [constraints]);
-  return device;
+  async function replaceMicrophone(before: MediaStreamTrack, open: OpenMicrophone) {
+    const { stream } = device;
+    const current = () => !!stream && inUse.current === stream && stream.getAudioTracks().includes(before);
+    if (!stream || !current() || before.readyState === "ended") return;
+    before.stop();
+    const next = await open(current);
+    if (!current()) { next?.stop(); return; }
+    stream.removeTrack(before);
+    if (!next) { setDevice({ problem: "failed" }); return; }
+    stream.addTrack(next);
+    setDevice({ stream });
+    return next;
+  }
+  return { ...device, replaceMicrophone };
 }
 
 /** Capture can be suspended while a phone is in the background, or end when the device is lost. */
@@ -424,8 +444,8 @@ function useTrackState(track?: MediaStreamTrack) {
 }
 
 /** Before joining: one's own preview, the devices, who is there, and the button to join or to ask (RTC-010). */
-function GreenRoom({ meeting, phone, onJoin }: {
-  meeting?: MeetingView; phone: boolean;
+function GreenRoom({ meeting, phone, onJoin, noise }: {
+  meeting?: MeetingView; phone: boolean; noise: NoisePreference;
   /** What is turned on at the moment of joining, and the devices chosen. */
   onJoin(on: { microphone: boolean; camera: boolean }, choice: LocalChoice): void;
 }) {
@@ -441,7 +461,7 @@ function GreenRoom({ meeting, phone, onJoin }: {
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const view = useRef<HTMLVideoElement>(null);
   const micPreview = usePreviewDevice(useMemo(() =>
-    audio ? { audio: audioConstraints(microphone) } : undefined, [audio, microphone]));
+    audio ? { audio: audioConstraints(microphone, noise.state().preferred) } : undefined, [audio, microphone, noise]));
   const cameraPreview = usePreviewDevice(useMemo(() =>
     video ? { video: videoConstraints(camera, phone ? facing : undefined) } : undefined, [video, camera, phone, facing]));
   const micState = useTrackState(micPreview.stream?.getAudioTracks()[0]);
@@ -487,6 +507,7 @@ function GreenRoom({ meeting, phone, onJoin }: {
         </div>
       </div>
       {micNotice && <p role="status">{micNotice}</p>}
+      <NoiseCancellation preference={noise} track={micPreview.stream?.getAudioTracks()[0]} replace={micPreview.replaceMicrophone} busy={audio && !micPreview.stream && !micPreview.problem}/>
       {!phone && <div className="mg-devices">
         <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={(event) => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
           {devices.microphones.length ? devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>) : <option value="">{t("meet.device.missing")}</option>}

@@ -170,9 +170,9 @@
 .mc-button:hover:not(:disabled), .mc-round:hover:not(:disabled) { background: #4a4e51; }
 .mc-button.off { background: #ea4335; color: #fff; }
 /* The audio and video groups: an 88×48 "^" settings half on #282a2c, the 48×48 control joined at its right end (docs/ui/meet.md, Control bar). */
-.mc-group { position: relative; width: 88px; height: 48px; }
+.mc-group { position: relative; width: 88px; height: 48px; border-radius: 24px; background: #282a2c; }
 .mc-group > .mc-button { position: absolute; top: 0; right: 0; width: 48px; border-radius: 24px; }
-.mc-settings { display: flex; align-items: center; width: 88px; height: 48px; padding: 0 0 0 10px; border: 0; border-radius: 24px; background: #282a2c; color: #e3e3e3; }
+.mc-settings { display: flex; align-items: center; width: 40px; height: 48px; padding: 0 0 0 10px; border: 0; border-radius: 24px 0 0 24px; background: #282a2c; color: #e3e3e3; }
 .mc-settings:hover:not(:disabled) { background: #3c4043; }
 .mc-menu { position: absolute; bottom: 56px; left: 0; z-index: 3; min-width: 280px; max-width: 360px; padding: 8px 0; border-radius: 12px; background: #1e1f20; color: #e3e3e3; box-shadow: 0 4px 8px 3px rgba(0, 0, 0, .15), 0 1px 3px rgba(0, 0, 0, .3); }
 .mc-menu h3 { margin: 0; padding: 8px 16px 4px; font-size: 12px; font-weight: 500; line-height: 16px; color: #c4c7c5; }
@@ -300,3 +300,8 @@
 .mr-player { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
 audio.mr-player { background: transparent; }
 .mr-file .mr-action { display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; padding: 0 24px; text-decoration: none; }
+
+.meet-noise label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.meet-noise input { width: 18px; height: 18px; }
+.meet-noise span { display: block; font-size: 13px; }
+.mc-menu .meet-noise { padding: 0 16px; }

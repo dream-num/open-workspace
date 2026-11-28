@@ -115,4 +115,6 @@ At a 1440 × 900 desktop viewport, the transcript occupies the recording player'
 
 A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).
 
+An editor can revise one point and download the current draft as Markdown. In production desktop Chrome on both databases, the downloaded file retained the cited recording interval and showed typed markup as literal text. Reopening the recording showed the saved edit.
+
 Google Meet saves the notes in a Google document and can share it according to the organizer's settings. The workspace currently displays a private structured draft on the recording page. A visual measurement of Google's post-meeting notes document remains open. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)

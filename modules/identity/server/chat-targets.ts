@@ -9,8 +9,9 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
+import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
-import { ruleActorId, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
+import { ruleActorId, type ChatForwardDispatch, type ChatForwardFile, type ChatForwardReview, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
 import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
@@ -34,6 +35,8 @@ import chinese from "./messages.zh-CN.ts";
 
 export interface ChatTargetServices extends ChatPlatformServices {
   targets: ChatTargetRepository;
+  forward?(): ChatForwardDispatch | undefined;
+  audit?: AuditRepository;
   sender: ChatPlatformSender;
   transport: GuardedOutsideTransport;
   tasks: Tasks;
@@ -234,6 +237,38 @@ export function chatTargets(chat: ChatTargetServices) {
     }
   }
 
+  async function sendFiles(as: ExecutionContext, row: StoredTarget, review: ChatForwardReview, text: string, files: ChatForwardFile[]): Promise<TargetSent> {
+    const api = platforms.get(row.platform)?.conversations?.files;
+    const installation = row.installation && await repository.installation(as.workspace, row.installation);
+    if (!api || !installation || !row.conversation || installation.state !== "active") return failure("connection_off");
+    const staged: { id: string; title: string }[] = [];
+    try {
+      for (const file of files) {
+        const slot = await sender.ask(installation, api.begin(file.name, file.size), api.slot);
+        if ("kind" in slot) return failure("unknown");
+        if ("failed" in slot) return failure(targetFailureOf(slot.failed));
+        const uploaded = await transport({ method: "POST", url: slot.url, headers: { "content-type": "application/octet-stream" }, body: "",
+          upload: { size: file.size, sha256: file.sha256, bytes: await file.open() }, timeoutMs: ATTEMPT_TIMEOUT });
+        if (uploaded.status !== 200) return failure(uploaded.status === 429 ? "rate_limited" : "unreachable");
+        staged.push({ id: slot.id, title: file.name });
+      }
+      // Only completion shares the files. A target edit, lost role or revoked Drive permission while uploading stops here.
+      const current = await targets.get(as.workspace, row.id);
+      const roles = await chat.memberships?.roles?.(as.workspace, [as.actor.id]);
+      const role = roles?.get(as.actor.id);
+      if (!current || current.updatedAt !== row.updatedAt || !role || role === "guest" || !await usable(current)) return failure("not_allowed");
+      const ready = await chat.forward?.()?.resolve({ ...as, role }, row.id, review);
+      if (!ready || ready.text !== text || ready.files?.length !== files.length) return failure("not_allowed");
+      const live = await repository.installation(as.workspace, installation.id);
+      if (!live || live.state !== "active") return failure("connection_off");
+      const result = await sender.ask(live, api.complete(row.conversation, staged, text), api.completed);
+      return "kind" in result ? failure("unknown") : "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true };
+    } catch (error) {
+      if (error instanceof RetryLater || error instanceof WorkspaceError && error.code === "rate_limited") return failure("rate_limited");
+      return failure("unreachable");
+    }
+  }
+
   function testText(as: ExecutionContext, row: StoredTarget) {
     const catalog: Record<string, string> = as.localization?.uiLocale === "zh-CN" ? chinese : english;
     return (catalog["identity.platformTarget.test"] ?? english["identity.platformTarget.test"]).replace("{target}", targetName(displayOf(row)));
@@ -247,16 +282,47 @@ export function chatTargets(chat: ChatTargetServices) {
    * never sends.
    */
   tasks.define({ kind: targetSendTask, queue: OUTSIDE_QUEUE, description: "Send a text to a chat target through its webhook or its app.",
-    async run(input: Partial<QueuedText>, { context }) {
-      const { id, text, use } = input;
+    async run(input: Partial<QueuedText>, { context, task, checkpoint, saveCheckpoint }) {
+      const { id, use } = input;
+      let text = input.text;
       if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
+      const review = use.review, delivery = use.delivery;
+      async function finish(result: TargetSent) {
+        if (review && delivery && chat.audit) {
+          await chat.audit.add({ id: `chat-forward-result:${delivery}`, workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel,
+            capability: "chat.message.forward", outcome: result.sent ? "done" : result.why === "not_allowed" ? "forbidden" : "unavailable",
+            requestId: context.requestId, correlationId: context.correlationId, operationId: review.operation, taskId: task.id,
+            operation: { parent: { workspace: context.workspace, type: "chat.conversation", id: review.conversation },
+              resource: { workspace: context.workspace, type: "chat.message", id: review.message }, recipients: [`outside:${id}`],
+              ending: result.sent ? "sent" : result.why, forwardedFiles: review.files } }, { ifAbsent: true });
+        }
+        return result;
+      }
+      // A webhook has no way to look up a lost answer. After a worker dies in flight, do not post a second copy.
+      const prior = checkpoint as { delivery?: string; result?: TargetSent } | undefined;
+      if (delivery && prior?.delivery === delivery) return finish(prior.result ?? failure("unknown"));
       const row = await targets.get(context.workspace, id);
-      if (!row) return failure("removed");
-      if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return failure("not_allowed");
-      if (!await usable(row)) return failure(row.tested?.why === "removed" ? "removed" : "connection_off");
-      const result = await send(context, row, text);
-      if (!result.sent && result.why === "rate_limited") throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
-      return result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
+      if (!row) return finish(failure("removed"));
+      if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return finish(failure("not_allowed"));
+      if (!await usable(row)) return finish(failure(row.tested?.why === "removed" ? "removed" : "connection_off"));
+      let files: ChatForwardFile[] | undefined;
+      if (delivery) {
+        if (!review) return finish(failure("not_allowed"));
+        const verified = await chat.forward?.()?.resolve(context, id, review);
+        if (!verified) return finish(failure("not_allowed"));
+        text = verified.text;
+        files = verified.files;
+        await saveCheckpoint({ delivery });
+      }
+      const result: TargetSent & { retryAfterMs?: number } = files?.length && review
+        ? await sendFiles(context, row, review, text, files) : await send(context, row, text);
+      if (!result.sent && result.why === "rate_limited") {
+        if (delivery) await saveCheckpoint({});
+        throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
+      }
+      const receipt: TargetSent = result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
+      if (delivery) await saveCheckpoint({ delivery, result: receipt });
+      return finish(receipt);
     },
   });
 
@@ -416,6 +482,11 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
+    fits(target, text) {
+      const connector = target.connection === "webhook" ? platforms.webhook(target.platform) : platforms.get(target.platform)?.conversations;
+      // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
+      return connector?.fits?.(text) ?? (connector !== undefined && target.connection !== "webhook");
+    },
     async mine() {
       // "Me on <platform>" needs a platform whose app writes to one person and the person's linked account there; no
       // connector here declares direct messages for targets yet.
@@ -445,8 +516,8 @@ export function chatTargets(chat: ChatTargetServices) {
       }
       const queued: QueuedSend[] = [];
       for (const found of await allowed(context, ids, use)) {
-        const payload: QueuedText = { id: found.id, text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}) } };
-        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context)).id });
+        const payload: QueuedText = { id: found.id, text: use.delivery ? "" : text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}), ...(use.delivery ? { delivery: use.delivery, review: use.review } : {}) } };
+        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context, use.delivery ? { idempotencyKey: `forward:${use.delivery}` } : {})).id });
       }
       return queued;
     },
@@ -454,10 +525,14 @@ export function chatTargets(chat: ChatTargetServices) {
   async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
     if (context.role === "guest") return [];
     const groups = groupsOf(context);
-    const found: ChatTarget[] = [];
+    const found: (ChatTarget & { routingVersion: string })[] = [];
     for (const id of new Set(ids)) {
       const row = await targets.get(context.workspace, id);
-      if (row && await mayUse(context, row, use, groups) && await usable(row)) found.push(target(row));
+      if (row && await mayUse(context, row, use, groups) && await usable(row)) {
+        // Administrators may replace a webhook under the same public name and target id. Bind a preview to its actual route.
+        const routingVersion = digest(JSON.stringify([row.platform, row.connection, row.installation, row.conversation, row.addressKey]));
+        found.push({ ...target(row), routingVersion });
+      }
     }
     return found;
   }

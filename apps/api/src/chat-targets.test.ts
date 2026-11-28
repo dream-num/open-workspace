@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
@@ -16,6 +16,9 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
 import { accountsServer, type Headers } from "./testing.ts";
+
+interface ForwardPreview { preview: string; destinations: { refusal?: string; text: string; files: { id: string; name: string; url?: string; mode: string; allCanOpen: boolean }[] }[] }
+interface ForwardReceipt { deliveries: { state: string; task?: string; message?: string }[] }
 
 /*
  * BAT-04 and BRG-001 to BRG-006 through HTTP and MCP on both databases, with a stand-in for each platform's webhook
@@ -50,17 +53,40 @@ async function homeserver(context: TestContext) {
 function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
+  const slackTexts: string[] = [];
+  const uploads: Buffer[] = [];
+  const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
+  let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
   const channels = [{ id: "C0SALES01", name: "sales" }, { id: "C0SUPPORT", name: "support" }, { id: "G0BOARD01", name: "sales-board" },
     // A Slack Connect channel, and a channel of another team, which a link to this workspace's address name may still reach.
     { id: "C0PARTNER", name: "sales-partners", is_ext_shared: true }, { id: "C0ELSEWHR", name: "elsewhere", context_team_id: "T0OTHER" }]
     .map(channel => ({ context_team_id: "T0UNIVER", is_ext_shared: false, ...channel }));
   const answer = (status: number, body: unknown = "") => Promise.resolve({ status, body: typeof body === "string" ? body : JSON.stringify(body) });
-  const transport: GuardedOutsideTransport = async ({ url, body, headers }) => {
+  const transport: GuardedOutsideTransport = async ({ url, body, headers, upload }) => {
     const address = new URL(url);
+    if (address.hostname === "files.slack.com") {
+      assert.equal(headers.authorization, undefined);
+      assert.ok(upload);
+      const chunks: Uint8Array[] = [];
+      for await (const bytes of upload.bytes) chunks.push(bytes);
+      const copy = Buffer.concat(chunks);
+      assert.equal(copy.length, upload.size);
+      assert.equal(createHash("sha256").update(copy).digest("hex"), upload.sha256);
+      uploads.push(copy);
+      if (onUpload) { const run = onUpload; onUpload = undefined; await run(); }
+      return answer(200, "OK");
+    }
     if (address.hostname === "slack.com") {
       assert.equal(headers.authorization, `Bearer ${BOT_TOKEN}`);
       const method = address.pathname.slice("/api/".length);
+      if (method === "files.getUploadURLExternal") {
+        const data = new URLSearchParams(body);
+        assert.ok(["Figures.bin", "Orders.univer.json"].includes(data.get("filename") ?? ""));
+        const id = `FTEST${uploads.length}`;
+        return answer(200, { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` });
+      }
+      if (method === "files.completeUploadExternal") { sharedFiles.push(JSON.parse(body)); return answer(200, { ok: true }); }
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
@@ -68,7 +94,10 @@ function platforms() {
         return answer(200, channel ? { ok: true, channel } : { ok: false, error: "channel_not_found" });
       }
       if (method === "conversations.list") return answer(200, { ok: true, channels });
-      if (method === "chat.postMessage") return answer(200, inChannel ? { ok: true, ts: "1800000000.000100" } : { ok: false, error: "not_in_channel" });
+      if (method === "chat.postMessage") {
+        if (inChannel) slackTexts.push(JSON.parse(body).text);
+        return answer(200, inChannel ? { ok: true, ts: "1800000000.000100" } : { ok: false, error: "not_in_channel" });
+      }
       return answer(404);
     }
     posts.push({ url, body: JSON.parse(body) });
@@ -86,11 +115,11 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
+  return { transport, removed, posts, slackTexts, uploads, sharedFiles, afterUpload: (work: () => Promise<void>) => { onUpload = work; }, joinChannel: () => { inChannel = true; }, notInChannel: () => { inChannel = false; }, scopes: (granted: boolean) => { scoped = granted; } };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`${engine}: BAT-04 webhook targets only send, report a removed webhook in words and never show their address; app targets from a link or by name, over HTTP and MCP`,
+  test(`${engine}: BAT-01, BAT-02, BAT-04 and BAT-08: native and outside forwarding, permitted file copies and private target administration over HTTP and MCP`,
     { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
       const pg = engine === "postgres" ? await startTestPostgres() : undefined;
       const matrix = await homeserver(t);
@@ -106,9 +135,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         // Queued sends run when the test says, so that what changes between queueing and running is seen.
-        WORKSPACE_WORKER: "off",
+        WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
         ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
       }, [...installed, asker], { log, outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -261,6 +290,147 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const narrowed = await ok<AdministeredTarget>(ops.update.id, { id: board.id, audience: { who: "groups", groups: ["sales"] } });
       assert.deepEqual(narrowed.audience, { who: "groups", groups: ["sales"] });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales-board"));
+      // BAT-01/08: choose a named Slack app and a signed Feishu webhook alongside native people. No model is installed.
+      stand.joinChannel();
+      const graceRoom = await ok<{ id: string }>("chat.conversation.self", {}, grace);
+      const file = await ws.call("POST", "/workspace-api/files", { kind: "doc", name: "Quarterly figures", parentId: null }, grace);
+      assert.equal(file.status, 201);
+      const message = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: "A reviewed message", files: [file.body.id] }, grace);
+      const destinations = (await ok<{ results: Recipient[] }>("chat.recipient.search", { query: "sales", kinds: ["target"] }, grace)).results;
+      const outsideRef = (name: string) => ({ recipient: { kind: "target", id: destinations.find(item => item.name === name)!.id } });
+      const input = { conversation: graceRoom.id, message: message.id, note: "For this quarter", recipients: [
+        { recipient: { kind: "me" } }, { recipient: { kind: "member", id: "bob" } }, outsideRef("Univer Slack · #sales"), outsideRef("Feishu · Sales"),
+      ] };
+      const preview = await ok<ForwardPreview>("chat.forward.preview", input, grace);
+      assert.deepEqual(preview.destinations.map(entry => entry.files[0].allCanOpen), [true, false, false, false]);
+      assert.ok(preview.destinations.every(entry => !entry.refusal && entry.files[0].mode === "link" && entry.text.includes(entry.files[0].url!)));
+      const long = await ok<ForwardPreview>("chat.forward.preview", { ...input, note: "q".repeat(4080) }, grace);
+      assert.equal(long.destinations[0].refusal, "textLimit", "native Chat cannot silently drop the attached link to fit");
+      const discord = await ok<AdministeredTarget>(ops.create.id, { platform: "discord", connection: "webhook",
+        address: webhookAddresses.discord.replace(/.$/, last => last === "1" ? "2" : "1"), conversation: "Delivery limits" });
+      const forDiscord = { ...input, note: "q".repeat(2100), recipients: [{ recipient: { kind: "target", id: discord.id } }] };
+      const exceedsWebhook = await ok<ForwardPreview>("chat.forward.preview", forDiscord, grace);
+      assert.equal(exceedsWebhook.destinations[0].refusal, "textLimit", "the reviewed link would be truncated by this target");
+      const approved = { ...input, operation: "quarterly-forward", preview: preview.preview };
+      const receipt = await ok<ForwardReceipt>("chat.message.forward", approved, grace);
+      const repeated = await mcp("tools/call", { name: toolName("chat.message.forward"), arguments: approved }, grace);
+      assert.equal(repeated.body.result.isError, undefined, JSON.stringify(repeated.body.result));
+      assert.deepEqual(JSON.parse(repeated.body.result.content[0].text), receipt);
+      assert.deepEqual(receipt.deliveries.map(entry => entry.state), ["sent", "sent", "queued", "queued"]);
+      const flush = async () => { await tasks.tick(); await tasks.idle(); };
+      await flush();
+      for (const delivery of receipt.deliveries.slice(2)) assert.deepEqual((await tasks.get(delivery.task!))?.output, { sent: true });
+      assert.equal(stand.slackTexts.filter(text => text.includes("For this quarter")).length, 1);
+      assert.equal(stand.posts.filter(post => post.url === webhookAddresses.feishu && JSON.stringify(post.body).includes("For this quarter")).length, 1);
+      const forwardAudit = await database.work.audit.list({ workspace: "default", limit: 300 });
+      const final = forwardAudit.filter(row => row.operationId === approved.operation && row.operation?.ending === "sent");
+      assert.equal(new Set(final.flatMap(row => row.operation?.recipients ?? [])).size, 4);
+      assert.ok(final.every(row => row.operation!.forwardedFiles?.[0].mode === "link"));
+      const webhookInput = { ...input, recipients: [outsideRef("Feishu · Sales")] };
+      const previousTarget = await ok<ForwardPreview>("chat.forward.preview", webhookInput, grace);
+      const rerouted = await ok<ForwardReceipt>("chat.message.forward", { ...webhookInput, preview: previousTarget.preview, operation: "replaced-target" }, grace);
+      const originalAddress = webhookAddresses.feishu;
+      await ok(ops.update.id, { id: made.feishu.id, address: originalAddress.replace(/.$/, last => last === "1" ? "2" : "1") });
+      await flush();
+      assert.equal(((await tasks.get(rerouted.deliveries[0].task!))?.output as { why: string }).why, "not_allowed",
+        "replacing a webhook with the same displayed target cannot redirect an already approved send");
+      await ok(ops.update.id, { id: made.feishu.id, address: originalAddress });
+      // If the original is removed while delivery waits, the worker never sends its old text.
+      const changed = { ...input, recipients: [outsideRef("Univer Slack · #sales")] };
+      const held = await ok<ForwardPreview>("chat.forward.preview", changed, grace);
+      const waiting = await ok<ForwardReceipt>("chat.message.forward", { ...changed, preview: held.preview, operation: "withdraw-forward" }, grace);
+      await ok("chat.message.remove", { conversation: graceRoom.id, message: message.id }, grace);
+      await flush();
+      assert.equal(((await tasks.get(waiting.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.slackTexts.filter(text => text.includes("For this quarter")).length, 1);
+      // BAT-02: only explicitly allowed byte copies leave. Every other selected recipient keeps a protected link.
+      const bytes = Buffer.from([0, 255, 1, 254, 4, 0]);
+      const started = await ws.call("POST", "/workspace-api/uploads", { name: "Figures.bin", mediaType: "application/octet-stream", size: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex") }, grace);
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+      const uploaded = await ws.server.app.inject({ method: "PATCH", url: started.body.url, payload: bytes, headers: { ...grace,
+        host: "workspace.example.test", "content-type": "application/offset+octet-stream", "upload-offset": "0" } });
+      assert.equal(uploaded.statusCode, 200, uploaded.body);
+      const attachment = started.body.fileId as string;
+      const withFile = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: "Review this file", files: [attachment] }, grace);
+      const selective = { conversation: graceRoom.id, message: withFile.id, recipients: [
+        { recipient: { kind: "target", id: channel.id }, copies: [attachment] }, { recipient: { kind: "me" } },
+      ] };
+      const inspect = () => ok<ForwardPreview>("chat.forward.preview", selective, grace);
+      assert.equal((await inspect()).destinations[0].refusal, "copyPolicy");
+      await ok("admin.setting.change", { key: "chat.forward.copyTargets", value: [channel.id], expectedVersion: 0 });
+      await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: bytes.length - 1, expectedVersion: 0 });
+      assert.equal((await inspect()).destinations[0].refusal, "copyPolicy");
+      await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: bytes.length, expectedVersion: 1 });
+      const manyEntities = "&".repeat(4_096);
+      const escaped = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: manyEntities, files: [attachment] }, grace);
+      const tooLarge = { ...selective, note: manyEntities, message: escaped.id, recipients: [
+        { recipient: { kind: "target", id: channel.id }, copies: [attachment] },
+        { recipient: { kind: "target", id: made.slack.id } },
+      ] };
+      const overSlackLimit = await ok<ForwardPreview>("chat.forward.preview", tooLarge, grace);
+      assert.deepEqual(overSlackLimit.destinations.map(place => place.refusal), ["textLimit", "textLimit"]);
+      assert.ok((await ws.capability("chat.message.forward", { ...tooLarge, preview: overSlackLimit.preview, operation: "over-slack-limit" }, grace)).status >= 400);
+      assert.equal(stand.uploads.length, 0, "no external bytes were staged for a comment that Slack would truncate");
+      const ready = await inspect();
+      assert.deepEqual(ready.destinations.map(view => view.files[0].mode), ["copy", "link"]);
+      const sendCopy = (operation: string) => ok<ForwardReceipt>("chat.message.forward", { ...selective, preview: ready.preview, operation }, grace);
+      const sentCopy = await sendCopy("actual-byte-copy");
+      await flush();
+      assert.deepEqual((await tasks.get(sentCopy.deliveries[0].task!))?.output, { sent: true });
+      assert.deepEqual(stand.uploads, [bytes]);
+      assert.equal(stand.sharedFiles.length, 1);
+      assert.deepEqual(stand.sharedFiles[0].files, [{ id: "FTEST0", title: "Figures.bin" }]);
+      assert.deepEqual(await sendCopy("actual-byte-copy"), sentCopy);
+      const heldCopy = await sendCopy("withdraw-byte-copy");
+      stand.afterUpload(async () => { await ok("admin.setting.change", { key: "chat.forward.copyTargets", value: [], expectedVersion: 1 }); });
+      await flush();
+      assert.equal(((await tasks.get(heldCopy.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.sharedFiles.length, 1, "revoking copy access during private upload prevents sharing it with the channel");
+      // Native copies use the editor's real committed workbook, including changes not yet mirrored to Drive.
+      await ok("admin.setting.change", { key: "chat.forward.copyTargets", value: [channel.id], expectedVersion: 2 });
+      await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: 1_000_000, expectedVersion: 2 });
+      async function office<T>(capability: string, input: object): Promise<T> {
+        const job = await ok<{ id: string }>("office.tool.submit", { capability, input }, grace);
+        await flush();
+        return (await ok<{ value: T }>("office.tool.result", { id: job.id }, grace)).value;
+      }
+      const workbook = await office<{ id: string }>("office.document.create", { kind: "sheet", name: "Orders", rows: [["Old item"]] });
+      const native = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: "Draft order", files: [workbook.id] }, grace);
+      const nativeInput = { conversation: graceRoom.id, message: native.id, recipients: [{ recipient: { kind: "target", id: channel.id }, copies: [workbook.id] }] };
+      const showNative = () => ok<ForwardPreview>("chat.forward.preview", nativeInput, grace);
+      const old = await showNative();
+      assert.deepEqual(old.destinations[0].files, [{ id: workbook.id, name: "Orders.univer.json", mode: "copy", allCanOpen: true }]);
+      await office("office.sheet.write", { id: workbook.id, cell: "A1", rows: [["New item"]] });
+      const current = await showNative();
+      assert.notEqual(current.preview, old.preview);
+      const uploadCount = stand.uploads.length;
+      const obsolete = await ws.capability("chat.message.forward", { ...nativeInput, preview: old.preview, operation: "stale-office-copy" }, grace);
+      assert.equal(obsolete.status, 409);
+      await flush();
+      assert.equal(stand.uploads.length, uploadCount, "a changed workbook sent no bytes for its old approval");
+      const resent = await ok<ForwardReceipt>("chat.message.forward", { ...nativeInput, preview: current.preview, operation: "current-office-copy" }, grace);
+      await flush();
+      assert.deepEqual((await tasks.get(resent.deliveries[0].task!))?.output, { sent: true });
+      const portable = JSON.parse(stand.uploads[uploadCount].toString("utf8"));
+      assert.equal(portable.sdk, "1.6.0");
+      assert.equal(portable.kind, "sheet");
+      assert.equal(portable.name, "Orders");
+      assert.equal(portable.data.sheets[portable.data.sheetOrder[0]].cellData[0][0].v, "New item");
+      assert.equal(stand.sharedFiles.at(-1)?.files[0].title, "Orders.univer.json");
+      await ok("drive.access.grant", { id: workbook.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, grace);
+      const bobRoom = await ok<{ id: string }>("chat.conversation.self", {}, bob);
+      const fromBob = await ok<{ id: string }>("chat.message.send", { conversation: bobRoom.id, text: "Member copy", files: [workbook.id] }, bob);
+      const viewerInput = { ...nativeInput, conversation: bobRoom.id, message: fromBob.id };
+      const viewerPreview = await ok<ForwardPreview>("chat.forward.preview", viewerInput, bob);
+      assert.equal(viewerPreview.destinations[0].files[0].name, "Orders.univer.json");
+      const viewer = await ok<ForwardReceipt>("chat.message.forward", { ...viewerInput, preview: viewerPreview.preview, operation: "viewer-office-copy" }, bob);
+      await ok("drive.access.settings.update", { id: workbook.id, key: "take_out", value: "editor", expectedVersion: 0 }, grace);
+      const beforeWithdrawal = stand.uploads.length;
+      await flush();
+      assert.equal(((await tasks.get(viewer.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.uploads.length, beforeWithdrawal, "the queued viewer copy sends no bytes once export is restricted to editors");
+      assert.equal((await ok<ForwardPreview>("chat.forward.preview", viewerInput, bob)).destinations[0].refusal, "copyUnavailable");
       // An installation turned off takes its targets out of the picker.
       await ok(installations.update.id, { id: installation, state: "off" });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales"));

@@ -17,6 +17,7 @@ import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { Composer } from "./Composer";
 import { dayBreaks, dayIn } from "./days";
 import { AddPeopleDialog, ConfirmDialog, MakeSpaceDialog, MembersDialog, SpaceSettingsDialog } from "./Dialogs";
+import { ForwardDialog } from "./ForwardDialog";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
 
@@ -157,6 +158,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<ChatMessage>();
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
+  const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "leave" | "delete" | "space">();
   const [side, setSide] = useState<"threads" | "files">();
   const [error, setError] = useState("");
@@ -495,6 +497,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       await chatApi.cancelTask(task);
       await refreshMessage(entry.id, entry.thread ?? null);
     },
+    forward: setForwarding,
     copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
   });
   async function edit(entry: ChatMessage, draft: Draft) {
@@ -593,6 +596,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       </aside>}
       {side && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
     </div>
+    {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {dialog === "members" && <MembersDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}

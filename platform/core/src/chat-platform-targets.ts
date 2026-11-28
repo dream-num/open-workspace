@@ -72,6 +72,8 @@ export interface ChatWebhook {
    * bytes of the text as the post encodes it; and the posts the platform takes per span (BRG-053).
    */
   readonly limits: { text: number; bytes?: number; windows: readonly PostWindow[] };
+  /** Whether the rendered post preserves the whole reviewed text and its protected links. */
+  fits?(text: string): boolean;
   /** Undefined when the address is this platform's webhook; otherwise why not, in English, without the address. */
   check(address: string): string | undefined;
   /**
@@ -118,7 +120,22 @@ export type PlatformConversations = { conversations: PlatformConversation[]; nex
  * conversation's name and listing conversations. Requests are built without credentials, as every other request of
  * the connector is (decision 0070). A platform whose connector declares none has no app targets.
  */
+/** Explicit copies for a conversation reached by an installed app. File ids and signed upload URLs stay private. */
+export interface ConversationFiles {
+  begin(name: string, size: number): PlatformRequest;
+  slot(response: PlatformResponse): { id: string; url: string } | PlatformFailure;
+  complete(conversation: string, files: { id: string; title: string }[], text: string): PlatformRequest;
+  completed(response: PlatformResponse): { sent: true } | PlatformFailure;
+}
+/** Slack measures the escaped text received by its Web API and incoming webhooks. */
+export const slackTextLimit = 40_000;
+export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+export const slackTextLength = (text: string) => [...slackText(text)].length;
+
 export interface ChatConversations {
+  /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
+  fits?(text: string): boolean;
+  files?: ConversationFiles;
   /** The platform's name, as people know it. */
   readonly name: string;
   /** What a target reached through this app can do, only what the connector implements and verified (BRG-003, AGP-090). */

@@ -84,6 +84,8 @@ export interface EditorSession {
 
 /** Where a collaborated document stands with the server. */
 export interface CollaborationState {
+  /** Other people currently in this file, one entry per person, from the editor’s authorized live room. */
+  people?(listener: (people: { id: string; name: string }[]) => void): () => void;
   /** Called whenever the state changes: `saved` once the server has every change and the local recovery state is current. */
   watch(listener: (state: "saved" | "saving" | "offline" | "conflict" | "error") => void): () => void;
   /** Waits until the server has every change made here and the browser has recorded the acknowledgement. */

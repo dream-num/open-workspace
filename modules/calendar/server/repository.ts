@@ -113,7 +113,7 @@ export const inviteesOf = (event: Pick<EventRecord, "attendees" | "occurrences">
 export interface AppointmentScheduleRecord extends AppointmentSchedule { workspace: string; owner: string }
 /** A request and private guest link both select one booking. The secret sent by mail is stored only as a digest here. */
 export interface GuestAppointmentRecord {
-  id: string; workspace: string; calendar: string; schedule: string; publicId: string; requestId: string; manageHash: string;
+  id: string; workspace: string; calendar: string; schedule: string; scheduleVersion: number; publicId: string; requestId: string; manageHash: string;
   start: string; end: string; title: string; timeZone: string; name: string; email: string; bufferMinutes: number;
   event: string; meeting: string; meetingCode: string; cancelled: boolean;
 }

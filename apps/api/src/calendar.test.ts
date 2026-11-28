@@ -132,7 +132,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const page = await get(live.publicId);
     assert.equal(page.status, 200, JSON.stringify(page.body));
     assert.equal(page.headers["cache-control"], "no-store");
-    assert.deepEqual(page.body, { title: settings.title, description: settings.description, timeZone: "UTC", viewerTimeZone: TOKYO, date, durationMinutes: 30,
+    assert.deepEqual(page.body, { version: live.version, title: settings.title, description: settings.description, timeZone: "UTC", viewerTimeZone: TOKYO, date, durationMinutes: 30,
       slots: [{ start: `${date}T09:00:00.000Z`, end: `${date}T09:30:00.000Z` }, { start: `${date}T10:00:00.000Z`, end: `${date}T10:30:00.000Z` }] });
     assert.equal((await get(live.publicId, "Not/AZone")).status, 400);
     assert.equal((await get(id)).status, 404);

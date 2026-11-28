@@ -85,7 +85,7 @@ async function install(data, platform, release, fetcher, log) {
 /** Runs the instance. In recovery mode it serves only its management on the loopback port; otherwise its listeners. */
 function run(binary, data, connection, recovery) {
   const env = {
-    ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost",
+    ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
   return spawn(binary, ["--config", join(directory(data), "config.json")], { env, stdio: ["ignore", "ignore", "pipe"] });
@@ -246,7 +246,7 @@ export async function startMailTest(data, env = process.env) {
   env.WORKSPACE_MAIL_STALWART_SECRET ??= connection.secret;
   const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
   const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
-    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost" },
+    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
     stdio: ["ignore", logFile.fd, logFile.fd],
   });
   child.on("exit", () => { void logFile.close(); });

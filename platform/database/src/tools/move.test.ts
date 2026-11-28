@@ -71,6 +71,7 @@ async function seeded() {
   directories.push(directory);
   const database = openDatabase(directory, workspaceMigrations);
   const files = sqliteFiles(database);
+  await files.withdrawFirstDay("default", "skipped-samples");
   const accounts = sqliteAccounts(database);
   const now = 1_795_178_678_700;
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
@@ -372,6 +373,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
+  assert.equal(await moved.firstDayWithdrawn("default", "skipped-samples"), true);
+  assert.equal(await moved.claimFirstDayPair("default", "skipped-samples", { guide: "new-guide", checklist: "new-sheet" }), false);
   for (const owner of ["u-ada", "u-grace"]) assert.deepEqual(await moved.list("default", owner), await before.list("default", owner));
   assert.deepEqual(await moved.content("default", "sheet"), await before.content("default", "sheet"));
   assert.deepEqual(await moved.content("default", "upload"), await before.content("default", "upload"));

@@ -87,7 +87,8 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
       <p className="setup-lead">{t("workspace.setup.linkEndedLead")}</p>
     </section>;
   } else if (!state.administrator) {
-    body = <Administrator token={token} begun={holder} done={finishAdministrator}/>;
+    body = <Administrator token={token} begun={holder} done={finishAdministrator}
+      known={{ ...(principal && principal.user.name !== "Set-up" ? { name: principal.user.name } : {}), ...(principal?.workspace?.name ? { organization: principal.workspace.name } : {}) }}/>;
   } else if (!principal) {
     body = <section className="setup-step">
       <h1>{t("workspace.setup.signIn")}</h1>

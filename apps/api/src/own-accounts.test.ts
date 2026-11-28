@@ -11,7 +11,7 @@ import { softwareAuthenticator, type SoftwareAuthenticator } from "@open-workspa
 import { codeAt, stepAt } from "@open-workspace/identity-server/totp";
 import { nameFirstAdministrator } from "./first-administrator.ts";
 import { recoverAccount, Refused } from "./recover-account.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, PAGE, type Headers } from "./testing.ts";
 
 /*
  * Accounts of the workspace's own (K7, decision 0059): the acceptance scenarios ACT-01 to ACT-05 of
@@ -486,7 +486,13 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
     assert.deepEqual(await database.organization.arrival("default", "bob"), doc);
     assert.equal(await database.organization.arrival("home", "bob"), undefined);
 
+    const ordinary = await inviteTo("bob@example.com");
+    without((await answer(ordinary.id, bob)).body, doc.id);
+    assert.deepEqual(await database.organization.arrival("default", "bob"), doc, "an existing membership keeps its original arrival");
+
+    const expiredLink = await inviteTo("leo@example.com", doc);
     const leoInvite = await inviteTo("leo@example.com", privateDoc);
+    assert.equal((await step.link(tokenIn(expiredLink.link, "join"))).status, 404);
     const noAccess = await answer(leoInvite.id, leo);
     assert.equal(noAccess.status, 200);
     assert.equal(noAccess.body.workspace.id, "default");
@@ -501,6 +507,17 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
       const refused = await capability("organization.invitation.create", { email: "pat@example.com", destination }, ada);
       assert.equal(refused.status, 404, JSON.stringify(refused.body));
     }
+    const withdrawn = await server.person("kim", "member", "home");
+    const onceShared = { type: "drive.file", id: (await ok("office.document.create", { kind: "doc", name: "Partner agenda" })).id };
+    await ok("drive.access.grant", { id: onceShared.id, subject: { kind: "members" }, role: "viewer" });
+    const pending = await inviteTo("kim@example.com", onceShared);
+    await ok("drive.access.revoke", { id: onceShared.id, subject: { kind: "members" } });
+    const revoked = await answer(pending.id, withdrawn);
+    assert.equal(revoked.status, 200);
+    assert.equal(revoked.body.workspace.id, "default");
+    without(revoked.body, onceShared.id);
+    assert.equal((await capability("office.doc.read", { id: onceShared.id }, withdrawn)).status, 404);
+
     const linked = await inviteTo("pat@example.com", privateDoc);
     const token = tokenIn(linked.link, "join");
     without((await step.link(token)).body, privateDoc.id);
@@ -510,9 +527,29 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
     assert.equal((await capability("office.doc.read", { id: privateDoc.id }, pat)).status, 404);
 
     await ok("admin.setting.change", { key: "workspace.mcpAdministration", expectedVersion: 0, value: true });
-    const tool = await server.mcp("tools/call", { name: "organization_invitation_create", arguments: { email: "grace@example.com", destination: doc } }, ada);
-    assert.equal(tool.body.result.isError ?? false, false, JSON.stringify(tool.body.result));
-    without(tool.body.result, doc.id);
+    const narrow = await server.app("Partner invitations", ada, { scope: "read write administer", items: [
+      { ...kindGrant("organization.invitation", "send_invitation"), audience: ["unrelated@example.com"] },
+    ] });
+    const restricted = await server.mcp("tools/call", { name: "organization_invitation_create",
+      arguments: { email: "unrelated@example.com", destination: doc } }, narrow.headers);
+    assert.equal(restricted.body.result.structuredContent.code, "forbidden");
+    assert.equal((await database.organization.invitationsFor("unrelated@example.com", Date.now())).length, 0);
+    const assistant = await server.app("Invitations assistant", ada, "read write administer");
+    const delegated = async (email: string, destination: typeof doc) => {
+      const attempt = () => server.mcp("tools/call", { name: "organization_invitation_create", arguments: { email, destination } }, assistant.headers);
+      let result = (await attempt()).body.result;
+      if (result.structuredContent?.detail?.request?.id) {
+        await ok("workspace.request.decide", { id: result.structuredContent.detail.request.id, decision: "approve" });
+        result = (await attempt()).body.result;
+      }
+      return result;
+    };
+    const bobs = { type: "drive.file", id: (await ok("office.document.create", { kind: "doc", name: "Bob’s private notes" }, bob)).id };
+    const denied = await delegated("unrelated@example.com", bobs);
+    assert.equal(denied.structuredContent?.code, "not_found", JSON.stringify(denied));
+    const tool = await delegated("grace@example.com", doc);
+    assert.equal(tool.isError ?? false, false, JSON.stringify(tool));
+    without(tool, doc.id);
     const grace = await step.whoIs(sessionOf(await throughProvider(server, "Grace Hopper")));
     assert.deepEqual(await database.organization.arrival("default", grace.principal.user.id), doc);
     assert.deepEqual(await database.organization.invitations("default"), []);

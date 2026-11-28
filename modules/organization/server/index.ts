@@ -207,12 +207,15 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       if (!invitation) throw new WorkspaceError("not_found", "That invitation is not for your verified address, or it has expired.");
       await store.removeInvitation(id);
       if (!accept) return undefined;
-      if (!await store.member(invitation.workspace, user.id)) {
+      const existing = await store.member(invitation.workspace, user.id);
+      if (!existing) {
         await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, invitation.destination);
         await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
       }
       const joined = await store.member(invitation.workspace, user.id);
-      return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
+      if (joined?.state !== "active") return undefined;
+      return { id: invitation.workspace, name: invitation.workspaceName, role: joined.role,
+        ...(!existing && invitation.destination ? { invitationDestination: invitation.destination } : {}) };
     }),
     async arrival(context) {
       if (!mayOpen) return undefined;

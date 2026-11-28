@@ -592,16 +592,18 @@ export function accounts(config: Config, repository: AccountsRepository, members
         const holder = await holderOf(request.raw);
         if (!holder) return reply.code(401).send({ message: "Sign in to use the workspace." });
         try {
-          const joined = await memberships.answer(holder, request.params.id, accept, Date.now());
+          const accepted = await memberships.answer(holder, request.params.id, accept, Date.now());
           // Someone who accepts goes to work in the organization they joined.
-          if (!joined) return reply.send({ workspace: null });
+          if (!accepted) return reply.send({ workspace: null });
+          const { invitationDestination, ...joined } = accepted;
           await repository.setSessionWorkspace(sessionId(holder.token), joined.id);
+          if (!invitationDestination) return reply.send({ workspace: joined });
           // The invitation is consumed. An unavailable destination must never turn this successful join into a failed one.
           try {
             const principal = await identity.identify(request.raw);
             if (principal?.kind === "person" && !principal.via && principal.user.id === holder.user.id && principal.workspace?.id === joined.id) {
               const destination = await memberships.arrival?.(contextFor(principal, "page"));
-              if (destination) return reply.send({ workspace: joined, destination });
+              if (destination?.type === invitationDestination.type && destination.id === invitationDestination.id) return reply.send({ workspace: joined, destination });
             }
           } catch {
             app.log.warn("Could not resolve the new member's invitation destination.");

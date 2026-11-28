@@ -4,7 +4,6 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES } from "@open-workspace/server-core/documents";
-import { SETUP } from "@open-workspace/server-core/setup";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
 import { IDENTITY } from "@open-workspace/server-core/identity";

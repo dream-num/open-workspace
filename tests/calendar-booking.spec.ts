@@ -75,6 +75,12 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     await expect(phone.locator(".cb-slots button")).toHaveText(/9:00/);
     await info.attach("public-booking-hours", { body: await guest.screenshot(), contentType: "image/png" });
     await info.attach("public-booking-phone", { body: await phone.screenshot(), contentType: "image/png" });
+    const measures = await Promise.all([guest, phone].map(async visitor => ({
+      panel: (await visitor.locator(".cb-panel").boundingBox())!.width,
+      slot: (await visitor.locator(".cb-slots button").boundingBox())!.height,
+    })));
+    expect(measures).toEqual([{ panel: 864, slot: 44 }, { panel: 366, slot: 44 }]);
+    await info.attach("public-booking-measures", { body: JSON.stringify(measures), contentType: "application/json" });
     expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     async function selectTime(visitor: typeof page, email: string) {
       await visitor.locator(".cb-slots button").focus();

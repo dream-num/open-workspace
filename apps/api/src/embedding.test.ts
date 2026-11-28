@@ -151,7 +151,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
 
 test("an issued frame reopens on PostgreSQL after moving its SQLite installation", async t => {
   const available = installed.filter(module => module.manifest.id !== "exchange");
-  const { config, data, person, capability } = await accountsServer(t, { WORKSPACE_WORKER: "embedded" }, available);
+  const { server, config, data, person, capability } = await accountsServer(t, { WORKSPACE_WORKER: "embedded" }, available);
   const owner = await person("ada", "owner");
   assert.equal((await capability("admin.setting.change", {
     key: "workspace.embedOrigins", expectedVersion: 0, value: [audience],
@@ -163,6 +163,9 @@ test("an issued frame reopens on PostgreSQL after moving its SQLite installation
   }, owner);
   assert.equal(grant.status, 200, JSON.stringify(grant.body));
 
+  // An installation is moved with its server stopped: its embedded worker would otherwise go on adding tasks while the
+  // tables are copied and counted.
+  await server.close();
   const postgres = await startTestPostgres();
   try {
     const url = await postgres.database();

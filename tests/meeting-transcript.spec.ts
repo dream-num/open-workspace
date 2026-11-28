@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 import { configureSpeech, finishedRecording } from "../apps/api/src/transcription.testing.ts";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
@@ -33,6 +34,29 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect(panel.getByText("Transcription complete")).toBeVisible();
     await expect(panel.getByText("Microphone room-mic")).toBeVisible();
     await expect(panel.getByText("A short meeting.")).toHaveAttribute("lang", "en");
+    const downloaded = page.waitForEvent("download");
+    await panel.getByRole("button", { name: "Download subtitles" }).click();
+    const file = await downloaded;
+    expect(file.suggestedFilename()).toBe("meeting-transcript.vtt");
+    const vtt = await readFile((await file.path())!, "utf8");
+    const cues = await page.evaluate(async text => {
+      const video = document.createElement("video");
+      const track = document.createElement("track");
+      const url = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+      try {
+        const loaded = new Promise<void>((resolve, reject) => { track.onload = () => resolve(); track.onerror = () => reject(new Error("Could not parse WebVTT")); });
+        track.src = url;
+        video.append(track);
+        document.body.append(video);
+        track.track.mode = "hidden";
+        await loaded;
+        return Array.from(track.track.cues ?? [], item => {
+          const cue = item as VTTCue, content = cue.getCueAsHTML();
+          return { id: cue.id, start: cue.startTime, end: cue.endTime, text: content.textContent, voice: content.querySelector("span")?.title };
+        });
+      } finally { video.remove(); URL.revokeObjectURL(url); }
+    }, vtt);
+    expect(cues).toEqual([{ id: "mic-1%3A0", start: 1.01, end: 1.08, text: "A short meeting.", voice: "Microphone room-mic" }]);
     const seek = panel.getByRole("button", { name: "0:01", exact: true });
     await seek.click();
     const player = page.getByLabel("Play the recording");

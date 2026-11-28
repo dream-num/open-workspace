@@ -167,6 +167,7 @@ export default {
   "meet.minutes.kind.decision": "决定",
   "meet.minutes.kind.disagreement": "分歧",
   "meet.minutes.kind.action": "建议的待办事项",
+  "meet.transcript.download": "下载字幕 (.vtt)",
   "meet.transcript.title": "转写文字",
   "meet.transcript.destination": "贵组织的语音模型将处理此录音中的麦克风音轨。",
   "meet.transcript.generate": "生成转写文字",

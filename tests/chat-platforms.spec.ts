@@ -212,3 +212,33 @@ test("BRG-061: Discord is offered with the connection the workers keep, and its 
     await expect(main.getByText("Your organization has no chat platform installations.")).toBeVisible();
   } finally { await closeAccounts(pages); }
 });
+
+test("AGP-091: DingTalk is offered with what it supports, and its setup asks for the RobotCode only with the credentials", async ({ browser }) => {
+  const pages = await prepareAccounts(browser);
+  const [page] = pages;
+  try {
+    const organization = await call<{ id: string }>(page, "organization.organization.create", { name: "DingTalk setup " + randomUUID() });
+    await workIn(page, organization.id);
+    await visit(page, "#/admin");
+    await page.getByRole("main").getByRole("link", { name: "Chat platforms" }).click();
+    const main = page.getByRole("main");
+    const platform = main.locator(".ad-card").filter({ has: page.getByRole("heading", { name: "dingtalk", exact: true }) });
+    // A robot's plain messages reply to no message and are not changed, and links and files are not sent: each says so.
+    for (const [label, supported] of [["Automatic bot identification", true], ["Private replies", true], ["Thread replies", false], ["Editing replies", false],
+      ["Task status updates", true], ["Direct messages", true], ["File replies", false], ["Links in replies", false]] as const) {
+      await expect(platform.locator("dl div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd"))
+        .toHaveText(supported ? "Supported" : "Not supported");
+    }
+    await platform.getByRole("link", { name: "Set up" }).click();
+    await expect(main.getByRole("heading", { name: "Set up dingtalk" })).toBeVisible();
+    await expect(main.getByLabel("App name")).toBeVisible();
+    // The RobotCode is the installation's id, entered once with the credentials after the configuration is generated.
+    await expect(main.getByText("You enter the RobotCode with the credentials, after the configuration is generated.")).toBeVisible();
+    await expect(main.getByLabel("RobotCode", { exact: true })).toHaveCount(0);
+    await expect(main.getByLabel("Platform installation ID")).toHaveCount(0);
+    // DingTalk posts to a public HTTPS address, which this test server does not have: nothing is made without one.
+    await main.getByLabel("App name").fill("Workspace robot");
+    await main.getByRole("button", { name: "Generate configuration" }).click();
+    await expect(main.getByRole("alert")).toHaveText("Set WORKSPACE_URL to the workspace\u2019s public HTTPS address before creating an installation.");
+  } finally { await closeAccounts(pages); }
+});

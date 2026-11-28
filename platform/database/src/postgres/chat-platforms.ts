@@ -1,11 +1,12 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
-  type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
+import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
+  updateValues, type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformRepository {
   const sql = linkStatements(index => "$" + index);
+  const signatures = signatureStatements(index => "$" + index);
   return repositoryOf<ChatPlatformRepository>(database, {
     async createLink(on, org, speaker, account, now) {
       return (await on.query(sql.create, [...speakerKey(org, speaker), account, now])).rowCount === 1;
@@ -43,9 +44,9 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
       return row && installationRow(row);
     },
     async create(on, row) {
-      return (await on.query("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (platform, installation) DO NOTHING", installationValues(row))).rowCount === 1;
+      return (await on.query("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at, tenant) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (platform, installation) DO NOTHING", installationValues(row))).rowCount === 1;
     },
-    async update(on, row) { await on.query("UPDATE chat_platform_installations SET installation = $1, bot_user_id = $2, credentials = $3, state = $4, updated_at = $5, verified_at = $6, reason = $7, revoked_at = $8 WHERE workspace_id = $9 AND id = $10", updateValues(row)); },
+    async update(on, row) { await on.query("UPDATE chat_platform_installations SET installation = $1, bot_user_id = $2, credentials = $3, state = $4, updated_at = $5, verified_at = $6, reason = $7, revoked_at = $8, tenant = $9 WHERE workspace_id = $10 AND id = $11", updateValues(row)); },
     async remove(on, workspace, id) { await on.query("DELETE FROM chat_platform_installations WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
     async activeOn(on, platforms) {
       return (await on.query<InstallationRow>("SELECT * FROM chat_platform_installations WHERE state = 'active' AND installation <> ('pending:' || id) AND platform = ANY($1) ORDER BY workspace_id, id",
@@ -65,13 +66,19 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
     async claim(on, row) {
       return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
     },
+    async takeSignature(on, installation, hash, at) {
+      return (await on.query(signatures.take, [installation, hash, at])).rowCount === 1;
+    },
     async delivery(on, installation, id) {
       const row = (await on.query<DeliveryRow>("SELECT * FROM chat_platform_deliveries WHERE installation_id = $1 AND delivery_id = $2", [installation, id])).rows[0];
       return row && deliveryRow(row);
     },
     async workspacesWithDeliveries(on) {
-      return (await on.query<{ workspace_id: string }>("SELECT DISTINCT i.workspace_id FROM chat_platform_installations i JOIN chat_platform_deliveries d ON d.installation_id = i.id")).rows.map(row => row.workspace_id);
+      return (await on.query<{ workspace_id: string }>(signatures.organizations)).rows.map(row => row.workspace_id);
     },
-    async purge(on, workspace, before) { await on.query("DELETE FROM chat_platform_deliveries WHERE received_at < $1 AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = $2)", [before, workspace]); },
+    async purge(on, workspace, before) {
+      await on.query("DELETE FROM chat_platform_deliveries WHERE received_at < $1 AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = $2)", [before, workspace]);
+      await on.query(signatures.purge, [before, workspace]);
+    },
   }, { lock: "chat_platform_installations" });
 }

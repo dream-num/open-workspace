@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { slackConnector } from "@open-workspace/connector-slack";
 import { chatPlatformCapabilities as ops, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { queuePlatformRequest } from "@open-workspace/identity-server";
 import { CHAT_PLATFORMS } from "@open-workspace/server-core/chat-platforms";
@@ -252,6 +253,41 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const notices = await ws.call("notifications.notification.list", {}, ws.owner);
     assert.equal(notices.body.notifications.length, 2, "revoking a replacement token sends a new notice");
     assert.equal((await ws.database.work.audit.list({ workspace: "default", capability: "identity.platform.revoked", limit: 100 })).length, 2);
+  });
+
+  test(`${engine}: a queued request to another origin than the connector's is refused before the bearer is added`, async t => {
+    const seen: string[] = [];
+    const ws = await fixture(t, engine, async request => {
+      seen.push(request.url);
+      return request.url.endsWith("/auth.test") ? identified : sent;
+    });
+    const id = await ws.create();
+    assert.equal((await ws.call(ops.update.id, { id, credentials: { botToken: token, signingSecret } })).status, 200);
+    const request = bot.answer({ conversation: "fixture-channel", text: "hello" });
+    assert.equal(request.kind, "request");
+    const as: ExecutionContext = { workspace: "default", actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: "origin-fixture" };
+    // What a queued request names is stored, so a row changed while it waited is checked again by the worker.
+    const elsewhere = ["https://outside.example.test/api/chat.postMessage", "http://slack.com/api/chat.postMessage",
+      "https://slack.com.example.test/api/chat.postMessage", "https://slack.com:8443/api/chat.postMessage", "not a url"];
+    const queued = [];
+    for (const url of elsewhere) {
+      const result = await queuePlatformRequest(ws.tasks, as, id, { ...request, url });
+      assert.ok("id" in result);
+      queued.push(result.id);
+    }
+    // A tick leases what one round of the queue takes, so the worker runs until every request has ended.
+    for (let round = 0; round < elsewhere.length; round++) await ws.drive();
+    for (const task of queued) {
+      const ended = await ws.tasks.get(task);
+      assert.deepEqual([ended?.state, ended?.error?.code], ["failed", "invalid_input"]);
+      checkSecrets(ended);
+    }
+    assert.deepEqual(seen.map(url => new URL(url).pathname), ["/api/auth.test"]);
+    // The connector's own origin is still served.
+    const task = await ws.send(id);
+    await ws.drive();
+    assert.equal((await ws.tasks.get(task))?.state, "done");
+    assert.deepEqual(seen, ["https://slack.com/api/auth.test", "https://slack.com/api/chat.postMessage"]);
   });
 
   test(`${engine}: bot identification refuses non-HTTPS and private literal destinations before connecting`, async t => {

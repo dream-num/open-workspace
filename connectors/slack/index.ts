@@ -1,7 +1,7 @@
 import type { ChatPlatformConnector } from "@open-workspace/core/chat-platform";
 import { slackManifest } from "./manifest.ts";
 import { readSlack, slackDeliveryId } from "./receive.ts";
-import { slackAnswer, slackIdentify, slackIdentified, slackPrivate, slackSent, slackState } from "./requests.ts";
+import { slackAnswer, slackIdentify, slackIdentified, slackOrigin, slackPrivate, slackSent, slackState } from "./requests.ts";
 import { validSlackSignature } from "./signature.ts";
 
 export const slackSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true } as const;
@@ -17,6 +17,8 @@ export function slackConnector(botUserId?: string): ChatPlatformConnector {
     sendsWith: ["botToken"],
     // Slack signs the request body with the signing secret, so its statement of who spoke comes with the message.
     speakerSigned: true,
+    // The identity's sender refuses a request to any other origin before it adds the bot token.
+    origins: [slackOrigin],
     verify: validSlackSignature,
     deliveryId: slackDeliveryId,
     read: delivery => readSlack(delivery, botUserId),

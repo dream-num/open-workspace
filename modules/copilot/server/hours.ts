@@ -1,3 +1,4 @@
+import { dayStatus, type BusinessCalendarRules } from "@open-workspace/intl/business";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 
@@ -14,6 +15,7 @@ export interface WorkingHours {
   workingDays: number[];
   hours: { start: string; end: string }[];
   source: "calendar" | "default";
+  calendar?: string;
 }
 
 /** Google Calendar's working hours when a person set none: Monday to Friday, 9 am to 5 pm. */
@@ -70,12 +72,22 @@ export async function workingHours(registry: Pick<CapabilityRegistry, "execute" 
   try {
     const answer = await registry.execute(FREEBUSY, { people: [context.actor.id], from: new Date(at).toISOString(), to: new Date(at + DAY).toISOString() },
       { ...context, actor: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind }, channel: "automation" }) as {
-      calendars?: { person?: string; workingHours?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] } }[];
+      calendars?: { person?: string; workingHours?: { calendar?: string; timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] } }[];
     };
     const own = answer.calendars?.find((entry) => entry.person === context.actor.id)?.workingHours;
-    if (own && zoneOk(own.timeZone) && own.workingDays.length && own.hours.length) return { timeZone: own.timeZone, workingDays: own.workingDays, hours: own.hours, source: "calendar" };
+    if (own && zoneOk(own.timeZone) && Array.isArray(own.workingDays) && Array.isArray(own.hours)) return { timeZone: own.timeZone, workingDays: own.workingDays, hours: own.hours, source: "calendar", ...(own.calendar ? { calendar: own.calendar } : {}) };
   } catch {
     // The calendar could not say: the defaults hold, and the agent still keeps to a working day.
   }
   return defaultHours(zone);
+}
+
+/** Check today's exceptions and holidays before a first-hour proposal interrupts the person. */
+export async function workingToday(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number) {
+  const hours = await workingHours(registry, context, at);
+  if (!hours.calendar) return isWorking(hours, at);
+  const result = await registry.execute("calendar.businesscalendar.get", { id: hours.calendar }, context) as { rules: BusinessCalendarRules };
+  const local = localParts(at, result.rules.timeZone);
+  const day = dayStatus(result.rules, local.date);
+  return day.working && day.hours.some(segment => local.minute >= minutes(segment.start) && local.minute < minutes(segment.end));
 }

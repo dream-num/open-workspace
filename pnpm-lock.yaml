@@ -1022,6 +1022,9 @@ importers:
 
   modules/calendar/client:
     dependencies:
+      '@open-workspace/calendar-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/client-core':
         specifier: workspace:*
         version: link:../../../platform/client-core

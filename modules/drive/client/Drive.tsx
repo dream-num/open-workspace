@@ -215,6 +215,10 @@ export function Drive({ route, files }: AppPageProps) {
   const rootMembers = driveRoot && memberLabel(driveRoot);
 
   useEffect(() => {
+    if (page === "shared" && sharingHere()) filesChanged();
+  }, [page]);
+
+  useEffect(() => {
     setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
     setSort({ key: "name", reverse: false });
     setManagedDrive(undefined);

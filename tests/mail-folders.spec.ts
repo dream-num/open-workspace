@@ -129,9 +129,27 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     holdMail = false;
     await folders.getByRole("link", { name: "Trash" }).click();
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
-    await ada.getByRole("button", { name: "Move to Inbox" }).click();
-    await folders.getByRole("link", { name: /Inbox/ }).click();
+
+    // Open the Inbox while Restore is pending. Its response should refresh the folder the reader chose.
+    const pending = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    await ada.route("**/workspace-api/capabilities/mail.message.move", async route => {
+      pending.resolve();
+      await resume.promise;
+      await route.continue();
+    }, { times: 1 });
+    holdMail = true;
+    try {
+      await ada.getByRole("button", { name: "Move to Inbox" }).click();
+      await pending.promise;
+      await folders.getByRole("link", { name: /Inbox/ }).click();
+      await expect(ada.getByText("Your inbox is empty.")).toBeVisible();
+    } finally {
+      resume.resolve();
+    }
+    await expect(ada.getByRole("status").filter({ hasText: "Conversation moved to Inbox." })).toBeVisible();
+    await expect(folders.getByRole("link", { name: /Inbox/ })).toHaveAttribute("aria-current", "page");
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
+    holdMail = false;
 
     // A draft is saved while it is written, is in Drafts after Save & close, opens again and is sent.
     await ada.getByRole("button", { name: "Compose" }).click();

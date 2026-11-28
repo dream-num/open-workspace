@@ -356,6 +356,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [draft, setDraft] = useState<Draft>();
   const openingDraft = useRef(0);
   const [notice, setNotice] = useState("");
+  const [folderVersion, setFolderVersion] = useState(0);
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
   const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature"; mailbox: string }>();
@@ -404,7 +405,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
   // Returning from a conversation reads the current folder even when its live update was missed.
-  useEffect(() => { if (!place.message) loadList(); }, [loadList, place.message]);
+  useEffect(() => { if (!place.message) loadList(); }, [loadList, place.message, folderVersion]);
 
   // E2: each folder's and label's counts, where the provider counts; kept to the mailbox that asked.
   const loadFolders = useCallback(() => {
@@ -413,7 +414,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (!mailbox || !counts || mailbox.state === "reconnect") { setFolders(undefined); return; }
     void answers.ask("folders", mailbox.address, () => mailApi.folders(mailbox.address)).then((answer) => { if (answer) setFolders({ ...answer.value, mailbox: mailbox.address }); }, () => setFolders(undefined));
   }, [address, mailboxes]);
-  useEffect(loadFolders, [loadFolders]);
+  useEffect(loadFolders, [loadFolders, folderVersion]);
 
   // E2: the mailbox in use is kept watched for new mail while the page is open, and what the live channel tells of
   // it is read again: new mail, and changes made elsewhere, in another tab or by a program.
@@ -510,11 +511,13 @@ export default function WebMail({ app, route }: AppPageProps) {
   // E2: Archive, Delete and Move to Inbox for the conversation open, and its labels.
   const move = (to: MailMove) => {
     if (!address || !thread) return;
+    const source = location.hash;
     void mailApi.move(address, thread.messages.map((message) => message.id), to).then(() => {
+      if (answers.mailbox !== address) return;
       setNotice(t(`mail.web.moved.${to}`));
-      loadFolders();
-      go({ ...place, mailbox: address, message: undefined });
-    }, (failure) => setNotice(errorText(failure)));
+      setFolderVersion(version => version + 1);
+      if (location.hash === source) go({ ...place, mailbox: address, message: undefined });
+    }, (failure) => { if (location.hash === source) setNotice(errorText(failure)); });
   };
   const labelThread = (label: string, on: boolean) => {
     if (!address || !thread) return;

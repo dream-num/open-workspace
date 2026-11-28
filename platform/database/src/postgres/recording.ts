@@ -53,5 +53,5 @@ export function postgresRecordings(database: PostgresDatabase): RecordingReposit
     async workspaces(on) {
       return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM recording_recordings WHERE deleted_at IS NULL")).rows.map((row) => row.workspace_id);
     },
-  }, { lock: "recording" });
+  }, { lock: "recording", readJoins: ["get"] });
 }

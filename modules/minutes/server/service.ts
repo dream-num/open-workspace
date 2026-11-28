@@ -100,7 +100,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
   async function edit(context: ExecutionContext, id: string, expectedRevision: number, item: number, text: string) {
     const value = text.trim();
     if (!value) throw new WorkspaceError("invalid_input", "Enter text for this point.");
-    return store.atomically(async repository => {
+    return store.editAtomically(async repository => {
       await permissions.artifact(context, ref(context.workspace, id), "minutes.edit");
       const row = await repository.get(context.workspace, id);
       if (!row) throw missing();

@@ -1,12 +1,12 @@
-import type { MeetingSummaryRecord, MeetingSummaryRepository } from "@open-workspace/minutes-server/repository";
-import { repositoryOf, type SqliteDatabase } from "./database.ts";
+import type { MeetingSummaryRecord, MeetingSummaryRepository, MeetingSummaryStore } from "@open-workspace/minutes-server/repository";
+import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
-export function sqliteMeetingSummaries(database: SqliteDatabase) {
+export function sqliteMeetingSummaries(database: SqliteDatabase): MeetingSummaryRepository {
   const read = (sql: string, ...values: (string | number)[]) => {
     const row = database.prepare(sql).get(...values) as { body: string } | undefined;
     return row && JSON.parse(row.body) as MeetingSummaryRecord;
   };
-  return repositoryOf<MeetingSummaryRepository>(database, {
+  const store = repositoryOf<MeetingSummaryStore>(database, {
     get(workspace, id) { return read("SELECT body FROM minutes_summaries WHERE workspace_id=? AND id=?", workspace, id); },
     forSource(workspace, owner, transcript, revision) {
       return read("SELECT body FROM minutes_summaries WHERE workspace_id=? AND owner_id=? AND transcript_id=? AND source_revision=?", workspace, owner, transcript, revision);
@@ -19,5 +19,6 @@ export function sqliteMeetingSummaries(database: SqliteDatabase) {
       return database.prepare("UPDATE minutes_summaries SET revision=?, body=? WHERE workspace_id=? AND id=? AND revision=?")
         .run(record.revision, JSON.stringify(record), record.workspace, record.id, expected).changes === 1;
     },
-  });
+  }, { readJoins: ["get"] });
+  return { ...store, editAtomically: work => store.atomically(inside => withTransactionReads(database, () => work(inside))) };
 }

@@ -7,11 +7,15 @@ export interface MeetingSummaryRecord extends MeetingSummary {
   call: string;
   task: string;
 }
-export interface MeetingSummaryRepository {
+export interface MeetingSummaryStore {
   get(workspace: string, id: string): Promise<MeetingSummaryRecord | undefined>;
   forSource(workspace: string, owner: string, transcript: string, sourceRevision: number): Promise<MeetingSummaryRecord | undefined>;
   add(record: MeetingSummaryRecord): Promise<boolean>;
   put(record: MeetingSummaryRecord, expectedRevision: number): Promise<boolean>;
-  atomically<T>(work: (store: MeetingSummaryRepository) => Promise<T>): Promise<T>;
+  atomically<T>(work: (store: MeetingSummaryStore) => Promise<T>): Promise<T>;
+}
+export interface MeetingSummaryRepository extends MeetingSummaryStore {
+  /** Fence the original sources and their authorization through the edit commit. */
+  editAtomically<T>(work: (store: MeetingSummaryStore) => Promise<T>): Promise<T>;
 }
 export const MEETING_SUMMARIES = token<MeetingSummaryRepository>("minutes.repository", "private meeting summaries citing exact transcript revisions");

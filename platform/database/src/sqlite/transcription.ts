@@ -19,5 +19,5 @@ export function sqliteTranscripts(database: SqliteDatabase) {
       return database.prepare("UPDATE transcription_transcripts SET revision=?, body=? WHERE workspace_id=? AND id=? AND revision=?")
         .run(record.revision, JSON.stringify(record), record.workspace, record.id, expected).changes === 1;
     },
-  });
+  }, { readJoins: ["get"] });
 }

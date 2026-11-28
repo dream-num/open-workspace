@@ -19,5 +19,5 @@ export function postgresTranscripts(database: PostgresDatabase) {
       return (await on.query("UPDATE transcription_transcripts SET revision=$1, body=$2 WHERE workspace_id=$3 AND id=$4 AND revision=$5",
         [record.revision, JSON.stringify(record), record.workspace, record.id, expected])).rowCount === 1;
     },
-  }, { lock: "transcription" });
+  }, { lock: "transcription", readJoins: ["get"] });
 }

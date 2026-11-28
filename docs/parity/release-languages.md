@@ -21,7 +21,7 @@ The Office languages with 63 installed exports lack the `@univerjs-pro/docs-sdt-
 
 On top of that baseline, clients can mount Office in Traditional Chinese, Japanese, Korean, French and Spanish using the complete 64 installed locale paths per language, alongside English and Simplified Chinese. This covers Sheets, Docs, Slides, Base, Board, PDF and their optional collaboration features. The five new native choices still fall back to English for all 5,274 application message IDs. The workspace picker offers English and Simplified Chinese.
 
-Eight fresh 1440 × 900 Chrome sessions at `2e9948c2` mounted the real production Sheets entry point once per supported language and once with German fallback. Each session rendered a worksheet, reported its native SDK locale, exposed the expected native toolbar text and fetched thirteen dedicated locale entries. No locale file was fetched before mount and all off-language transfers were zero. The [editor measurements](../ui/editor.md#native-editor-language-downloads) include the wire sizes and exact reproduction command.
+Eight fresh 1440 × 900 Chrome sessions at `2e9948c2` mounted the real production Sheets entry point once per supported language and once with German fallback. Each session rendered a worksheet, reported its native SDK locale, returned the expected native toolbar label, displayed the localized Copy command after a user right-clicked the grid, and fetched thirteen dedicated locale entries. No locale file was fetched before mount and all off-language transfers were zero. The [editor measurements](../ui/editor.md#native-editor-language-downloads) include the wire sizes and exact reproduction command.
 
 ## Other nine languages in the current release decision
 

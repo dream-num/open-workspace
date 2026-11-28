@@ -229,4 +229,4 @@ The production Sheets mount was opened at 1440 × 900 in a fresh installed Chrom
 | Spanish | Spanish | 0 | 13 | 135,790 | 721,035 | 0 |
 | German | English fallback | 0 | 13 | 131,683 | 667,909 | 0 |
 
-Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles the real Sheets product, opens the mounted worksheet, reads its native toolbar dictionary and checks every dedicated language file the browser requested. This measures the native Office mount independently of the [workspace language inventory and release gate](../parity/release-languages.md).
+Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles the real Sheets product, opens the mounted worksheet, right-clicks a cell and checks the visible Copy command in its native menu, reads its native toolbar dictionary and checks every dedicated language file the browser requested. This measures the native Office mount independently of the [workspace language inventory and release gate](../parity/release-languages.md).

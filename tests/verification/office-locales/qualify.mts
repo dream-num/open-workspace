@@ -29,9 +29,9 @@ try {
   const address = server.httpServer.address();
   assert.ok(address && typeof address !== "string");
   const origin = "http://127.0.0.1:" + address.port;
-  for (const [locale, tag, bold] of [
-    ["en-US", "en-US", "Bold"], ["zh-CN", "zh-CN", "粗体"], ["ja-JP", "ja-JP", "太字"], ["zh-TW", "zh-TW", "粗體"],
-    ["ko-KR", "ko-KR", "굵게"], ["fr-FR", "fr-FR", "Gras"], ["es-ES", "es-ES", "Negrita"], ["de-DE", "en-US", "Bold"],
+  for (const [locale, tag, bold, copyLabel] of [
+    ["en-US", "en-US", "Bold", "Copy"], ["zh-CN", "zh-CN", "粗体", "复制"], ["ja-JP", "ja-JP", "太字", "コピー"], ["zh-TW", "zh-TW", "粗體", "複製"],
+    ["ko-KR", "ko-KR", "굵게", "복사"], ["fr-FR", "fr-FR", "Gras", "Copier"], ["es-ES", "es-ES", "Negrita", "Copiar"], ["de-DE", "en-US", "Bold", "Copy"],
   ]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
@@ -52,14 +52,17 @@ try {
       assert.equal(active.locale, tag.replace("-", ""));
       assert.equal(active.bold, bold);
       assert.ok(active.sheet);
-      await page.locator("canvas:visible").first().waitFor();
+      const grid = page.locator('canvas[id^="univer-sheet-main-canvas_"]');
+      await grid.click({ button: "right", position: { x: 76, y: 35 } });
+      const actual = page.getByRole("button", { name: copyLabel, exact: true }).filter({ visible: true });
+      await actual.waitFor({ state: "visible", timeout: 5000 });
       const entries = await resources();
       const fetched = used(entries, tag);
       assert.ok(fetched.length > 0, "The selected native locale was not fetched");
       const off = [...chunks.keys()].filter(other => other !== tag).flatMap(other => used(entries, other));
       assert.deepEqual(off, [], "An unselected locale was downloaded");
       console.log(JSON.stringify({ requested: locale, selected: tag, initialLocaleBytes: 0, offLocaleBytes: 0, selectedChunks: fetched.length,
-        selectedBytes: fetched.reduce((sum, item) => sum + item.bytes, 0), decodedBytes: fetched.reduce((sum, item) => sum + item.decoded, 0), nativeBoldLabel: active.bold }));
+        selectedBytes: fetched.reduce((sum, item) => sum + item.bytes, 0), decodedBytes: fetched.reduce((sum, item) => sum + item.decoded, 0), nativeBoldLabel: active.bold, visibleCopy: (await actual.innerText()).trim() }));
     } finally { await page.close(); }
   }
 } finally {

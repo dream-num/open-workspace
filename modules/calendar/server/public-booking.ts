@@ -34,9 +34,9 @@ interface PublicBookingOptions {
 }
 
 export function publicBookings({ repository, time, memberships, busySources, isOn, origin, meetings, mail, events }: PublicBookingOptions) {
-  async function active(store: CalendarRepository, publicId: string) {
+  async function active(store: CalendarRepository, publicId: string, workspace?: string) {
     const schedule = await store.publishedSchedule(publicId);
-    if (!schedule) throw missing();
+    if (!schedule || workspace !== undefined && schedule.workspace !== workspace) throw missing();
     const calendar = await store.calendar(schedule.workspace, schedule.calendar);
     const organization = (await memberships?.of(schedule.owner))?.find(row => row.id === schedule.workspace);
     if (!calendar || calendar.owner !== schedule.owner || !organization || organization.role === "guest") throw missing();
@@ -87,12 +87,13 @@ export function publicBookings({ repository, time, memberships, busySources, isO
     return receipt(b);
   }
 
-  async function book(publicId: string, raw: GuestBookingInput, requestId: string) {
+  async function book(publicId: string, raw: GuestBookingInput, requestId: string, workspace?: string) {
     if (!isInstant(raw.start) || !raw.name.trim() || /[\r\n]/.test(raw.name)) throw new WorkspaceError("invalid_input", "Choose an appointment time and provide a name.");
     const input = { ...raw, start: instant(epochMilliseconds(raw.start)), name: raw.name.trim() };
     const earlier = await repository.guestRequest(publicId, input.requestId);
+    if (earlier && workspace !== undefined && earlier.workspace !== workspace) throw missing();
     if (earlier && await isOn(earlier.workspace)) return replay(earlier, input);
-    const first = (await active(repository, publicId)).schedule;
+    const first = (await active(repository, publicId, workspace)).schedule;
     if (!await isOn(first.workspace)) throw missing();
     const meet = meetings(), sender = mail();
     if (!meet || !sender?.prepare || !origin) throw unavailable();
@@ -102,8 +103,9 @@ export function publicBookings({ repository, time, memberships, busySources, isO
       const commit = async () => {
         if (!await isOn(first.workspace, { fresh: true })) throw missing();
         const previous = await store.guestRequest(publicId, input.requestId);
+        if (previous && workspace !== undefined && previous.workspace !== workspace) throw missing();
         if (previous) return replay(previous, input);
-        const { schedule, role } = await active(store, publicId);
+        const { schedule, role } = await active(store, publicId, workspace);
         if (schedule.version !== input.expectedVersion) throw new WorkspaceError("conflict", "This booking page changed. Review the current appointment before booking.");
         const date = dateOf(time.toLocal(input.start, schedule.timeZone));
         const slots = await available(store, schedule, date, schedule.timeZone, requestId);
@@ -155,8 +157,8 @@ export function publicBookings({ repository, time, memberships, busySources, isO
 
   return {
     book, manage,
-    async page(publicId: string, date: PlainDate, viewerZone: TimeZoneId, requestId: string): Promise<PublicAppointmentPage> {
-      const { schedule } = await active(repository, publicId);
+    async page(publicId: string, date: PlainDate, viewerZone: TimeZoneId, requestId: string, workspace?: string): Promise<PublicAppointmentPage> {
+      const { schedule } = await active(repository, publicId, workspace);
       if (!await isOn(schedule.workspace)) throw missing();
       const slots = await available(repository, schedule, date, viewerZone, requestId);
       return { version: schedule.version, title: schedule.title, ...(schedule.description && { description: schedule.description }), timeZone: schedule.timeZone,

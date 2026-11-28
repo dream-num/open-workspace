@@ -6,7 +6,7 @@ import type { MailSenderView, NoticeView, NotificationPage } from "@open-workspa
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { installed } from "./modules.ts";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 /*
  * The workspace's own mail and administrators' notices through the server as it is put together (K3, the owner's
@@ -127,7 +127,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   let reached!: () => void, release!: () => void;
   const preparing = new Promise<void>(resolve => { reached = resolve; });
   const released = new Promise<void>(resolve => { release = resolve; });
-  const { call, ok, hedy, set, verify, database: store } = await workspace(t, database, ["calendar", "todos", "rtc", "meet"], port => {
+  const { call, ok, hedy, set, verify, person, app, capability, confirmed, database: store } = await workspace(t, database, ["calendar", "todos", "rtc", "meet"], port => {
     const prepare = port.prepare!.bind(port);
     port.prepare = async workspace => {
       const queue = await prepare(workspace);
@@ -197,7 +197,16 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   const manage = (action: string, token: string) => call("POST", `/workspace-api/bookings/manage/${action}`, { token });
   assert.deepEqual((await manage("get", token)).body, { ...retry.body, cancelled: false });
   const second = { ...guest, requestId: randomUUID(), email: "other@example.test", start: `${date}T10:30:00Z` };
-  assert.equal((await reserve(pages[0], second)).status, 200);
+  const visitor = await person("guest-agent-owner", "member");
+  const createGrant = kindGrant("calendar.bookingpage", "create");
+  const assistant = await app("Guest booking assistant", visitor, { items: [{ ...createGrant, resource: { ...createGrant.resource, id: pages[0] } }] });
+  const booking = { publicId: pages[0], booking: second };
+  assert.equal((await capability("calendar.appointment.reserve", { ...booking, publicId: pages[1] }, assistant.headers)).status, 403);
+  const made = await confirmed("calendar_appointment_reserve", booking, assistant.headers, visitor, true);
+  assert.ok(!made.isError, JSON.stringify(made.value));
+  assert.deepEqual(Object.keys(made.value as object).sort(), ["end", "start", "timeZone", "title"]);
+  assert.deepEqual(await ok("calendar.appointment.reserve", booking, visitor), made.value);
+  assert.deepEqual((await reserve(pages[0], second)).body, made.value);
   const another = await until(() => received.find(mail => mail.to === second.email), mail => Boolean(mail));
   const otherToken = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(textOf(another!.data))![1];
   assert.notEqual(token, otherToken);
@@ -210,7 +219,11 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   assert.equal((await reserve(pages[won], guest)).status, 409);
   const sameSlot = await Promise.all(requests.map(input => reserve(pages[0], { ...input, requestId: randomUUID(), start: `${date}T09:00:00Z` })));
   assert.deepEqual(sameSlot.map(r => r.status).sort(), [200, 409]);
-  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [3, 3, 3]);
+  const approvals = received.filter(message => message.to === "guest-agent-owner@example.com" && /asks you to confirm an act/.test(message.data));
+  assert.equal(approvals.length, 1);
+  const bookingMail = await until(() => received.filter(message => [requests[0].email, requests[1].email, second.email].includes(message.to)), messages => messages.length >= 3);
+  assert.equal(bookingMail.length, 3);
+  assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [3, 3, 4]);
 });
 
 test(database + ": the workspace's own mail leaves only as the organization chose, by a task, from its primary domain, over HTTP and MCP", async (context) => {

@@ -100,6 +100,10 @@ Needs: N3, N5, W8.
 
 Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/cluster.test.ts`, `tests/collaboration-nodes.spec.ts`.
 
+## First-day sample publication (FR3)
+
+- [x] Prepare both native files outside Drive's transaction. At publication, check the original channel, the caller's current right to read setup and create files, and the exact rows that the sheet will contain (SET-023).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

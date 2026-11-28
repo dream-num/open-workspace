@@ -84,8 +84,9 @@ export interface FirstDayFiles {
   get(caller: Caller): Promise<FirstDaySamples>;
   /** One page of enrolled people in this organization, ordered by the opaque user id after the cursor. */
   owners(workspace: string, after?: string): Promise<string[]>;
-  /** Publishes a new private Docs guide and Sheets checklist together, or returns the existing enrollment. */
-  publish(caller: Caller, files: { guide: PreparedFirstDayFile; checklist: PreparedFirstDayFile }): Promise<FirstDaySamples>;
+  /** Publishes both prepared files only after the source is checked under the same database fence. */
+  publish(caller: Caller, files: { guide: PreparedFirstDayFile; checklist: PreparedFirstDayFile },
+    verifySource: () => Promise<void>): Promise<FirstDaySamples>;
   /**
    * Office may commit prepared checklist cells only while this transaction holds their destination private.
    * Returns false if the target is no longer the enrolled owner's private native sheet. The callback must

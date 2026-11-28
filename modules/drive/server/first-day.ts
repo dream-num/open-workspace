@@ -1,6 +1,5 @@
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, isTrashed } from "@open-workspace/core/files";
-import { administers } from "@open-workspace/core/organization";
 import { firstDaySampleCapabilities, type FirstDaySamples } from "@open-workspace/core/setup";
 import { callOf, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller, type Documents, type FirstDayFiles } from "@open-workspace/server-core/documents";
@@ -52,21 +51,22 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
         return true;
       }));
     },
-    async publish(caller, { guide, checklist }) {
-      await repository.atomically(async store => {
+    async publish(caller, { guide, checklist }, verifySource) {
+      if (!caller.context || caller.context.actor.kind !== "person" || caller.context.actor.id !== caller.user || caller.context.workspace !== caller.workspace) {
+        throw new WorkspaceError("forbidden", "First-day samples belong to a signed-in person.");
+      }
+      const read = memberships?.withTransactionReads?.bind(memberships);
+      if (!repository.checklistTransaction || !read) throw new WorkspaceError("unavailable", "The setup checklist cannot be verified here.");
+      await repository.checklistTransaction(store => read(async () => {
         if (await store.firstDayWithdrawn(caller.workspace, caller.user) || await store.firstDayPair(caller.workspace, caller.user)) return;
-        if (!caller.context || caller.context.actor.kind !== "person") throw new WorkspaceError("forbidden", "First-day samples belong to a signed-in person.");
-        if (memberships?.withTransactionReads && !caller.context.scopes.includes("admin")) {
-          const role = await memberships.withTransactionReads(async () => (await memberships.of(caller.user)).find(org => org.id === caller.workspace)?.role);
-          if (!administers(role)) throw new WorkspaceError("forbidden", "Only the organization's administrators set it up.");
-        }
+        await verifySource();
         if (guide.id === checklist.id || (await store.taken([guide.id, checklist.id])).length) throw new WorkspaceError("conflict", "A new sample id was already taken.");
         if (!await store.claimFirstDayPair(caller.workspace, caller.user, { guide: guide.id, checklist: checklist.id })) return;
         // The native content is ready. Both file events and the durable pair use the same short Drive transaction.
         const documents = documentsOf(store);
         await documents.create(caller, { id: guide.id, name: guide.name, kind: "doc", parentId: null }, guide);
         await documents.create(caller, { id: checklist.id, name: checklist.name, kind: "sheet", parentId: null }, checklist);
-      });
+      }));
       return get(caller);
     },
   };

@@ -4,6 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES } from "@open-workspace/server-core/documents";
+import { SETUP } from "@open-workspace/server-core/setup";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -293,7 +294,7 @@ export const office: ServerModule = {
     const firstDay = services.find(FIRST_DAY_FILES);
     const reopen = firstDay && tasks ? liveChecklists({ files: firstDay, documents, collaboration: main, tasks, events, license,
       setup: () => services.find(SETUP), identity: () => services.find(IDENTITY) }) : undefined;
-    const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, reopen }) : [];
+    const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, setup: () => services.find(SETUP), reopen }) : [];
     return { capabilities: [...queued, ...own, ...review, ...samples] };
   },
 };

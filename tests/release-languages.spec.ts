@@ -17,6 +17,8 @@ test("GAT-03: the first ten shipped catalog inventories distinguish module fallb
       expect(row.sdk.selected).toBe(row.locale);
       expect(row.fallback, row.locale + " declared complete").toBe(0);
       expect(row.sdk.bundled, row.locale + " editor packs").toBe(row.sdk.total);
+    } else if (row.declared === "partial") {
+      expect(row.source - row.fallback, row.locale + " declared partial").toBeGreaterThan(0);
     } else if (row.declared === "fallback") {
       expect(row.fallback, row.locale + " declared fallback").toBe(row.source);
     }

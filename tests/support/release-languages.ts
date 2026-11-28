@@ -14,7 +14,7 @@ type Sources = Map<string, Map<string, string>>;
 
 function inspect(path: string, sources: Sources, sdk: Map<string, Set<string>>) {
   const text = readFileSync(path, "utf8");
-  if (!text.includes("registerMessages(") && !(path.startsWith("modules/office/client/") && text.includes("/locale"))) return;
+  if (!text.includes("registerMessages(") && !text.includes("/locale")) return;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function visit(node: ts.Node) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "registerMessages") {

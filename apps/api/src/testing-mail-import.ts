@@ -127,7 +127,7 @@ export async function qualifyMigration(t: TestContext, options: {
   const queued: MailImportView = JSON.parse(launched.content[0].text);
   assert.ok(queued.task);
   assert.equal((await capability("mail.import.run", { id, revision: 0 }, admin)).status, 409);
-  async function terminal(importId = id) {
+  async function terminal(importId: string = id) {
     const deadline = Date.now() + 35_000;
     for (;;) {
       const item = await ok<MailImportView>("mail.import.get", { id: importId });
@@ -374,7 +374,7 @@ export async function qualifyMigration(t: TestContext, options: {
   await t.test("two member mappings keep separate target mail and independent incremental copies", async () => {
     const people = await options.teamMailboxes();
     assert.equal(people.length, 2);
-    const enrollments = [];
+    const enrollments: { id: string; person: TeamMailbox }[] = [];
     for (const person of people) {
       const id = randomUUID(), pair = { id, sourceOwner: person.owner, source: person.source, target: person.target, sourceServer: serverInput };
       const created = await ok<MailImportView>("mail.import.create", pair);

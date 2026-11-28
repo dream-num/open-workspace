@@ -22,7 +22,8 @@ export const minutes: ServerModule = {
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) })) },
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
-    const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), services.get(ARTIFACT_PERMISSIONS), tasks, services.get(EVENTS), models, services.find(REGION_POLICY));
+    const permissions = services.get(ARTIFACT_PERMISSIONS);
+    const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY));
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
     const generate: Capability<{ transcript: string }> = {
@@ -36,7 +37,14 @@ export const minutes: ServerModule = {
     const get: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.get", acts: [{ act: "read", resource: "minutes.summary", target: "summary" }],
         description: "Read a meeting summary you may open, while you can still read the originating transcript and recording. Each recorded item cites its supporting passages and recording times.",
-        input: object({ summary: id }), output: summarySchema }, run: ({ summary }, ctx) => service.get(ctx, summary),
+        input: object({ summary: id }), output: summarySchema },
+      async run({ summary }, ctx) {
+        const result = await service.get(ctx, summary);
+        if (result.state !== "ready") return result;
+        const current = { summary, expectedRevision: result.revision, item: 0, text: "Check permission" };
+        const [edit, download] = await Promise.all([registry.check("minutes.summary.edit", current, ctx), registry.check("minutes.summary.export", { summary }, ctx)]);
+        return { ...result, you: { edit: result.structuredResult.length > 0 && !edit.refusal, export: !download.refusal } };
+      },
     };
     const edit: Capability<{ summary: string; expectedRevision: number; item: number; text: string }> = {
       definition: { ...common, id: "minutes.summary.edit", requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: false,
@@ -44,12 +52,14 @@ export const minutes: ServerModule = {
         description: "Edit one point in private meeting minutes at the stated revision, keeping its original citations. The item index starts at zero. Read the current revision again after a conflict.",
         input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 }, item: { type: "integer", minimum: 0 }, text: { type: "string", minLength: 1 } }),
         output: object({ summary: id, revision: { type: "integer", minimum: 1 } }) },
+      check: async ({ summary }, ctx) => { await permissions.artifact(ctx, { workspace: ctx.workspace, type: "minutes.summary", id: summary }, "minutes.edit"); return []; },
       retainResult: false, run: ({ summary, expectedRevision, item, text }, ctx) => service.edit(ctx, summary, expectedRevision, item, text),
     };
     const exportText: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.export", acts: [{ act: "export", resource: "minutes.summary", target: "summary" }],
         description: "Export the current authorized minutes as Markdown, including the cited transcript revision and exact recording times. Requires export permission on these minutes and current access to their transcript and recording.",
         input: object({ summary: id }), output: object({ markdown: { type: "string" }, revision: { type: "integer", minimum: 1 } }) },
+      check: async ({ summary }, ctx) => { await permissions.artifact(ctx, { workspace: ctx.workspace, type: "minutes.summary", id: summary }, "minutes.export"); return []; },
       run: ({ summary }, ctx) => service.exportText(ctx, summary),
     };
     const find: Capability<{ transcript: string }> = {

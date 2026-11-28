@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { serverStatus } from "@open-workspace/client-core/server";
-import { errorText } from "@open-workspace/client-core/shell";
+import { download, errorText } from "@open-workspace/client-core/shell";
 import type { MeetingSummary, RecordingView, Transcript, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { useRecordingResult } from "./recording-result";
 
@@ -23,6 +23,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
   const t = useT(), mounted = useRef(false);
   const [available, setAvailable] = useState(false), [id, setId] = useState<string>();
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
+  const [draft, setDraft] = useState<{ item: number; revision: number; text: string }>();
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
   useEffect(() => {
     let live = true;
@@ -42,6 +43,24 @@ export function RecordingMinutes({ transcript, recording, play }: {
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) setPending(false); }
   }
+  async function save() {
+    if (!id || !draft || pending) return;
+    setPending(true); setProblem(undefined);
+    try {
+      await callCapability("minutes.summary.edit", { summary: id, expectedRevision: draft.revision, item: draft.item, text: draft.text });
+      if (mounted.current) setDraft(undefined);
+    } catch (error) { if (mounted.current) setProblem(errorText(error)); }
+    finally { if (mounted.current) { setPending(false); read.refresh(); } }
+  }
+  async function exportText() {
+    if (!id || pending) return;
+    setPending(true); setProblem(undefined);
+    try {
+      const file = await callCapability<{ markdown: string }>("minutes.summary.export", { summary: id });
+      if (mounted.current) download(new Blob([file.markdown], { type: "text/markdown;charset=utf-8" }), "meeting-minutes.md");
+    } catch (error) { if (mounted.current) setProblem(errorText(error)); }
+    finally { if (mounted.current) setPending(false); }
+  }
   if (!available) return null;
   const minutes = read.result;
   return <section aria-label={t("meet.minutes.title")} className="mr-transcript">
@@ -53,12 +72,20 @@ export function RecordingMinutes({ transcript, recording, play }: {
       <p role="status">{t(`meet.minutes.state.${minutes.state}`)}</p>
       {minutes.state === "ready" && (minutes.structuredResult.length ? <ol>{minutes.structuredResult.map((item, index) =>
         <li key={index}><strong>{t(`meet.minutes.kind.${item.kind}`)}</strong><p>{item.text}</p>
+          {item.edited && <span>{t("meet.minutes.edited")}</span>}
+          {item.kind === "action" && !item.assigneeId && !item.dueDate && <p>{t("meet.minutes.unconfirmed")}</p>}
+          {minutes.you?.edit && (draft?.item === index ? <div>
+            <label>{t("meet.minutes.editText")}<textarea value={draft.text} disabled={pending} onChange={event => setDraft({ ...draft, text: event.target.value })}/></label>
+            <button type="button" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</button>
+            <button type="button" disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</button>
+          </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>{t("meet.minutes.edit")}</button>)}
           {item.evidence.map(cite => {
             const segment = transcript.segments.find(entry => entry.segmentId === cite.segmentId);
             if (!segment || cite.transcriptRevision !== transcript.revision || segment.startMs !== cite.startMs || segment.endMs !== cite.endMs) return null;
             return <RecordingTime key={cite.segmentId} segment={segment} recording={recording} play={play}/>;
           })}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
+      {minutes.you?.export && <button type="button" disabled={pending} onClick={() => void exportText()}>{t("meet.minutes.download")}</button>}
     </>}
   </section>;
 }

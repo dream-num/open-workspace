@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -166,11 +166,8 @@ else if (action === "remove") {
   if (!current) throw new Error("The package has no registered release.");
   const previous = JSON.parse(await readFile(join(current, "previous.json"), "utf8"));
   await prune(previous ? [current, previous] : [current]);
-} else if (action === "run") {
+} else if (action === "locate") {
   const dir = await owned(service());
   if (!dir) throw new Error("The Windows service is not installed.");
-  if (["service", "upgrade"].includes(args[0])) throw new Error("Install, repair, upgrade or remove the native service using Windows Installer.");
-  const result = spawnSync(join(dir, "bin/node.exe"), [cli(dir), ...args], { stdio: "inherit" });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
-} else throw new Error("Expected install, commit, remove or run.");
+  console.log(dir);
+} else throw new Error("Expected install, commit, remove or locate.");

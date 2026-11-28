@@ -24,7 +24,7 @@ export const refreshLocalization = () => requests().then(({ refresh }) => refres
 export function publishLocalization(view: LocalizationPreferencesView, format: Formatters) {
   formats = format;
   preferences = view;
-  applyLoadedLocale(view.context.uiLocale);
+  applyLoadedLocale(view.context.uiLocale, format.messages);
   listeners.forEach((listener) => listener());
 }
 

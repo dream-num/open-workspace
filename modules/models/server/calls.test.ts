@@ -405,3 +405,12 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   assert.deepEqual(requests[0].granularity, ["segment"]);
   assert.match(requests[0].file, /\.ogg$/);
 });
+
+test("a text model cannot receive a private transcript after its source was withdrawn", async () => {
+  const { service } = await setUp();
+  const model = "gpt-4.1";
+  const before = await asked(model);
+  await assert.rejects(service.generate({ use: "minutes.summary", messages: [{ role: "user", content: "Private meeting contents." }],
+    authorize: async () => { throw new WorkspaceError("forbidden", "Transcript access was withdrawn."); } }, context), { code: "forbidden" });
+  assert.deepEqual(await asked(model), before);
+});

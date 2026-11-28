@@ -405,7 +405,7 @@ export function createCalls(options: CallsOptions): Calls {
     const endpoint: Endpoint = { family: preset.family, address, ...(key ? { key } : {}) };
     const provider = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
-    const authorizeSource = call.translate?.authorize ?? call.transcribe?.authorize;
+    const authorizeSource = call.generate?.authorize ?? call.translate?.authorize ?? call.transcribe?.authorize;
     if (authorizeSource) {
       try { await authorizeSource(); }
       catch (error) {

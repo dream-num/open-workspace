@@ -17,8 +17,15 @@ function localAddress(ip: string) {
   }
 }
 
+export async function readLanAddress(data: string) {
+  const ip = await readFile(join(data, "lan-https", "ip"), "utf8");
+  localAddress(ip);
+  return ip;
+}
+
 function serverPem(ip: string, issuer: string, signer: KeyObject, now: number) {
   const ca = new X509Certificate(issuer);
+  if (ca.subject !== `O=${organization}\nCN=OWS issuer ${ip}`) throw new Error("The local HTTPS issuer does not match the enrolled address.");
   if (!ca.checkPrivateKey(signer)) throw new Error("The local HTTPS issuer and key do not match.");
   const end = Math.min(now + 90 * day, Date.parse(ca.validTo));
   if (end <= now || now < Date.parse(ca.validFrom)) throw new Error("The local HTTPS issuer is outside its validity period.");
@@ -54,7 +61,8 @@ export async function initializeLanHttps(data: string, ip: string, now = Date.no
     })) await writeFile(join(stage, name), value, { mode: 0o600 });
     // Publishing the entire directory also makes concurrent first starts leave one installation identity.
     try { await rename(stage, directory); } catch (error) {
-      if (!["ENOTEMPTY", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOTEMPTY" && code !== "EEXIST" && !(process.platform === "win32" && code === "EPERM")) throw error;
       if (await readFile(join(directory, "ip"), "utf8") !== ip) throw new Error("This installation already has a different HTTPS address.");
     }
   } finally {
@@ -66,8 +74,7 @@ export async function initializeLanHttps(data: string, ip: string, now = Date.no
 /** Publish a fresh leaf and key together. Readers either open the old bundle or the complete replacement. */
 export async function renewLanHttps(data: string, now = Date.now()) {
   const dir = join(data, "lan-https");
-  const ip = await readFile(join(dir, "ip"), "utf8");
-  localAddress(ip);
+  const ip = await readLanAddress(data);
   const issuer = await readFile(join(dir, "issuer.pem"), "utf8");
   const signer = createPrivateKey(await readFile(join(dir, "issuer-key.pem")));
   const updated = serverPem(ip, issuer, signer, now);

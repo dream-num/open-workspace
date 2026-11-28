@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createPrivateKey, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkServerIdentity, connect, createServer } from "node:tls";
@@ -58,5 +58,8 @@ test("NIT-02: one private IPv4 identity survives retries and renewal, with chain
   assert.notEqual(new X509Certificate(before).fingerprint256, new X509Certificate(after).fingerprint256);
   await verify(after, root, ip);
   await assert.rejects(renewLanHttps(data, Date.parse(new X509Certificate(issuer).validTo) + 1), /validity period/);
+  assert.equal(await read("server.pem"), after);
+  await writeFile(join(one.directory, "ip"), "192.168.42.8");
+  await assert.rejects(renewLanHttps(data), /issuer does not match the enrolled address/);
   assert.equal(await read("server.pem"), after);
 });

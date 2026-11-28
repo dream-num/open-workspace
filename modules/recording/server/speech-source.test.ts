@@ -4,8 +4,6 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
-import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { memoryRecordings, type RecordingRecord, type TrackRecord } from "./repository.ts";
 import { recordingSpeechSource } from "./speech-source.ts";
 
@@ -14,10 +12,10 @@ async function fixture() {
   const repository = memoryRecordings();
   let permitted = true, opens = 0;
   const stored = Buffer.from("verified audio");
-  let served = stored;
+  let served: Buffer = stored;
   const protect = async () => { if (!permitted) throw new WorkspaceError("forbidden", "Source access was withdrawn."); };
-  const permissions = { artifact: protect, job: protect } as ArtifactPermissions;
-  const blobs = { async read() { opens++; return Readable.from([served]); } } as unknown as BlobStorage;
+  const permissions = { artifact: protect, job: protect };
+  const blobs = { async read() { opens++; return Readable.from([served]); } };
   const source = recordingSpeechSource(repository, permissions, blobs);
   const track: TrackRecord = { id: "mic", sourceTrack: "source", source: "microphone", kind: "audio", participant: "p", endpoint: "endpoint1",
     user: { id: "member", name: "Member" }, mediaEpoch: 1, state: "ended", exitOperation: "x", offsetMs: 150, object: "mic.ogg",

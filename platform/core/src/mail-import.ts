@@ -21,7 +21,7 @@ export interface MailImportView {
   state: MailImportState;
   revision: number;
   folders: ImportFolder[];
-  /** Populated only after a run has actually contacted both sides. */
+  /** The workspace task that runs or controls this migration. */
   task?: string;
   reason?: MailImportReason;
   failures: { folder: string; uid: number; size: number; reason: MailImportReason }[];
@@ -42,14 +42,14 @@ export const mailImportViewSchema: JsonSchema = {
 };
 
 /** The source mailbox is an existing sealed Mail binding. An administrator may only request a target on the organization's instance. */
-export const mailImportCreateInput: JsonSchema = {
+export const mailImportCreateInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "sourceOwner", "source", "target"], properties: {
     id: { type: "string", format: "uuid" }, sourceOwner: text, source: { type: "string", format: "email" }, target: { type: "string", format: "email" },
   },
 };
-export const mailImportIdInput: JsonSchema = {
+export const mailImportIdInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } },
 };
-export const mailImportChangeInput: JsonSchema = {
+export const mailImportChangeInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id: { type: "string", format: "uuid" }, revision: count },
 };

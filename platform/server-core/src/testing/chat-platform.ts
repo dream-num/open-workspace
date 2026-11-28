@@ -126,7 +126,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         })),
         manifest: connector.manifest({ appName: "Test app", installation: deliveries[0].event.kind === "mention" ? deliveries[0].event.mention.installation : undefined,
           requestUrl: "https://example.test/events" }),
-        membershipRequest: connector.membership?.(first.mention), memberAnswers: membership && connector.member &&
+        membershipRequest: connector.membership?.(first.mention), ownConversation: connector.ownConversation?.(first.mention), memberAnswers: membership && connector.member &&
           [connector.member(membership.member, first.mention), connector.member(membership.stranger, first.mention), connector.member({ status: 200, body: "{}" }, first.mention),
             // An answer about someone else proves nothing about this speaker.
             connector.member(membership.member, { ...first.mention, speaker: { ...first.mention.speaker, user: first.mention.speaker.user + "2" } })],
@@ -208,7 +208,8 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       // A speaker the message does not prove is at least checked to be in the conversation before anything is handed over.
       assert.ok(connector.membership && connector.member && membership, "a connector whose speaker is unsigned checks membership");
       // The fixture's mention is in a conversation of several people, so the platform is asked.
-      assert.equal(value.membershipRequest?.kind, "request");
+      assert.equal(value.membershipRequest?.kind, "request", "a conversation of several people is asked about");
+      assert.notEqual(value.ownConversation, true, "a conversation of several people is nobody's own");
       assert.deepEqual(value.memberAnswers?.slice(0, 2), [true, false]);
       assert.ok(value.memberAnswers && value.memberAnswers[2] !== true, "an answer that is not the platform's proves no membership");
       assert.ok(value.memberAnswers && value.memberAnswers[3] !== true, "an answer about another person proves no membership");

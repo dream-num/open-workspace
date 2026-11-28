@@ -275,6 +275,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
    */
   async function member(row: StoredInstallation, mention: PlatformMention): Promise<boolean | PlatformFailure> {
     const platform = connector(row);
+    // A conversation that is the speaker's own by how it is addressed (DingTalk's direct one) has nothing to ask.
+    if (platform.ownConversation?.(mention) === true) return true;
     const request = platform.membership?.(mention);
     if (!request || request.kind !== "request" || !platform.member) return { failed: "unknown" };
     const credentials = await readCredentials(secrets, platform, row);

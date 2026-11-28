@@ -149,9 +149,9 @@ export interface ChatPlatformConnector {
    * `authorize` exchanges for one. A change to them identifies the bot again, and `revoked` is said of them alone. */
   readonly sendsWith: readonly string[];
   /** False where the platform's statement of who spoke does not cover the message it came with: Bot Framework's
-   * token binds the bot, its time and the service address, not the body, so a captured token can carry another body
-   * naming another speaker. A mention there may be read and answered, but every act of the speaker's agent that
-   * writes, sends or deletes waits for the person's own confirmation in the workspace (requirements-agent-permissions
+   * token binds the bot, its time and the service address, not the body, and DingTalk's HTTP mode signs the time of a
+   * post alone, so a captured token or signature can carry another body naming another speaker. A mention there may
+   * be read and answered, but every act of the speaker's agent that writes, sends or deletes waits for the person's own confirmation in the workspace (requirements-agent-permissions
    * 13.1 and section 11 items 27 and 28); an answer that used the person's data goes to them alone until they post
    * it. True where the statement is signed with the body (Slack, Feishu) or came over a connection the workspace
    * opened (Discord's Gateway). */
@@ -218,6 +218,10 @@ export interface ChatPlatformConnector {
    * asks whether the speaker is a member of the conversation, sent with the bearer before the mention is handed
    * over, and the reading of its answer. A speaker who is not a member makes nothing. */
   membership?(mention: PlatformMention): PlatformRequest;
+  /** For such a connector: true where the conversation is the speaker's own by how the platform addresses it, with
+   * nobody else in it (DingTalk's direct conversation with the robot, which is the speaker's userId). Nothing is
+   * asked then. */
+  ownConversation?(mention: PlatformMention): boolean;
   member?(response: PlatformResponse, mention: PlatformMention): boolean | PlatformFailure;
   /** Present where the platform offers no lookup and the bot's id follows from a credential that is no secret
    * (Teams' bot is `28:` and the app's id). `identify` then answers unsupported and is not sent: the caller

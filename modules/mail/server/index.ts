@@ -7,12 +7,14 @@ import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
+import { welcomeNewMailboxes } from "./welcome.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { stalwartOutbound } from "./outbound.ts";
 import { gmailProvider } from "./providers/gmail.ts";
@@ -43,7 +45,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -76,6 +78,10 @@ export const mail: ServerModule = {
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
     const capabilities = mailCapabilities(service, accounts);
+    const sender = services.find(OUTBOUND_MAIL);
+    if (context.config.url && events && memberships && sender) {
+      welcomeNewMailboxes(events, { page: origin(), memberships, repository, settings, sender, localize: services.find(LOCALIZATION)?.resolve });
+    }
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
     // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.

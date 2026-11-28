@@ -146,6 +146,6 @@ Google’s [Gmail signature guide](https://support.google.com/mail/answer/8395?h
 
 ## Assistant for the selected mail conversation (COP-03, COP-04)
 
-From an open conversation, **Ask Copilot** offers a summary. A mailbox with permission and provider support for drafts also offers a reply for review. The panel on the right measures 360 CSS px in a 1440 × 900 production Chrome window. At 390 × 844 the same entry in the Mail header opens a 390 px panel. On each screen the status says when the assistant can read the conversation. The reply reopens in the mailbox's normal Drafts composer.
+From an open conversation, **Ask Copilot** offers a summary. A mailbox with permission and provider support for drafts also offers a reply for review. The panel on the right measures 360 CSS px in a 1440 × 900 production Chrome window. In personal and shared mailboxes the status says when the assistant can read the conversation. The reply reopens in the mailbox's normal Drafts composer.
 
 Gmail places its assistant in the upper-right side panel and also offers drafting inside Compose. The Workspace test followed the entry and selected-thread interaction described by Google. A paid Gmail assistant account was unavailable for a pixel comparison. [Gmail side panel](https://support.google.com/mail/answer/14355636) · [Gmail draft help](https://support.google.com/mail/answer/13955415) · [Production browser scenario and screen captures](../../tests/mail-conversation.spec.ts)

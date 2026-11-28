@@ -155,6 +155,8 @@ async function seeded() {
   await platforms.claim({ installationId: "active", deliveryId: "event", receivedAt: now, outcome: "mention", state: "handed",
     mention: { installation: "team", speaker: { platform: "slack", workspace: "team", user: "speaker" },
       text: "Hello", conversation: "channel", deliveryId: "event", sentAt: now } });
+  // A signature taken once, as a platform that signs only its time has it (AP10).
+  await platforms.takeSignature("active", "d".repeat(64), now);
   // A kept connection's state and where it resumes, as its holder left them (BR6).
   const held = await platforms.holdConnection("active", "machine/process", now, now);
   const { reason: _starting, ...starting } = held!;
@@ -299,7 +301,7 @@ function expectedTables() {
     { table: "recording_recordings", rows: 0 },
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
-    { table: "chat_platform_link_grants", rows: 1 },
+    { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 2 },
     { table: "setup_steps", rows: 0 },
   ];

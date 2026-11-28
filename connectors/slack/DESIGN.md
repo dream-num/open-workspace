@@ -22,6 +22,8 @@ The conversation comes from `event.channel`. The parent thread is `event.thread_
 
 ## Requests to send
 
+Every request goes to `https://slack.com`, which the connector declares as its `origin`; identity's sender refuses a request to any other before it adds the bot token.
+
 `identify()` builds an `auth.test` request. On a successful bot response, `identified` returns `user_id` as `botUserId`. A successful user-token response without `bot_id` yields `unknown`. [Slack auth.test](https://docs.slack.dev/reference/methods/auth.test/).
 
 `private(target, speaker, text)` builds a `chat.postEphemeral` request addressed to the speaker's user id in the original channel and thread. It uses the same literal text and escaped fallback as a public reply. Slack returns `message_ts` for an ephemeral post. [Slack chat.postEphemeral](https://docs.slack.dev/reference/methods/chat.postEphemeral/).

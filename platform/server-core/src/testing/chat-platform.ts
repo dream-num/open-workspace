@@ -14,6 +14,9 @@ export interface ChatPlatformFixture {
   ignored: PlatformDelivery;
   wrongSignature: PlatformDelivery;
   old: { delivery: PlatformDelivery; signedAt: number };
+  /** For a connector with `signatureId`: `mention`'s signature written in the other ways its encoding allows, under
+   * another body. Each must fail `verify` or give the signature's own id, or a signature taken once replays. */
+  respelled?: PlatformDelivery[];
   identity?: { response: PlatformResponse; botUserId: string };
   privateRecipient?(request: Extract<PlatformRequest, { kind: "request" }>): string;
   success: { response: PlatformResponse; message: string };
@@ -40,7 +43,7 @@ export interface ChatPlatformFixture {
 /** Each connector supplies its own signed examples. The caller owns the durable claim on a delivery id (AGP-AT-09). */
 export function chatPlatformContract(name: string, make: () => ChatPlatformFixture) {
   test(`${name}: signatures, retry identity, unsupported requests and secret handling (AGP-AT-09)`, (t) => {
-    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered, membership, created } = make();
+    const { connector, credentials, now, mention, retry, otherMention, ignored, wrongSignature, old, respelled, identity, privateRecipient, success, refusal, stateText, renderedLinks, issued, edited, published, altered, membership, created } = make();
     const declared = connector.credentials;
     const secrets = declared.filter(field => field.secret).map(field => credentials[field.id]);
     // A connector that encrypts is read as its caller reads it: verified, then opened with the same credentials.
@@ -50,6 +53,10 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       return plain;
     };
     const without = (ids: readonly string[]) => Object.fromEntries(Object.entries(credentials).filter(([id]) => !ids.includes(id)));
+    // What a call may name: the credentials that are no secret, as the caller hands them to `identify`.
+    const named = without(declared.filter(field => field.secret).map(field => field.id));
+    // What the signature binds, changed: by default a byte appended to the body.
+    const changed = altered ?? { ...mention, rawBody: mention.rawBody + " " };
     const shown = { state: "running", text: 'Processing "Quarterly report"' } as const;
     const links = [{ text: "*Budget* <@someone> & <!channel>", url: "https://workspace.example.test/d/budget" },
       { text: "Schedule", url: "https://workspace.example.test/d/schedule" }];
@@ -68,7 +75,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       const verified = [
         connector.verify(mention, credentials, now, keys), connector.verify(wrongSignature, credentials, now, keys),
         connector.verify(old.delivery, credentials, now, keys), connector.verify(old.delivery, credentials, old.signedAt, keys),
-        connector.verify(altered ?? { ...mention, rawBody: mention.rawBody + " " }, credentials, now, keys),
+        connector.verify(changed, credentials, now, keys),
         // An installation whose credentials were not entered yet verifies nothing.
         connector.verify(mention, {}, now, keys),
       ];
@@ -80,7 +87,7 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       const reply = { conversation: first.mention.conversation, text: "Answer" };
       const secondSpeaker = { ...first.mention.speaker, user: first.mention.speaker.user + "2" };
       const operations: Record<keyof PlatformSupport, PlatformRequest> = {
-        identify: connector.identify(),
+        identify: connector.identify(named),
         privateReplies: connector.private(reply, first.mention.speaker, shown.text),
         threads: connector.answer({ ...reply, thread: first.mention.thread ?? "thread" }),
         editAnswer: connector.answer(reply, success.message),
@@ -108,10 +115,18 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
         invalidLinks: ["http://workspace.example.test/d/budget", "/relative", "mailto:budget@example.test"].map(url =>
           connector.answer({ ...reply, links: [links[0], { text: "Invalid", url }] })),
         success: connector.sent(success.response), refusal: connector.sent(refusal), malformed: connector.sent({ status: 200, body: "{}" }),
-        identified: identity && connector.identified(identity.response), identifyFailure: connector.identified(refusal),
+        identified: identity && operations.identify.kind === "request" ? connector.identified(identity.response, operations.identify) : undefined,
+        identifyFailure: connector.identified(refusal, operations.identify.kind === "request" ? operations.identify : undefined),
+        // Where the signature covers the time alone, a changed body verifies and is refused by the signature it carries.
+        signatures: connector.signatureId && [mention, changed, otherMention].map(delivery => connector.signatureId!(delivery)),
+        // Every valid delivery is for the fixture's one installation, so it names one organization.
+        tenants: connector.tenant && [mention, retry, otherMention].map(opened).map(delivery => connector.tenant!(delivery)),
+        spellings: connector.signatureId && respelled?.map(delivery => ({
+          verified: connector.verify(delivery, credentials, now, keys), id: connector.signatureId!(delivery),
+        })),
         manifest: connector.manifest({ appName: "Test app", installation: deliveries[0].event.kind === "mention" ? deliveries[0].event.mention.installation : undefined,
           requestUrl: "https://example.test/events" }),
-        membershipRequest: connector.membership?.(first.mention), memberAnswers: membership && connector.member &&
+        membershipRequest: connector.membership?.(first.mention), ownConversation: connector.ownConversation?.(first.mention), memberAnswers: membership && connector.member &&
           [connector.member(membership.member, first.mention), connector.member(membership.stranger, first.mention), connector.member({ status: 200, body: "{}" }, first.mention),
             // An answer about someone else proves nothing about this speaker.
             connector.member(membership.member, { ...first.mention, speaker: { ...first.mention.speaker, user: first.mention.speaker.user + "2" } })],
@@ -150,7 +165,21 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       for (const { event } of value.deliveries) assert.equal(event.kind === "mention" && event.mention.installation, credentials[from.id]);
       assert.equal(typeof value.unaddressed, "object");
     }
-    assert.deepEqual(value.verified, [true, false, false, true, false, false]);
+    if (connector.signatureId) {
+      const [signed, changedId, other] = value.signatures!;
+      assert.ok(signed, "a verified delivery has a signature to take");
+      assert.equal(changedId, signed, "a changed body is refused as a second delivery under the signature it carries");
+      assert.notEqual(other, signed, "two deliveries have two signatures");
+      assert.ok(value.spellings?.length, "a connector that takes signatures supplies other spellings of one");
+      for (const spelling of value.spellings) {
+        assert.ok(!spelling.verified || spelling.id === signed, "another spelling of a signature taken verifies as a signature not taken yet");
+      }
+      assert.deepEqual(value.verified.filter((_, index) => index !== 4), [true, false, false, true, false]);
+    } else assert.deepEqual(value.verified, [true, false, false, true, false, false]);
+    if (value.tenants) {
+      assert.ok(value.tenants[0], "a delivery names the organization its installation is pinned to");
+      assert.ok(value.tenants.every(tenant => tenant === value.tenants![0]), "one installation's deliveries name one organization");
+    }
     if (connector.signingKeys) {
       assert.ok(published, "a connector that reads published keys supplies the platform's answers");
       const reads = value.steps.filter(step => "read" in step);
@@ -178,7 +207,9 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
     if (connector.speakerSigned === false) {
       // A speaker the message does not prove is at least checked to be in the conversation before anything is handed over.
       assert.ok(connector.membership && connector.member && membership, "a connector whose speaker is unsigned checks membership");
-      assert.equal(value.membershipRequest?.kind, "request");
+      // The fixture's mention is in a conversation of several people, so the platform is asked.
+      assert.equal(value.membershipRequest?.kind, "request", "a conversation of several people is asked about");
+      assert.notEqual(value.ownConversation, true, "a conversation of several people is nobody's own");
       assert.deepEqual(value.memberAnswers?.slice(0, 2), [true, false]);
       assert.ok(value.memberAnswers && value.memberAnswers[2] !== true, "an answer that is not the platform's proves no membership");
       assert.ok(value.memberAnswers && value.memberAnswers[3] !== true, "an answer about another person proves no membership");
@@ -228,10 +259,16 @@ export function chatPlatformContract(name: string, make: () => ChatPlatformFixtu
       assert.equal(stateText(value.operations.states.body), shown.text);
       if (value.state.kind === "request") assert.equal(stateText(value.state.body), shown.text);
     }
+    // The caller adds the bearer, in the header the connector names or in Authorization.
+    const bearerHeaders = ["authorization", ...(connector.bearerHeader === undefined ? [] : [connector.bearerHeader.toLowerCase()])];
+    if (connector.bearerHeader !== undefined) assert.match(connector.bearerHeader, /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, "the bearer's header is a header name");
+    for (const origin of [...connector.origins ?? [], ...connector.exchangeOrigin === undefined ? [] : [connector.exchangeOrigin]]) {
+      assert.equal(URL.parse(origin)?.origin, origin, "an origin is written as a URL's origin");
+    }
     for (const request of [value.answer, value.state, ...Object.values(value.operations)]) {
       if (request.kind !== "request") continue;
       assert.equal(request.authorization, "bearer");
-      assert.ok(Object.keys(request.headers).every(key => key.toLowerCase() !== "authorization"));
+      assert.ok(Object.keys(request.headers).every(key => !bearerHeaders.includes(key.toLowerCase())));
     }
     if (value.supports.identify && !connector.bot) {
       assert.ok(identity);

@@ -52,6 +52,15 @@ Three additions, each optional or with a default, and then the credentials every
 - [x] `credentials` and `sendsWith`: a connector declares what an installation keeps, as an ordered list of `{ id, secret }`, and which of them requests are sent with. `verify`, `open` and `authorize` take the values by those ids, the installation's update takes a map, and its view lists each declared credential with whether it is set. Slack declares its two, and the two fixed fields are gone.
 - [x] `installationFrom`: a connector may name the credential its installation's id is taken from, so the id is entered once. The installation's `installation` and `requestUrl` and the manifest's address are absent until it is, and `PlatformManifestOptions.requestUrl` is optional.
 
+## AP10 What DingTalk adds to the connector interface
+
+Four additions, each optional, for a platform that signs only the time of a post and has no call that says who the robot is ([AP10](https://github.com/dream-num/open-workspace/issues/494)):
+
+- [x] `signatureId(delivery)` for a platform whose signature covers its time and not the body. The caller takes the signature with the first delivery that carries it, and a second delivery under it makes nothing.
+- [x] `bearerHeader` for a platform that reads its bearer from a header of its own, as it is, rather than `Authorization: Bearer`. A request the connector builds names neither.
+- [x] `identify(credentials?)` is given the installation's credentials that are no secret, for a platform whose call names one of them, and `identified(response, request?)` also receives the request it answers, for a platform whose answer does not name the bot.
+- [x] The contract kit checks each: a changed body carries the signature of the delivery it was taken from, the bearer's header is a header name that no request names, and identification is asked with the credentials that are no secret.
+
 ## AP8.2 Chat platform installations
 
 - [x] The installation capabilities, public receipt route and two event definitions are published under `./chat-platform-installations`. The API tests exercise the contract through HTTP and MCP.

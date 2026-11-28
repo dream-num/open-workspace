@@ -1,5 +1,11 @@
 // Calendar's messages in Simplified Chinese.
 export default {
+  "calendar.suggestTime": "建议会议时间",
+  "calendar.checkingTime": "正在查看双方日历…",
+  "calendar.suggestedTime": "{start} 至 {end}",
+  "calendar.useTime": "采用此时间",
+  "calendar.noAvailability": "忙闲信息已变更或无法读取。",
+  "calendar.noJointOpening": "当天没有双方都有空的时段。",
   "calendar.addDescription": "添加说明",
   "calendar.addGuests": "添加邀请对象",
   "calendar.addLocation": "添加地点",

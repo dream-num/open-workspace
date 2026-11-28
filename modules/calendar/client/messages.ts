@@ -1,5 +1,11 @@
 // Calendar's messages in English, their source (ICU MessageFormat).
 export default {
+  "calendar.suggestTime": "Suggest a time",
+  "calendar.checkingTime": "Checking both calendars…",
+  "calendar.suggestedTime": "{start} to {end}",
+  "calendar.useTime": "Use this time",
+  "calendar.noAvailability": "Availability changed or could not be read.",
+  "calendar.noJointOpening": "No time fits both calendars on this date.",
   "calendar.addDescription": "Add description",
   "calendar.addGuests": "Add guests",
   "calendar.addLocation": "Add location",

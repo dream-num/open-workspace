@@ -1,5 +1,5 @@
 import type { Actor, ExecutionContext } from "@open-workspace/core/context";
-import type { ChatTarget, RecipientPurpose } from "@open-workspace/core/recipient";
+import type { ChatTarget, RecipientPurpose, RecipientRef } from "@open-workspace/core/recipient";
 import { token } from "./module.ts";
 
 /*
@@ -40,6 +40,8 @@ export interface ChatTargetUse {
   message?: string;
   /** Private retry key resolved by the forwarding service for exactly one concrete destination. */
   delivery?: string;
+  /** One approved concrete destination, re-read by Chat immediately before the outside connection sends. */
+  review?: ChatForwardReview;
   /**
    * For a conversation's rule: the rule and the person who created it. Set by the server-side caller that runs the
    * rule (Chat's rule service, Flows), never taken from a client's input. A rule's sends run as the rule itself
@@ -87,3 +89,13 @@ export const ruleActorId = (rule: string) => `rule:${rule}`;
 
 /** The identity module provides it once chat platform connections have targets (BR2). */
 export const CHAT_TARGETS = token<ChatTargets>("workspace.chat-targets", "the outside chat targets and people a person may send to", "on-use");
+
+export interface ChatForwardReview {
+  conversation: string; message: string; recipient: RecipientRef; copies: string[]; note?: string; fingerprint: string; operation: string;
+  files: { id: string; mode: "link" | "copy" }[];
+}
+export interface ChatForwardDispatch {
+  /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
+  resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string } | undefined>;
+}
+export const CHAT_FORWARD_DISPATCH = token<ChatForwardDispatch>("workspace.chat-forward-dispatch");

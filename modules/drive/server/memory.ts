@@ -165,13 +165,15 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const found = uploadOf(workspace, id);
       return found && structuredClone(found);
     },
-    async claimUpload(workspace, id, writer, now, until) {
+    async claimUpload(workspace, id, writer, now, until, clearPersonalUpload) {
       writing();
       await pause();
       const found = uploadOf(workspace, id);
       if (!found || found.finishedAt !== undefined) return false;
       if (found.writer && found.writer !== writer && (found.writingUntil ?? 0) > now) return false;
-      uploads.set(id, { ...found, writer, writingUntil: until });
+      const entry = found.entry && { ...found.entry };
+      if (entry && clearPersonalUpload) delete entry.personalUpload;
+      uploads.set(id, { ...found, ...(entry ? { entry } : {}), writer, writingUntil: until });
       return true;
     },
     async recordUpload(workspace, id, writer, kept) {

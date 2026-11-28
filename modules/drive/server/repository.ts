@@ -28,7 +28,8 @@ export interface FileMark { starred?: boolean; openedAt?: number }
 export type StoredTeamDrive = Omit<TeamDrive, "members"> & { trashedAt?: number; removed: boolean };
 
 /** The entry a resumable upload makes once its bytes are verified (K4). */
-export interface UploadEntry { kind: string; name: string; parentId: string | null; mediaType?: string; importName?: string; preview?: string }
+/** A positive provenance mark is private to the upload session. A program's writer permanently clears it. */
+export interface UploadEntry { personalUpload?: true; kind: string; name: string; parentId: string | null; mediaType?: string; importName?: string; preview?: string }
 
 /**
  * A resumable upload (K4): one caller's, in one organization, until it expires. `pending` is what the store of bytes
@@ -116,7 +117,7 @@ export interface FilesRepository {
    * Holds an unfinished upload for `writer` until `until`: when nobody holds it, its holder's time ran out before `now`,
    * or `writer` already holds it, which renews it. Answers whether `writer` holds it.
    */
-  claimUpload(workspace: string, id: string, writer: string, now: number, until: number): Promise<boolean>;
+  claimUpload(workspace: string, id: string, writer: string, now: number, until: number, clearPersonalUpload?: boolean): Promise<boolean>;
   /** Records what `writer` kept and lets the upload go. Answers whether `writer` still held it. */
   recordUpload(workspace: string, id: string, writer: string, kept: { received: number; pending: PendingState }): Promise<boolean>;
   /** Marks the upload `writer` holds as finished at `at`, once. Answers whether it was. */

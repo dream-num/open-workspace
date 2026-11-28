@@ -113,11 +113,12 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       const row = database.prepare("SELECT * FROM file_uploads WHERE workspace_id = ? AND id = ?").get(workspace, id) as UploadRow | undefined;
       return row && storedUpload(row);
     },
-    claimUpload(workspace, id, writer, now, until) {
+    claimUpload(workspace, id, writer, now, until, clearPersonalUpload) {
       return database.prepare(`
-        UPDATE file_uploads SET writer = ?, writing_until = ?
+        UPDATE file_uploads SET writer = ?, writing_until = ?,
+          entry_json = CASE WHEN ? THEN json_remove(entry_json, '$.personalUpload') ELSE entry_json END
         WHERE workspace_id = ? AND id = ? AND finished_at IS NULL AND (writer IS NULL OR writer = ? OR writing_until <= ?)
-      `).run(writer, until, workspace, id, writer, now).changes > 0;
+      `).run(writer, until, clearPersonalUpload ? 1 : 0, workspace, id, writer, now).changes > 0;
     },
     recordUpload(workspace, id, writer, kept) {
       return database.prepare(`

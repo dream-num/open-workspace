@@ -109,11 +109,12 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
       const [row] = (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows;
       return row && storedUpload(row);
     },
-    async claimUpload(on, workspace, id, writer, now, until) {
+    async claimUpload(on, workspace, id, writer, now, until, clearPersonalUpload) {
       return ((await on.query(`
-        UPDATE file_uploads SET writer = $1, writing_until = $2
+        UPDATE file_uploads SET writer = $1, writing_until = $2,
+          entry_json = CASE WHEN $6::boolean THEN (entry_json::jsonb - 'personalUpload')::text ELSE entry_json END
         WHERE workspace_id = $3 AND id = $4 AND finished_at IS NULL AND (writer IS NULL OR writer = $1 OR writing_until <= $5)
-      `, [writer, until, workspace, id, now])).rowCount ?? 0) > 0;
+      `, [writer, until, workspace, id, now, Boolean(clearPersonalUpload)])).rowCount ?? 0) > 0;
     },
     async recordUpload(on, workspace, id, writer, kept) {
       return ((await on.query(`

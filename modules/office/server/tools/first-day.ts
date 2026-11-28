@@ -6,6 +6,7 @@ import { firstDaySampleCapabilities, setupCapabilities, type FirstDaySamples, ty
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type FirstDayFiles } from "@open-workspace/server-core/documents";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import { checklistRows } from "./checklist-rows.ts";
 import { initialContent } from "./initial-content.ts";
 import { waitForTask } from "./queue.ts";
 
@@ -14,15 +15,8 @@ const guideText = [
   "Open your Setup checklist sample in Sheets to see which setup steps were left for later. You can return to Setup in Admin to complete a step.",
 ].join("\n");
 
-function checklistRows({ steps }: SetupView) {
-  const titles = new Map(steps.map(step => [step.id, step.title]));
-  // A module title is text, even when it begins with the spreadsheet formula marker.
-  const literal = (value: string) => value.startsWith("=") ? `'${value}` : value;
-  return [["Setup step", "State", "Waiting for"], ...steps.filter(step => step.state === "todo" || step.state === "later").map(step =>
-    [literal(step.title), step.state, literal(step.waitingFor.flatMap(id => titles.has(id) ? [titles.get(id)!] : []).join(", "))])];
-}
-
-export function firstDayTools({ files, registry, tasks, license }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string }): Capability[] {
+export function firstDayTools({ files, registry, tasks, license, reopen }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string;
+  reopen?: (context: ExecutionContext) => Promise<string | undefined> }): Capability[] {
   const { get, ensure } = firstDaySampleCapabilities;
   const readRows = async (context: ExecutionContext) => checklistRows(await registry.execute(setupCapabilities.get.id, {}, context) as SetupView);
   const read = async (context: ExecutionContext) => {
@@ -49,7 +43,7 @@ export function firstDayTools({ files, registry, tasks, license }: { files: Firs
       const guide = { id: randomUUID(), kind: "doc" as const, name: "Getting started (sample)" };
       const checklist = { id: randomUUID(), kind: "sheet" as const, name: "Setup checklist (sample)" };
       const guideContent = await initialContent(license, guide, { text: guideText });
-      const sheetContent = await initialContent(license, checklist, { rows });
+      const sheetContent = await initialContent(license, checklist, { rows, firstDayChecklist: true });
       await checkCreate(context);
       if (!isDeepStrictEqual(rows, await readRows(context))) throw new WorkspaceError("conflict", "Setup changed while the sample files were being prepared. Try again.");
       run.signal.throwIfAborted();
@@ -66,7 +60,13 @@ export function firstDayTools({ files, registry, tasks, license }: { files: Firs
     },
     async run(_input, context): Promise<FirstDaySamples> {
       const current = await read(context);
-      if (current.state !== "new") return current;
+      if (current.state !== "new") {
+        const task = current.state === "active" && current.checklist && await reopen?.(context);
+        if (!task) return current;
+        const ended = await waitForTask(tasks, task);
+        if (ended.state !== "done") throw new WorkspaceError("unavailable", "The checklist could not be refreshed. Open Setup again.");
+        return read(context);
+      }
       if (context.actor.kind !== "person" || context.setup) throw new WorkspaceError("forbidden", "Sign in as the workspace administrator to create personal first-day samples.");
       await checkCreate(context);
       await readRows(context);

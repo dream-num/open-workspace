@@ -6,6 +6,9 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import { callerOf, DOCUMENTS, FIRST_DAY_FILES } from "@open-workspace/server-core/documents";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { savedResult, submitToolChange } from "./recovery.ts";
+import { IDENTITY } from "@open-workspace/server-core/identity";
+import { SETUP } from "@open-workspace/server-core/setup";
+import { liveChecklists } from "./checklist-refresh.ts";
 import { firstDayTools } from "./first-day.ts";
 import { initialContent } from "./initial-content.ts";
 import { queuedTools } from "./queue.ts";
@@ -78,7 +81,7 @@ const sheetView = {
 };
 
 export const office: ServerModule = {
-  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [FIRST_DAY_FILES, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
+  manifest: { id: "office", version: "0.1.0", platform: 1, requires: [DOCUMENTS], optional: [FIRST_DAY_FILES, SETUP, { ...IDENTITY, lookup: "on-use" }, COLLABORATION, DOCUMENT_EXPORT, EVENTS, CAPABILITIES, TASKS, OFFICE_REPOSITORY, LOCALIZATION, WORKTREE_ENGINE, AUDIT_LOG, CONFIGURATION], events: [...Object.values(officeEvents), ...Object.values(localeEvents), ...reviewEventDefinitions] },
   start({ config }, services) {
     // The files, through the port the files module provides: this module knows neither it nor the database.
     const documents = services.get(DOCUMENTS);
@@ -288,7 +291,9 @@ export const office: ServerModule = {
     const review = reviews ? reviewTools({ reviews, offered, engine: Boolean(engine && main) }) : [];
     const queued = registry && tasks ? queuedTools(tools, registry, tasks, documents, collaboration) : tools;
     const firstDay = services.find(FIRST_DAY_FILES);
-    const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license }) : [];
+    const reopen = firstDay && tasks ? liveChecklists({ files: firstDay, documents, collaboration: main, tasks, events, license,
+      setup: () => services.find(SETUP), identity: () => services.find(IDENTITY) }) : undefined;
+    const samples = firstDay && registry && tasks ? firstDayTools({ files: firstDay, registry, tasks, license, reopen }) : [];
     return { capabilities: [...queued, ...own, ...review, ...samples] };
   },
 };

@@ -59,7 +59,10 @@ test("SUT-08: first-day mail links open the personal guide, the invitation direc
     await page.goto(server.origin + "/#/first-day/unavailable/guide");
     await expect(page.getByRole("heading", { name: "This link is unavailable in your workspace." })).toBeVisible();
   } finally {
-    await Promise.all(page.context().pages().map(tab => tab.close()));
-    try { await server.stop(); } finally { await mailbox?.stop(); }
+    try {
+      await Promise.all(page.context().pages().map(tab => tab.close()));
+    } finally {
+      try { await server.stop(); } finally { await mailbox?.stop(); }
+    }
   }
 });

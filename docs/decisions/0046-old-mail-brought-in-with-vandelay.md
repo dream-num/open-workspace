@@ -25,7 +25,7 @@ The alternatives:
 
 ## Qualification on 2026-11-28
 
-The official 1.0.8 macOS ARM64 binary, under MIT or Apache-2.0, passed the read-only source, MIME integrity, arrival date, mark retention and incremental copy checks against an actual Stalwart 1.2.0 IMAP source and JMAP target. A single source email in two folders produced two target email IDs with stock export. The [optional copy engine and repeatable qualification](../../services/mail-import/README.md) use each source's stable IMAP identity to assemble its target folders. A real kill after the first target commit resumed without a duplicate. Native report lines contain object-level counts; task-level per-folder progress and proving identity against pre-existing target mail remain open.
+The official 1.0.8 macOS ARM64 binary, under MIT or Apache-2.0, passed the read-only source, MIME integrity, arrival date, mark retention and incremental copy checks against an actual Stalwart 1.2.0 IMAP source and JMAP target. A single source email in two folders produced two target email IDs with stock export. The [optional copy engine and repeatable qualification](../../services/mail-import/README.md) use each source's stable IMAP identity to assemble its target folders. A real kill after the first target commit resumed without a duplicate. The workspace worker reports a source and target count for each folder and verifies a candidate against original MIME bytes, arrival time, its exact folders and marks, and previously claimed target identities before it adopts an earlier delivery.
 
 ## Consequences
 

@@ -86,7 +86,7 @@ Proves: an upload broken off at half goes on from there, in `server/uploads.test
 - [x] Guard the enrolled private sheet and reread its authorized setup source at commit, including inherited sharing and lost administrator authority on both databases.
 - [x] Refresh the same private sheet after a setup change with ordinary saves on either database and with native collaboration on SQLite. The [HTTP and MCP tests](../../apps/api/src/first-day-checklist-refresh.test.ts) exercise the separate persistence paths.
 - [x] Mark the enrolled originals in each personal file view and in Drive’s list and grid after a rename. Withdrawn originals and copies have no mark.
-- [ ] Protect the native PostgreSQL collaboration commit with the same source and destination checks. The [adapter follow-up](https://github.com/dream-num/open-workspace/issues/569) tracks this mode. The first-day page identifies its snapshot and links to current Setup.
+- [x] Protect the native PostgreSQL collaboration commit with the same source and destination checks. The [server qualification](../../apps/api/src/first-day-checklist-refresh.test.ts) exercises changes to its audience, ownership and source permissions.
 
 ## Every step
 

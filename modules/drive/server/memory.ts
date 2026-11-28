@@ -15,6 +15,7 @@ export interface MemoryOptions {
 
 export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let firstDayWithdrawals = new Set<string>();
+  let minutesDocuments = new Map<string, string>();
   let firstDayPairs = new Map<string, { guide: string; checklist: string }>();
   const pairKey = (workspace: string, user: string) => JSON.stringify([workspace, user]);
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
@@ -47,6 +48,14 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async withdrawFirstDay(workspace, user) {
       writing();
       firstDayWithdrawals.add(pairKey(workspace, user));
+    },
+    async minutesDocument(workspace, user, summary, revision) {
+      return minutesDocuments.get(JSON.stringify([workspace, user, summary, revision]));
+    },
+    async rememberMinutesDocument(workspace, user, summary, revision, file) {
+      const key = JSON.stringify([workspace, user, summary, revision]);
+      if (minutesDocuments.has(key) || [...minutesDocuments.values()].includes(file)) throw new Error("This minutes document is already associated.");
+      minutesDocuments.set(key, file);
     },
     async firstDayPair(workspace, user) {
       return firstDayPairs.get(pairKey(workspace, user));
@@ -132,6 +141,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async taken(ids) {
       await pause();
       const reserved = new Set([...firstDayPairs.values()].flatMap(({ guide, checklist }) => [guide, checklist]));
+      for (const file of minutesDocuments.values()) reserved.add(file);
       return ids.filter((id) => files.has(id) || reserved.has(id));
     },
     async remove(workspace, ids) {
@@ -256,11 +266,12 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts) };
+      const before = { minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts) };
       try {
         return await change(store);
       } catch (error) {
         firstDayWithdrawals = before.firstDayWithdrawals;
+        minutesDocuments = before.minutesDocuments;
         firstDayPairs = before.firstDayPairs;
         files = before.files;
         contents = before.contents;

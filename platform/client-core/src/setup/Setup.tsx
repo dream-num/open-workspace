@@ -132,7 +132,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
       <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
         <p className="setup-product">{t("workspace.setup.title")}</p>
         <ol>
-          {steps.map((step) => <li key={step.id} data-state={step.state} aria-current={step.id === open ? "step" : undefined}>
+          {steps.map((step) => <li key={step.id} className={step.state === "done" ? "setup-done" : undefined} aria-current={step.id === open ? "step" : undefined}>
             {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
               ? <button type="button" onClick={() => { setCurrent(step.id); setTurn((value) => value + 1); }}>{named(step)}</button>
               : <span>{named(step)}</span>}

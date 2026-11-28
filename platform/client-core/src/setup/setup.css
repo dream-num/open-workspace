@@ -37,12 +37,13 @@
 .setup-rail li button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; border-radius: var(--ow-radius-4); }
 .setup-rail li span { font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .setup-rail small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
-.setup-rail li[data-state="done"] small { color: var(--ow-color-primary); }
+.setup-rail .setup-done small { color: var(--ow-color-primary); }
 
 .setup-page { animation: setup-turn 240ms var(--ow-motion-easing, cubic-bezier(0.2, 0, 0, 1)) both; }
 @keyframes setup-turn { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
 
 .setup-step { display: grid; gap: 16px; padding: 32px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.setup-step-form { display: grid; gap: 16px; }
 .setup-step h1 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-28)/var(--ow-font-line-36) var(--ow-font-family-display); }
 .setup-step h2 { margin: 8px 0 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .setup-lead { margin: 0; font-size: var(--ow-font-size-16); line-height: var(--ow-font-line-24); color: var(--ow-color-on-surface-variant); }
@@ -54,7 +55,7 @@
 .setup-facts dd { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); overflow-wrap: anywhere; }
 .setup-text { justify-self: start; padding: 0; border: 0; background: none; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
 .setup-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-block-start: 8px; }
-.setup-actions button, .setup-actions a, .setup-choice button {
+.setup-actions button, .setup-actions a {
   min-height: var(--ow-control-height-40); padding: 0 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20);
   background: transparent; color: var(--ow-color-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
   display: inline-flex; align-items: center; text-decoration: none; cursor: pointer;

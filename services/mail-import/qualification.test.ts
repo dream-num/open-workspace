@@ -234,6 +234,51 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     const repeated = await copyMailbox(verified);
     assert.equal(repeated.progress!.folders.reduce((sum, row) => sum + row.copied, 0), 0);
     assert.deepEqual(await snapshot(bob, targetId), afterCopy);
+    // Refuse one actual Email/import while continuing to forward reads, folder setup and MIME upload to Stalwart.
+    const limited = createHttpServer(async (request, response) => {
+      try {
+        const parts: Buffer[] = [];
+        for await (const part of request) parts.push(Buffer.from(part));
+        const body = Buffer.concat(parts), post = request.method === "POST";
+        if (post && request.url === "/jmap/" && JSON.parse(body.toString()).methodCalls.some(([name]: Call) => name === "Email/import")) {
+          response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ methodResponses: [
+            ["Email/import", { accountId: targetId, notCreated: { item: { type: "overQuota" } } }, "a"],
+          ] }));
+          return;
+        }
+        const upstream = await fetch(base + request.url, { method: request.method, headers: {
+          authorization: request.headers.authorization ?? "", "content-type": request.headers["content-type"] ?? "application/octet-stream",
+        }, ...(post && { body }) });
+        let bytes = Buffer.from(await upstream.arrayBuffer());
+        if (request.url === "/.well-known/jmap" && upstream.ok) {
+          const state = JSON.parse(bytes.toString());
+          for (const field of ["apiUrl", "uploadUrl", "downloadUrl"]) state[field] = state[field].replace(base, limitedUrl);
+          bytes = Buffer.from(JSON.stringify(state));
+        }
+        response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/octet-stream" }).end(bytes);
+      } catch { response.writeHead(500).end(); }
+    });
+    limited.listen(0, "127.0.0.1");
+    await once(limited, "listening");
+    const socket = limited.address();
+    assert.ok(socket && typeof socket === "object");
+    const limitedUrl = "http://127.0.0.1:" + socket.port;
+    await seed("quota-failure", [first], false);
+    try {
+      const refused = await copyMailbox({ ...verified, target: { ...verified.target, url: limitedUrl } });
+      assert.equal(refused.progress!.failures.length, 1);
+      const failure = refused.progress!.failures[0];
+      assert.deepEqual(Object.keys(failure).sort(), ["folder", "reason", "size", "uid"]);
+      assert.deepEqual([failure.folder, failure.size, failure.reason], ["Migration/Archive", message("quota-failure").length, "disk_full"]);
+      assert.ok(failure.uid > 0);
+    } finally { limited.closeAllConnections(); await new Promise<void>(resolve => limited.close(() => resolve())); }
+    await seed("after-quota", [second], false);
+    const retry = await copyMailbox({ ...verified, verified: { retryOnly: true } });
+    assert.equal(retry.progress!.failures.length, 0);
+    assert.equal(retry.progress!.folders.reduce((sum, folder) => sum + folder.copied, 0), 1);
+    const afterRetry = await snapshot(bob, targetId);
+    assert.ok(afterRetry.some(row => row.hash === hash(message("quota-failure"))));
+    assert.ok(!afterRetry.some(row => row.hash === hash(message("after-quota"))));
     for (const engine of ["sqlite", "postgres"] as const) {
       await t.test(engine + ": the public HTTP and MCP task copies into real Stalwart and erases only its private archive", {
         skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
@@ -247,7 +292,8 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const socket = worker.server.address();
         assert.ok(socket && typeof socket === "object");
         await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl: "http://127.0.0.1:" + socket.port, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
-          serverSecret: connection.secret, beforeCopy: () => seed(marker, [second], true),
+          serverSecret: connection.secret,
+          beforeCopy: () => seed(marker, [second], true),
           async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker))).length, 1); } });
       });
     }

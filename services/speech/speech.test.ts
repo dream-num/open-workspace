@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { model, whisper, type Recognize } from "./recognizer.ts";
+import { serveSpeech } from "./server.ts";
+
+async function setup(t: TestContext, recognize: Recognize) {
+  const key = randomBytes(32).toString("hex");
+  const server = serveSpeech(key, recognize);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const bound = server.address();
+  assert.ok(bound && typeof bound === "object");
+  const url = "http://127.0.0.1:" + bound.port + "/v1";
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
+  const headers = { Authorization: "Bearer " + key };
+  const transcribe = (file: Blob, language = "en") => {
+    const form = new FormData();
+    form.set("model", model); form.set("language", language); form.set("file", file, "recording");
+    return fetch(url + "/audio/transcriptions", { method: "POST", headers, body: form });
+  };
+  return { headers, url, transcribe };
+}
+
+test("only the authorized client can list models and occupy the speech slot", async t => {
+  const admitted = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const service = await setup(t, async () => {
+    admitted.resolve(); await finish.promise;
+    return { text: "Hello", language: "en", duration: 1, segments: [{ start: 0.2, end: 0.8, text: "Hello" }] };
+  });
+  assert.equal((await fetch(service.url + "/models")).status, 401);
+  const listing = await fetch(service.url + "/models", { headers: service.headers });
+  assert.equal((await listing.json()).data[0].id, model);
+  const file = new Blob(["sound"]);
+  assert.equal((await service.transcribe(file, "zh")).status, 400);
+  const pending = service.transcribe(file);
+  try {
+    await admitted.promise;
+    assert.equal((await service.transcribe(file)).status, 429);
+  } finally { finish.resolve(); }
+  assert.equal((await (await pending).json()).segments[0].speaker, "unknown");
+  assert.equal((await service.transcribe(new Blob([]))).status, 400);
+  const oversized = await service.transcribe(new Blob([new Uint8Array(25 * 1024 * 1024 + 1)]));
+  assert.equal(oversized.status, 413);
+});
+
+const directory = process.env.WORKSPACE_SPEECH_MODEL_DIRECTORY;
+test("the installed English model recognizes the upstream recording and supplies its measured speech times", { skip: !directory }, async t => {
+  const recognize = await whisper(directory!, process.env.WORKSPACE_FFMPEG || "ffmpeg");
+  const service = await setup(t, recognize);
+  const file = await readFile(join(directory!, "test_wavs", "0.wav"));
+  const response = await service.transcribe(new Blob([file], { type: "audio/wav" }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.match(result.text, /early nightfall.*yellow lamps/i);
+  assert.ok(result.duration > 6 && result.duration < 7);
+  const segment = result.segments.find((part: { text: string }) => /yellow lamps/i.test(part.text));
+  assert.ok(segment && segment.start >= 0 && segment.end > segment.start && segment.end <= result.duration);
+  assert.equal((await service.transcribe(new Blob(["unsupported format"]))).status, 422);
+});
+
+
+test("a recorded Opus microphone keeps later words and their speech times across a long pause", { skip: !directory }, async t => {
+  const ffmpeg = process.env.WORKSPACE_FFMPEG || "ffmpeg";
+  const recognize = await whisper(directory!, ffmpeg);
+  const service = await setup(t, recognize);
+  const reference = (name: string) => join(directory!, "test_wavs", name + ".wav");
+  const { stdout } = await promisify(execFile)(ffmpeg, ["-v", "error", "-i", reference("0"), "-i", reference("1"),
+    "-filter_complex", "[1:a]adelay=32000:all=1[late];[0:a][late]amix=inputs=2:normalize=0",
+    "-c:a", "libopus", "-f", "ogg", "pipe:1"], { encoding: "buffer" });
+  const response = await service.transcribe(new Blob([stdout], { type: "audio/ogg" }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.match(result.text, /early nightfall/i);
+  assert.match(result.text, /lovely child/i);
+  const later = result.segments.find((part: { text: string }) => /as a direct consequence/i.test(part.text));
+  assert.ok(later && later.start >= 31 && later.start < 34 && later.end <= result.duration);
+});

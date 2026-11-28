@@ -1,0 +1,17 @@
+# Private speech recognition
+
+The optional service transcribes an English recording entirely on the machine where the operator installed its CPU model. Admin can list the model through an OpenAI-compatible connection and select it for voice input or meeting transcription. All requests require the connection's bearer key. The service keeps audio and transcripts in memory only.
+
+The main workspace install carries no recognition runtime or weights. The separate service uses Node 24, the platform-specific sherpa-onnx 2.0.3 native addon and an operator-installed FFmpeg. Install the optional service's dependencies in this directory:
+
+```sh
+pnpm install --ignore-workspace --frozen-lockfile
+```
+
+Obtain the [English Whisper tiny model and upstream reference recordings](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2). The qualified archive is 118,071,777 bytes, SHA-256 `2bd6cf965c8bb3e068ef9fa2191387ee63a9dfa2a4e37582a8109641c20005dd`, measured from that download. After checking the digest, extract the two `tiny.en-*.int8.onnx` files and `tiny.en-tokens.txt` into a model directory. The reference recordings are needed only for the model tests.
+
+Set `WORKSPACE_SPEECH_MODEL_DIRECTORY` to that directory and `WORKSPACE_SPEECH_SECRET` to a secret of 32 or more bytes from the deployment's credentials. Start with `pnpm start`. The default address is `127.0.0.1:3050`; `PORT`, `HOST` and `WORKSPACE_FFMPEG` select the listener and decoder. In Admin, use the private OpenAI-compatible connection at `http://127.0.0.1:3050/v1` with the same key. Test the connection and select `sherpa-whisper-tiny.en` for an allowed transcription use. A worker on another machine requires a protected service address it can reach.
+
+The service accepts one WAV, Ogg, WebM or MP4 recording at a time, up to 25 MiB and 30 minutes of decoded audio. Queued callers can retry a busy response. Longer recordings must be split at the source. It returns English text and the model's speech segments in seconds. It labels the speaker unknown. A meeting can separately identify an individual microphone. This model returns text after capture ends; streaming, other languages, speaker separation on a mixed track and evaluation on representative meeting recordings remain open in [R6](https://github.com/dream-num/open-workspace/issues/46).
+
+`pnpm test` checks discovery, key validation, limits and the transcription endpoint. With the model and its `test_wavs` directory configured, it also recognizes upstream speech as WAV and as an Opus recording whose second speaker begins after 32 seconds.

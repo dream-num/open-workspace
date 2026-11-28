@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LocaleType } from "@univerjs/core";
+import { packLanguage, univerLocale } from "./commands.ts";
 import { directionOf, univerRegion } from "./locale.ts";
 
 /* The format region reaches Univer as the nearest `region` it has, by language and script, then region (G6). */
@@ -19,4 +20,11 @@ test("a format region becomes the nearest Univer region, never across scripts", 
 test("Univer's interface turns with the interface language", () => {
   assert.equal(directionOf("ar-SA"), "rtl");
   assert.equal(directionOf("zh-CN"), "ltr");
+});
+
+test("Office requests a mounted editor language only when its native packs are wired", () => {
+  assert.equal(packLanguage("ja-JP"), "ja-JP");
+  assert.equal(univerLocale("ja-JP"), LocaleType.JA_JP);
+  assert.equal(univerLocale("zh-CN"), LocaleType.ZH_CN);
+  assert.equal(univerLocale("de-DE"), LocaleType.EN_US);
 });

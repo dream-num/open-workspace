@@ -6,13 +6,14 @@ export interface ForwardRecipient { recipient: RecipientRef; copies?: string[] }
 export interface ForwardInput {
   conversation: string;
   message: string;
+  /** Resolve aliases to concrete destinations. Equal choices coalesce; inconsistent copy choices for one destination are refused. */
   recipients: ForwardRecipient[];
   note?: string;
 }
 export interface ForwardSend extends ForwardInput {
   /** The current audience and content the sender saw. A changed preview must be shown again. */
   preview: string;
-  /** A caller-generated identifier kept across retries of this particular send. */
+  /** A caller-generated identifier kept across retries of this particular send. Reuse for a different selection conflicts. */
   operation: string;
 }
 export type ForwardRefusal = "encrypted" | "guest" | "platform" | "unavailable" | "copyPolicy" | "copyUnsupported" | "copyUnavailable";
@@ -31,7 +32,7 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
 const refusal = { enum: ["encrypted", "guest", "platform", "unavailable", "copyPolicy", "copyUnsupported", "copyUnavailable"] };
 const fields = {
   conversation: id, message: id, note: { type: "string", maxLength: 4096 },
-  recipients: { type: "array", minItems: 1, items: object({
+  recipients: { type: "array", minItems: 1, description: "Recipient aliases resolve to one destination. Equal selections send once. Different copy selections for that same destination are refused.", items: object({
     recipient: recipientRefSchema, copies: { type: "array", uniqueItems: true, items: id },
   }, ["recipient"]) },
 };

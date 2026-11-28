@@ -142,9 +142,15 @@ test("two people see and hear each other, share a screen, and devices open only 
     // The stage and the bar, by the values measured from Google Meet (docs/ui/meet.md).
     const box = async (button: Locator) => { const size = (await button.boundingBox())!; return [Math.round(size.width), Math.round(size.height)]; };
     const style = (target: Locator, property: string) => target.evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property);
-    // The microphone and the camera sit at the right end of their 88×48 settings halves (R4).
-    expect(await box(control(member, "Turn on microphone"))).toEqual([48, 48]);
-    expect(await box(control(member, "Audio settings"))).toEqual([88, 48]);
+    // The settings and mute buttons share one 88px control without overlapping (R4).
+    const settings = control(member, "Audio settings");
+    const mute = control(member, "Turn on microphone");
+    expect(await box(member.locator(".mc-group").filter({ has: settings }))).toEqual([88, 48]);
+    expect(await box(settings)).toEqual([40, 48]);
+    expect(await box(mute)).toEqual([48, 48]);
+    const left = (await settings.boundingBox())!;
+    const right = (await mute.boundingBox())!;
+    expect(left.x + left.width).toBe(right.x);
     expect(await style(control(member, "Audio settings"), "background-color")).toBe("rgb(40, 42, 44)");
     expect(await box(control(member, "Present"))).toEqual([56, 48]);
     expect(await box(control(member, "Leave call"))).toEqual([72, 48]);

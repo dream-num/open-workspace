@@ -36,6 +36,8 @@ Then, what the first part left: drafts kept in the provider's Drafts (`mail.draf
 
 **Phase B follow-up on [E2](https://github.com/dream-num/open-workspace/issues/72).** MAIL-028 and MAT-16 let the owner of a bound Stalwart mailbox set a vacation reply in Web Mail and through programs. Both databases passed a real two-mailbox exchange, a concurrent filter change and production Chrome on desktop and phone. See the [mail interface measurements](../../docs/ui/mail.md#vacation-responder-mail-028). Gmail and Microsoft 365 responder management, rich-text editing and limiting automatic replies to contacts remain outside this Stalwart step.
 
+**MAIL-029 / MAT-17.** Add a personal plain-text sender signature to the same Web Mail settings. Read and conditionally patch the matching sending identity on Stalwart. Exercise a signed message in a second native mailbox and ensure an existing draft is never signed twice.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

@@ -76,11 +76,13 @@ test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "contacts", env: {}, catalog, modules, io: quiet.io }), /planned and not built yet/);
 });
 
-test("the address people open follows a network address the server listens on, and is localhost otherwise", async (context) => {
+test("the address people open follows a network address the server listens on, this machine's for every address, and is localhost otherwise", async (context) => {
   const root = place(context);
   const quiet = person([]);
   assert.equal((await prepareStart({ data: join(root, "a"), yes: true, env: { HOST: "192.168.1.20", PORT: "4000" }, catalog, modules, io: quiet.io })).variables.WORKSPACE_URL, "http://192.168.1.20:4000");
-  assert.equal((await prepareStart({ data: join(root, "b"), yes: true, env: { HOST: "0.0.0.0" }, catalog, modules, io: quiet.io })).variables.WORKSPACE_URL, "http://localhost:3010");
+  assert.equal((await prepareStart({ data: join(root, "b"), yes: true, env: { HOST: "0.0.0.0" }, catalog, modules, io: quiet.io, addresses: () => "10.0.0.7" })).variables.WORKSPACE_URL, "http://10.0.0.7:3010");
+  assert.equal((await prepareStart({ data: join(root, "c"), yes: true, env: { HOST: "::" }, catalog, modules, io: quiet.io, addresses: () => undefined })).variables.WORKSPACE_URL, "http://localhost:3010");
+  assert.equal((await prepareStart({ data: join(root, "d"), yes: true, env: {}, catalog, modules, io: quiet.io })).variables.WORKSPACE_URL, "http://localhost:3010");
 });
 
 test("a module of no feature is the platform's and always loads; fixtures and planned modules never do", () => {

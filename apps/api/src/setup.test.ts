@@ -344,9 +344,10 @@ for (const engine of engines) {
       assert.equal((await server.call("GET", setupRoutes.state)).body.administrator, false);
       assert.equal((await server.ok("identity.account.get", {}, who)).email, "ada@example.com");
       assert.equal((await server.ok("admin.setup.get", {}, who)).steps[0].state, "todo");
-      // The step may be done again with the same address, and not with another.
+      // The step may be done again, with the same address or, while the account cannot sign in, another.
+      await server.ok("identity.setup.administrator", { name: "Ada", email: "ada.lovelace@example.com", organization: "Analytical Engines" }, who);
+      assert.equal((await server.ok("identity.account.get", {}, who)).email, "ada.lovelace@example.com");
       await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, who);
-      assert.equal((await server.capability("identity.setup.administrator", { name: "Eve", email: "eve@example.com", organization: "Other" }, who)).status, 409);
       // A browser lost: the next start prints a link for the same account, which goes straight to its way in.
       const token = await server.link();
       assert.ok(token, "a link resumes an administrator who cannot sign in yet");
@@ -385,5 +386,55 @@ for (const engine of engines) {
       const seen = (await server.ok("admin.setup.get", {}, owner) as SetupView).steps.map((entry) => entry.id);
       assert.deepEqual(seen, ["identity.administrator", "models.features"]);
       assert.equal((await server.capability("admin.setup.step.defer", { step: "models.connection" }, owner)).status, 404);
+    });
+  test(`${engine}: a session of an earlier link reaches nothing but the administrator's step, and leaves nothing behind (FR1)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), DRIVE_OFFICE);
+      const one = server.sessionOf(await server.begin((await server.link())!));
+      // Everything but making the administrator is refused for it, in the pipeline and on every route.
+      const invitation = await server.capability("organization.invitation.create", { email: "mallory@evil.example", role: "owner", link: true }, one);
+      assert.equal(invitation.status, 403, JSON.stringify(invitation.body));
+      assert.equal((await server.capability("admin.setting.change", { key: "identity.providerBinding", value: "address", expectedVersion: 0 }, one)).status, 403);
+      assert.equal((await server.call("GET", "/workspace-api/files", undefined, one)).status, 403);
+      const listed = ((await server.call("GET", "/workspace-api/capabilities", undefined, one)).body as { id: string }[]).map((entry) => entry.id).sort();
+      assert.deepEqual(listed, ["admin.setup.get", "identity.account.get", "identity.setup.administrator"]);
+      const tools = await server.mcp("tools/list", {}, one);
+      assert.ok(!(tools.body.result?.tools as { name: string }[] ?? []).some((tool) => tool.name === "drive_file_list"), "no tool but the set-up's");
+      // An app's device sign-in is not approved by it.
+      const client = (await server.call("POST", "/workspace-api/oauth/register", { client_name: "Mallory's app", grant_types: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] })).body.client_id as string;
+      const device = (await server.call("POST", "/workspace-api/oauth/device", server.form({ client_id: client, scope: "read write" }), { "content-type": "application/x-www-form-urlencoded" })).body;
+      const asked = await server.call("POST", "/workspace-api/oauth/request", { userCode: device.user_code }, one);
+      assert.notEqual(asked.status, 200, JSON.stringify(asked.body));
+
+      // The next link: the earlier session is no one, the administrator is made, and nothing of the first is there.
+      const two = server.sessionOf(await server.begin((await server.link())!));
+      assert.equal(await server.whoIs(one), null);
+      await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, two);
+      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, two)).status, 200);
+      const ada = server.sessionOf(await server.call("POST", accountRoutes.password, { email: "ada@example.com", password: PASSWORD }, page));
+      assert.deepEqual((await server.ok("organization.invitation.list", {}, ada)) as unknown[], []);
+      const setting = ((await server.ok("admin.setting.list", { scope: "organization" }, ada)) as { key: string; own?: { value?: unknown; version: number } }[]).find((entry) => entry.key === "identity.providerBinding");
+      assert.equal(setting?.own?.value, undefined, "the earlier session changed no setting");
+      assert.equal(setting?.own?.version ?? 0, 0);
+      assert.equal((await server.database.apps.grantsOf("local-user")).length, 0, "no app acts as the administrator");
+    });
+
+  test(`${engine}: an earlier link's holder cannot pin the administrator's address (FR1)`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), DRIVE_OFFICE);
+      const one = server.sessionOf(await server.begin((await server.link())!));
+      await server.ok("identity.setup.administrator", { name: "Mallory", email: "mallory@evil.example", organization: "Evil" }, one);
+      // Not taken as theirs: nobody could sign in with it yet.
+      assert.equal((await server.database.accounts.verifiedAccounts(["mallory@evil.example"])).size, 0);
+      const two = server.sessionOf(await server.begin((await server.link())!));
+      await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, two);
+      assert.equal((await server.ok("identity.account.get", {}, two)).email, "ada@example.com");
+      const administrators = (await server.database.accounts.administrators()).map((entry) => entry.email);
+      assert.deepEqual(administrators, ["ada@example.com"]);
+      assert.equal(await server.database.accounts.ownAccount("mallory@evil.example"), undefined);
+      assert.equal((await server.database.accounts.verifiedAccounts(["ada@example.com"])).size, 0, "the address is theirs once they can sign in");
+      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, two)).status, 200);
+      assert.deepEqual([...(await server.database.accounts.verifiedAccounts(["ada@example.com"])).values()], [["local-user"]]);
+      assert.equal((await server.call("POST", accountRoutes.password, { email: "ada@example.com", password: PASSWORD }, page)).status, 200);
     });
 }

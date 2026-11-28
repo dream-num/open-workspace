@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 
@@ -107,6 +107,16 @@ export interface StartOptions {
   modules: ServerEntry[];
   io: InstallerIo;
   locale?: string;
+  /** This machine's address on its network, where HOST listens on every address; the first external IPv4 when absent. */
+  addresses?(): string | undefined;
+}
+
+/** The first IPv4 address of this machine that is not its loopback. */
+function networkAddress(): string | undefined {
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) if (entry.family === "IPv4" && !entry.internal) return entry.address;
+  }
+  return undefined;
 }
 
 /**
@@ -146,7 +156,9 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   set("WORKSPACE_AUTH", "accounts");
   // localhost, where passkeys work, unless the server listens on an address of the network, which people then open.
   const host = env.HOST?.trim();
-  const shown = host && !["127.0.0.1", "::1", "localhost", "0.0.0.0", "::"].includes(host) ? (host.includes(":") ? `[${host}]` : host) : "localhost";
+  // Listening on every address: the first address of this machine on its network is the one others can reach.
+  const reachable = host === "0.0.0.0" || host === "::" ? (options.addresses ? options.addresses() : networkAddress()) : host;
+  const shown = reachable && !["127.0.0.1", "::1", "localhost", "0.0.0.0", "::"].includes(reachable) ? (reachable.includes(":") ? `[${reachable}]` : reachable) : "localhost";
   set("WORKSPACE_URL", `http://${shown}:${options.port ?? env.PORT ?? "3010"}`);
   set("WORKSPACE_MODULES", modulesOf(options.modules, new Set(installation.features)).join(","));
   if (first) io.say(`Installing ${installation.features.length} features in ${data}: ${installation.features.join(", ")}.`);

@@ -22,6 +22,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { calendarAccess } from "./access.ts";
+import { appointmentCapabilities, scheduleChanged } from "./booking-schedules.ts";
 import { originEvents } from "./attachments.ts";
 import { calendarEvents } from "./definitions.ts";
 import { createInvitations, invitationTexts } from "./invitations.ts";
@@ -348,7 +349,7 @@ export function calendarCapabilities(repository: CalendarRepository, events: Eve
 export const calendar: ServerModule = {
   manifest: {
     id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [TIME, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS], provides: [BUSY_TIME, CALL_EVENTS],
-    events: [businessCalendarUpdated, ...Object.values(calendarEvents)],
+    events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents)],
   },
   start(_context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -375,6 +376,7 @@ export const calendar: ServerModule = {
     });
     return {
       capabilities: [
+        ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
         ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
       ],

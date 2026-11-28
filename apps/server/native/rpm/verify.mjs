@@ -14,7 +14,7 @@ await verifyLinuxPackage({
     assert.equal(run("rpm", ["-qp", "--queryformat", "%{NAME}-%{RELEASE}", archive]), pkg + "-1");
   },
   install,
-  expectFailedUpgrade(file, _run, message = /did not become ready/u) {
+  expectFailedUpgrade(file, _run, message = /did not report ready/u) {
     // rpm can register the candidate even when its post-install script refuses activation.
     // The active release and existing workspace are checked again before repairing the package.
     const result = spawnSync("rpm", ["--upgrade", "--replacepkgs", "--oldpackage", file], { encoding: "utf8" });

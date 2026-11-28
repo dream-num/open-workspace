@@ -31,6 +31,8 @@ export default {
   "admin.setting.workspace.roles.description": "此进程运行的内容：api、collab 和 worker 的任意组合，或单独的 gateway。未设置时，使用机器加入集群时的角色，或全部三项。open-workspace start --roles 会设置它。",
   "admin.setting.workspace.drainSeconds.label": "排空时间",
   "admin.setting.workspace.drainSeconds.description": "进程被要求停止时，让正在处理的请求和任务完成的时长（秒），之后把剩余任务交还给其他 worker。",
+  "admin.setting.workspace.service.lanHttps.label": "局域网 HTTPS",
+  "admin.setting.workspace.service.lanHttps.description": "让已安装的系统服务使用已配置的局域网 IPv4 地址提供 HTTPS。",
   "admin.setting.workspace.gateway.tlsCertificate.label": "网关证书",
   "admin.setting.workspace.gateway.tlsCertificate.description": "网关提供 TLS 所用证书的 PEM 文件。没有证书及其密钥时，在提供 TLS 的组件后面使用纯 HTTP。",
   "admin.setting.workspace.gateway.tlsKey.label": "网关密钥",

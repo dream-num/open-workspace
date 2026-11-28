@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+if [ ! -L /opt/open-workspace-native/current ]; then
+  unit=open-workspace.service
+  fragment=$(systemctl show --property=FragmentPath --value "$unit")
+  if [ -n "$fragment" ] || [ -e "/etc/systemd/system/$unit" ] || [ -L "/etc/systemd/system/$unit" ]; then
+    echo "Another installation already owns open-workspace.service." >&2
+    exit 1
+  fi
+fi

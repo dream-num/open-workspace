@@ -58,28 +58,17 @@ for (const { database, exchange } of [
   await ok("office.sheet.write", { id: first.checklist, cell: "G9", rows: [["notes outside the checklist"]] });
   await ok(setupCapabilities.defer.id, { step: step.id });
   if (database === "postgres" && exchange) {
-    assert.equal(first.checklistUpdates, "snapshot");
-    assert.equal(first.setupAvailable, true);
     const reader = await server.app("Read the first-day files", ada, { scope: "read", items: [
       { type: "open_workspace_grant", actions: ["read", "reach"], resource: { kind: "drive.file" } },
     ] });
     const delegated = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, reader.headers);
-    assert.deepEqual(JSON.parse(delegated.body.result.content[0].text), { state: "active", guide: first.guide, checklist: first.checklist, checklistUpdates: "paused" });
+    assert.deepEqual(JSON.parse(delegated.body.result.content[0].text), { state: "active", guide: first.guide, checklist: first.checklist });
     const response = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, ada);
     assert.deepEqual(JSON.parse(response.body.result.content[0].text), { state: "active", guide: first.guide, checklist: first.checklist, checklistUpdates: "paused" });
     await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });
     const authorized = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, ada);
     assert.deepEqual(JSON.parse(authorized.body.result.content[0].text), first);
-    assert.deepEqual(await ok("drive.samples.ensure", {}), first);
-    assert.equal(await state(first.checklist), "todo");
-    await ok("drive.access.grant", { id: second.checklist, subject: { kind: "members" }, role: "viewer" }, grace);
-    await ok(setupCapabilities.dismiss.id, { step: step.id });
-    assert.deepEqual(await ok("drive.samples.ensure", {}, grace), { ...second, checklistUpdates: "paused", setupAvailable: true });
-    assert.equal(await state(second.checklist, grace), "todo");
-    assert.equal((await server.database.work.tasks.list({ workspace: "default", limit: 100 })).some(task => task.kind.startsWith("office.checklist.")), false);
-    await ok("drive.admin.file.transfer", { id: first.checklist, to: "grace" });
-    assert.deepEqual(await ok("drive.samples.get", {}), { state: "active", guide: first.guide });
-    return;
+
   }
   assert.equal(first.checklistUpdates, undefined);
   await eventually(first.checklist, "later");

@@ -391,6 +391,10 @@ export function checklistPool(database: PostgresDatabase) {
         !["access", "organization", "identity", "models", "setup", "config"].every(name => transaction.held.has(name))) {
       throw new Error("The checklist commit requires the active private Drive and setup transaction.");
     }
+    // Apply the pool's existing primary-connection deadline to a blocked SDK statement and a stalled client.
+    // A shorter timeout chosen by the database administrator always wins, and SET LOCAL ends with this transaction.
+    await transaction.client.query(`SELECT set_config(name, LEAST(COALESCE(NULLIF(setting::integer, 0), $1), $1)::text, true)
+      FROM pg_settings WHERE name IN ('statement_timeout', 'idle_in_transaction_session_timeout')`, [database.pool.options.connectionTimeoutMillis]);
     const scope = { transaction, active: true };
     try {
       return await bound.run(scope, work);

@@ -141,6 +141,7 @@ for (const database of ["sqlite", "postgres"] as const) {
     const administrator = await app("Hedy's administration client", hedy, "read write administer");
     const outside = await tool<{ task: string; from: string }>("outbound_message_test", { to: "someone@example.com" }, administrator.headers);
     assert.equal(outside.isError, undefined, JSON.stringify(outside.value));
+    await until(() => store.work.tasks.get(outside.value.task), (task) => task?.state === "failed");
     const failing = await until(() => tool<MailSenderView>("outbound_sender_get", {}, administrator.headers), (answer) => answer.value.state === "failing");
     assert.match(failing.value.lastFailure!.reason, /refused someone@example\.com: 550 5\.7\.1/);
     // One that the instance takes makes the route ready again.

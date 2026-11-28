@@ -1,10 +1,10 @@
 import { ICommandService, LocaleService, UniverInstanceType, UserManagerService, type Plugin, type PluginCtor, type Univer } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
 import { UniverCollaborationPlugin } from "@univerjs-pro/collaboration";
-import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
+import { CollaborationController, CollaborationStatus, DataLoaderService, getLocalCacheKey, ILocalCacheService, MemberService, UniverCollaborationClientPlugin } from "@univerjs-pro/collaboration-client";
 import { BrowserCollaborationSocketService, UniverCollaborationClientUIPlugin } from "@univerjs-pro/collaboration-client-ui";
 import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-comment-datasource";
-import { catchError, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
+import { catchError, distinctUntilChanged, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
 import { flushCollaborationCache } from "./collaboration-cache";
@@ -249,12 +249,31 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
   const injector = univer.__getInjector();
   const controller = injector.get(CollaborationController);
   const cache = injector.get(ILocalCacheService);
-  const cacheKey = getLocalCacheKey(unitId, injector.get(UserManagerService).getCurrentUser()?.userID);
+  const self = injector.get(UserManagerService).getCurrentUser()?.userID;
+  const cacheKey = getLocalCacheKey(unitId, self);
+
   const pendingCache = () => cache.saveTaskMap.has(cacheKey);
   const pending = () => controller.hasWritePending(unitId);
   const acknowledged = () => pending() ? "saving" as const : "saved" as const;
   const status = () => controller.getCollabEntity(unitId)?.state.status ?? CollaborationStatus.NOT_COLLAB;
   return {
+    people(listener) {
+      const members = injector.get(MemberService);
+      const room = controller.getCollabEntity$(unitId).pipe(
+        switchMap(entity => entity?.status$ ?? of(CollaborationStatus.NOT_COLLAB)),
+        map(status => status !== CollaborationStatus.NOT_COLLAB && status !== CollaborationStatus.OFFLINE && status !== CollaborationStatus.CONFLICT),
+        distinctUntilChanged(),
+        switchMap(connected => connected ? members.waitForRoom$(unitId).pipe(switchMap(room => room.members$)) : of(undefined)),
+      ).subscribe(present => {
+        // The SDK identifies connections separately. Two tabs from one person have a single portrait in the header.
+        const people = new Map<string, { id: string; name: string }>();
+        for (const member of present?.values() ?? []) {
+          if (member.userID && member.userID !== self && member.name) people.set(member.userID, { id: member.userID, name: member.name });
+        }
+        listener([...people.values()]);
+      });
+      return () => room.unsubscribe();
+    },
     watch(listener) {
       const subscription = controller.getCollabEntity$(unitId).pipe(
         switchMap((entity) => entity?.status$ ?? of(CollaborationStatus.NOT_COLLAB)),

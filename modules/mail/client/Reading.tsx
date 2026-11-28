@@ -71,6 +71,16 @@ export function HtmlBody({ html, remote, inline = {}, label, onRemote }: {
   </div>;
 }
 
+/** Keep plain mail as text. A web address on a line of its own can be opened without fetching it while reading. */
+function PlainBody({ text }: { text: string }) {
+  return <div className="ml-body-text">{text.split(/^(https?:\/\/[^\s<>"']+)$/gim).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const url = URL.parse(part);
+    if (!url || url.username || url.password) return part;
+    return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{part}</a>;
+  })}</div>;
+}
+
 /** A message's body: its cleaned HTML with its inline pictures, or its text. */
 export function MessageBody({ mailbox, message }: { mailbox: string; message: MailMessage }) {
   const t = useT();
@@ -83,7 +93,7 @@ export function MessageBody({ mailbox, message }: { mailbox: string; message: Ma
       .then((found) => { if (current) setInline(Object.fromEntries(found)); }, () => undefined);
     return () => { current = false; };
   }, [mailbox, message.id, message.html]);
-  if (!message.html) return <div className="ml-body-text">{message.text}</div>;
+  if (!message.html) return <PlainBody text={message.text}/>;
   return <HtmlBody html={message.html} remote={message.remote ?? 0} inline={inline} label={t("mail.read.body", { from: message.from })} onRemote={() => mailApi.remote(mailbox, message.id)}/>;
 }
 
@@ -178,7 +188,7 @@ export function MessagePreview({ mailbox, message, attachment, name, onClose }: 
       </dl>
       {preview.html
         ? <HtmlBody html={preview.html} remote={preview.remote} label={t("mail.read.body", { from: preview.from })} onRemote={() => mailApi.remote(mailbox, message, attachment)}/>
-        : <div className="ml-body-text">{preview.text}</div>}
+        : <PlainBody text={preview.text}/>}
       {preview.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {preview.attachments.map((file) => <li key={file.part}>
           {file.type.startsWith("image/") ? <Image size={20} aria-hidden="true"/> : <FileText size={20} aria-hidden="true"/>}<span className="ml-file-name">{file.name}</span>

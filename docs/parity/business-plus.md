@@ -244,7 +244,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: the assistant reads the open doc on demand before answering (COP-03, COP-09) | partial | The configured model can read the open document and append a requested summary. Referencing other files and revising selected passages remain to be qualified. |
 | Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create an image in a document | [Google](https://support.google.com/docs/answer/15559738) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create audio from a document | [Google](https://support.google.com/docs/answer/16386234) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
@@ -255,7 +255,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | copilot.run.start, office.sheet.read, office.sheet.write | copilot.spec.ts :: in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09) | partial | The assistant reads a range and writes a working total formula. Chart generation and broader data analysis remain to be qualified. |
 | Call a model from a cell | [Google](https://support.google.com/docs/answer/15877199) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Predict values while filling a range | [Google](https://support.google.com/docs?p=gemini-enhanced-smart-fill) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 
@@ -263,7 +263,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | copilot.run.start, office.slide.read | copilot.spec.ts :: the assistant reads the open slide on demand before answering (COP-03, COP-09) | partial | The assistant reads the open deck to answer a question. Generating and editing slides from an in-app prompt remain to be qualified. |
 | Create an illustration in a slide | [Google](https://support.google.com/docs/answer/13951829) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Isolate an image subject | [Google](https://support.google.com/docs/answer/14665097) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Revise the wording on a slide | [Google](https://support.google.com/docs/answer/16488002) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |

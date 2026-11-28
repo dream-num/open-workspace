@@ -60,10 +60,21 @@ try {
   const digest = createHash("sha256");
   for await (const chunk of createReadStream(first)) digest.update(chunk);
   console.log("Windows", powershell("[Environment]::OSVersion.Version.ToString()"), process.arch, "MSI SHA-256", digest.digest("hex"));
+  const other = join(system, "cmd.exe");
+  run(sc, ["create", "OpenWorkspace", "binPath=", other]);
+  await msi("/i", first, false);
+  assert.equal(query().PathName.toLowerCase(), other.toLowerCase());
+  await assert.rejects(access(root), { code: "ENOENT" });
+  run(sc, ["delete", "OpenWorkspace"]);
   await msi("/i", first);
   const original = await running();
   const logName = (await readdir(join(root, "Logs"))).find(file => file.endsWith(".out.log"));
   assert.ok(logName);
+  const configRules = JSON.parse(powershell(
+    "$p=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Open Workspace Server/server.env'; " +
+    "@((Get-Acl $p).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }) | ConvertTo-Json -Compress"));
+  assert.ok(configRules.includes("S-1-5-18") && configRules.includes("S-1-5-32-544") && configRules.some(sid => sid.startsWith("S-1-5-80-")));
+  assert.equal(configRules.length, 3);
   const link = (await readFile(join(root, "Logs", logName), "utf8")).match(/Set up the workspace: (http:\/\/[^\s]+)/u)?.[1];
   assert.ok(link && new URL(link).origin === "http://localhost:3010");
   cli(["setup", link, "--name", "Native Test", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "native lantern orchard river\n");

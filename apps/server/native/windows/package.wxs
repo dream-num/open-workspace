@@ -3,6 +3,10 @@
   <Product Id="*" Name="Open Workspace Server" Manufacturer="Open Workspace" Language="1033" Version="$(var.ProductVersion)" UpgradeCode="{74433228-9DBA-431C-BC12-8489F523D73D}">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Open Workspace Server package is installed." />
+    <Property Id="REGISTERED_SERVICE">
+      <RegistrySearch Id="FindService" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\OpenWorkspace" Name="ImagePath" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="Another service already owns the OpenWorkspace name.">NOT REGISTERED_SERVICE OR Installed OR WIX_UPGRADE_DETECTED</Condition>
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

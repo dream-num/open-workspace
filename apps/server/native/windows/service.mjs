@@ -84,6 +84,15 @@ function protectData() {
       $owner=$file.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier])
       if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($owner -ne $admins -and $owner -ne $system)) { throw 'Unowned or redirected service configuration.' }
     } else { [IO.File]::Open($path,'CreateNew','Write','None').Dispose() }
+    $file=New-Object IO.FileInfo $path
+    $acl=New-Object Security.AccessControl.FileSecurity
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner($admins)
+    foreach ($sid in @($admins,$system,$service)) {
+      $right=if ($sid -eq $service) {'Read'} else {'FullControl'}
+      $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,$right,'Allow')))
+    }
+    $file.SetAccessControl($acl)
   `);
 }
 

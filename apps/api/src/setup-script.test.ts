@@ -71,12 +71,12 @@ test("SUT-11 a script installs with a file and does every step as a capability f
   context.after(() => server.close());
   await server.app.listen({ port: Number(port), host: "127.0.0.1" });
   const link = (await server.notes()).find((entry) => entry.startsWith("Set up the workspace: "))!.slice("Set up the workspace: ".length);
-  assert.match(link, new RegExp(`^http://127\\.0\\.0\\.1:${port}/#/setup/`));
+  assert.match(link, new RegExp(`^http://localhost:${port}/#/setup/`));
 
   // The command line, as a script runs it: its input on standard input, its output read back as JSON.
   const configDirectory = join(place, "config");
   async function cli(args: string[], stdin = "") {
-    const answer = await run(["apps/cli/src/main.ts", ...args], { WORKSPACE_SERVER: `http://127.0.0.1:${port}`, XDG_CONFIG_HOME: configDirectory }, stdin);
+    const answer = await run(["apps/cli/src/main.ts", ...args], { WORKSPACE_SERVER: `http://localhost:${port}`, XDG_CONFIG_HOME: configDirectory }, stdin);
     assert.equal(answer.code, 0, `${args.join(" ")}: ${answer.err}`);
     return answer.out;
   }

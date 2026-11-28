@@ -12,7 +12,8 @@ const probe = createServer();
 await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
 const port = probe.address().port;
 await new Promise(resolve => probe.close(resolve));
-const address = "http://127.0.0.1:" + port;
+// The address the installer gives people: localhost, where passkeys work (FR1).
+const address = "http://localhost:" + port;
 
 let sessionCookie;
 /** The running server's output, shown when a check after its start fails. */

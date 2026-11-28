@@ -16,7 +16,8 @@ probe.listen(0, "127.0.0.1");
 await once(probe, "listening");
 const port = String(probe.address().port);
 await new Promise(resolve => probe.close(resolve));
-const address = "http://127.0.0.1:" + port;
+// The address the installer gives people: localhost, where passkeys work (FR1).
+const address = "http://localhost:" + port;
 const definition = join(root, "units", "open-workspace.service");
 const data = join(root, "service data");
 let child;

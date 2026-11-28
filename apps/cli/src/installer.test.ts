@@ -42,7 +42,7 @@ test("the first start asks where data is kept and which features, with the core 
   assert.deepEqual(started.features, ["admin", "drive", "identity", "mail", "office"]);
   assert.ok(said.some((line) => line.includes("The core is always installed: Identity, Admin, Drive")));
   assert.ok(!said.some((line) => line.includes("Contacts")), "a planned feature is not offered");
-  assert.deepEqual(started.variables, { WORKSPACE_AUTH: "accounts", WORKSPACE_URL: "http://127.0.0.1:3010", WORKSPACE_MODULES: "admin,files,drive,office,exchange,mail,platformwork" });
+  assert.deepEqual(started.variables, { WORKSPACE_AUTH: "accounts", WORKSPACE_URL: "http://localhost:3010", WORKSPACE_MODULES: "admin,files,drive,office,exchange,mail,platformwork" });
   assert.deepEqual(JSON.parse(readFileSync(join(data, INSTALLATION_FILE), "utf8")).features, started.features);
 
   // A later start asks nothing, and the environment keeps what it says.
@@ -50,7 +50,7 @@ test("the first start asks where data is kept and which features, with the core 
   const later = await prepareStart({ data, env: { WORKSPACE_AUTH: "oidc", PORT: "3999" }, catalog, modules, io: again.io });
   assert.equal(later.first, false);
   assert.deepEqual(again.said, []);
-  assert.deepEqual(later.variables, { WORKSPACE_URL: "http://127.0.0.1:3999", WORKSPACE_MODULES: "admin,files,drive,office,exchange,mail,platformwork" });
+  assert.deepEqual(later.variables, { WORKSPACE_URL: "http://localhost:3999", WORKSPACE_MODULES: "admin,files,drive,office,exchange,mail,platformwork" });
 });
 
 test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-11)", async (context) => {
@@ -74,6 +74,13 @@ test("the same choices are flags and a file, and nothing is asked (SET-001, SUT-
   assert.ok(existsSync(join(root, "d", INSTALLATION_FILE)));
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "office,video", env: {}, catalog, modules, io: quiet.io }), (error: unknown) => error instanceof InstallerError && /video is no feature/.test(error.message));
   await assert.rejects(prepareStart({ data: join(root, "e"), features: "contacts", env: {}, catalog, modules, io: quiet.io }), /planned and not built yet/);
+});
+
+test("the address people open follows a network address the server listens on, and is localhost otherwise", async (context) => {
+  const root = place(context);
+  const quiet = person([]);
+  assert.equal((await prepareStart({ data: join(root, "a"), yes: true, env: { HOST: "192.168.1.20", PORT: "4000" }, catalog, modules, io: quiet.io })).variables.WORKSPACE_URL, "http://192.168.1.20:4000");
+  assert.equal((await prepareStart({ data: join(root, "b"), yes: true, env: { HOST: "0.0.0.0" }, catalog, modules, io: quiet.io })).variables.WORKSPACE_URL, "http://localhost:3010");
 });
 
 test("a module of no feature is the platform's and always loads; fixtures and planned modules never do", () => {

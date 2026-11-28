@@ -8,8 +8,8 @@ import { createInterface } from "node:readline/promises";
  * The installer's choices (FR1, SET-001; ../DESIGN.md, "The installer's choices"). `open-workspace start` on a data
  * directory it has not set up asks where data is kept and which features to install, as `pnpm install` asks in a
  * checkout (scripts/features.mjs); the same choices are flags and a file, and then nothing is asked. What was chosen is
- * kept beside the data, so a later start asks nothing, and the server starts with accounts of the workspace's own on
- * the loopback address, loading the modules of the chosen features. Everything it reaches outside is handed in.
+ * kept beside the data, so a later start asks nothing, and the server starts with accounts of the workspace's own at
+ * localhost (or at the network address HOST names), loading the modules of the chosen features. Everything it reaches outside is handed in.
  */
 
 /** A feature as `modules/<id>/module.json` describes it, as scripts/modules.mjs writes it beside the server's list. */
@@ -144,7 +144,10 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   }
   // Accounts of the workspace's own, on this machine's loopback address, until the deployment says otherwise.
   set("WORKSPACE_AUTH", "accounts");
-  set("WORKSPACE_URL", `http://127.0.0.1:${options.port ?? env.PORT ?? "3010"}`);
+  // localhost, where passkeys work, unless the server listens on an address of the network, which people then open.
+  const host = env.HOST?.trim();
+  const shown = host && !["127.0.0.1", "::1", "localhost", "0.0.0.0", "::"].includes(host) ? (host.includes(":") ? `[${host}]` : host) : "localhost";
+  set("WORKSPACE_URL", `http://${shown}:${options.port ?? env.PORT ?? "3010"}`);
   set("WORKSPACE_MODULES", modulesOf(options.modules, new Set(installation.features)).join(","));
   if (first) io.say(`Installing ${installation.features.length} features in ${data}: ${installation.features.join(", ")}.`);
   return { data, features: installation.features, variables, first };

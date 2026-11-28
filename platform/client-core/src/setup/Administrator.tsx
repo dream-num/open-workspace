@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { accountRoutes, type PasskeyCreation } from "@open-workspace/core/accounts";
 import { setupCapabilities, setupRoutes } from "@open-workspace/core/setup";
 import { callCapability, CapabilityRefusal } from "../capabilities";
@@ -28,17 +28,25 @@ export function Administrator({ token, begun, done }: { token?: string; begun: b
   const [busy, setBusy] = useState(false);
   // Opened once, and only once the person goes on: a second opening is refused.
   const [opened, setOpened] = useState(begun);
-  // The account is made once; a password the server refuses is chosen again without making it twice.
+  // The account is made once; a password the server refuses is chosen again without making it twice. After a reload,
+  // the account's ways in say whether it was made, and the page goes straight to adding one (SET-053).
   const [made, setMade] = useState(false);
+  const [checked, setChecked] = useState(!begun);
+  useEffect(() => {
+    if (!begun) return;
+    void callCapability<{ email: string; password: unknown; passkeys: unknown[] }>("identity.account.get")
+      .then((ways) => { setMade(true); setEmail(ways.email); }, () => undefined)
+      .finally(() => setChecked(true));
+  }, [begun]);
   const language = getLocale();
   const formats = browserFormats();
   const zone = browserZone();
 
   async function submit() {
     setError("");
-    if (!name.trim()) return setError("workspace.account.enterName");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("workspace.setup.administrator.enterEmail");
-    if (!organization.trim()) return setError("workspace.setup.administrator.enterOrganization");
+    if (!made && !name.trim()) return setError("workspace.account.enterName");
+    if (!made && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError("workspace.setup.administrator.enterEmail");
+    if (!made && !organization.trim()) return setError("workspace.setup.administrator.enterOrganization");
     if (withPassword && password !== confirm) return setError("workspace.account.passwordsDiffer");
     setBusy(true);
     try {
@@ -69,12 +77,15 @@ export function Administrator({ token, begun, done }: { token?: string; begun: b
     }
   }
 
+  if (!checked) return <p role="status">{t("workspace.setup.opening")}</p>;
   return <form className="setup-step" noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <h1>{t("workspace.setup.administrator.title")}</h1>
-    <p className="setup-lead">{t("workspace.setup.administrator.lead")}</p>
+    <p className="setup-lead">{made ? t("workspace.setup.administrator.wayIn", { email }) : t("workspace.setup.administrator.lead")}</p>
     {error && <p className="setup-error" role="alert">{t(error)}</p>}
-    <SignInField label={t("workspace.account.yourName")} autoComplete="name" autoFocus value={name} onChange={setName}/>
-    <SignInField label={t("workspace.setup.administrator.email")} type="email" inputMode="email" autoComplete="email" value={email} onChange={setEmail}/>
+    {!made && <>
+      <SignInField label={t("workspace.account.yourName")} autoComplete="name" autoFocus value={name} onChange={setName}/>
+      <SignInField label={t("workspace.setup.administrator.email")} type="email" inputMode="email" autoComplete="email" value={email} onChange={setEmail}/>
+    </>}
     {withPassword ? <>
       <SignInField label={t("workspace.account.createPassword")} type="password" autoComplete="new-password" value={password} onChange={setPassword} hint={t("workspace.account.passwordHint")}/>
       <SignInField label={t("workspace.account.confirmPassword")} type="password" autoComplete="new-password" value={confirm} onChange={setConfirm}/>
@@ -82,13 +93,15 @@ export function Administrator({ token, begun, done }: { token?: string; begun: b
     {passkeysHere() && <button type="button" className="setup-text" onClick={() => { setError(""); setWithPassword(!withPassword); }}>
       {withPassword ? t("workspace.account.usePasskeyInstead") : t("workspace.account.usePasswordInstead")}
     </button>}
-    <SignInField label={t("workspace.setup.administrator.organization")} autoComplete="organization" value={organization} onChange={setOrganization}/>
-    <dl className="setup-facts" aria-label={t("workspace.setup.administrator.fromBrowser")}>
-      <div><dt>{t("workspace.setup.administrator.language")}</dt><dd>{localeNames[language] ?? language}</dd></div>
-      <div><dt>{t("workspace.setup.administrator.formats")}</dt><dd>{formats}</dd></div>
-      <div><dt>{t("workspace.setup.administrator.timeZone")}</dt><dd>{zone}</dd></div>
-    </dl>
-    <p className="setup-note">{t("workspace.setup.administrator.fromBrowser")}</p>
+    {!made && <>
+      <SignInField label={t("workspace.setup.administrator.organization")} autoComplete="organization" value={organization} onChange={setOrganization}/>
+      <dl className="setup-facts" aria-label={t("workspace.setup.administrator.fromBrowser")}>
+        <div><dt>{t("workspace.setup.administrator.language")}</dt><dd>{localeNames[language] ?? language}</dd></div>
+        <div><dt>{t("workspace.setup.administrator.formats")}</dt><dd>{formats}</dd></div>
+        <div><dt>{t("workspace.setup.administrator.timeZone")}</dt><dd>{zone}</dd></div>
+      </dl>
+      <p className="setup-note">{t("workspace.setup.administrator.fromBrowser")}</p>
+    </>}
     <div className="setup-actions">
       <button type="submit" className="primary" disabled={busy}>{withPassword ? t("workspace.account.createAccount") : t("workspace.account.createPasskey")}</button>
     </div>

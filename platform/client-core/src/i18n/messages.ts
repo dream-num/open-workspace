@@ -618,4 +618,5 @@ export default {
   "workspace.setup.administrator.formats": "Formats",
   "workspace.setup.administrator.timeZone": "Time zone",
   "workspace.setup.administrator.fromBrowser": "Taken from this browser. Change them later in Admin.",
+  "workspace.setup.administrator.wayIn": "Your account, {email}, is made. Choose how you sign in to finish.",
 } satisfies Record<string, string>;

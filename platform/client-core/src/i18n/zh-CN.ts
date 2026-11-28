@@ -620,4 +620,5 @@ export default {
   "workspace.setup.administrator.formats": "格式",
   "workspace.setup.administrator.timeZone": "时区",
   "workspace.setup.administrator.fromBrowser": "取自此浏览器，之后可在管理控制台中更改。",
+  "workspace.setup.administrator.wayIn": "你的账号 {email} 已创建。请选择登录方式以完成设置。",
 } satisfies Record<string, string>;

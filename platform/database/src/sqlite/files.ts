@@ -36,7 +36,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       blob_key = excluded.blob_key, size = excluded.size, sha256 = excluded.sha256
     WHERE file_contents.workspace_id = excluded.workspace_id
   `);
-  return repositoryOf<FilesRepository>(database, {
+  const files = repositoryOf<FilesRepository>(database, {
     firstDayWithdrawn(workspace, user) {
       return !!database.prepare("SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = ? AND user_id = ?").get(workspace, user);
     },
@@ -168,4 +168,5 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);
     },
   }, { readJoins: ["catalog", "teamDrives"] });
+  return { ...files, checklistTransaction: files.atomically };
 }

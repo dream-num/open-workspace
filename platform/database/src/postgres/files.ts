@@ -18,6 +18,14 @@ const put = `
 `;
 
 export function postgresFiles(database: PostgresDatabase): FilesRepository {
+  const reads = ["access", "config", "organization"];
+  const files = catalog(database, reads);
+  const checklist = catalog(database, [...reads, "identity", "models", "setup"]);
+  return { ...files, checklistTransaction: checklist.atomically };
+}
+
+/** Only a checklist commit also holds the stores behind the registered setup probes, in the standard lock order. */
+function catalog(database: PostgresDatabase, reads: string[]): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
     async firstDayWithdrawn(on, workspace, user) {
       return !!(await on.query("SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rowCount;
@@ -163,5 +171,5 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
     async expiredUploads(on, now, limit) {
       return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).rows.map(storedUpload);
     },
-  }, { lock: "drive", reads: ["access", "config", "organization"], readJoins: ["catalog", "teamDrives"] });
+  }, { lock: "drive", reads, readJoins: ["catalog", "teamDrives"] });
 }

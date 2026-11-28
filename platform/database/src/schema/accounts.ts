@@ -1,6 +1,14 @@
 import type { Migration } from "./migration.ts";
 
 
+/** The same setup readiness on both adapters, without fetching anyone's credentials. */
+export const administratorSignIn = `SELECT 1 FROM administrators a
+  WHERE a.user_id IS NOT NULL AND (
+    NOT EXISTS (SELECT 1 FROM account_logins l WHERE l.user_id = a.user_id)
+    OR EXISTS (SELECT 1 FROM account_passwords p WHERE p.user_id = a.user_id)
+    OR EXISTS (SELECT 1 FROM account_passkeys k WHERE k.user_id = a.user_id)
+  ) LIMIT 1`;
+
 const ownAccounts = (time: string) => `
     CREATE TABLE account_logins (
       email TEXT PRIMARY KEY,

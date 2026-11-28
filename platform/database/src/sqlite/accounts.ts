@@ -1,6 +1,6 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SessionHolder, SignInAttempt, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
-import { agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
+import { administratorSignIn, agentAccountRow, agentAccountSelect, type AgentAccountRow } from "../schema/accounts.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -43,6 +43,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const attempt = database.prepare("SELECT state, method, memo, return_to, created_at FROM sign_in_attempts WHERE state = ?");
   const removeAttempt = database.prepare("DELETE FROM sign_in_attempts WHERE state = ?");
   const endedSessions = database.prepare("DELETE FROM sessions WHERE expires_at <= ?");
+  const signedInAdmin = database.prepare(administratorSignIn);
   const administrators = database.prepare("SELECT email, user_id, added_at FROM administrators ORDER BY added_at, email");
   const addAdministrator = database.prepare("INSERT INTO administrators (email, added_at) VALUES (?, ?) ON CONFLICT (email) DO NOTHING");
   const claimAdministrator = database.prepare("UPDATE administrators SET user_id = ? WHERE email = ? AND user_id IS NULL");
@@ -183,6 +184,7 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       removeAttempt.run(state);
       return { state: row.state, method: row.method, memo: row.memo, returnTo: row.return_to, createdAt: row.created_at } satisfies SignInAttempt;
     },
+    hasAdministratorSignIn: () => Boolean(signedInAdmin.get()),
     administrators: () => (administrators.all() as { email: string; user_id: string | null; added_at: number }[])
       .map((row) => ({ email: row.email, userId: row.user_id ?? undefined, addedAt: row.added_at })),
     addAdministrator: (email, now) => void addAdministrator.run(email.toLowerCase(), now),
@@ -200,5 +202,5 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       staleAttempts.run(attemptsBefore);
       endedLinks.run(now);
     },
-  });
+  }, { readJoins: ["hasAdministratorSignIn", "isAdministrator"] });
 }

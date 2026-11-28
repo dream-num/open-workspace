@@ -77,7 +77,8 @@ export function setupService(options: { repository: SetupRepository; modules: re
 
   const capabilities: Capability[] = [
     capability<Record<string, never>>(setupCapabilities.get, async (_input, context) => {
-      administering(context);
+      // The set-up's own session reads the list it is going through, before its person belongs anywhere (FR1).
+      if (!context.setup) administering(context);
       return view(context.workspace, context.scopes.includes("admin"));
     }),
     capability<{ step: string }>(setupCapabilities.defer, async ({ step }, context) => {

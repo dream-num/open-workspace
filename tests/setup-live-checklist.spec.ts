@@ -2,10 +2,9 @@ import { expect, test } from "@playwright/test";
 import { routes } from "../platform/core/src/api.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 
-test("SUT-10: an open native checklist follows Admin, or identifies its snapshot before opening", async ({ page, context }, testInfo) => {
+test("SUT-10: an open native checklist follows Admin until it is shared", async ({ page, context }) => {
   test.setTimeout(180_000);
   const server = await freshServer(`${CORE},files,drive,office,exchange,models`, "embedded");
-  const snapshot = process.env.WORKSPACE_DATABASE === "postgres";
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
@@ -20,25 +19,7 @@ test("SUT-10: an open native checklist follows Admin, or identifies its snapshot
     const href = (await checklist.getAttribute("href"))!;
     const id = href.split("/").at(-1)!;
     const note = samples.getByText("This checklist is a snapshot.", { exact: false });
-    if (snapshot) {
-      await expect(note).toBeVisible();
-      await testInfo.attach("snapshot-note", { body: await samples.screenshot(), contentType: "image/png" });
-      const desktop = await note.boundingBox();
-      const viewport = page.viewportSize()!;
-      await page.setViewportSize({ width: 390, height: 844 });
-      await expect(note).toBeInViewport();
-      expect(await samples.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      const phone = await note.boundingBox();
-      await testInfo.attach("snapshot-note-phone", { body: await samples.screenshot(), contentType: "image/png" });
-      await testInfo.attach("snapshot-note-size", { body: JSON.stringify({ desktop, phone }), contentType: "application/json" });
-      await page.setViewportSize(viewport);
-      const openAdmin = samples.getByRole("link", { name: "See the current steps in Admin" });
-      await openAdmin.focus();
-      await page.keyboard.press("Enter");
-      await expect(page.getByRole("region", { name: "Set up your workspace" })).toBeVisible();
-      await page.goBack();
-      await expect(checklist).toHaveAttribute("href", href);
-    } else await expect(note).toHaveCount(0);
+    await expect(note).toHaveCount(0);
     const rows = async (): Promise<string[][]> => {
       const result = await page.request.post(server.origin + routes.capability("office.sheet.read"), { headers: { origin: server.origin }, data: { id } });
       expect(result.ok()).toBe(true);
@@ -74,15 +55,15 @@ test("SUT-10: an open native checklist follows Admin, or identifies its snapshot
     const step = admin.getByRole("region", { name: "Set up your workspace" }).getByRole("listitem").filter({ has: admin.getByText(initial, { exact: true }) });
     await step.getByRole("button", { name: "Dismiss" }).click();
     await expect(step).toHaveCount(0);
-    if (!snapshot) await expect.poll(async () => (await rows())[1][0]).toBe(next);
+    await expect.poll(async () => (await rows())[1][0]).toBe(next);
     await page.bringToFront();
     // Subpixel font placement may vary by a pixel between adjacent rows.
-    await expect.poll(async () => distance(await painted(2), snapshot ? firstPaint : nextPaint)).toBeLessThan(baseline / 4);
+    await expect.poll(async () => distance(await painted(2), nextPaint)).toBeLessThan(baseline / 4);
     expect(await page.url()).toBe(server.origin + "/" + href);
     await page.goBack();
     await expect(checklist).toHaveAttribute("href", href);
-    if (snapshot) await expect(note).toBeVisible();
-    expect((await rows())[1][0]).toBe(snapshot ? initial : next);
+    await expect(note).toHaveCount(0);
+    expect((await rows())[1][0]).toBe(next);
     const share = await page.request.post(server.origin + routes.capability("drive.access.grant"), {
       headers: { origin: server.origin }, data: { id, subject: { kind: "members" }, role: "viewer" },
     });

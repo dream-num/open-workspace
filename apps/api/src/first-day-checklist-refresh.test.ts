@@ -112,4 +112,12 @@ for (const { database, exchange } of [
   assert.ok(!read.body.result?.isError, JSON.stringify(read.body));
   assert.deepEqual(JSON.parse(read.body.result.content[0].text).values, [["notes outside the checklist"]]);
   assert.equal((await ok("drive.file.list", {})).filter((file: { id: string }) => file.id === first.checklist).length, 1);
+  const transferring = beforeCommit(first.checklist);
+  await ok(setupCapabilities.dismiss.id, { step: step.id });
+  try {
+    await transferring.entered;
+    await ok("drive.admin.file.transfer", { id: first.checklist, to: "grace" });
+  } finally { transferring.resume(); }
+  assert.deepEqual(await ok("drive.samples.get", {}), { state: "active", guide: first.guide });
+  assert.equal(await state(first.checklist, grace), "later", "the previous owner cannot publish newer rows after transfer");
 });

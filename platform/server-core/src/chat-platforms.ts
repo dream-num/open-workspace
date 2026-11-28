@@ -1,4 +1,5 @@
 import type { ChatPlatformConnector, PlatformCredentials, PlatformDelivery, PlatformRequest, PlatformResponse, PlatformSupport } from "@open-workspace/core/chat-platform";
+import type { ChatConversations, ChatWebhook } from "@open-workspace/core/chat-platform-targets";
 import type { KeptConnectionEnd, OpenOutsideSocket } from "./kept-connections.ts";
 import { token } from "./module.ts";
 
@@ -52,6 +53,8 @@ export interface ChatPlatform {
   connect(botUserId?: string): ChatPlatformConnector;
   /** After verification, identifies the destination of an event, even one the connector ignored. */
   installation(delivery: PlatformDelivery): string | undefined;
+  /** Where its app reaches conversations an administrator adds as targets (BRG-002): a pasted link and, where the app may, names. */
+  conversations?: ChatConversations;
   /** Where the platform delivers over a connection the workspace keeps: its installations have no address, and the
    * workers hold one connection for each that is active (BRG-061). */
   keep?: KeptChatConnection;
@@ -59,7 +62,15 @@ export interface ChatPlatform {
 
 export function chatPlatforms() {
   const entries = new Map<string, ChatPlatform>();
+  // Incoming webhooks post to one conversation without an app (BRG-001), so a platform may have one without an installation.
+  const webhooks = new Map<string, ChatWebhook>();
   return {
+    registerWebhook(webhook: ChatWebhook) {
+      if (webhooks.has(webhook.platform)) throw new Error(`The webhook of ${webhook.platform} is already registered.`);
+      webhooks.set(webhook.platform, webhook);
+    },
+    webhook: (platform: string) => webhooks.get(platform),
+    webhooks: () => [...webhooks.values()],
     register(entry: ChatPlatform) {
       if (entries.has(entry.platform)) throw new Error(`Chat platform ${entry.platform} is already registered.`);
       entries.set(entry.platform, entry);

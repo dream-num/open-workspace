@@ -94,9 +94,10 @@ export interface PlatformResponse {
   body: string;
 }
 
-/** `unavailable` is the platform saying it cannot answer now (a busy dependency, a precondition of concurrent
+/** `missing_permission`: the app was not granted a scope or permission the request needs (Slack's missing_scope).
+ * `unavailable` is the platform saying it cannot answer now (a busy dependency, a precondition of concurrent
  * changes): the request is tried again later, as a rate limit is, without a wait the platform named. */
-export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "unknown", "unavailable"] as const;
+export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "missing_permission", "unknown", "unavailable"] as const;
 export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
 export type PlatformSent = { message: string } | PlatformFailure;
 export type PlatformIdentified = { botUserId: string } | PlatformFailure;

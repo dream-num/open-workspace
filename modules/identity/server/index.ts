@@ -16,6 +16,10 @@ import { KEPT_CONNECTIONS, OUTSIDE_SOCKET, openPublicSocket } from "@open-worksp
 import { OUTSIDE_TRANSPORT } from "@open-workspace/server-core/outside-transport";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { chatPlatformSender } from "./chat-platform-sender.ts";
+import { chatTargets } from "./chat-targets.ts";
+import { CHAT_TARGET_REPOSITORY } from "./chat-targets-repository.ts";
+import { chatTargetEvents } from "@open-workspace/core/chat-platform-targets";
+import { CHAT_TARGETS, type ChatTargets } from "@open-workspace/server-core/chat-targets";
 import { TIME } from "@open-workspace/server-core/time";
 import { CHAT_PLATFORM_REPOSITORY, chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours } from "./chat-platform-repository.ts";
 import { installationCapabilities } from "./chat-platform-installations.ts";
@@ -127,10 +131,10 @@ class Refused extends Error {
 export function accountModule(installation?: InstallationSessions): ServerModule {
   return {
     manifest: {
-      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
-      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
+      id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }],
+      provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES],
       configuration: [chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...browserSettings],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(browserEvents)],
     },
     start(context, services) {
       // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -202,8 +206,16 @@ export function accountModule(installation?: InstallationSessions): ServerModule
         const page = installation?.origin ?? context.config.url;
         if (page) servePlatformLinkPage(context, chat, new URL(page).origin, signIn.sessionCookie);
         running.capabilities = [...running.capabilities ?? [], ...installationCapabilities({ ...chat, sender, kept }, context.config), ...linkCapabilities(chat)];
+        // Webhooks and the conversations installed apps reach, as targets people may send to (BR2, BRG-001 to BRG-006).
+        const targets = services.find(CHAT_TARGET_REPOSITORY);
+        if (targets) {
+          const service = chatTargets({ ...chat, targets, sender, transport, tasks, memberships: services.find(MEMBERSHIPS) });
+          running.capabilities = [...running.capabilities, ...service.capabilities];
+          services.provide(CHAT_TARGETS, service.port);
+        } else services.provide(CHAT_TARGETS, noTargets);
       } else {
         services.provide(CHAT_PRIVATE_SEND, async () => { throw new WorkspaceError("not_configured", "Chat platform sending is unavailable."); });
+        services.provide(CHAT_TARGETS, noTargets);
       }
       return running;
     },
@@ -250,6 +262,9 @@ export const localAgents: ServerModule = {
 export function accountModules(installation?: InstallationSessions): ServerModule[] {
   return [installation ? accountModule(installation) : identity, chatPlatformNotices, platformWork];
 }
+
+/** Where nothing connects to chat platforms: no outside place is offered, and nothing fails for it. */
+const noTargets: ChatTargets = { mine: async () => [], conversations: async () => [], people: async () => [], get: async () => [], send: async () => [] };
 
 /** Where no browser can be kept: none stands, so protected content reaches nobody. */
 const noBrowsers: BrowserKeys = {

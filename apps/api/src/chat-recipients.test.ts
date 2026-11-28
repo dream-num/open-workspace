@@ -129,8 +129,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await refused("chat.message.list", { conversation: own.id }, hedy), 404);
     // A source conversation is one the caller reads.
     assert.equal(await refused("chat.recipient.search", { from: own.id }, bob), 404);
-    // A rule and a shared flow are never offered Me (BRG-041).
-    assert.ok(!(await ok<{ results: Recipient[] }>("chat.recipient.search", { purpose: "rule" }, ada)).results.some((entry) => entry.kind === "me"));
+    // A rule and a shared flow are never offered Me (BRG-041); a rule's recipients are a manager's of its space (BRG-032).
+    assert.ok(!(await ok<{ results: Recipient[] }>("chat.recipient.search", { purpose: "rule", from: internal.id }, ada)).results.some((entry) => entry.kind === "me"));
+    assert.equal(await refused("chat.recipient.search", { purpose: "rule", from: internal.id }, grace), 403);
+    assert.equal(await refused("chat.recipient.search", { purpose: "rule" }, ada), 400);
+    assert.equal((await tool("chat_recipient_search", { purpose: "rule", from: internal.id }, grace)).isError, true);
     assert.ok(!(await tool<{ results: Recipient[] }>("chat_recipient_search", { purpose: "flow", shared: true }, ada)).value.results.some((entry) => entry.kind === "me"));
     // A suspended member is offered to nobody.
     await database.organization.putMember("default", "bob", "member", "suspended", "test", Date.now());

@@ -1,4 +1,4 @@
-import type { ExecutionContext } from "@open-workspace/core/context";
+import type { Actor, ExecutionContext } from "@open-workspace/core/context";
 import type { ChatTarget, RecipientPurpose } from "@open-workspace/core/recipient";
 import { token } from "./module.ts";
 
@@ -38,6 +38,13 @@ export interface ChatTargetUse {
   from?: string;
   /** For a forward: the message forwarded, in `from`. */
   message?: string;
+  /**
+   * For a conversation's rule: the rule and the person who created it. Set by the server-side caller that runs the
+   * rule (Chat's rule service, Flows), never taken from a client's input. A rule's sends run as the rule itself
+   * (`ruleActor`), and each is checked again against its creator: still a member, not a guest, and in the target's
+   * rule audience. That the rule is still on and its creator still manages `from` is the caller's to check.
+   */
+  rule?: { id: string; creator: string };
 }
 
 export interface ChatTargetQuery extends ChatTargetUse {
@@ -58,7 +65,23 @@ export interface ChatTargets {
    * again (BR3): an id the caller may not use, or that is gone, is left out, as an unknown one is.
    */
   get(context: ExecutionContext, ids: string[], use: ChatTargetUse): Promise<(ChatTarget | OutsidePerson)[]>;
+  /**
+   * Queues a text for each of these targets the caller may send to for this use now, as `get` answers them; the
+   * others are left out. Each send is checked again when it runs (who sends, the audience, the connection), and waits
+   * within its platform's rate (BRG-053). A rule's send runs as `ruleActor` with `use.rule`; nothing else sends for a
+   * rule. Answers each queued send's target and task.
+   */
+  send(context: ExecutionContext, ids: string[], text: string, use: ChatTargetUse): Promise<QueuedSend[]>;
 }
+
+/** A send queued for one target: the target and the task that sends to it. */
+export interface QueuedSend { target: string; task: string }
+
+/** The system actor a conversation's rule sends as: it names the rule, never a person. */
+export function ruleActor(rule: { id: string; name: string }): Actor {
+  return { id: ruleActorId(rule.id), name: rule.name, kind: "system" };
+}
+export const ruleActorId = (rule: string) => `rule:${rule}`;
 
 /** The identity module provides it once chat platform connections have targets (BR2). */
 export const CHAT_TARGETS = token<ChatTargets>("workspace.chat-targets", "the outside chat targets and people a person may send to", "on-use");

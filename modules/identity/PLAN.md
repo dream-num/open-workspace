@@ -118,7 +118,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 ## AP8.3 Chat platform setup (AGP-091)
 
-- [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
+- [x] Contribute Admin › Apps › Chat platforms (since 2026-11-28 Admin › Connections › Chat platforms) with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
 - [x] Add [browser scenarios](../../tests/chat-platforms.spec.ts) at 1440×900 and 390×844 using a registry-injected connector and two organizations.
 - [x] Verify both setup viewports on the shared Playwright servers with Chrome, on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27.
 
@@ -190,6 +190,20 @@ Requirements AGP-003, AGP-040 to AGP-044. The contract is `platform/core/src/age
 - [x] Issue and revoke through the shared on-use port, redeem once, authenticate the author through the connector, and honor the organization's lifetime (AGP-002, AGP-084).
 - [x] Exercise policy, resource access and live grants with an authenticated task principal on SQLite and PostgreSQL.
 - [x] Take a task's bearer on capability routes and MCP, where the pipeline holds it to the recorded reach and original grant-item ids (#470): the named file is read, another is refused, a replacement item does not widen the task, and a second member's task reads nothing of a file they cannot see (AGP-AT-07; `apps/api/src/task-credentials.test.ts`, both databases).
+
+## BR2 chat platform connections and targets
+
+The [work package](https://github.com/dream-num/open-workspace/issues/501), on BR1's contracts.
+
+- [x] Contracts: a platform's webhook and an app's conversations as connectors declare them, targets as administrators see them, the reasons a send fails, `identity.platform.target.*` and its event (`platform/core/src/chat-platform-targets.ts`).
+- [x] Keep targets on both databases (migration 276) with their addresses and secrets in the secret store.
+- [x] Webhooks of Slack, Teams, Google Chat, Discord, Feishu and Lark (`connectors/chat-webhooks`); a Slack channel and a Feishu or Lark group from a link or by name.
+- [x] Send test message with reasons in words; sending within each platform's rate.
+- [x] Who may send; CHAT_TARGETS for the recipient picker, for a purpose, and its check by id.
+- [x] Admin › Connections › Chat platforms: targets beside the installations, in the console's own Connections section (the owner, 2026-11-28).
+- [x] From the review: sends queued through `CHAT_TARGETS.send` and checked again when they run; rules only as the lead settled it (made by a manager of the source in the rule audience, sent as the rule); every app conversation read from the platform first (team, Slack Connect, ids); one target per address; the rate on the platform's unit; missing permissions said as such.
+- [x] BAT-04 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/chat-targets.test.ts`); the page's spec `tests/chat-targets.spec.ts`, passed on the owner's Mac runner.
+- [ ] A Teams channel, a Google Chat space and a Discord channel through their apps, with BR4 to BR6.
 
 ## Every step
 

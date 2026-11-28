@@ -18,4 +18,5 @@ export default {
   "identity.platformAgent.no_model": "Your Workspace Agent is unavailable.",
   "identity.platformAgent.private": "Your Workspace Agent answered privately.",
   "identity.platformAgent.privateAnswer": "{answer}\n\nOnly you see this answer. To post it to the conversation, open {url}",
+  "identity.platformTarget.test": "This is a test message from Open Workspace. Messages sent from the workspace to {target} arrive here.",
 };

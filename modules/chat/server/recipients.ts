@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { peopleCapabilities, type DirectoryEntry, type PeopleSearchResult } from "@open-workspace/core/people";
 import {
   offersMe, RECIPIENT_SEARCH_LIMIT, recipientSection, recipientSections, targetName, type ChatTarget, type Recipient, type RecipientKind, type RecipientRefusal,
@@ -21,6 +22,10 @@ import type { ChatSettings } from "./settings.ts";
  *   decides whom a guest finds (organization.people.search); Chat's guest rules decide whom they may write to;
  * - outside conversations and outside people, through the same port, never to a guest (BRG-006); an encrypted
  *   conversation's message is offered them disabled, with the reason (BRG-014). Without the port they are empty.
+ *
+ * A rule's recipients are asked for only by someone who manages the conversation the rule is for (`from`), since
+ * only they make its rules (BRG-032); only a rule is offered the targets an administrator keeps for rules (BRG-006).
+ * The purpose a client names is believed no further: a rule's sends are checked again as the rule (`ruleActor`).
  */
 
 const PAGE = 20;
@@ -66,8 +71,13 @@ export function chatRecipients(deps: RecipientDeps) {
     // Chat's own places are offered where the organization has a message server and Chat admits the caller; the
     // outside ones do not depend on it, so the search answers either way (a flow may send outside without Chat).
     const inside = await settings.configured(workspace) && (!guest || await settings.guestsAllowed(workspace));
+    if (purpose === "rule" && !input.from) throw new WorkspaceError("invalid_input", "A rule's recipients are found for the conversation it forwards: name it in from.");
     // The source is one the caller reads; an encrypted one's messages stay in the workspace (BRG-014).
-    const source = input.from ? (await chat.within(context, input.from)).conversation : undefined;
+    const within = input.from ? await chat.within(context, input.from) : undefined;
+    const source = within?.conversation;
+    if (purpose === "rule" && !(source?.kind === "space" && within?.member.role === "manager" && !guest)) {
+      throw new WorkspaceError("forbidden", "Only the space's managers set its automatic forwarding.");
+    }
     const outside = source?.encrypted ? { unavailable: encrypted } : {};
     const use: ChatTargetUse = { purpose, ...(input.from ? { from: input.from } : {}), ...(input.message ? { message: input.message } : {}) };
     const targets = guest ? undefined : deps.targets?.();

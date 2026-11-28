@@ -18,4 +18,5 @@ export default {
   "identity.platformAgent.no_model": "你的工作区智能助理暂时不可用。",
   "identity.platformAgent.private": "你的 Workspace Agent 已私下回答。",
   "identity.platformAgent.privateAnswer": "{answer}\n\n只有你能看到这个回答。要把它发布到对话中，请打开 {url}",
+  "identity.platformTarget.test": "这是来自 Open Workspace 的测试消息。从工作区发送到 {target} 的消息会出现在这里。",
 };

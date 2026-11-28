@@ -8,7 +8,7 @@ test("the configuration names the address, the event, the scopes and the console
     console: "https://open.feishu.cn/app",
     app: { type: "custom", name: "Workspace", capabilities: ["bot"] },
     events: { delivery: "request_url", request_url: requestUrl, encrypt_key: "required", subscribe: [{ event: "im.message.receive_v1", as: "tenant" }] },
-    scopes: { tenant: ["im:message.group_at_msg:readonly", "im:message.p2p_msg:readonly", "im:message:send_as_bot"] },
+    scopes: { tenant: ["im:message.group_at_msg:readonly", "im:message.p2p_msg:readonly", "im:message:send_as_bot", "im:chat:readonly"] },
     release: "required",
     credentials: { appId: "App ID", appSecret: "App Secret", verificationToken: "Verification Token", encryptKey: "Encrypt Key" },
   });

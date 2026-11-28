@@ -8,6 +8,8 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ArrowLeft, Copy, RefreshCw } from "@open-workspace/client-core/ui/icons";
 import type { PlatformSupport } from "@open-workspace/core/chat-platform";
 import { chatPlatformCapabilities as ops, chatPlatformEvents, type ChatInstallation } from "@open-workspace/core/chat-platform-installations";
+import { chatTargetCapabilities as targetOps, chatTargetEvents, type AdministeredTarget } from "@open-workspace/core/chat-platform-targets";
+import { NewAppTarget, NewWebhook, TargetDetail, TargetsSection, type Webhook } from "./ChatTargets";
 import "./apps.css";
 import "./chat-platforms.css";
 
@@ -64,16 +66,17 @@ function Connection({ row }: { row: ChatInstallation }) {
 
 export default function ChatPlatforms({ route }: AdminPageProps) {
   const t = useT();
-  const [catalog, setCatalog] = useState<{ platforms: Platform[]; installations: ChatInstallation[] }>();
+  const [catalog, setCatalog] = useState<{ platforms: Platform[]; installations: ChatInstallation[]; targets: AdministeredTarget[]; webhooks: Webhook[] }>();
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const refresh = () => setRevision(value => value + 1);
-  useLiveEvents([chatPlatformEvents.changed.type, chatPlatformEvents.connection.type], refresh, refresh);
+  useLiveEvents([chatPlatformEvents.changed.type, chatPlatformEvents.connection.type, chatTargetEvents.changed.type], refresh, refresh);
   useEffect(() => {
     let current = true;
-    Promise.all([callCapability<Platform[]>(ops.platforms.id), callCapability<ChatInstallation[]>(ops.list.id)])
-      .then(([platforms, installations]) => {
-        if (current) { setCatalog({ platforms, installations }); setFailed(false); }
+    Promise.all([callCapability<Platform[]>(ops.platforms.id), callCapability<ChatInstallation[]>(ops.list.id),
+      callCapability<AdministeredTarget[]>(targetOps.list.id), callCapability<Webhook[]>(targetOps.webhooks.id)])
+      .then(([platforms, installations, targets, webhooks]) => {
+        if (current) { setCatalog({ platforms, installations, targets, webhooks }); setFailed(false); }
       }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [revision]);
@@ -82,22 +85,42 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
   if (failed) return <section className="id-platforms">{back}<p className="ad-error" role="alert">{t("identity.platformSetup.loadError")}</p>
     <button className="ad-button" onClick={refresh}>{t("identity.platformSetup.refresh")}</button></section>;
   if (!catalog) return <p role="status">{t("identity.platformSetup.loading")}</p>;
-  const { platforms, installations } = catalog;
+  const { platforms, installations, targets, webhooks } = catalog;
+  if (route.startsWith("targets/")) {
+    const id = decodeURIComponent(route.slice("targets/".length));
+    const show = (target: AdministeredTarget) => {
+      setCatalog({ ...catalog, targets: [...targets.filter(item => item.id !== target.id), target] });
+      location.replace(home + "/targets/" + encodeURIComponent(target.id));
+      refresh();
+    };
+    const target = targets.find(item => item.id === id);
+    return <section className="id-platforms id-platform-detail">{back}
+      {id === "new/webhook" ? <NewWebhook webhooks={webhooks} onCreated={show}/>
+        : id === "new/app" ? <NewAppTarget installations={installations} onCreated={show}/>
+        : target ? <TargetDetail key={target.id} target={target} webhooks={webhooks} onChange={updated => {
+          setCatalog({ ...catalog, targets: targets.map(item => item.id === updated.id ? updated : item) });
+        }} onRemove={() => {
+          setCatalog({ ...catalog, targets: targets.filter(item => item.id !== id) });
+          location.hash = home;
+          refresh();
+        }}/> : <p role="status">{t("identity.platformTarget.missing")}</p>}
+    </section>;
+  }
   if (route) {
     const row = installations.find(item => item.id === route);
     const platform = platforms.find(item => row ? item.platform === row.platform : route === `new/${encodeURIComponent(item.platform)}`);
     const add = (result: Created) => {
-      setCatalog({ platforms, installations: [...installations.filter(item => item.id !== result.installation.id), result.installation] });
+      setCatalog({ ...catalog, installations: [...installations.filter(item => item.id !== result.installation.id), result.installation] });
       location.replace(home + "/" + result.installation.id);
       refresh();
     };
     return <section className="id-platforms id-platform-detail">{back}
       {row ? <Installation key={row.id} row={row} platform={platform}
         onUpdate={updated => {
-          setCatalog({ platforms, installations: installations.map(item => item.id === updated.id ? updated : item) });
+          setCatalog({ ...catalog, installations: installations.map(item => item.id === updated.id ? updated : item) });
           refresh();
         }} refresh={refresh} onRemove={() => {
-          setCatalog({ platforms, installations: installations.filter(item => item.id !== row.id) });
+          setCatalog({ ...catalog, installations: installations.filter(item => item.id !== row.id) });
           location.hash = home;
           refresh();
         }}/> : platform ? <Create key={platform.platform} platform={platform.platform} installationFrom={platform.installationFrom} onCreate={add}/> :
@@ -105,8 +128,8 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
     </section>;
   }
   return <div className="id-platforms">
-    <a className="id-platform-back" href="#/admin/p/console.apps"><ArrowLeft size={18}/>{t("identity.platformSetup.apps")}</a>
     <h1>{t("identity.platformSetup.title")}</h1>
+    <p className="ad-lead">{t("identity.platformSetup.lead")}</p>
     <section className="ad-section">
       <h2>{t("identity.platformSetup.registered")}</h2>
       {!platforms.length ? <p>{t("identity.platformSetup.noPlatforms")}</p> : platforms.map(entry =>
@@ -129,6 +152,7 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
         <tbody>{installations.map(row => <tr key={row.id}><td><a href={home + "/" + row.id}>{titleOf(row)}</a></td><td>{platformName(t, row.platform)}</td><td><Status row={row}/></td></tr>)}</tbody>
       </table></div>}
     </section>
+    <TargetsSection targets={targets} installations={installations.filter(row => row.state === "active")}/>
   </div>;
 }
 

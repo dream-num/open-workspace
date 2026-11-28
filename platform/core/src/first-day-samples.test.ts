@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fastify from "fastify";
+import { administrationLeftOut } from "./capability.ts";
 import { firstDaySampleCapabilities } from "./setup.ts";
 
 test("first-day sample requests take no caller, organization or file selector", async (context) => {
@@ -37,4 +38,12 @@ test("only active sets can return accessible sample ids, and withdrawal returns 
   assert.equal(await status("remove", { state: "withdrawn" }), 200);
   assert.equal(await status("remove", active), 400);
   assert.equal(await status("remove", { state: "withdrawn", guide: "old" }), 400);
+});
+
+test("only preparation reads administration and follows its channel policy", () => {
+  const { get, ensure, remove } = firstDaySampleCapabilities;
+  assert.deepEqual(ensure.channels, ["http", "cli"]);
+  assert.equal(ensure.administrative, true);
+  assert.deepEqual(ensure.leftOut, administrationLeftOut);
+  for (const own of [get, remove]) assert.deepEqual(own.channels, ["http", "mcp", "cli", "automation"]);
 });

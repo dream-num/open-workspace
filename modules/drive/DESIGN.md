@@ -135,7 +135,7 @@ Derive the initial sheet from the current view and reconcile on first-day reopen
 
 ### Sample-set contract
 
-The [first-day contract](../../platform/core/src/setup.ts) defines three operations for the same signed-in person and organization over HTTP, MCP, the CLI and flows. Each takes an empty object. The server resolves the person, organization and file ids from the authenticated execution context and the durable association. A program exercises only its caller's existing scopes, file permissions and delegations. Before executing a removal, resolve the actual eligible files as permission targets. No operation grants access to a file, an organization or a setup step.
+The [first-day contract](../../platform/core/src/setup.ts) defines three operations for the same signed-in person and organization over HTTP and the CLI. Reading and removing the personal set also work over MCP and in flows. Creating it reads the authorized administrative setup list. [Decision 0024](../../docs/decisions/0024-services-per-organization.md) makes this operation available to MCP only where the organization opens administration to apps and excludes it from flows. Each operation takes an empty object. The server resolves the person, organization and file ids from the authenticated execution context and the durable association. A program exercises only its caller's existing scopes, file permissions and delegations. Before executing a removal, resolve the actual eligible files as permission targets. No operation grants access to a file, an organization or a setup step.
 
 | Operation | Answer |
 | --- | --- |

@@ -25,6 +25,11 @@ export const mailSettings: ConfigDefinition[] = [
   setting({ key: "mail.stalwart.secret", type: "secret", label: "Mail server administrator's secret",
     description: "The administrator's password. Kept sealed on the server; it never reaches the page or a log." }),
 
+  setting({ key: "mail.import.url", type: "url", scopes: [], label: "Private mail import worker",
+    description: "The deployment's trusted mail migration worker. The workspace hands it mailbox credentials for a run. HTTPS is required outside loopback." }),
+  setting({ key: "mail.import.secret", type: "secret", scopes: [], label: "Mail import worker credential",
+    description: "The deployment-wide shared credential of its private import worker. Kept sealed on the workspace server." }),
+
   // E3: the mailboxes people already have, connected by themselves (MAIL-007, MAIL-010).
   setting({ key: "mail.connect.providers", type: "list", default: [...mailConnectKinds], narrows: true, label: "Mailboxes people may connect",
     description: "Where people may connect a mailbox of their own: gmail, microsoft (Microsoft 365) and imap (any server by IMAP and SMTP). Gmail and Microsoft 365 also need the organization's application, set below." }),
@@ -155,6 +160,14 @@ export function mailSettingsOf(reader: SettingsReader) {
   const endpointOf = async (workspace: string, key: string) => testEndpoints[key] ?? (await value<string>(workspace, key));
   return {
     selfHosted, mode,
+    async importWorker(workspace: string) {
+      const input = await value<string>(workspace, "mail.import.url");
+      const secret = await reader.secret("mail.import.secret", { organization: workspace });
+      if (!input || !secret) return undefined;
+      const url = new URL(input);
+      if (url.username || url.password || url.search || url.hash || oauthAddressProblem(input)) return undefined;
+      return { url: url.href.replace(/\/+$/, ""), secret };
+    },
     /** Where people may connect a mailbox of their own (E3). */
     providers: async (workspace: string): Promise<MailConnectKind[]> =>
       ((await value<string[]>(workspace, "mail.connect.providers")) ?? []).filter((entry): entry is MailConnectKind => (mailConnectKinds as readonly string[]).includes(entry)),

@@ -9,10 +9,14 @@ import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { TASKS } from "@open-workspace/server-core/tasks";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { createAccounts, OAUTH_CALLBACK } from "./accounts.ts";
+import { mailImports } from "./imports.ts";
+import { importWorker } from "./import-worker.ts";
 import { mailCapabilities } from "./capabilities.ts";
 import { stalwartOutbound } from "./outbound.ts";
 import { gmailProvider } from "./providers/gmail.ts";
@@ -43,7 +47,7 @@ import { mailSettings, mailSettingsOf } from "./settings.ts";
 export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
-    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS],
+    requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS],
     configuration: mailSettings, events: mailEvents,
   },
   async start(context, services) {
@@ -75,7 +79,8 @@ export const mail: ServerModule = {
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
-    const capabilities = mailCapabilities(service, accounts);
+    const imports = mailImports(repository, importWorker(settings, accounts.credentials), services.find(TASKS), events, services.find(NOTIFICATIONS));
+    const capabilities = mailCapabilities(service, accounts, imports);
 
     // A mailbox is read by whoever may use it as Mail decides (MAIL-004): the live channel and subscriptions ask this
     // before they send anyone a mailbox's events, such as new mail arriving; nobody else learns it exists.

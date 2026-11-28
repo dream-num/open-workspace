@@ -544,7 +544,7 @@ Two more modules of the ordinary kind. Each registers its capabilities, events, 
 
 In first setup, the organization’s enabled conversation model introduces the administrator’s agent. A proposed identity stays private to its person and requires confirmation. Personal choices for proactive work and starter skills respect organization limits. Setup help uses a separate conversation with explicit approval of each administrative change ([first-run design](../modules/copilot/DESIGN.md#first-run-introduction-fr2)).
 
-After setup, the installed Drive client offers a getting-started Doc and a setup checklist Sheet when Office is available. The Office worker prepares their contents. Drive publishes both files and their personal enrollment in one transaction. The pair can be withdrawn through Drive’s existing trash lifecycle ([first-day files](../modules/drive/DESIGN.md#first-day-samples-fr3)).
+After setup, the installed Drive client offers a getting-started Doc and a setup checklist Sheet when Office is available. The Office worker prepares their contents. Drive publishes both files and their personal enrollment in one transaction. A setup change refreshes the enrolled sheet while it is private and the owner can read the setup list. Ordinary saves on both databases and native collaboration on SQLite recheck those conditions at the write. PostgreSQL with native collaboration keeps the initial snapshot and directs the user to current Setup. The pair can be withdrawn through Drive’s existing trash lifecycle ([first-day files](../modules/drive/DESIGN.md#first-day-samples-fr3)).
 
 ## 23. Globalization
 

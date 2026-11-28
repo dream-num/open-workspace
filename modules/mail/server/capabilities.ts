@@ -251,7 +251,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     administrative({ id: "mail.import.get", description: "Read one migration's state and counts. Message content and credentials are private.",
       kind: "query", effect: "none", idempotent: true, acts: [{ act: "read", resource: "mail.import", target: "id" }], input: mailImportIdInput, output: mailImportViewSchema },
     (input, context) => imports.get(context, String(input.id))),
-    administrative({ id: "mail.import.create", description: "Test the selected personal IMAP connection and existing local target, and save their full addresses for the administrator to confirm.",
+    administrative({ id: "mail.import.create", description: "Prepare a mailbox pair. An existing connection tests both accounts. A named IMAP server waits for its private sign-in before the copy can start.",
       kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] },
       acts: [{ act: "create", resource: "mail.import", reaches: ["outside"] }], input: mailImportCreateInput, output: mailImportViewSchema },
     (input, context) => imports.create(context, input as Parameters<MailImports["create"]>[1])),

@@ -1,4 +1,4 @@
-import type { MailImportView } from "@open-workspace/core/mail-import";
+import type { ImportSourceServer, MailImportView } from "@open-workspace/core/mail-import";
 import type { DeliveryStatus, MailProviderKind, MailServerAddress, SendOutcome } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
@@ -120,6 +120,7 @@ export interface MailDeliverySearch {
 }
 
 export interface MailImportRecord extends MailImportView {
+  sourceServer?: ImportSourceServer;
   workspace: string;
   sourceOwner: string;
   createdBy: string;

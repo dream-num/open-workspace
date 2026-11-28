@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { importAddressPattern, importOwnerPattern, type MailImportView } from "@open-workspace/core/mail-import";
+import { importAddressPattern, importOwnerPattern, type MailImportView, type ImportSourceServer, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -22,11 +22,11 @@ function authorize(context: ExecutionContext, write: boolean) {
     throw new WorkspaceError("forbidden", "Only an authorized administrator of this organization may manage its imports.");
   }
 }
-function view({ id, source, target, revision, state, task, reason, pending, folders, failures }: MailImportRecord): MailImportView {
-  return { id, source, target, revision, state, ...(task && { task }), ...(pending && { pending }), ...(reason && { reason }), folders, failures };
+function view({ id, source, target, sourceServer, revision, state, task, reason, pending, folders, failures }: MailImportRecord): MailImportView {
+  return { id, source, target, ...(sourceServer && { privateSource: true as const }), revision, state, ...(task && { task }), ...(pending && { pending }), ...(reason && { reason }), folders, failures };
 }
 
-export function mailImports(repository: MailRepository, worker: MailImportWorker, tasks?: Tasks, events?: Events, notifications?: Notifications) {
+export function mailImports(repository: MailRepository, worker: MailImportWorker, tasks?: Tasks, events?: Events, notifications?: Notifications, isMember?: (workspace: string, user: string) => Promise<boolean>) {
   notifications?.catalog("mail", {
     "en-US": { "mail.import.notify.started": "{actor} started copying your mailbox.", "mail.import.notify.ended": "{actor} ended your mailbox migration." },
     "zh-CN": { "mail.import.notify.started": "{actor} 已开始复制您的邮箱。", "mail.import.notify.ended": "{actor} 已结束您的邮箱迁移。" },
@@ -100,15 +100,19 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
   });
 
   return {
-    async create(context: ExecutionContext, input: { id: string; sourceOwner: string; source: string; target: string }) {
+    async create(context: ExecutionContext, input: { id: string; sourceOwner: string; source: string; target: string; sourceServer?: ImportSourceServer }) {
       authorize(context, true);
       if (!uuid.test(input.id)) throw new WorkspaceError("invalid_input", "Supply a UUID for the import.");
       const source = input.source.trim().toLowerCase(), target = input.target.trim().toLowerCase();
       if (![source, target].every(address => address.length <= 320 && addressPattern.test(address)) || !ownerPattern.test(input.sourceOwner)) {
         throw new WorkspaceError("invalid_input", "Supply two complete mailbox addresses and a valid source owner.");
       }
+      const sourceServer = input.sourceServer && { ...input.sourceServer, host: input.sourceServer.host.trim().toLowerCase() };
+      if (sourceServer && !await isMember?.(context.workspace, input.sourceOwner)) {
+        throw new WorkspaceError("not_found", "Select a current member whose source address is being migrated.");
+      }
       const item: MailImportRecord = { id: input.id, workspace: context.workspace, sourceOwner: input.sourceOwner, source, target,
-        archive: randomUUID(), createdBy: context.actor.id, revision: 0, state: "ready", folders: [], failures: [] };
+        archive: randomUUID(), createdBy: context.actor.id, revision: 0, ...(sourceServer && { sourceServer }), state: sourceServer ? "awaiting_source" : "ready", folders: [], failures: [] };
       const previous = await repository.importRecord(context.workspace, input.id);
       if (!previous) {
         await worker.check(item, context);
@@ -120,8 +124,28 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
         if (added) return view(item);
       }
       const existing = previous ?? await record(context.workspace, input.id);
-      if (existing.sourceOwner !== input.sourceOwner || existing.source !== source || existing.target !== target) throw conflict();
+      if (existing.sourceOwner !== input.sourceOwner || existing.source !== source || existing.target !== target || existing.sourceServer?.host !== sourceServer?.host || existing.sourceServer?.port !== sourceServer?.port || existing.sourceServer?.security !== sourceServer?.security) throw conflict();
       return view(existing);
+    },
+    async privateLogin(context: ExecutionContext, input: PrivateImportLogin) {
+      authorize(context, true);
+      if (context.delegation || context.actor.agent || context.actor.kind !== "person") {
+        throw new WorkspaceError("forbidden", "Provide this sign-in directly in your administrator session.");
+      }
+      const item = await record(context.workspace, input.id);
+      if (!item.sourceServer || item.pending || !["awaiting_source", "failed", "ready"].includes(item.state)) throw conflict();
+      if (item.revision === input.revision + 1 && item.state === "ready") {
+        await worker.privateLogin(item, context, input);
+        return view(item);
+      }
+      if (item.revision !== input.revision) throw conflict();
+      await worker.privateLogin(item, context, input);
+      const next = { ...item, revision: item.revision + 1, state: "ready" as const, reason: undefined };
+      return repository.atomically(async store => {
+        if (!await store.putImport(next, item.revision)) throw conflict();
+        await announce(context, next);
+        return view(next);
+      });
     },
     async get(context: ExecutionContext, id: string) { authorize(context, false); return publicView(await record(context.workspace, id)); },
     async list(context: ExecutionContext) { authorize(context, false); return Promise.all((await repository.imports(context.workspace)).map(item => publicView(item))); },
@@ -133,7 +157,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       const current = { ...stored, state: visible.state, pending: visible.pending };
       if (current.state === "ended" && action === "end") return view(current);
       if (current.revision !== revision) throw conflict();
-      if (current.state === "ended" || current.pending === "end" || current.pending && (action === "run" || action === "retry") || action === "retry" && !current.failures.length) throw conflict();
+      if (current.state === "awaiting_source" && action !== "end" || current.state === "ended" || current.pending === "end" || current.pending && (action === "run" || action === "retry") || action === "retry" && !current.failures.length) throw conflict();
       const next = { ...current, pending: action, state: action === "run" || action === "retry" ? "running" as const : current.state, reason: undefined,
         revision: revision + 1, task: randomUUID() };
       await repository.atomically(async (store) => {

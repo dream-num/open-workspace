@@ -1,38 +1,47 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { mailImportReasons, type MailImportReason, type MailImportState, type MailImportView } from "@open-workspace/core/mail-import";
+import { mailImportReasons, type ImportSourceServer, type PrivateImportLogin, type MailImportReason, type MailImportState, type MailImportView } from "@open-workspace/core/mail-import";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { RetryLater } from "@open-workspace/server-core/tasks";
 import type { MailCredentials } from "./accounts.ts";
 import type { MailImportRecord } from "./repository.ts";
 import { imapSession } from "./providers/imap-client.ts";
 import { stalwartClient } from "./providers/stalwart.ts";
-import { hostAllowed, type MailSettings } from "./settings.ts";
+import { hostAllowed, isLoopback, type MailSettings } from "./settings.ts";
 
 export interface RemoteImport { revision: number; state: Exclude<MailImportState, "ready"> | "ending"; reason?: MailImportReason; folders?: MailImportView["folders"]; failures?: MailImportView["failures"] }
 
 export function importWorker(settings: MailSettings, credentials: MailCredentials, allowImap: (context: ExecutionContext, provider: "imap") => Promise<void>) {
-  async function pair(record: MailImportRecord, context: ExecutionContext, test: boolean) {
+  async function verifyHost(record: MailImportRecord, context: ExecutionContext, server: ImportSourceServer) {
     await allowImap(context, "imap");
-    const { workspace, sourceOwner, source, target } = record;
-    const { binding, secret } = await credentials.imap(workspace, { owner: sourceOwner, address: source });
-    if (binding.provider !== "imap" || binding.kind && binding.kind !== "personal" || !binding.server || typeof secret !== "string") {
-      throw new WorkspaceError("precondition_failed", "Select a personal IMAP connection with an application password.");
+    if (!hostAllowed(server.host, await settings.imapServers(record.workspace)) || server.security === "none" && !isLoopback(server.host)) {
+      throw new WorkspaceError("forbidden", "Choose an allowed IMAP host with a protected connection.");
     }
-    if (!hostAllowed(binding.server.imap.host, await settings.imapServers(workspace))) {
-      throw new WorkspaceError("forbidden", "The source is outside the organization's allowed IMAP hosts.");
-    }
-    const connection = await settings.connection(workspace);
+  }
+  async function targetOf(record: MailImportRecord) {
+    const connection = await settings.connection(record.workspace);
     if (!connection || "reason" in connection) throw new WorkspaceError("precondition_failed", "Connect the organization's mail server first.");
     const client = stalwartClient(connection);
-    if (!(await client.accounts()).some(account => account.address === target)) {
+    if (!(await client.accounts()).some(account => account.address === record.target)) {
       throw new WorkspaceError("not_found", "Select an existing mailbox on the organization's mail server.");
     }
-    const targetLogin = await client.importTarget(target);
-    if (test) {
-      const imap = await imapSession(binding.server.imap, binding.server.user, secret);
-      await imap.logout();
+    return client.importTarget(record.target);
+  }
+  async function pair(record: MailImportRecord, context: ExecutionContext, test: boolean) {
+    if (record.sourceServer) {
+      await verifyHost(record, context, record.sourceServer);
+      return { target: await targetOf(record) };
     }
-    return { source: { server: binding.server.imap, user: binding.server.user, password: secret }, target: targetLogin };
+    await allowImap(context, "imap");
+    const { binding, secret } = await credentials.imap(record.workspace, { owner: record.sourceOwner, address: record.source });
+    if (binding.provider !== "imap" || binding.kind && binding.kind !== "personal" || !binding.server) {
+      throw new WorkspaceError("precondition_failed", "Select a connected personal IMAP mailbox.");
+    }
+    if (!hostAllowed(binding.server.imap.host, await settings.imapServers(record.workspace))) {
+      throw new WorkspaceError("forbidden", "The source is outside the organization's allowed IMAP hosts.");
+    }
+    const target = await targetOf(record);
+    if (test) await (await imapSession(binding.server.imap, binding.server.user, secret)).logout();
+    return { source: { server: binding.server.imap, user: binding.server.user, ...(typeof secret === "string" ? { password: secret } : { token: secret.token }) }, target };
   }
   async function request(record: MailImportRecord, path: string, body?: object): Promise<RemoteImport | undefined> {
     const configured = await settings.importWorker(record.workspace);
@@ -45,6 +54,7 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       });
     } catch { throw new RetryLater("The private mail import worker is unavailable.", 5_000, { unavailable: true }); }
     if (response.status === 404 && !body) return undefined;
+    if (response.status === 409) throw new WorkspaceError("conflict", "The private import changed. Read its current status.");
     if (response.status === 429) throw new RetryLater("The mail import worker is busy.", 2_000);
     if (!response.ok) throw new WorkspaceError("unavailable", "The private mail import worker refused the request.");
     const result = await response.json() as Partial<RemoteImport>;
@@ -67,6 +77,16 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       if (!await settings.importWorker(record.workspace)) throw new WorkspaceError("precondition_failed", "Connect the deployment's private mail import worker first.");
       await pair(record, context, true);
     },
+    async privateLogin(record: MailImportRecord, context: ExecutionContext, input: PrivateImportLogin) {
+      if (!record.sourceServer) throw new WorkspaceError("conflict", "This import uses an existing personal connection.");
+      await verifyHost(record, context, record.sourceServer);
+      const secret = input.authentication === "oauth" ? { token: input.credential } : input.credential;
+      try { await (await imapSession(record.sourceServer, input.login, secret)).logout(); }
+      catch { throw new WorkspaceError("invalid_input", "The source did not accept the private sign-in."); }
+      await targetOf(record);
+      await request(record, "/source", { revision: input.revision + 1, source: { server: record.sourceServer, user: input.login,
+        ...(typeof secret === "string" ? { password: secret } : { token: secret.token }) } });
+    },
     async cancelAttempt(record: MailImportRecord) { await request(record, "/cancel", { revision: record.revision }); },
     status: (record: MailImportRecord) => request(record, "/renew", { revision: record.revision }),
     async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>, context: ExecutionContext) {
@@ -74,7 +94,9 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       // Its private retention period can end while the workspace is offline. A new action must never recreate that archive.
       if (existing?.state === "ended") return { ...existing, revision: record.revision };
       const recovering = (action === "run" || action === "retry") && existing?.revision === record.revision && existing.state === "stopped" && existing.reason === "interrupted";
-      if (!recovering && existing?.revision === record.revision && existing.state !== "ending") return existing;
+      // Enrollment and an overlapping End can reach the private worker in either order at one revision.
+      // Only a genuinely ended result satisfies erasure.
+      if (action !== "end" && !recovering && existing?.revision === record.revision && existing.state !== "ending") return existing;
       return (await request(record, recovering ? "/resume" : action === "run" || action === "retry" ? "" : "/" + action,
         { revision: record.revision, ...(action === "run" || action === "retry" ? { ...await pair(record, context, false), retryOnly: action === "retry" } : {}) }))!;
     },

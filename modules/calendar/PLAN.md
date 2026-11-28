@@ -39,3 +39,14 @@ Proves: LAT-01 with a to-do made by hand, LAT-03 to LAT-06, LAT-12 to LAT-16, ov
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## BP2: Public appointment booking pages
+
+The organizer creates a draft, sets its weekly local hours and booking limits, and publishes or withdraws its public link. The public page shows available starts for one date in the visitor's zone. A confirmed booking creates one busy Calendar event, one Meet meeting and a guest confirmation through the installed outbound mail service. Track the package in [#599](https://github.com/dream-num/open-workspace/issues/599).
+
+1. Share the organizer's schedule and the visitor's page, slot and booking contracts. Specify which private data each response may carry.
+2. Use Calendar's time service and busy intervals to compute slots. Verify booking horizons, buffers and daily caps, including across both daylight-saving transitions.
+3. Reserve each booking under a transaction on the organizer's calendar. Recheck its schedule publication and availability at the write boundary. Exercise simultaneous visitors, change or withdrawal, and repeated requests on both database adapters.
+4. Link the actual event and meeting. Deliver the confirmation to an isolated mailbox. Exercise public booking and the organizer's HTTP, MCP and browser controls, including keyboard and phone access.
+
+The [organizer and availability suite](../../apps/api/src/calendar.test.ts) exercises HTTP and MCP, including scoped grants, stale revisions, rotated links and private busy events. The [reservation suite](../../apps/api/src/workspace-mail.test.ts) races two published pages against the same time and verifies one private event, one native Meet meeting and one confirmation at an isolated SMTP relay, retries, rollback, module disablement and guest-specific cancellation on SQLite and PostgreSQL. The [public booking browser test](../../tests/calendar-booking.spec.ts) covers anonymous selection in two zones, a changed offer, a competing guest, receipt recovery after a lost response and the emailed cancellation link on both databases. The [organizer browser case](../../tests/calendar-booking-owner.spec.ts) covers Calendar’s Create menu and Booking pages, weekly windows ending at midnight, timezone and limits, publication, link sharing, a changed version, withdrawal and a retried create after a lost response. Delivery into an independent mailbox remains to be qualified.

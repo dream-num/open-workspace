@@ -23,6 +23,8 @@ interface Contributions {
 interface WorkspaceClient { call<I, O>(capability: string, input: I): Promise<O>; capabilitiesOf(resource: ResourceRef): FileCapabilities }
 ```
 
+An installed app may contribute a `publicPage` at a separate top-level address for guests. Only that page is mounted at its address. It receives the route, loads its own public data and never mounts the signed-in workspace's file catalog, panels or current-surface reporting.
+
 ## Data
 
 In the workspace database, in both of its forms, every row with its workspace.

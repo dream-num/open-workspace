@@ -7,7 +7,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, LocaleTag, TimeZoneId } from "@open-workspace/core/localization";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addLocal, createTimeService, epochMilliseconds, instant, type ITimeService } from "@open-workspace/intl/time";
-import type { CallOriginRules, Calls, OriginSchedule } from "@open-workspace/server-core/calls";
+import type { AppointmentMeetings, CallOriginRules, Calls, OriginSchedule } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { MeetingAccess, MeetingLanguages, MeetingRecord, MeetRepository, MessageRecord } from "./repository.ts";
@@ -74,6 +74,7 @@ export type MeetingInput = Partial<Pick<MeetingRecord, "title" | "start" | "end"
 
 export interface MeetService {
   rules: CallOriginRules[];
+  appointments: AppointmentMeetings;
   create(context: ExecutionContext, input: MeetingInput): Promise<MeetingView>;
   get(context: ExecutionContext, which: { meeting?: string; code?: string }): Promise<MeetingView>;
   list(context: ExecutionContext, limit: number): Promise<MeetingView[]>;
@@ -252,7 +253,7 @@ export function createMeetService(options: {
     return { outcome: "admit", role: "participant", reason: meeting.access === "open" ? "Anyone with the link joins this meeting" : "A member of the organization", source: `meeting.access.${meeting.access}` };
   }
 
-  async function create(context: ExecutionContext, input: Parameters<MeetService["create"]>[1]) {
+  async function prepare(context: ExecutionContext, input: MeetingInput) {
     if (context.role === "guest") throw new WorkspaceError("forbidden", "Guests of the organization cannot make meetings.");
     const defaults = await options.defaults(context.workspace);
     const [invitees, cohosts] = await Promise.all([members(context, input.invitees), members(context, input.cohosts)]);
@@ -260,25 +261,32 @@ export function createMeetService(options: {
     // Its own zone, the organizer's when it is made (GLB-050); never the server's.
     const timeZone = zoneOf(input.timeZone ?? context.localization?.timeZone ?? "UTC");
     const languages = languagesOf(input.languages);
-    const meeting = await repository.atomically(async (store) => {
-      let code = newCode();
-      while (await store.meetingByCode(code)) code = newCode();
+    return async (store: MeetRepository) => {
       const made: MeetingRecord = {
-        id: randomUUID(), workspace: context.workspace, code, ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
+        id: randomUUID(), workspace: context.workspace, code: newCode(), ...(input.title?.trim() ? { title: input.title.trim() } : {}), host: context.actor.id,
         cohosts: cohosts.filter((id) => id !== context.actor.id), invitees: invitees.filter((id) => id !== context.actor.id),
         ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}),
         timeZone, ...(input.recurrence ? { recurrence: input.recurrence } : {}), ...(languages ? { languages } : {}),
         access: input.access ?? defaults.access, guests: (input.guests ?? true) && defaults.guests, createdBy: context.actor.id, createdAt: now(), revision: 1,
       };
-      await store.putMeeting(made);
+      while (!await store.insertMeeting(made)) { made.id = randomUUID(); made.code = newCode(); }
       await options.events?.publish(context, "meet.meeting.created", { meeting: made.id, code: made.code }, { subject: made.id });
       return made;
-    });
-    return view(context, meeting);
+    };
+  }
+
+  async function create(context: ExecutionContext, input: MeetingInput) {
+    const make = await prepare(context, input);
+    return view(context, await repository.atomically(make));
   }
 
   const service: MeetService = {
     rules: [meetingRules, callRules],
+    appointments: { async reserve(context, input) {
+      const make = await prepare(context, input);
+      const { id, code } = await make(repository);
+      return { id, code };
+    } },
     create,
     async get(context, which) { return view(context, await find(context, which)); },
     async list(context, limit) {

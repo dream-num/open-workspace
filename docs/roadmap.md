@@ -352,6 +352,7 @@ From [the requirements on chat platforms, forwarding and their automation](requi
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
 | BP0 | Inventory the included features, record the evidence and verify completed rows | `docs`, `scripts` | None | BPT-01 to BPT-03 | [Matrix](parity/business-plus.md) and BPT-01 to BPT-03 evidence checks in `scripts/parity.test.mjs` ([#525](https://github.com/dream-num/open-workspace/issues/525)). The matrix records the product gaps. |
+| BP2 | Public Calendar appointment schedules, booking without an account, Meet and a confirmation | Calendar, Meet, organization mail, database | L1, R2, K3 | APT-01 to APT-04 | In progress on `wp/bp2-booking`, [#599](https://github.com/dream-num/open-workspace/issues/599). The [public browser](../tests/calendar-booking.spec.ts) verifies booking, SMTP and private cancellation on both databases. The [organizer browser](../tests/calendar-booking-owner.spec.ts) covers creating, editing, publishing and withdrawing. Delivery into an independent mailbox remains. |
 
 ## The second phase
 

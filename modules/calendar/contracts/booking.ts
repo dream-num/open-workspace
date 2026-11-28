@@ -1,0 +1,77 @@
+import type { JsonSchema } from "@open-workspace/core/capability";
+import { instantSchema, plainDateSchema, timeZoneSchema, type Instant, type PlainDate, type TimeZoneId, type WeekDay } from "@open-workspace/core/localization";
+
+/** Resource type shared by the appointment event writer and its attachment renderer. */
+export const appointmentMeetingType = "meet.meeting";
+
+/** Minutes since midnight in the organizer's zone. The exclusive end of 1440 means midnight the next day. */
+export interface BookingWindow { weekday: WeekDay; startMinute: number; endMinute: number }
+
+export interface AppointmentSettings {
+  title: string;
+  description?: string;
+  timeZone: TimeZoneId;
+  windows: BookingWindow[];
+  durationMinutes: number;
+  minimumLeadMinutes: number;
+  /** The final bookable organizer-local date is today plus this many calendar days. */
+  advanceDays: number;
+  bufferMinutes: number;
+  dailyLimit?: number;
+}
+
+export interface AppointmentSchedule extends AppointmentSettings {
+  id: string;
+  calendar: string;
+  version: number;
+  /** Present only while published. Withdrawing and republishing produces a fresh public link. */
+  publicId?: string;
+}
+
+export interface AppointmentSlot { start: Instant; end: Instant }
+/** The visitor's zone and local date select the UTC starts returned here. No busy or guest data crosses this boundary. */
+export interface PublicAppointmentPage {
+  version: number;
+  title: string;
+  description?: string;
+  timeZone: TimeZoneId;
+  durationMinutes: number;
+  viewerTimeZone: TimeZoneId;
+  date: PlainDate;
+  slots: AppointmentSlot[];
+}
+
+export interface GuestBookingInput { requestId: string; expectedVersion: number; start: Instant; name: string; email: string }
+export interface GuestBookingReceipt extends AppointmentSlot { title: string; timeZone: TimeZoneId }
+export interface ManagedBooking extends GuestBookingReceipt { cancelled: boolean }
+
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema =>
+  ({ type: "object", properties, required, additionalProperties: false });
+const whole = (minimum: number, maximum?: number): JsonSchema =>
+  ({ type: "integer", minimum, ...(maximum === undefined ? {} : { maximum }) });
+const text = (maxLength: number): JsonSchema => ({ type: "string", minLength: 1, maxLength });
+export const appointmentIdSchema = { type: "string", pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" };
+const domainLabel = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
+const localPart = "[A-Za-z0-9!#$%&'*+\\-/=?^_`{|}~]+";
+const guestAddress = { type: "string", maxLength: 254, pattern: `^${localPart}(?:\\.${localPart})*@${domainLabel}(?:\\.${domainLabel})+$` };
+
+const settings = {
+  title: text(1024), description: { type: "string", maxLength: 8000 }, timeZone: timeZoneSchema,
+  windows: { type: "array", items: object({ weekday: whole(1, 7), startMinute: whole(0, 1439), endMinute: whole(1, 1440) }), maxItems: 7 * 1440 },
+  durationMinutes: whole(1, 1440), minimumLeadMinutes: whole(0), advanceDays: whole(0),
+  bufferMinutes: whole(0, 1440), dailyLimit: whole(1),
+};
+const requiredSettings = ["title", "timeZone", "windows", "durationMinutes", "minimumLeadMinutes", "advanceDays", "bufferMinutes"];
+const interval = { start: instantSchema, end: instantSchema };
+export const appointmentSchemas = {
+  settings: object(settings, requiredSettings),
+  schedule: object({ ...settings, id: appointmentIdSchema, calendar: text(200), version: whole(1), publicId: appointmentIdSchema }, [...requiredSettings, "id", "calendar", "version"]),
+  date: object({ date: plainDateSchema, timeZone: timeZoneSchema }),
+  page: object({ version: whole(1), title: settings.title, description: settings.description, timeZone: timeZoneSchema, viewerTimeZone: timeZoneSchema,
+    date: plainDateSchema, durationMinutes: settings.durationMinutes, slots: { type: "array", items: object(interval) } },
+  ["version", "title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
+  book: object({ requestId: appointmentIdSchema, expectedVersion: whole(1), start: instantSchema, name: text(200), email: guestAddress }),
+  receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
+  manage: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } }),
+  managed: object({ ...interval, title: settings.title, timeZone: timeZoneSchema, cancelled: { type: "boolean" } }),
+};

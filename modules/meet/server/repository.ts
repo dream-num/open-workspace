@@ -63,6 +63,8 @@ export interface MessageRecord {
 export interface MeetRepository {
   meeting(workspace: string, id: string): Promise<MeetingRecord | undefined>;
   meetingByCode(code: string): Promise<MeetingRecord | undefined>;
+  /** Reserve a new meeting. A collision on its id or public code leaves both existing meetings untouched. */
+  insertMeeting(meeting: MeetingRecord): Promise<boolean>;
   putMeeting(meeting: MeetingRecord): Promise<void>;
   /** The meetings a person hosts, co-hosts or was invited to, the newest first. */
   meetingsOf(workspace: string, user: string, limit: number): Promise<MeetingRecord[]>;

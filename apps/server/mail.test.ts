@@ -51,7 +51,11 @@ for (const backend of ["stand-in", "upstream"] as const) test(`${backend}: add m
   const root = await mkdtemp(join(tmpdir(), "workspace-mail-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const stand = backend === "stand-in" ? await fakeRelease(root) : undefined;
-  const options = stand ? { platform: "test-os", release: stand.release, fetch: stand.fetcher } : {};
+  const cached = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
+  const asset = STALWART.assets[`${process.platform}-${process.arch}` as keyof typeof STALWART.assets];
+  const upstreamFetch = cached && asset ? async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(input) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(cached)) : fetch(input, init) : undefined;
+  const options = stand ? { platform: "test-os", release: stand.release, fetch: stand.fetcher } : { fetch: upstreamFetch };
   const data = join(root, "data");
   const lines: string[] = [];
   const log = (line: string) => { lines.push(line); };

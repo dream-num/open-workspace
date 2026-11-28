@@ -24,6 +24,9 @@ export async function qualifyVacation(t: TestContext, engine: "sqlite" | "postgr
     await call("admin.setting.change", { key, value, expectedVersion: 0 }, admin);
   }
   await call("mail.admin.binding.set", { user: "bob", address: box, bound: true }, admin);
+  const listed = async (headers: Headers) => (await call<{ mailboxes: { address: string; personalSettings?: boolean }[] }>("mail.mailbox.list", {}, headers)).mailboxes;
+  assert.equal((await listed(bob)).find(row => row.address === box)?.personalSettings, true);
+  assert.equal((await listed(admin)).find(row => row.address === box)?.personalSettings, undefined);
   const get = (headers: Headers) => capability("mail.vacation.get", { mailbox: box }, headers);
   assert.equal((await get(alice)).status, 403);
   assert.equal((await get(admin)).status, 403, "an administrator's test-mailbox shortcut gives no personal responder");

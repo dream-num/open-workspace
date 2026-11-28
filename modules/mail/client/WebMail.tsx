@@ -464,7 +464,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     const kept = next ? undefined : drafts.get(current.address);
     if (kept) { setDraft(kept); return; }
     const fresh: Draft = { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next };
-    if (current.provider === "stalwart" && current.kind === "personal") {
+    if (current.personalSettings) {
       try {
         const signature = await mailApi.signature(current.address);
         if (signature.text) fresh.text = "\n\n" + signature.text;
@@ -559,7 +559,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
     </div>
     <div className="ph-bar-end">
-      {current?.provider === "stalwart" && current.kind === "personal" && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
+      {current?.personalSettings && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
         <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
         <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
         <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>

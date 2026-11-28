@@ -78,6 +78,8 @@ export interface Mailbox {
   name: string;
   provider: MailProviderKind;
   kind: "personal" | "shared" | "delegated";
+  /** The current person owns a real, active Stalwart binding for this mailbox’s personal settings. */
+  personalSettings?: boolean;
   /** What the person may do here: reading, sending as the address, managing members (MAIL-024). */
   rights: { read: boolean; sendAs: boolean; manage: boolean };
   /**

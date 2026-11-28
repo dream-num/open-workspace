@@ -45,6 +45,7 @@ const mailbox: JsonSchema = {
   properties: {
     address: { type: "string" }, name: { type: "string" }, provider: { type: "string", enum: [...mailProviderKinds] },
     kind: { type: "string", enum: ["personal", "shared", "delegated"] },
+    personalSettings: { type: "boolean", description: "The caller owns a bound personal Stalwart mailbox and can open its signature and vacation settings." },
     rights: { type: "object", properties: { read: { type: "boolean" }, sendAs: { type: "boolean" }, manage: { type: "boolean" } } },
     conditions: {
       type: "array", description: "What mail is found by here, each with why not where the provider cannot answer it on its server (MAIL-027).",

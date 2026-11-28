@@ -72,7 +72,7 @@ try {
   assert.ok(logName);
   const configRules = JSON.parse(powershell(
     "$p=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Open Workspace Server/server.env'; " +
-    "@((Get-Acl $p).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }) | ConvertTo-Json -Compress"));
+    "@([IO.File]::GetAccessControl($p).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value }) | ConvertTo-Json -Compress"));
   assert.ok(configRules.includes("S-1-5-18") && configRules.includes("S-1-5-32-544") && configRules.some(sid => sid.startsWith("S-1-5-80-")));
   assert.equal(configRules.length, 3);
   const link = (await readFile(join(root, "Logs", logName), "utf8")).match(/Set up the workspace: (http:\/\/[^\s]+)/u)?.[1];

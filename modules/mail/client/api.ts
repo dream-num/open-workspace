@@ -3,6 +3,7 @@ import type {
   DeliveryRecord, MailAccount, MailAttachment, MailCardCheck, MailDelivery, MailDraft, MailFolderList, MailLabel, MailMove, MailPreview, Mailbox, MailFolder, MailMessage, MailServerAddress, MailSharedCandidate,
   MailStatus, MailSummary, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
+import type { VacationReply, VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import type { SearchQuery } from "./search";
 
 /*
@@ -32,6 +33,8 @@ export type RemoteImage = { index: number; type: string; content: string } | { i
 export const PAGE_SIZE = 50;
 
 export const mailApi = {
+  vacation: (mailbox: string) => callCapability<VacationReply>("mail.vacation.get", { mailbox }),
+  saveVacation: (input: VacationUpdate) => callCapability<VacationReply>("mail.vacation.update", input),
   status: () => callCapability<MailStatus>("mail.status.get"),
   mailboxes: async () => (await callCapability<{ mailboxes: Mailbox[] }>("mail.mailbox.list")).mailboxes,
   search: (mailbox: string, query: SearchQuery & { folder?: MailFolder; label?: string }, position = 0) =>

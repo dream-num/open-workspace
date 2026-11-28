@@ -22,6 +22,7 @@ import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import "./mail.css";
 
+const VacationDialog = lazy(() => import("./VacationDialog.tsx"));
 const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
 
 /*
@@ -355,7 +356,8 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [notice, setNotice] = useState("");
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
-  const [importing, setImporting] = useState<string>();
+  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation"; mailbox: string }>();
+  const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
   const answers = useRef(mailboxAnswers()).current;
@@ -449,6 +451,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const choose = (mailbox: Mailbox) => {
     if (draft) { drafts.put(draft); setDraft(undefined); }
     setOptions(false);
+    setSettingsDialog(undefined);
     go({ mailbox: mailbox.address, view: "inbox", query: "" });
   };
   const compose = (next?: Partial<Draft>) => {
@@ -540,7 +543,8 @@ export default function WebMail({ app, route }: AppPageProps) {
     </div>
     <div className="ph-bar-end">
       {current?.provider === "stalwart" && current.kind === "personal" && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
-        <button type="button" onClick={() => setImporting(current.address)}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
+        <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
+        <button type="button" onClick={() => setSettingsDialog({ type: "import", mailbox: current.address })}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
       </Popover>}
       <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
@@ -551,11 +555,14 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
   if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
-  const dialog = importing && current?.address === importing
-    ? <Suspense fallback={null}><PersonalImportDialog key={importing} mailbox={importing} onClose={() => {
-      setImporting(undefined);
-      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ml-settings .popover-trigger")?.focus());
-    }}/></Suspense>
+  const closeSettings = () => {
+    setSettingsDialog(undefined);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ml-settings .popover-trigger")?.focus());
+  };
+  const dialog = settingsDialog && current?.address === settingsDialog.mailbox
+    ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
+      ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
+      : <PersonalImportDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>}</Suspense>
     : adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
   if (!mailboxes.length && !place.mailbox) {

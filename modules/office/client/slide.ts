@@ -262,10 +262,14 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
-      surface: () => ({
-        providerId: providerId("office", "slide"),
-        contentRefs: [capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation")],
-      }),
+      surface: () => {
+        const active = deck.getActiveSlide();
+        return {
+          providerId: providerId("office", "slide"),
+          ...(active ? { selection: { slide: active.getId() } } : {}),
+          contentRefs: [capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation")],
+        };
+      },
       save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
       exchange: {
         imports: ["pptx", "ppt"],

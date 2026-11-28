@@ -81,7 +81,9 @@ export function readPresentation(presentation: Presentation): PresentationView {
 function slideAt(presentation: Presentation, given: string | number | undefined): { slide: Slide; index: number } {
   if (given === undefined || given === "") throw new SlideError("Say which slide in `slide`: its number, counted from 1, or its id.");
   const slides = presentation.getSlides();
-  const index = typeof given === "number" || /^\d+$/.test(given) ? Number(given) - 1 : slides.findIndex((slide) => slide.getId() === given);
+  let index = typeof given === "number" ? given - 1 : slides.findIndex((slide) => slide.getId() === given);
+  // SDK slide IDs can contain only digits. Fall back to a filmstrip number only when no ID matches.
+  if (index < 0 && typeof given === "string" && /^\d+$/.test(given)) index = Number(given) - 1;
   const slide = slides[index];
   if (!slide) throw new SlideError(`There is no slide ${given}. The presentation has ${slides.length} slide${slides.length === 1 ? "" : "s"}, numbered from 1.`);
   return { slide, index };

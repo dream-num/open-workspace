@@ -74,9 +74,12 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     const row = await store.forSource(context.workspace, context.actor.id, id, transcript.revision);
     return row ? { summary: row.id } : {};
   }
+  async function authorizeGeneration(context: ExecutionContext, id: string) {
+    await permissions.artifact(context, transcriptRef(context.workspace, id), "minutes.generate");
+  }
   async function generate(context: ExecutionContext, id: string) {
     const resource = transcriptRef(context.workspace, id);
-    await permissions.artifact(context, resource, "minutes.generate");
+    await authorizeGeneration(context, id);
     const { transcript, call } = await reader.read(context, id);
     if (transcript.state !== "ready") throw new WorkspaceError("conflict", "Finish the source transcript before generating minutes.");
     const summary = randomUUID();
@@ -128,5 +131,5 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     });
     return { summary: id };
   }
-  return { get, find, generate, process };
+  return { get, find, generate, authorizeGeneration, process };
 }

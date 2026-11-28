@@ -1,6 +1,6 @@
 import { summarySchema } from "@open-workspace/core/call-artifacts";
 import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
@@ -15,13 +15,13 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes from a transcript when a person requests them.", uses: [use], runs: "asked" }],
     events: ["ready", "requested"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : "A person requested private meeting minutes.",
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) })) },
   start(_server, services) {
-    const tasks = services.get(TASKS), models = services.get(MODELS);
+    const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), services.get(ARTIFACT_PERMISSIONS), tasks, services.get(EVENTS), models, services.find(REGION_POLICY));
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
@@ -30,7 +30,8 @@ export const minutes: ServerModule = {
         acts: [{ act: "create", resource: "transcription.transcript", target: "transcript", reaches: ["outside"] }],
         description: "Generate private meeting minutes from a finished transcript you may derive from; the workspace's model receives its passages and IDs, without audio. Topic, decision, disagreement and action drafts cite the source revision and times. Repeating a request returns the same minutes.",
         input: object({ transcript: id }), output: object({ summary: id }) },
-      retainResult: false, availability: ctx => models.available(use, ctx), run: ({ transcript }, ctx) => service.generate(ctx, transcript),
+      retainResult: false, availability: ctx => models.available(use, ctx),
+      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, run: ({ transcript }, ctx) => service.generate(ctx, transcript),
     };
     const get: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.get", acts: [{ act: "read", resource: "minutes.summary", target: "summary" }],
@@ -39,8 +40,13 @@ export const minutes: ServerModule = {
     };
     const find: Capability<{ transcript: string }> = {
       definition: { ...read, id: "minutes.summary.find", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Find the id of your private minutes for the current readable transcript revision. An empty object means you have not requested them.", input: object({ transcript: id }), output: object({ summary: id }, []) },
-      run: ({ transcript }, ctx) => service.find(ctx, transcript),
+        description: "Find the id of your private minutes for the current readable transcript revision. If none exist, canGenerate reports whether you may request them now.", input: object({ transcript: id }), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
+      async run({ transcript }, ctx) {
+        const found = await service.find(ctx, transcript);
+        if (found.summary) return found;
+        const allowed = await registry.check("minutes.summary.generate", { transcript }, ctx);
+        return { canGenerate: !allowed.refusal };
+      },
     };
     return { capabilities: [generate, get, find], status: () => ({ citations: true }) };
   },

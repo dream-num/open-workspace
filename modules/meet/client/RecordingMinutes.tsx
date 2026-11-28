@@ -29,8 +29,8 @@ export function RecordingMinutes({ transcript, recording, play }: {
     mounted.current = true;
     void serverStatus().then(async status => {
       if (!live || !status?.modules || !("minutes" in status.modules)) return;
-      const found = await callCapability<{ summary?: string }>("minutes.summary.find", { transcript: transcript.id });
-      if (live) { setId(found.summary); setAvailable(true); }
+      const found = await callCapability<{ summary?: string; canGenerate?: boolean }>("minutes.summary.find", { transcript: transcript.id });
+      if (live) { setId(found.summary); setAvailable(Boolean(found.summary || found.canGenerate)); }
     }).catch(() => { /* An unavailable optional module contributes no reader. */ });
     return () => { live = mounted.current = false; };
   }, [transcript.id, transcript.revision]);

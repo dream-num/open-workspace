@@ -38,6 +38,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     const { transcript } = await ok("transcription.transcript.create", { recording });
     const source = await terminal("transcription.transcript.get", { transcript });
     assert.equal(source.state, "ready");
+    assert.deepEqual(await ok("minutes.summary.find", { transcript }), { canGenerate: true });
+    for (const [type, resource] of [["drive.file", recording], ["transcription.transcript", transcript]]) {
+      await app.database.access.putGrant("default", { type, resource, subject: { kind: "user", id: "bob" }, role: "viewer", grantedBy: "ada", grantedAt: Date.now() });
+    }
+    const viewing = await app.capability("minutes.summary.find", { transcript }, viewer);
+    assert.deepEqual([viewing.status, viewing.body], [200, { canGenerate: false }]);
+    const reader = await app.app("Read-only minutes", ada, "read");
+    const checked = await app.mcp("tools/call", { name: toolName("minutes.summary.find"), arguments: { transcript } }, reader.headers);
+    assert.deepEqual(JSON.parse(checked.body.result.content[0].text), { canGenerate: false });
     const result = { items: [{ kind: "topic", text: "Budget discussion", segments: valid ? ["mic-1:0"] : ["not-from-this-meeting"] }] };
     await control("script", { model: "gpt-4.1", responses: [{ text: JSON.stringify(result) }] });
     assert.notEqual((await app.capability("minutes.summary.generate", { transcript }, viewer)).status, 200);

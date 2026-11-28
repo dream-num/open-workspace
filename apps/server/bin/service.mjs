@@ -1,8 +1,8 @@
 import { execFile as exec } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { networkInterfaces, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, extname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -15,7 +15,7 @@ const text = value => {
 const systemd = value => '"' + text(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", () => "$$") + '"';
 const xml = value => text(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-export function serviceDefinition(platform, args, user) {
+export function serviceDefinition(platform, args, user, logFile) {
   if (!/^[a-z_][a-z0-9_.-]*\$?$/iu.test(user)) throw new Error("Supply a valid operating-system account for the service.");
   if (platform === "linux") return [
     "[Unit]", "Description=Open Workspace", "After=network.target", "", "[Service]",
@@ -28,9 +28,25 @@ export function serviceDefinition(platform, args, user) {
     '<plist version="1.0"><dict>', '<key>Label</key><string>' + name + '</string>',
     '<key>UserName</key><string>' + xml(user) + '</string>', '<key>ProgramArguments</key><array>',
     ...args.map(value => "<string>" + xml(value) + "</string>"), '</array>',
+    ...(logFile ? ['<key>StandardOutPath</key><string>' + xml(logFile) + '</string>', '<key>StandardErrorPath</key><string>' + xml(logFile) + '</string>'] : []),
     '<key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>', '</dict></plist>', '',
   ].join("\n");
   throw new Error("Service installation supports systemd on Linux and launchd on macOS.");
+}
+
+/** Windows Installer owns elevation, registration and rollback. Pass one local package via an argument vector. */
+export async function installWindowsMsi(file, host = { resolve: realpath, stat, run: execFile, systemRoot: process.env.SystemRoot }) {
+  if (!file || extname(file).toLowerCase() !== ".msi") throw new Error("Select the local Open Workspace Server installer with --msi FILE.msi.");
+  const path = await host.resolve(file);
+  if (!/^[a-z]:[\\/]/iu.test(path) || !(await host.stat(path)).isFile()) throw new Error("Select an MSI file on a local drive.");
+  try {
+    await host.run(win32.join(host.systemRoot, "System32", "msiexec.exe"), ["/i", path, "/passive", "/norestart"]);
+    return false;
+  } catch (error) {
+    // 3010 means Windows Installer committed the package and the operator needs to restart this machine.
+    if (error.code === 3010) return true;
+    throw error;
+  }
 }
 
 export function hostService() {
@@ -68,6 +84,7 @@ export async function announceReady(data, release, host, port) {
 }
 
 async function managerPid(host) {
+  if (host.managerPid) return host.managerPid();
   if (host.platform === "linux") {
     return Number((await host.run("systemctl", ["show", "--property=MainPID", "--value", "open-workspace.service"])).stdout.trim());
   }
@@ -142,7 +159,12 @@ export async function manageService(action, options, host = hostService()) {
     if (!old && priorDefinition) throw new Error("An existing service definition already owns " + host.definition);
     if (action === "upgrade" && (!old || !priorDefinition || !saved?.data)) throw new Error("Install the service before upgrading it.");
     release = await mkdtemp(join(directory, "release-"));
-    await host.run("npm", ["install", "--prefix", release, "--install-links", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--", options.package]);
+    if (options.bundle) {
+      // A native package already contains the target's Node executable and production dependencies.
+      await cp(options.bundle, release, { recursive: true, verbatimSymlinks: true });
+    } else {
+      await host.run("npm", ["install", "--prefix", release, "--install-links", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund", "--", options.package]);
+    }
     // The operating-system account must be able to traverse the root-owned release directory.
     await chmod(release, 0o755);
     const bin = "node_modules/@open-workspace/server/bin/open-workspace.mjs";
@@ -150,11 +172,11 @@ export async function manageService(action, options, host = hostService()) {
     if (action === "install") {
       const user = options.user ?? host.user;
       data = options.data ?? join(await accountHome(user, host), ".open-workspace");
-      const args = [process.execPath];
+      const args = [options.bundle ? join(directory, "current", "bin", "node") : process.execPath];
       if (options.envFile) args.push("--env-file=" + options.envFile);
       args.push(join(directory, "current", bin), "start", "--service", "--data", data);
       if (options.port) args.push("--port", options.port);
-      await writeDefinition(host, serviceDefinition(host.platform, args, user));
+      await writeDefinition(host, serviceDefinition(host.platform, args, user, options.logFile));
       written = true;
     }
     data ??= saved.data;

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+base="/Library/Application Support/Open Workspace Server"
+if [ "${1:-}" = service ] && [ "${2:-}" = remove ]; then
+  exec "$base/Package/payload/bin/node" "$base/Package/service.mjs" remove
+fi
+if { [ "${1:-}" = upgrade ] && [ "${2:-}" != check ]; } || { [ "${1:-}" = service ] && [ "${2:-}" = install ]; }; then
+  echo "Install the desired macOS package with Installer." >&2
+  exit 1
+fi
+release="$base/Service/current"
+exec "$release/bin/node" "$release/node_modules/@open-workspace/server/bin/open-workspace.mjs" "$@"

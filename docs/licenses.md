@@ -100,3 +100,6 @@ Weights are licensed apart from the code that runs them. The optional services' 
 | Language and embedding models under Apache-2.0 or MIT (Qwen3, DeepSeek, Phi, GLM, bge-m3 and the like, each checked when added) | `services/llm` | Apache-2.0, MIT | Yes, each recorded |
 | Models under licenses of their maker with conditions of use (Llama, Gemma) | | Custom | Not by default |
 | Models under non-commercial or research-only terms | | CC-BY-NC and the like | Never |
+
+
+The local Windows server MSI includes [WinSW 2.14.0](https://github.com/winsw/winsw/releases/tag/v2.14.0) under the [MIT license](https://github.com/winsw/winsw/blob/v2.14.0/LICENSE.txt). Its 788,992-byte `WinSW.NET462.exe` implements the Service Control Manager protocol for the bundled Node process. Windows supplies .NET Framework 4.6.2 or later. The builder verifies the SHA-256 of the executable and its distributed license. The binary lives only in the MSI.

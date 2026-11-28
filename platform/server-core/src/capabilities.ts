@@ -915,7 +915,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // without being asked again, once, under the plan's key for its place. Any other act is asked about on its own,
     // and a plan holds administration alone.
     const plan = (context as GrantContext)[planOf];
-    if (plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && administratorsOwnAgent(context)) {
+    if (!pinned && plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && administratorsOwnAgent(context)) {
       await foresee();
       const step = unresolved === undefined ? await options.requests.planStep(context, plan.request, fingerprintOfAct(foreseen ? { ...called, resolved: foreseen } : called), plan.index) : undefined;
       if (step) {
@@ -946,7 +946,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
       const forced = (caller as GrantContext)[forcedAsk];
       const found = await requests.confirmation(caller, definition, act, asks, { make: !pinned && !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}), ...(forced ? { message: forced.because, ...(forced.title ? { title: forced.title } : {}) } : {}) });
-      const stale = () => new WorkspaceError("conflict", "This act no longer matches its original confirmation.", { retryable: false });
+      const stale = () => new WorkspaceError("conflict", "This act no longer matches its original confirmation.", { retryable: false, detail: { resolution: "original_confirmation_changed" } });
       if (pinned && found?.id !== pinned) throw stale();
       // What cannot be resolved now, a draft gone, is refused for its reason, unless its act ran already.
       if (found?.state !== "approved" && unresolved !== undefined) throw unresolved;

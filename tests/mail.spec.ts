@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
 import type { LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
+import { signaturePage } from "./support/signature-page";
 import { vacationPage } from "./support/vacation-page";
 import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
 import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
@@ -710,7 +711,7 @@ test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a 
   }
 });
 
-test("MAT-16: a member schedules, reloads and ends their personal vacation reply", async ({ browser }) => {
+test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editable signature", async ({ browser }) => {
   const accounts = await prepareAccounts(browser, "Ada Lovelace");
   const [owner, ada] = accounts;
   let addedBinding: string | undefined;
@@ -739,6 +740,7 @@ test("MAT-16: a member schedules, reloads and ends their personal vacation reply
       }
     };
     await vacationPage(ada, PAGE, ALICE);
+    await signaturePage(ada, PAGE, ALICE, BOB);
   } finally {
     try { await restorePreferences?.(); } finally {
       if (addedBinding) await call(owner, "mail.admin.binding.set", { user: addedBinding, address: ALICE, bound: false }).catch(() => undefined);

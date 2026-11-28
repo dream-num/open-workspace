@@ -12,7 +12,7 @@ import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts"
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";
 const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 
-async function webFixture(root: string) {
+async function webFixture(root: string, readSigned: (subject: string, text: string) => Promise<void>) {
   const socket = createServer();
   socket.listen(0, "127.0.0.1"); await once(socket, "listening");
   const address = socket.address();
@@ -26,6 +26,9 @@ async function webFixture(root: string) {
       const [name, value] = cookie.split("=");
       await page.context().addCookies([{ name, value, url: origin, httpOnly: true }]);
       await vacationPage(page, origin, bob, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
+      const { signaturePage } = await import("./signature-page.ts");
+      const { subject, message } = await signaturePage(page, origin, bob, alice, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
+      await readSigned(subject, message);
     } finally { await browser.close(); }
   } };
 }
@@ -46,16 +49,17 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a persona
     const url = "http://127.0.0.1:" + local.port;
     const client = stalwartClient({ url, user: "admin", secret: local.secret });
     await t.waitFor(async () => { assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test")); }, { timeout: 15_000 });
-    await qualifyVacation(t, engine, { url, secret: local.secret,
-      ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT) }),
-      async signed(subject, text) {
+    async function readSigned(subject: string, text: string) {
         await t.waitFor(async () => { assert.ok((await client.list(alice, 30)).some(item => item.subject === subject)); }, { timeout: 15_000 });
         const matches = (await client.list(alice, 30)).filter(item => item.subject === subject);
         assert.equal(matches.length, 1);
         const mail = (await client.thread({ address: alice }, matches[0].id))?.messages.find(item => item.id === matches[0].id);
         assert.equal(mail?.from, bob);
         assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
-      }, async observe(subject) {
+    }
+    await qualifyVacation(t, engine, { url, secret: local.secret,
+      ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) }),
+      signed: readSigned, async observe(subject) {
       const message = "vacation-" + engine + "@openworkspace.test";
       const sent = await client.send(alice, { send: message, messageId: message, from: alice, to: [bob], subject: "A question for Bob", text: "When will you return?" });
       assert.equal(sent.state, "submitted");
@@ -72,13 +76,29 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a persona
     const session = await (await fetch(url + "/.well-known/jmap", { headers })).json();
     const sieve = "urn:ietf:params:jmap:sieve", accountId = session.primaryAccounts[sieve];
     assert.ok(accountId);
-    async function method(name: string, input: object) {
+    async function method(name: string, input: object, using = sieve) {
       const response = await fetch(url + "/jmap/", { method: "POST", headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", sieve], methodCalls: [[name, { accountId, ...input }, "result"]] }) });
+        body: JSON.stringify({ using: ["urn:ietf:params:jmap:core", using], methodCalls: [[name, { accountId: session.primaryAccounts[using], ...input }, "result"]] }) });
       const answer = await response.json();
       assert.equal(answer.methodResponses?.[0]?.[0], name);
       return answer.methodResponses[0][1];
     }
+    const submission = "urn:ietf:params:jmap:submission";
+    const identities = () => method("Identity/get", { ids: null, properties: ["id", "email", "textSignature", "htmlSignature"] }, submission);
+    const sender = (await identities()).list.find((row: { email: string }) => row.email === bob);
+    assert.ok(sender?.id);
+    const signatures = await client.signature(bob), previous = await signatures.get();
+    const html = "<p>Set in the other client.</p>";
+    await assert.rejects(signatures.set(previous.state, "A stale signature", async () => {
+      const changed = await method("Identity/set", { ifInState: previous.state, update: { [sender.id]: { htmlSignature: html } } }, submission);
+      assert.ok(Object.hasOwn(changed.updated, sender.id));
+    }), { code: "conflict" });
+    const currentSignature = await signatures.get();
+    assert.equal(currentSignature.text, previous.text);
+    const patched = await signatures.set(currentSignature.state, "Plain text for a new draft", async () => {});
+    const actual = (await identities()).list.find((row: { id: string }) => row.id === sender.id);
+    assert.equal(actual.textSignature, patched.text);
+    assert.equal(actual.htmlSignature, html);
     // This valid personal rule becomes active after OWS has read the provider's settings and before its write.
     await assert.rejects(responder.update({ mailbox: bob, enabled: true, expectedState: current.state }, async () => {
       const path = new URL(session.uploadUrl.replace("{accountId}", encodeURIComponent(accountId))).pathname;

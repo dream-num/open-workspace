@@ -4,7 +4,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
+  cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_ATTACHMENTS_LIMIT, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions,
   type MailAbility, type MailAbilityState, type MailAttachment, type MailboxAccess, type MailCheck, type MailConnectionTest, type Mailbox, type MailMessage,
   type MailDraft, type MailFolderList, type MailLabel, type MailMove,
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
@@ -44,8 +44,6 @@ export const OUTSIDE_ADDRESS = "check@outside.invalid";
 const ARRIVAL_MS = 5_000;
 /** An address as Web Mail takes it: one @, something on both sides, no spaces or angle brackets. */
 const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
-/** The resource type mailboxes have in the audit log and in events. */
-export const MAILBOX_RESOURCE = "mail.mailbox";
 
 /** What a person gives to send: the message without the workspace's ids, and new files as base64. */
 export interface SendInput {

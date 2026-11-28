@@ -141,7 +141,10 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
           </li>)}
         </ol>
       </nav>
-      <div className="setup-page" key={`${open ?? "end"}:${turn}`}>{body}</div>
+      <div className="setup-page" key={`${open ?? "end"}:${turn}`}>
+        {!window.isSecureContext && <p className="setup-note" role="note">{t("workspace.setup.insecureMedia")}</p>}
+        {body}
+      </div>
     </div>
   </main>;
 }

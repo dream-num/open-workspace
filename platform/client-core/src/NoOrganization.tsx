@@ -30,8 +30,8 @@ export default function NoOrganization({ user, invitations }: { user: User; invi
         {invitations.map((invitation) => <div key={invitation.id} className="sign-in-invitation" role="group" aria-label={t("workspace.invitationTo", { name: invitation.workspaceName })}>
           <MailPlus size={20}/>
           <p>{t("workspace.invitedBy", { name: invitation.invitedByName, organization: invitation.workspaceName })}</p>
-          <button type="button" onClick={() => attempt(answerInvitation(invitation.id, false))}>{t("workspace.decline")}</button>
-          <button type="button" className="primary" onClick={() => attempt(answerInvitation(invitation.id, true))}>{t("workspace.join")}</button>
+          <button type="button" onClick={() => attempt(answerInvitation(invitation, false))}>{t("workspace.decline")}</button>
+          <button type="button" className="primary" onClick={() => attempt(answerInvitation(invitation, true))}>{t("workspace.join")}</button>
         </div>)}
         <button type="button" className="sign-in-out" onClick={() => void signOut()}>{t("workspace.signOut")}</button>
       </div>

@@ -1,3 +1,4 @@
+import { documentRoute } from "@open-workspace/core/navigation";
 import { PanelButtons } from "./panels";
 import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
@@ -15,7 +16,7 @@ import { arrangeNavigation, navigationGroups, type NavigationEntry } from "./nav
 /** Pieces shared by the file manager, the app home pages and the editor shell. */
 
 export const filePath = (file: WorkspaceFile) =>
-  `#/${file.kind === "folder" ? "folder" : file.kind === "project" ? "project" : "file"}/${file.id}`;
+  file.kind === "folder" || file.kind === "project" ? `#/${file.kind}/${file.id}` : `#${documentRoute(file.id)}`;
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /**

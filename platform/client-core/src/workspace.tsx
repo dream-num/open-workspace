@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { readReturn } from "@open-workspace/core/navigation";
+import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { linkRoute, sessionScope, useSession } from "./account";
 import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
@@ -120,7 +120,8 @@ export function Workspace() {
 
   // A file opened from another app's page carries the way back in its address (CHAT-043).
   const { path, target: returnTo } = readReturn(route);
-  const [, first = "", id] = path.split("/");
+  const [, first = "", segment] = path.split("/");
+  const id = first === "file" && segment ? fileIdInRoute(segment) : segment;
   const all = files ?? [];
   // A shared link (/d/<id>) arrives as #/open/<id>: the file, folder or project opens at its own address.
   const linked = first === "open" ? all.find((entry) => entry.id === id && !isTrashed(all, entry)) : undefined;

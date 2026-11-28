@@ -55,8 +55,8 @@ export default function AccountPanel() {
         <MailPlus size={24}/>
         <p>{t("workspace.invitedBy", { name: invitation.invitedByName, organization: invitation.workspaceName })}</p>
         <div>
-          <button type="button" className="account-text" onClick={() => attempt(answerInvitation(invitation.id, false))}>{t("workspace.decline")}</button>
-          <button type="button" className="account-text primary" onClick={() => attempt(answerInvitation(invitation.id, true))}>{t("workspace.join")}</button>
+          <button type="button" className="account-text" onClick={() => attempt(answerInvitation(invitation, false))}>{t("workspace.decline")}</button>
+          <button type="button" className="account-text primary" onClick={() => attempt(answerInvitation(invitation, true))}>{t("workspace.join")}</button>
         </div>
       </div>)}
       {failure && <p className="account-note" role="alert">{failure}</p>}

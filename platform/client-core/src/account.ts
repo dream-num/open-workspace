@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
+import type { InvitationAnswer, PendingInvitation } from "@open-workspace/core/organization";
 import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMethod } from "@open-workspace/core/api";
 
 /*
@@ -104,11 +106,21 @@ export async function switchWorkspace(workspace: string) {
 }
 
 /** Accepts or declines an invitation to the caller's address. Accepting moves the page into the organization joined. */
-export async function answerInvitation(id: string, accept: boolean) {
+export function invitationRoute(answer: InvitationAnswer | null, workspace: string) {
+  const destination = answer?.workspace?.id === workspace ? answer.destination : undefined;
+  if (!destination || typeof destination.id !== "string" || !destination.id) return "/";
+  if (destination.type === "drive.file") return documentRoute(destination.id);
+  if (destination.type === "chat.conversation") return conversationRoute(destination.id);
+  return "/";
+}
+
+export async function answerInvitation({ id, workspace }: Pick<PendingInvitation, "id" | "workspace">, accept: boolean) {
   const response = await fetch(at(routes.invitation(id)), { method: accept ? "POST" : "DELETE" });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
   if (accept) {
-    window.location.assign(window.location.pathname + "#/");
+    const route = invitationRoute(await response.json().catch(() => null), workspace);
+    // Replacing the address does not send hashchange to the old organization's mounted apps.
+    window.history.replaceState(null, "", window.location.pathname + "#" + route);
     window.location.reload();
   } else sessionEnded();
 }

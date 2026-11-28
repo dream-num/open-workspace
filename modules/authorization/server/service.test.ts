@@ -236,6 +236,22 @@ test("an administrator manages a file they have no role on, and locks a setting 
 });
 
 
+test("a handover only clears the successor's named grant while they actually own the file", async () => {
+  let owner = "ada";
+  const authorization = setup({}, () => ({ owner, parents: [] }));
+  const admin = as("hedy", "admin");
+  const grace = { kind: "user", id: "grace" } as const;
+  const budget = file("budget");
+  await authorization.administerGrant(admin, budget, grace, "viewer");
+  const before = await authorization.administerRevoke(admin, budget, grace, "ownership-transfer");
+  assert.ok(before.grants.some(grant => grant.subject.kind === "user" && grant.subject.id === grace.id));
+  owner = "grace";
+  const after = await authorization.administerRevoke(admin, budget, grace, "ownership-transfer");
+  assert.equal(after.owner, grace.id);
+  assert.deepEqual(after.grants, []);
+  assert.equal((await authorization.check(as(grace.id), budget, "read")).owner, true);
+});
+
 test("team Drive membership controls content management and applies copy ceilings to file actions (W15)", async () => {
   const roles: Record<string, Role | undefined> = {
     ada: "manager", bob: "editor", contributor: "editor", grace: "commenter", viewer: "viewer",

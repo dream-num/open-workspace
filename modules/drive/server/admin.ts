@@ -217,7 +217,7 @@ export function adminFileCapabilities(options: {
         return entry.owner;
       });
       // The new owner had a grant of their own, which ownership now covers; the previous owner, still here, edits.
-      await authorization.administerRevoke(context, at(context, file), { kind: "user", id: to });
+      await authorization.administerRevoke(context, at(context, file), { kind: "user", id: to }, "ownership-transfer");
       if (await options.isMember(context.workspace, previous)) await authorization.administerGrant(context, at(context, file), { kind: "user", id: previous }, "editor");
       const { entry: now, catalog } = await found(context, file);
       return shown(now, catalog);
@@ -281,7 +281,7 @@ export function adminFileCapabilities(options: {
       // keeps editing what was theirs, as handing one file over leaves them (W13).
       const stays = await options.isMember(context.workspace, from);
       for (const file of handed.files) {
-        await authorization.administerRevoke(context, at(context, file.id), { kind: "user", id: to });
+        await authorization.administerRevoke(context, at(context, file.id), { kind: "user", id: to }, "ownership-transfer");
         if (stays) await authorization.administerGrant(context, at(context, file.id), { kind: "user", id: from }, "editor");
         await recorded(context, file.id, from, to)?.catch(() => undefined);
       }

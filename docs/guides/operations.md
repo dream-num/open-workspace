@@ -19,6 +19,8 @@ A backup holds the state of its moment. A share taken back an hour later is not 
 
 Entries are numbered 1, 2, 3, … and each is signed with a key derived from the deployment's secret key and names the signature of the entry before it. A missing number, an entry changed or one from another deployment is reported by the check and by a restore. Keep `WORKSPACE_SECRET_KEY` (or the data directory's `secret.key`) with your other secrets: without it the journal cannot be checked.
 
+Handing a file to a new owner replaces any named share they already had. A backup taken before the handover keeps that earlier share on restore. An explicit revocation after the backup still takes it away.
+
 A deployment without a journal can still be restored; it is told that revocations made after the backup cannot be applied again.
 
 ## 2. Back up while the server runs

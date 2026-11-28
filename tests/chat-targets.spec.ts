@@ -19,11 +19,11 @@ for (const viewport of chatViewports) {
     test.setTimeout(120_000);
     const pages = await prepareAccounts(browser);
     const [page] = pages;
+    let disclosed = false;
     try {
       await page.setViewportSize(viewport);
       const organization = await call<{ id: string }>(page, "organization.organization.create", { name: "Targets " + randomUUID() });
       await workIn(page, organization.id);
-      let disclosed = false;
       page.on("console", message => { disclosed ||= disclosing(message.text()); });
       await page.route("**/workspace-api/capabilities/identity.platform.**", async route => {
         const response = await route.fetch();
@@ -93,7 +93,10 @@ for (const viewport of chatViewports) {
       await dialog.getByRole("button", { name: "Remove" }).click();
       await expect(main.getByText("Your organization has no chat targets.")).toBeVisible();
       expect(page.url().startsWith(PAGE)).toBe(true);
-      expect(disclosed, "a webhook address appeared in an answer or the console").toBe(false);
-    } finally { await closeAccounts(pages); }
+    } finally {
+      // Removal refreshes the installation list. Inspect every response already in flight before closing the caller.
+      try { await page.unrouteAll({ behavior: "wait" }); } finally { await closeAccounts(pages); }
+    }
+    expect(disclosed, "a webhook address appeared in an answer or the console").toBe(false);
   });
 }

@@ -1,6 +1,11 @@
 name: Install the npm server
 on:
   workflow_dispatch:
+    inputs:
+      retain_native:
+        type: boolean
+        description: "Qualify the Fedora package and retain the installed native packages privately for two days"
+        default: false
   release:
     types: [published]
   pull_request:
@@ -38,6 +43,116 @@ jobs:
           name: server-install
           path: ${{ runner.temp }}/server-package
           if-no-files-found: error
+          retention-days: 2
+
+  debian-install:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          path: ${{ runner.temp }}/server
+      - name: Build and verify the local Debian package with systemd
+        run: |
+          node apps/server/native/debian/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/debs"
+          sudo "$(command -v node)" apps/server/native/debian/verify.mjs --disposable "$RUNNER_TEMP"/debs/*.deb
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_native && github.event.repository.private
+        with:
+          name: qualified-debian
+          path: ${{ runner.temp }}/debs/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  fedora-install:
+    if: github.event_name == 'workflow_dispatch' && inputs.retain_native && github.event.repository.private
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          path: ${{ runner.temp }}/server
+      - name: Qualify the local RPM on Fedora with systemd and SELinux
+        run: .github/scripts/verify-rpm-install.sh "$RUNNER_TEMP"/server/*.tgz "$RUNNER_TEMP/rpms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-fedora
+          path: ${{ runner.temp }}/rpms/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  macos-native-install:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          path: ${{ runner.temp }}/server
+      - name: Build and verify the local macOS package with launchd
+        run: |
+          node apps/server/native/macos/build.mjs --tarball "$RUNNER_TEMP"/server/*.tgz --output "$RUNNER_TEMP/mac-packages"
+          sudo "$(command -v node)" apps/server/native/macos/verify.mjs --disposable "$RUNNER_TEMP"/mac-packages/*.pkg
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_native && github.event.repository.private
+        with:
+          name: qualified-macos
+          path: ${{ runner.temp }}/mac-packages/*.pkg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  windows-native-install:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+          path: ${{ runner.temp }}/server
+      - name: Install, restart, upgrade and remove the local MSI
+        shell: pwsh
+        env:
+          RETAIN_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.retain_native && github.event.repository.private }}
+        run: |
+          $bundle = (Get-ChildItem "$env:RUNNER_TEMP/server/*.tgz").FullName
+          $retention = @()
+          if ($env:RETAIN_NATIVE -eq 'true') { $retention = @('--output', "$env:RUNNER_TEMP/qualified-msi") }
+          node apps/server/native/windows/verify.mjs --disposable $bundle @retention
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_native && github.event.repository.private
+        with:
+          name: qualified-windows
+          path: ${{ runner.temp }}/qualified-msi/*.msi
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 2
 
   windows-install:
@@ -160,7 +275,7 @@ jobs:
           npm publish --ignore-scripts --registry http://127.0.0.1:4873 --tag upgrade-from "$RUNNER_TEMP/upgrade-from/package"
           export WORKSPACE_FIXTURE_SERVICE_MODULE="$(dirname "$(realpath "$installed")")/service.mjs"
           export WORKSPACE_FIXTURE_SERVICE_PREVIOUS=@open-workspace/server@upgrade-from
-          node verify-service.mjs
+          WORKSPACE_FIXTURE_SERVICE_LAN_IP="$(hostname -i | cut -d' ' -f1)" node verify-service.mjs
           # The installation and service checks each claim the first administrator in a fresh database.
           WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/postgres node verify-service.mjs
 

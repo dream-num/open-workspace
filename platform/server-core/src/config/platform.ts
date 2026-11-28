@@ -15,6 +15,8 @@ const deployment = (key: string, env: string, type: ConfigDefinition["type"], la
 
 export const s3PathStyle = deployment("s3.pathStyle", "WORKSPACE_S3_FORCE_PATH_STYLE", "boolean", "Bucket in the path", "Addresses the bucket in the path rather than the host name. On by default when an address is given.");
 
+export const serviceLanHttpsSetting = deployment("service.lanHttps", "WORKSPACE_SERVICE_LAN_HTTPS", "boolean", "Local network HTTPS", "Start the installed system service with its enrolled private IPv4 HTTPS listener.", { default: false });
+
 export const platformSettings: ConfigDefinition[] = [
   deployment("data", "WORKSPACE_DATA", "string", "Data directory", "Where the server keeps uploaded bytes, converted files and, with SQLite, its databases.", { default: ".data" }),
   deployment("database", "WORKSPACE_DATABASE", "enum", "Database", "Which database holds the workspace's data.", { options: ["sqlite", "postgres"], default: "sqlite" }),
@@ -49,6 +51,7 @@ export const platformSettings: ConfigDefinition[] = [
   deployment("worker", "WORKSPACE_WORKER", "enum", "Worker", "Whether this process delivers events and runs tasks: embedded beside the API, off for the API alone, only for the worker alone. Several processes share the queues.", { options: ["embedded", "off", "only"], default: "embedded" }),
   deployment("roles", "WORKSPACE_ROLES", "list", "Roles", "What this process runs: api, collab and worker in any mix, or gateway alone. Without it, the roles the machine joined its cluster for, or all three. open-workspace start --roles sets it."),
   deployment("drainSeconds", "WORKSPACE_DRAIN_SECONDS", "integer", "Drain time", "How long, in seconds, a process asked to stop lets requests and tasks in hand finish before it gives back the tasks left to other workers.", { default: 30, minimum: 0 }),
+  serviceLanHttpsSetting,
   deployment("gateway.tlsCertificate", "WORKSPACE_GATEWAY_TLS_CERT", "string", "Gateway certificate", "The PEM file of the certificate the gateway serves TLS with. Without it and its key, plain HTTP behind something that serves TLS."),
   deployment("gateway.tlsKey", "WORKSPACE_GATEWAY_TLS_KEY", "string", "Gateway key", "The PEM file of the gateway's private key."),
   deployment("workerInterval", "WORKSPACE_WORKER_INTERVAL", "integer", "Worker interval", "How often, in milliseconds, the worker looks for work nobody told it of.", { default: 1000, minimum: 50 }),

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+base="/Library/Application Support/Open Workspace Server/Package"
+exec "$base/payload/bin/node" "$base/service.mjs" install

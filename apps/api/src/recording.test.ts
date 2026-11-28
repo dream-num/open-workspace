@@ -68,14 +68,16 @@ async function recording(t: TestContext, engine: "sqlite" | "postgres", variable
       return {};
     },
   };
-  const app = await accountsServer(t, {
+  const settings = {
     WORKSPACE_TESTING: "1", WORKSPACE_RTC_GRANT_KEY: "synthetic-grant-key-used-only-in-recording-tests",
     WORKSPACE_MODULES: "organization,authorization,rtc,recording,recfixture",
     WORKSPACE_RTC_MEDIA_URL: media.url, WORKSPACE_RTC_MEDIA_SECRET: mediaSecret, WORKSPACE_RTC_MEDIA_TIMEOUT_SECONDS: "1",
     WORKSPACE_RECORDING_URL: recorder.url, WORKSPACE_RECORDING_SECRET: recorderSecret, WORKSPACE_RECORDING_ALLOWED: "true",
     WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
     ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }), ...variables,
-  }, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  };
+  const app = await accountsServer(t, settings, [...installed, fixture]).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const reopen = (t: TestContext, worker: "off" | "embedded") => accountsServer(t, { ...settings, WORKSPACE_DATA: app.data, WORKSPACE_WORKER: worker }, [...installed, fixture]);
   await app.server.app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = app.server.app.server.address() as AddressInfo;
   const who = {} as Record<(typeof people)[number], Headers>;
@@ -111,7 +113,7 @@ async function recording(t: TestContext, engine: "sqlite" | "postgres", variable
   /** Waits until the call's recording reaches a state, read as its owner. */
   const reaches = (id: string, headers: Headers, states: string[]) => eventually(() => view(id, headers), (found) => states.includes(found.state), `the recording reaches ${states.join(" or ")}`, 30_000);
   const events = (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 });
-  return { app, media, recorder, who, start, enter, eventually, capability, status, view, reaches, events, repository: app.database.recordings };
+  return { app, media, recorder, who, start, enter, eventually, capability, status, view, reaches, events, reopen, repository: app.database.recordings };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: recording started twice is one recording, everyone sees it, a late track reaches the recorder once it is ready, and an arbitrary exit is refused (RAT-19, RAT-18's label)`, async (t) => {
@@ -274,6 +276,96 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   const ended = [...await events("recording.recording.partial"), ...await events("recording.recording.failed"), ...await events("recording.recording.ready")];
   assert.deepEqual(ended.map((event) => (event.data as { state: string }).state).sort(), ["failed", "failed", "partial", "partial", "ready"]);
   assert.equal(ended.find((event) => (event.data as { state: string }).state === "ready")?.data && (ended.find((event) => (event.data as { state: string }).state === "ready")!.data as { transcription: string }).transcription, "follows");
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrade continues a prematurely completed recording job once, under its original principal (RTC-040, RTC-062)`, async (t) => {
+  const { app, repository, who, start, enter, eventually, capability, events, reopen } = await recording(t, engine, { WORKSPACE_WORKER: "off" });
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id);
+  await ada.publish("microphone");
+  const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id;
+  await eventually(() => repository.get("default", id), row => row?.tracks.some(track => track.state === "receiving") === true, "the recorder receives audio");
+  await capability("recording.recording.stop", { call: call.id }, who.ada);
+  const client = await app.app("Recording helper", who.bob, "read write");
+  const grant = await app.database.apps.grantOf("default", "bob", client.client);
+  assert.ok(grant);
+  const admin = await app.person("admin", "owner");
+  const revocation = await capability("identity.grant.revoke", { grant: grant.id, expectedWorkspace: "default" }, admin);
+  assert.equal(revocation.status, 200, revocation.body.message);
+  await app.app("Recording helper", who.bob, "read", "default", client.client);
+  const readOnly = await app.database.apps.grantOf("default", "bob", client.client);
+  assert.deepEqual([readOnly?.id, readOnly?.scopes], [grant.id, ["read"]], "the same live OAuth grant now has read scope only");
+  await app.server.close();
+
+  const stopped = await repository.get("default", id);
+  assert.ok(stopped?.task);
+  const jobs = app.database.work.tasks, original = await jobs.get(stopped.task);
+  assert.ok(original);
+  const at = Date.now();
+  await jobs.take(original.id, "old-worker", at, at + 30_000);
+  assert.ok(await jobs.finish(original.id, "old-worker", { state: "done", output: { state: "recording" }, at }));
+  // These additional rows were left at exactly the same update time. Queued work, expired receipts and other results must remain untouched.
+  const fixture = async (name: string, state: "queued" | "done" | "expired", output?: { state: string }, options: { grantId?: string; target?: string; write?: boolean } = {}) => {
+    const id = randomUUID(), task = randomUUID();
+    await repository.add({ ...stopped, id, call: name, task });
+    if (state !== "expired") await jobs.add({ ...original, id: task, input: { recording: options.target ?? id }, state, output,
+      ...(options.grantId ? { actor: context("bob").actor, scopes: options.write ? ["read", "write"] : ["read"], grantId: options.grantId } : {}) });
+    return { id, task };
+  };
+  const missing = await fixture("lost-source", "done", { state: "starting" });
+  const revokedGrant = randomUUID();
+  const revoked = await fixture("revoked-grant", "done", { state: "recording" }, { grantId: revokedGrant });
+  const wrongTarget = await fixture("another-recording", "done", { state: "recording" }, { grantId: grant.id, target: id });
+  const narrowed = await fixture("narrowed-grant", "done", { state: "recording" }, { grantId: grant.id, write: true });
+  const pending = await fixture("still-queued", "queued");
+  const expired = await fixture("receipt-expired", "expired");
+  const other = await fixture("different-result", "done", { state: "ready" });
+  const first = await repository.inStates(["finalizing"], 2);
+  const rest = await repository.inStates(["finalizing"], 6, first.at(-1));
+  assert.deepEqual([...first, ...rest].map(row => row.id).sort(), [id, missing.id, revoked.id, wrongTarget.id, narrowed.id, pending.id, expired.id, other.id].sort());
+
+  // The restarted processes release their database connections before the original fixture stops PostgreSQL.
+  await t.test("restart with the stored workspace and resume the worker", async (restarted) => {
+    const upgraded = await reopen(restarted, "off");
+    const replacement = await eventually(() => repository.get("default", id), row => !!row?.task && row.task !== original.id, "the completed task is replaced");
+    const missingReplacement = await eventually(() => repository.get("default", missing.id), row => !!row?.task && row.task !== missing.task, "the other prematurely completed task is replaced");
+    const queued = await jobs.get(replacement!.task!);
+    assert.ok(queued);
+    const revokedRecording = await eventually(() => repository.get("default", revoked.id), row => !!row?.task && row.task !== revoked.task, "the old grant follows its job");
+    const restricted = await jobs.get(revokedRecording!.task!);
+    assert.ok(restricted);
+    assert.deepEqual([restricted.actor.id, restricted.scopes, restricted.grantId], ["bob", ["read"], revokedGrant]);
+    assert.deepEqual([queued.actor, queued.scopes, queued.grantId, queued.input], [original.actor, original.scopes, original.grantId, original.input]);
+    for (const untouched of [pending, expired, other, wrongTarget]) assert.equal((await repository.get("default", untouched.id))?.task, untouched.task);
+    const narrowedRow = await eventually(() => repository.get("default", narrowed.id), row => !!row?.task && row.task !== narrowed.task, "the old writable receipt is continued");
+    await upgraded.server.close();
+
+    const serving = await reopen(restarted, "embedded");
+    const read = async (id: string) => (await serving.capability("recording.recording.get", { recording: id }, who.ada)).body as RecordingView;
+    const ready = await eventually(() => read(id), row => row.state === "ready", "the original bytes are kept");
+    assert.equal(ready.task, queued.id);
+    const file = ready.objects[0];
+    const route = `/workspace-api/recording/recordings/${id}/objects/${encodeURIComponent(file.name)}`;
+    const playback = await serving.server.app.inject({ method: "GET", url: route, headers: { host: new URL(serving.config.url!).host, ...who.ada } });
+    assert.equal(playback.statusCode, 200);
+    assert.equal(createHash("sha256").update(playback.rawPayload).digest("hex"), file.sha256);
+    assert.equal((await serving.call("GET", route, undefined, who.bob)).status, 404);
+    const lost = await eventually(() => read(missing.id), row => row.state === "failed", "a missing source is reported");
+    assert.match(lost.reason!, /no longer has this recording/);
+    assert.deepEqual(lost.objects, []);
+    assert.equal(lost.task, missingReplacement!.task);
+    await eventually(() => jobs.get(restricted.id), job => job?.state === "failed", "the worker refuses the revoked grant");
+    const denied = await eventually(() => jobs.get(narrowedRow!.task!), job => job?.state === "failed", "the actual worker applies the narrower current grant");
+    assert.deepEqual([denied?.error?.code, denied?.error?.message], ["forbidden", "Finishing a recording requires write access."]);
+    assert.deepEqual((await repository.get("default", narrowed.id))?.objects, []);
+    assert.equal((await repository.get("default", wrongTarget.id))?.task, wrongTarget.task);
+    const all = await jobs.list({ workspace: "default", queue: original.queue, limit: 100 });
+    assert.deepEqual(all.filter(job => (job.input as { recording: string }).recording === id).map(job => job.id).sort(),
+      [original.id, wrongTarget.task, queued.id].sort(), "only the correctly linked receipt produced a successor after two restarts");
+    assert.ok(!all.some(job => (job.input as { recording: string }).recording === wrongTarget.id));
+    assert.equal((await events("recording.recording.ready")).filter(event => event.subject === id).length, 1);
+    assert.equal((await events("recording.recording.failed")).filter(event => event.subject === missing.id).length, 1);
+  });
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: playing, ranges, downloading, sharing and an old address are each limited by the recording's current access, without Drive or Office (RAT-22)`, async (t) => {

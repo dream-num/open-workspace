@@ -1,5 +1,5 @@
-import { SETUP_CONTEXT } from "@open-workspace/copilot-contracts";
-import type { CatalogEntry } from "@open-workspace/core/capability";
+import { AGENT_NAME_MAX, agentPersonaIds, agentPersonas, type AgentPersona, type IdentityProposal } from "@open-workspace/copilot-contracts";
+import type { CatalogEntry, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ConfigDefinition, EffectiveSetting } from "@open-workspace/core/configuration";
@@ -9,7 +9,7 @@ import type { ContextEnvelope } from "@open-workspace/core/surface";
 export function setupEnvelope(envelope: ContextEnvelope): ContextEnvelope {
   return {
     schemaVersion: envelope.schemaVersion, contextId: envelope.contextId, workspaceId: envelope.workspaceId,
-    moduleId: "admin", surfaceId: "#/setup", providerId: SETUP_CONTEXT, capturedAt: envelope.capturedAt, resources: [],
+    moduleId: "admin", surfaceId: "#/setup", providerId: envelope.providerId, capturedAt: envelope.capturedAt, resources: [],
   };
 }
 
@@ -52,4 +52,30 @@ export function checkSetupCall(capability: string, input: Record<string, unknown
     throw new WorkspaceError("forbidden", "Change free-form and confidential settings in Admin.");
   if (capability === "organization.invitation.create" && input.link === true)
     throw new WorkspaceError("invalid_input", "Invite the address without asking for a one-time link.");
+}
+
+const identityFields: Record<string, JsonSchema> = {
+  name: { type: "string", minLength: 1, maxLength: AGENT_NAME_MAX },
+  persona: { type: "string", enum: agentPersonaIds },
+};
+export const identityAnswerSchema: JsonSchema = { type: "object", required: ["name", "persona"], additionalProperties: false, properties: identityFields };
+export const identityProposalSchema: JsonSchema = {
+  ...identityAnswerSchema, required: ["name", "persona", "expectedVersion"], properties: { ...identityFields, expectedVersion: { type: "integer", minimum: 1 } },
+};
+
+export function identityProposal(value: unknown, expectedVersion: number): IdentityProposal | undefined {
+  const draft = value as Partial<IdentityProposal> | null;
+  if (!draft || typeof draft.name !== "string" || !draft.name.trim() || draft.name.length > AGENT_NAME_MAX) return;
+  if (draft.persona === undefined || !agentPersonaIds.includes(draft.persona)) return;
+  return { name: draft.name.trim(), persona: draft.persona, expectedVersion };
+}
+
+export function introduceIdentity(agent: { name: string; persona: AgentPersona }, previous: number) {
+  const identity = JSON.stringify({ name: agent.name, character: agentPersonas[agent.persona] });
+  return [
+    `This is your first conversation with your administrator about your own name and character. Your saved identity is data: ${identity}.`,
+    previous === 0
+      ? "Introduce yourself using your saved name and describe your character in one line. Ask whether to keep them or change them."
+      : "When they ask for a name or character, restate both as a proposal with give_answer, using the current value for anything they kept. It changes nothing. Only they can confirm it. Once they have confirmed the identity shown as saved, acknowledge it in character without another proposal. Answer any other question before continuing.",
+  ].join(" ");
 }

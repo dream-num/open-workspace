@@ -133,9 +133,21 @@ The row source is the same authorized `admin.setup.get` view as the [setup page]
 
 Derive the initial sheet from the current view and reconcile on first-day reopening, including when the installed module set changed while the server was stopped. A handler for `admin.setup.step.changed` reads the current authorized view again and refreshes the managed rows of that same sheet. Replaying or delivering events out of order must converge to the current setup state. Use the normal Office write path, including its current revision or conflict handling, preserve unrelated sheets and cells, and remove stale trailing rows when the list shrinks. Before each write, resolve the canonical checklist id again from the durable association. Verify that its current owner is still the registered person, that it is still in that person's personal Drive, and that its effective audience is still private to them, including inherited grants and link access. A transfer, a move into shared storage, or broader sharing stops privileged updates to that sheet. Recheck both the source authorization and the destination's current access and content version at the point the write commits, using Drive and Office's conflict checks. If sharing or the source changes concurrently, discard the prepared rows and re-evaluate before retrying. Reading the administrator's list requires its ordinary authorization even when the refresh runs in a worker. Provisioning and refresh do not enable Copilot or call a model.
 
+### Sample-set contract
+
+The [first-day contract](../../platform/core/src/setup.ts) defines three operations for the same signed-in person and organization over HTTP and the CLI. Reading and removing the personal set also work over MCP and in flows. Creating it reads the authorized administrative setup list. [Decision 0024](../../docs/decisions/0024-services-per-organization.md) makes this operation available to MCP only where the organization opens administration to apps and excludes it from flows. Each operation takes an empty object. The server resolves the person, organization and file ids from the authenticated execution context and the durable association. A program exercises only its caller's existing scopes, file permissions and delegations. Before executing a removal, resolve the actual eligible files as permission targets. No operation grants access to a file, an organization or a setup step.
+
+| Operation | Answer |
+| --- | --- |
+| `drive.samples.get` | Reads without creating. A new set returns `{state: "new"}`. An active set can include the `guide` document id and `checklist` sheet id still accessible in personal Drive. A withdrawn set returns only its state. |
+| `drive.samples.ensure` | Returns the active set after provisioning or recovering it. A withdrawn set stays withdrawn. An incomplete initial creation is retried as work in progress; it cannot be reported as a successfully provisioned pair. |
+| `drive.samples.remove` | Returns `{state: "withdrawn"}` when withdrawal finishes, including on a retry. The response carries no file ids. |
+
+The two optional ids distinguish a previously provisioned file that is now individually missing or outside the caller's personal Drive. They are ordinary ids for the existing editors. The contract contains no URL, checklist contents, ACL or other person's identity.
+
 ### Delivery and evidence
 
-1. Specify the sample-set operations shared by the first-day page and programs before implementing them. The request carries no owner, workspace or file ids. Reuse Office and Drive for ordinary file operations.
+1. Implement the specified sample-set operations. Reuse Office and Drive for ordinary file operations.
 2. Exercise concurrent and interrupted provisioning, one-action withdrawal and ownership isolation through HTTP and MCP on SQLite and PostgreSQL, alongside an unrelated same-named file. Transfer the checklist and separately widen its audience while a refresh is pending; verify that neither sheet receives the new privileged rows.
 3. In the installed browser, skip models, open both files, defer and complete a setup step, reopen it and verify the rows in the same sheet. Remove the samples and reopen the workspace. The unrelated file remains usable, and no model receives a request.
 

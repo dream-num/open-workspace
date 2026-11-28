@@ -1,5 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
+import type { FirstDaySamples } from "@open-workspace/core/setup";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { token } from "./module.ts";
@@ -73,3 +74,16 @@ export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for
 
 /** The latest committed editor revision, including changes not yet mirrored to Drive. */
 export const EDITOR_SNAPSHOTS = token<Pick<Documents, "read">>("office.snapshots", "current editor snapshots for authorized readers");
+
+/** A native file prepared by Office in the worker, with a fresh server-generated id. */
+export interface PreparedFirstDayFile extends SavedContent { id: string; name: string }
+
+/** Drive owns the association. Neither operation accepts a public file selector or changes access. */
+export interface FirstDayFiles {
+  /** Returns only canonical files the person can still reach in their own personal Drive. */
+  get(caller: Caller): Promise<FirstDaySamples>;
+  /** Publishes a new private Docs guide and Sheets checklist together, or returns the existing enrollment. */
+  publish(caller: Caller, files: { guide: PreparedFirstDayFile; checklist: PreparedFirstDayFile }): Promise<FirstDaySamples>;
+}
+
+export const FIRST_DAY_FILES = token<FirstDayFiles>("drive.first-day-files", "the signed-in person's first-day files in their organization");

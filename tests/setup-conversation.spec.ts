@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { deviceVoices, voiceFixture } from "./support/device-voices";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 
@@ -7,6 +8,7 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
   const server = await freshServer(WITH_AI, "embedded");
   const stub = await startModelStub();
   try {
+    await deviceVoices(page, [{ name: "Local voice", lang: "en-US", localService: true }]);
     await page.goto(server.link);
     const help = page.getByRole("tab", { name: "Ask the agent" });
     await expect(help).toHaveCount(0);
@@ -75,6 +77,37 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     await page.goto(server.origin + "/#/admin/p/copilot.setup");
     await expect(page.getByRole("heading", { name: "Setup help" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Ask Copilot" })).toBeVisible();
+
+    // A reply from a setup turn that finishes after leaving Admin stays silent while ordinary Copilot is visible.
+    const call = async (id: string, input: object) => {
+      const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
+      expect(response.ok()).toBe(true);
+      return response.json();
+    };
+    await call("copilot.speech.set", { readAloud: true });
+    await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4.1", responses: [
+        { toolCalls: [{ name: "organization_group_save", arguments: { name: "Finance" } }] },
+        { text: "The setup group stays unchanged." }, { text: "Here is the regular answer." },
+      ] }) });
+    const adminField = page.getByRole("textbox", { name: "Ask Copilot" });
+    await adminField.fill("Set up a Finance group.");
+    await adminField.press("Enter");
+    const pending = page.getByRole("alertdialog");
+    await expect(pending).toContainText("Finance");
+    const link = await pending.getByRole("link").getAttribute("href");
+    const run = await page.locator(".cp-turn").filter({ has: pending }).getAttribute("data-run");
+    expect(link).toBeTruthy();
+    await page.evaluate(() => { location.hash = "/copilot"; });
+    const ordinary = page.getByRole("main", { name: "Ask Copilot" });
+    await expect(ordinary.getByRole("textbox", { name: "Ask Copilot" })).toBeVisible();
+    await expect(ordinary.getByText("Set up a Finance group.")).toHaveCount(0);
+    await call("workspace.request.decide", { id: link!.split("/").at(-1), decision: "decline" });
+    await expect.poll(async () => (await call("copilot.run.read", { id: run })).run.state).toBe("done");
+    const regularField = ordinary.getByRole("textbox", { name: "Ask Copilot" });
+    await regularField.fill("Reply to this regular conversation.");
+    await regularField.press("Enter");
+    await expect.poll(async () => (await voiceFixture(page)).said.map(item => item.text)).toEqual(["Here is the regular answer."]);
   } finally {
     await server.stop();
     await stub.close();

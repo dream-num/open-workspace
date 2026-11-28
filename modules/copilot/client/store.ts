@@ -87,6 +87,7 @@ export const running = (conversation: Conversation) => conversation.turns.find((
 
 /** A setup conversation and the regular panel follow their own sessions, turns and decisions. */
 export function createConversationStore(mode: "regular" | "setup") {
+  const voiceOwner = Symbol(mode);
   let state: Conversation = { turns: [] };
   const listeners = new Set<() => void>();
   const set = (next: Conversation) => { state = next; for (const listener of listeners) listener(); };
@@ -113,7 +114,7 @@ export function createConversationStore(mode: "regular" | "setup") {
       stop();
       // An answer that arrived just now is read to a person who chose that, while they follow the conversation (V5).
       const finished = state.turns.find((each) => each.run.id === runId)?.run;
-      if (finished && event.state === "done") answered(finished);
+      if (finished && event.state === "done") answered(finished, voiceOwner);
     };
     source.onerror = () => {
       // The stream ended or broke: read the run as it is, and follow it again while it goes on.
@@ -206,7 +207,7 @@ export function createConversationStore(mode: "regular" | "setup") {
   }
 
   const dismissError = () => set({ ...state, error: undefined });
-  return { useConversation, say, stop, answer, startOver, open, remove, dismissError };
+  return { voiceOwner, useConversation, say, stop, answer, startOver, open, remove, dismissError };
 }
 
 export const conversationStore = createConversationStore("regular");

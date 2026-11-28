@@ -7,14 +7,14 @@ import { checklistHeaders } from "./checklist-rows.ts";
 import { updateChecklist } from "./checklist-sheet.ts";
 import { withUniver } from "./headless.ts";
 import { initialContent } from "./initial-content.ts";
-import { openWorkbook, reshape, type Workbook } from "./sheets.ts";
+import { MOST_ROWS, openWorkbook, reshape, type Workbook } from "./sheets.ts";
 import { ofUnit, recorded } from "./session.ts";
 
 const license = readConfig({ WORKSPACE_DATA: "/tmp/workspace-unused" }).browserLicense;
 const file = { id: "personal-checklist", name: "Setup checklist (sample)", kind: "sheet" as const };
 const first = ["Configure storage", "todo", ""], second = ["=1+1", "later", "=hidden"];
 const reopen = <T>(snapshot: unknown, work: (api: FUniver, workbook: Workbook) => Promise<T>, id = file.id) =>
-  withUniver(license, { id, type: UniverInstanceType.UNIVER_SHEET }, api => work(api, openWorkbook(api, id, "Renamed checklist", snapshot)));
+  withUniver(license, { id, type: UniverInstanceType.UNIVER_SHEET }, api => work(api, openWorkbook(api, id, "Renamed checklist", structuredClone(snapshot))));
 
 test("the checklist reconciles changed, ordered and removed rows and preserves personal cells through an editor save", async () => {
   const { snapshot } = await initialContent(license, file, { firstDayChecklist: true, rows: [checklistHeaders, first] });
@@ -28,7 +28,7 @@ test("the checklist reconciles changed, ordered and removed rows and preserves p
     sheet.getRange("A3").setValue("My note below");
     sheet.getRange("D2").setValue("My note beside");
     sheet.getRange("C4").setFormula("=1+2");
-    original = workbook.save();
+    original = structuredClone(workbook.save());
     const edit = await recorded(api, () => updateChecklist(api, workbook, [checklistHeaders, second, first]));
     assert.equal(edit.result, true);
     sent = ofUnit(edit.mutations, file.id);
@@ -109,5 +109,35 @@ test("the native anchors follow rows and columns inserted before the checklist a
     assert.deepEqual([edit.result, ofUnit(edit.mutations, file.id)], [false, []]);
     assert.equal(sheet.getRange("B3").getValue(), "A row I added");
     assert.deepEqual(sheet.getRange("B4:D4").getValues(), [second]);
+  });
+});
+
+test("growth past dense cells and a tall merge uses bounded native lookups and respects the sheet limit", async t => {
+  const { snapshot } = await initialContent(license, file, { firstDayChecklist: true, rows: [checklistHeaders, first] });
+  assert.ok("sheetOrder" in snapshot);
+  const native = snapshot.sheets[snapshot.sheetOrder[0]];
+  assert.ok(native?.cellData);
+  native.rowCount = MOST_ROWS;
+  for (let row = 2; row < 258; row++) native.cellData[row] = { 0: { v: "My notes" } };
+  native.mergeData = [{ startRow: 258, endRow: 8191, startColumn: 1, endColumn: 1 }];
+  await reopen(snapshot, async (api, workbook) => {
+    const sheet = workbook.getSheets()[0];
+    const ranges = t.mock.method(Object.getPrototypeOf(sheet) as typeof sheet, "getRange");
+    assert.equal(await updateChecklist(api, workbook, [checklistHeaders, first, second]), true);
+    assert.ok(ranges.mock.callCount() < 48, "lookups stay bounded independently of the 8,190 occupied or merged rows");
+    assert.deepEqual(sheet.getRange("A8193:C8193").getValues(), [second]);
+    assert.equal(sheet.getRange("A258").getValue(), "My notes");
+    assert.equal(sheet.getRange("B8192").isPartOfMerge(), true);
+    ranges.mock.restore();
+  });
+  native.cellData[MOST_ROWS - 1] = { 0: { v: "Last note" } };
+  await reopen(snapshot, async (api, workbook) => {
+    const sheet = workbook.getSheets()[0];
+    const ranges = t.mock.method(Object.getPrototypeOf(sheet) as typeof sheet, "getRange");
+    const edit = await recorded(api, () => updateChecklist(api, workbook, [checklistHeaders, second, first]));
+    assert.deepEqual([edit.result, ofUnit(edit.mutations, file.id)], [false, []], "no room for a safe append leaves even the existing rows intact");
+    assert.ok(ranges.mock.callCount() < 48);
+    assert.deepEqual(sheet.getRange("A2:C2").getValues(), [first]);
+    assert.equal(sheet.getRange(MOST_ROWS - 1, 0, 1, 1).getValue(), "Last note");
   });
 });

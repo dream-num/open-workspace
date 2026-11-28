@@ -6,6 +6,7 @@ import { callerOf, type Caller, type Documents, type FirstDayFiles } from "@open
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { driveIdOf, placementsOf, type FilesAccess } from "./access.ts";
+import { DEFAULT_PAGE_SIZE } from "./search.ts";
 import type { FilesRepository } from "./repository.ts";
 
 export function firstDayFiles(repository: FilesRepository, documentsOf: (store: FilesRepository) => Documents, memberships?: Memberships, authorization?: Authorization): FirstDayFiles {
@@ -24,6 +25,7 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
   }
   return {
     get,
+    owners: (workspace, after = "") => repository.firstDayOwners(workspace, after, DEFAULT_PAGE_SIZE),
     async withPrivateChecklist(caller, id, commit) {
       const { context, user, workspace } = caller;
       if (!context || context.actor.id !== user || context.workspace !== workspace || context.actor.kind !== "person"

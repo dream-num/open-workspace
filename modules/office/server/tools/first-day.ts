@@ -16,7 +16,8 @@ const guideText = [
   "Open your Setup checklist sample in Sheets to see which setup steps were left for later. You can return to Setup in Admin to complete a step.",
 ].join("\n");
 
-export function firstDayTools({ files, registry, tasks, license, setup }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string; setup(): Setup | undefined }): Capability[] {
+export function firstDayTools({ files, registry, tasks, license, setup, reopen }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string; setup(): Setup | undefined;
+  reopen?: (context: ExecutionContext) => Promise<string | undefined> }): Capability[] {
   const { get, ensure } = firstDaySampleCapabilities;
   const readRows = async (context: ExecutionContext) => checklistRows(await registry.execute(setupCapabilities.get.id, {}, context) as SetupView);
   const read = async (context: ExecutionContext) => {
@@ -27,6 +28,7 @@ export function firstDayTools({ files, registry, tasks, license, setup }: { file
         if (id && (await registry.check("drive.file.read", { id }, context)).refusal) delete state[purpose];
       }
     }
+    if (state.state === "active" && state.checklist && !reopen) state.checklistUpdates = "snapshot";
     return state;
   };
   const checkCreate = async (context: ExecutionContext) => {
@@ -43,7 +45,7 @@ export function firstDayTools({ files, registry, tasks, license, setup }: { file
       const guide = { id: randomUUID(), kind: "doc" as const, name: "Getting started (sample)" };
       const checklist = { id: randomUUID(), kind: "sheet" as const, name: "Setup checklist (sample)" };
       const guideContent = await initialContent(license, guide, { text: guideText });
-      const sheetContent = await initialContent(license, checklist, { firstDayChecklist: true, rows });
+      const sheetContent = await initialContent(license, checklist, { rows, firstDayChecklist: true });
       const source = setup();
       if (!source) throw new WorkspaceError("unavailable", "The setup checklist is unavailable.");
       await files.publish(callerOf(context), { guide: { ...guide, ...guideContent }, checklist: { ...checklist, ...sheetContent } }, async () => {
@@ -67,7 +69,13 @@ export function firstDayTools({ files, registry, tasks, license, setup }: { file
     },
     async run(_input, context): Promise<FirstDaySamples> {
       const current = await read(context);
-      if (current.state !== "new") return current;
+      if (current.state !== "new") {
+        const task = current.state === "active" && current.checklist && await reopen?.(context);
+        if (!task) return current;
+        const ended = await waitForTask(tasks, task);
+        if (ended.state !== "done") throw new WorkspaceError("unavailable", "The checklist could not be refreshed. Open Setup again.");
+        return read(context);
+      }
       if (context.actor.kind !== "person" || context.setup) throw new WorkspaceError("forbidden", "Sign in as the workspace administrator to create personal first-day samples.");
       await checkCreate(context);
       await readRows(context);

@@ -74,11 +74,12 @@ export interface SetupView {
 
 /** The first-day page and programs use the actual file ids in the caller's personal Drive. */
 export type FirstDaySamples =
-  | { state: "new" | "withdrawn"; guide?: never; checklist?: never }
-  | { state: "active"; guide?: string; checklist?: string };
+  | { state: "new" | "withdrawn"; guide?: never; checklist?: never; checklistUpdates?: never }
+  | { state: "active"; guide?: string; checklist?: string; checklistUpdates?: "snapshot" };
 
 const sampleInput = { type: "object", properties: {}, additionalProperties: false } as const;
 const sampleFields = {
+  checklistUpdates: { const: "snapshot", description: "This installation can show this sheet as a snapshot only. Read admin.setup.get for current setup steps." },
   guide: { type: "string", minLength: 1, description: "The accessible getting-started document's id in personal Drive." },
   checklist: { type: "string", minLength: 1, description: "The accessible setup checklist sheet's id in personal Drive." },
 };
@@ -88,7 +89,8 @@ const withdrawnSamples = {
 const sampleView = (states: FirstDaySamples["state"][]): JsonSchema => ({
   type: "object", required: ["state"], additionalProperties: false, properties: { state: { enum: states }, ...sampleFields },
   if: { properties: { state: { enum: ["new", "withdrawn"] } } },
-  then: { properties: { guide: false, checklist: false } },
+  then: { properties: { guide: false, checklist: false, checklistUpdates: false } },
+  dependencies: { checklistUpdates: ["checklist"] },
 });
 const sampleOperation = {
   version: 1, module: "drive", execution: "inline", openWorld: false, idempotent: true,
@@ -104,7 +106,7 @@ export const firstDaySampleCapabilities = {
   },
   ensure: {
     ...sampleOperation, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, id: "drive.samples.ensure", kind: "command", effect: "write", acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }], requires: { scopes: ["write"] },
-    description: "Makes the caller's getting-started document and setup checklist in personal Drive once, using only setup steps the caller can read without a model. A retry recovers the same set. Withdrawn samples stay withdrawn.",
+    description: "Makes the caller's getting-started document and setup checklist in personal Drive once, using only setup steps the caller can read without a model. A retry recovers the same set. Opening the existing set as its person also reconciles private checklist rows where the editor supports a guarded save. Withdrawn samples stay withdrawn.",
     output: sampleView(["active", "withdrawn"]),
   },
   remove: {

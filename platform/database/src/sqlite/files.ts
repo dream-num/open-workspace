@@ -37,6 +37,12 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     WHERE file_contents.workspace_id = excluded.workspace_id
   `);
   const files = repositoryOf<FilesRepository>(database, {
+    firstDayOwners(workspace, after, limit) {
+      return (database.prepare(`SELECT f.user_id FROM drive_first_day_files f
+        WHERE f.workspace_id = ? AND f.user_id > ? AND NOT EXISTS (
+          SELECT 1 FROM drive_first_day_withdrawals w WHERE w.workspace_id = f.workspace_id AND w.user_id = f.user_id)
+        ORDER BY f.user_id LIMIT ?`).all(workspace, after, limit) as { user_id: string }[]).map(row => row.user_id);
+    },
     firstDayWithdrawn(workspace, user) {
       return !!database.prepare("SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = ? AND user_id = ?").get(workspace, user);
     },

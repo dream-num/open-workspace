@@ -25,7 +25,7 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 - The collaboration service and the one write path
 - Covers, import and export, including permission-checked document exports into Drive
 
-The first-day checklist stores its editable setup rows in the original native workbook. Office binds its named header, worksheet and managed cells at creation. A refresh clears stale rows and skips occupied cells below the list. Ordinary copies and unmarked workbooks keep their own contents.
+The first-day checklist stores its editable setup rows in the original native workbook. Office binds its named header, worksheet and managed cells at creation. A refresh clears stale rows, skips nearby occupied cells and can append below large occupied or merged blocks. If a structural edit makes row ownership ambiguous, or no safe space remains below a dense block, refresh suspends without changing the workbook. Ordinary copies and unmarked workbooks keep their own contents.
 
 ## Offers to others
 

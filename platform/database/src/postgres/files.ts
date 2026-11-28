@@ -27,6 +27,12 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
 /** Only a checklist commit also holds the stores behind the registered setup probes, in the standard lock order. */
 function catalog(database: PostgresDatabase, reads: string[]): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
+    async firstDayOwners(on, workspace, after, limit) {
+      return (await on.query<{ user_id: string }>(`SELECT f.user_id FROM drive_first_day_files f
+        WHERE f.workspace_id = $1 AND f.user_id > $2 AND NOT EXISTS (
+          SELECT 1 FROM drive_first_day_withdrawals w WHERE w.workspace_id = f.workspace_id AND w.user_id = f.user_id)
+        ORDER BY f.user_id LIMIT $3`, [workspace, after, limit])).rows.map(row => row.user_id);
+    },
     async firstDayWithdrawn(on, workspace, user) {
       return !!(await on.query("SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rowCount;
     },

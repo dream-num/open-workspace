@@ -25,6 +25,10 @@ function PersonalSamples() {
       if (current) {
         const result = await callCapability<FirstDaySamples>(samples.get.id, {});
         if (current) setView(result);
+        if (current && result.state === "active" && result.checklist && !result.checklistUpdates) {
+          const refreshed = await callCapability<FirstDaySamples>(samples.ensure.id, {});
+          if (current) setView(refreshed);
+        }
       }
     }
     load().catch(failure => {
@@ -49,6 +53,7 @@ function PersonalSamples() {
   if (!view && !error) return null;
   return <section aria-label={t("drive.setup.samples")}>
     <h2>{t("drive.setup.samples")}</h2>
+    {view?.checklistUpdates === "snapshot" && <p>{t("drive.setup.sampleSnapshot")}</p>}
     {error && <p role="alert" className="setup-error">{t(error)}</p>}
     <div className="setup-actions">
       {!view && <button onClick={() => { setError(""); setAttempt(value => value + 1); }}>{t("workspace.tryAgain")}</button>}

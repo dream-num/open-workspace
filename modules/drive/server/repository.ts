@@ -74,6 +74,7 @@ export interface StoredDraft {
 export interface FirstDayPair { guide: string; checklist: string }
 
 export interface FilesRepository {
+  firstDayOwners(workspace: string, after: string, limit: number): Promise<string[]>;
   firstDayWithdrawn(workspace: string, user: string): Promise<boolean>;
   withdrawFirstDay(workspace: string, user: string): Promise<void>;
   firstDayPair(workspace: string, user: string): Promise<FirstDayPair | undefined>;

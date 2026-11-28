@@ -5,6 +5,7 @@ export default {
   "drive.setup.samplesCreate": "Create sample files",
   "drive.setup.samplesCreating": "Creating files…",
   "drive.setup.sampleGuide": "Getting-started document",
+  "drive.setup.sampleSnapshot": "This checklist is a snapshot. Open Setup in Admin for the current steps.",
   "drive.setup.sampleChecklist": "Setup checklist sheet",
   "drive.setup.samplesRemove": "Move samples to Trash",
   "drive.setup.samplesRemoved": "Samples removed from setup. You can restore trashed files in Drive.",

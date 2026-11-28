@@ -36,6 +36,11 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   };
   const store: FilesRepository = {
     readOnly: options.readOnly,
+    async firstDayOwners(workspace, after, limit) {
+      return [...firstDayPairs.keys()].filter(key => !firstDayWithdrawals.has(key))
+        .map(key => JSON.parse(key) as [string, string]).filter(([org, user]) => org === workspace && user > after)
+        .map(([, user]) => user).sort().slice(0, limit);
+    },
     async firstDayWithdrawn(workspace, user) {
       return firstDayWithdrawals.has(pairKey(workspace, user));
     },

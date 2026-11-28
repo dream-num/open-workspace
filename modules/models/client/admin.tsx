@@ -9,5 +9,13 @@ registerMessages("models", { "en-US": () => import("./messages"), "zh-CN": () =>
  * console keeps its generative AI settings (docs/design/models.md, section 6). One page, with a tab for each part.
  */
 export const modelsPages: AdminPage[] = [
-  { id: "models.ai", section: "apps", name: "AI models", messages: "models", order: 30, Page: lazy(() => import("./Models")) },
+  {
+    id: "models.ai", section: "apps", name: "AI models", messages: "models", order: 30, Page: lazy(() => import("./Models")),
+    // The first set-up's models steps (FR1), drawn by the set-up pages beside this page's tabs.
+    setup: [
+      { step: "models.connection", Step: lazy(() => import("./Setup").then((module) => ({ default: module.Connection }))) },
+      { step: "models.speech", Step: lazy(() => import("./Setup").then((module) => ({ default: module.Speech }))) },
+      { step: "models.features", Step: lazy(() => import("./Setup").then((module) => ({ default: module.Features }))) },
+    ],
+  },
 ];

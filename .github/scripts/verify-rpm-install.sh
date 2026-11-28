@@ -38,7 +38,7 @@ for attempt in {1..90}; do
   if remote true 2>/dev/null; then break; fi
   sleep 2
 done
-remote 'cloud-init status --wait && rpm --query fedora-release && test "$(ps -p 1 -o comm=)" = systemd && test "$(getenforce)" = Enforcing'
+remote 'cloud-init status --wait && . /etc/os-release && echo "$PRETTY_NAME" && test "$ID" = fedora && test "$VERSION_ID" = 44 && test "$(ps -p 1 -o comm=)" = systemd && test "$(getenforce)" = Enforcing'
 remote 'sudo dnf -y --setopt=install_weak_deps=False install rpm-build cpio tar gzip'
 tar -C "$node_root" -czf - bin/node lib/node_modules/npm LICENSE | remote 'mkdir node24 && tar -xzC node24'
 tar -C "$GITHUB_WORKSPACE/apps/server" -czf - native | remote 'tar -xz'

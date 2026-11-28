@@ -141,3 +141,39 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await ada.setViewportSize({ width: 1440, height: 900 });
   });
 }
+
+test("BRG-010 and BRG-015: forward one private message with a note, preview it and open its source only as a reader", async () => {
+  const [, ada, grace] = accounts;
+  const own = await call<Conversation>(ada, "chat.conversation.self", {});
+  const text = `Source for forwarding ${Date.now()}`;
+  const sent = await call<Message>(ada, "chat.message.send", { conversation: own.id, text });
+  await visit(ada, `#/chat/c/${encodeURIComponent(own.id)}?message=${encodeURIComponent(sent.id)}`);
+  const source = message(timeline(ada), text);
+  await source.hover();
+  await source.getByRole("button", { name: "Forward", exact: true }).click();
+  const dialog = ada.getByRole("dialog", { name: "Forward", exact: true });
+  const picker = dialog.getByRole("combobox", { name: "Recipients" });
+  await picker.click();
+  await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
+  await picker.fill("Grace Hopper");
+  await dialog.getByRole("option").filter({ hasText: "Grace Hopper" }).first().click();
+  const note = `Please look at these numbers ${sent.id}`;
+  await dialog.getByRole("textbox", { name: "Add a note (optional)" }).fill(note);
+  await dialog.getByRole("button", { name: "Preview forward" }).click();
+  const colleague = dialog.getByRole("region", { name: "Grace Hopper" });
+  await expect(colleague).toContainText(note);
+  await expect(colleague).toContainText(text);
+  await dialog.getByRole("button", { name: "Send forward" }).click();
+  await expect(colleague.getByRole("status")).toHaveText("Delivered");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  const selfCopy = message(timeline(ada), note);
+  await expect(selfCopy).toContainText("Forwarded from");
+  await expect(selfCopy.getByRole("link", { name: "Open original message" })).toHaveAttribute("href", new RegExp(encodeURIComponent(sent.id)));
+  const rooms = await call<(Conversation & { people: { name: string }[] })[]>(grace, "chat.conversation.list", {});
+  const direct = rooms.find(room => room.kind === "direct" && room.people.some(person => person.name === "Ada Lovelace"))!;
+  await visit(grace, `#/chat/c/${encodeURIComponent(direct.id)}`);
+  const received = message(timeline(grace), note);
+  await expect(received).toContainText(text);
+  await expect(received).toContainText("Forwarded from");
+  await expect(received.getByRole("link", { name: "Open original message" })).toHaveCount(0);
+});

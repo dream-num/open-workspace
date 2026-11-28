@@ -1,6 +1,8 @@
 name: Install the npm server
 on:
   workflow_dispatch:
+  release:
+    types: [published]
   pull_request:
     paths:
       - "apps/server/**"
@@ -141,3 +143,20 @@ jobs:
           node verify-service.mjs
           # The installation and service checks each claim the first administrator in a fresh database.
           WORKSPACE_DATABASE=postgres WORKSPACE_DATABASE_URL=postgres://workspace:workspace@postgres/postgres node verify-service.mjs
+
+  release:
+    if: github.event_name == 'release'
+    needs: install
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+      - name: Attach the qualified npm server tarball to the release
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$TAG" ./open-workspace-server-*.tgz
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}

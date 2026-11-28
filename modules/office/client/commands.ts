@@ -18,8 +18,9 @@ export function commandBridge(univer: Univer): CommandBridge {
  * Native editor text follows the mounting client's requested language where the complete pinned packs are available.
  * The workspace language picker independently checks its own reviewed application messages (decision 0009).
  */
-export type PackLanguage = "en-US" | "zh-CN" | "ja-JP";
-export const packLanguage = (locale: Locale): PackLanguage => locale === "zh-CN" || locale === "ja-JP" ? locale : "en-US";
+const nativePacks = ["en-US", "zh-CN", "ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES"] as const;
+export type PackLanguage = typeof nativePacks[number];
+export const packLanguage = (locale: Locale): PackLanguage => nativePacks.find(tag => tag === locale) ?? "en-US";
 
 /** The SDK's name for a language: its tag without the hyphen, "zh-CN" as `zhCN`. */
 export function univerLocale(locale: Locale): LocaleType {

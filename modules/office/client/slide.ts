@@ -82,6 +82,42 @@ const localePacks = {
     import("@univerjs-pro/slides-table-ui/locale/ja-JP"), import("@univerjs-pro/slides-thread-comment-ui/locale/ja-JP"),
     import("@univerjs-pro/slides-print/locale/ja-JP"),
   ]),
+  "zh-TW": () => Promise.all([
+    import("@univerjs/design/locale/zh-TW"), import("@univerjs/ui/locale/zh-TW"), import("@univerjs/docs-ui/locale/zh-TW"),
+    import("@univerjs/drawing-ui/locale/zh-TW"), import("@univerjs/thread-comment-ui/locale/zh-TW"),
+    import("@univerjs-pro/slides/locale/zh-TW"), import("@univerjs-pro/slides-ui/locale/zh-TW"),
+    import("@univerjs-pro/chart-ui/locale/zh-TW"), import("@univerjs-pro/engine-chart/locale/zh-TW"),
+    import("@univerjs-pro/shape-editor-ui/locale/zh-TW"), import("@univerjs-pro/slides-chart-ui/locale/zh-TW"),
+    import("@univerjs-pro/slides-table-ui/locale/zh-TW"), import("@univerjs-pro/slides-thread-comment-ui/locale/zh-TW"),
+    import("@univerjs-pro/slides-print/locale/zh-TW"),
+  ]),
+  "ko-KR": () => Promise.all([
+    import("@univerjs/design/locale/ko-KR"), import("@univerjs/ui/locale/ko-KR"), import("@univerjs/docs-ui/locale/ko-KR"),
+    import("@univerjs/drawing-ui/locale/ko-KR"), import("@univerjs/thread-comment-ui/locale/ko-KR"),
+    import("@univerjs-pro/slides/locale/ko-KR"), import("@univerjs-pro/slides-ui/locale/ko-KR"),
+    import("@univerjs-pro/chart-ui/locale/ko-KR"), import("@univerjs-pro/engine-chart/locale/ko-KR"),
+    import("@univerjs-pro/shape-editor-ui/locale/ko-KR"), import("@univerjs-pro/slides-chart-ui/locale/ko-KR"),
+    import("@univerjs-pro/slides-table-ui/locale/ko-KR"), import("@univerjs-pro/slides-thread-comment-ui/locale/ko-KR"),
+    import("@univerjs-pro/slides-print/locale/ko-KR"),
+  ]),
+  "fr-FR": () => Promise.all([
+    import("@univerjs/design/locale/fr-FR"), import("@univerjs/ui/locale/fr-FR"), import("@univerjs/docs-ui/locale/fr-FR"),
+    import("@univerjs/drawing-ui/locale/fr-FR"), import("@univerjs/thread-comment-ui/locale/fr-FR"),
+    import("@univerjs-pro/slides/locale/fr-FR"), import("@univerjs-pro/slides-ui/locale/fr-FR"),
+    import("@univerjs-pro/chart-ui/locale/fr-FR"), import("@univerjs-pro/engine-chart/locale/fr-FR"),
+    import("@univerjs-pro/shape-editor-ui/locale/fr-FR"), import("@univerjs-pro/slides-chart-ui/locale/fr-FR"),
+    import("@univerjs-pro/slides-table-ui/locale/fr-FR"), import("@univerjs-pro/slides-thread-comment-ui/locale/fr-FR"),
+    import("@univerjs-pro/slides-print/locale/fr-FR"),
+  ]),
+  "es-ES": () => Promise.all([
+    import("@univerjs/design/locale/es-ES"), import("@univerjs/ui/locale/es-ES"), import("@univerjs/docs-ui/locale/es-ES"),
+    import("@univerjs/drawing-ui/locale/es-ES"), import("@univerjs/thread-comment-ui/locale/es-ES"),
+    import("@univerjs-pro/slides/locale/es-ES"), import("@univerjs-pro/slides-ui/locale/es-ES"),
+    import("@univerjs-pro/chart-ui/locale/es-ES"), import("@univerjs-pro/engine-chart/locale/es-ES"),
+    import("@univerjs-pro/shape-editor-ui/locale/es-ES"), import("@univerjs-pro/slides-chart-ui/locale/es-ES"),
+    import("@univerjs-pro/slides-table-ui/locale/es-ES"), import("@univerjs-pro/slides-thread-comment-ui/locale/es-ES"),
+    import("@univerjs-pro/slides-print/locale/es-ES"),
+  ]),
 };
 
 export { SlidePageLayoutTypeEnum };

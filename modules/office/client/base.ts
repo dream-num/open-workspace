@@ -41,6 +41,26 @@ const localePacks = {
     import("@univerjs-pro/bases/locale/ja-JP"), import("@univerjs-pro/bases-ui/locale/ja-JP"), import("@univerjs-pro/bases-dashboard-ui/locale/ja-JP"),
     import("@univerjs/thread-comment-ui/locale/ja-JP"), import("@univerjs-pro/bases-thread-comment-ui/locale/ja-JP"),
   ]),
+  "zh-TW": () => Promise.all([
+    import("@univerjs/design/locale/zh-TW"), import("@univerjs/ui/locale/zh-TW"), import("@univerjs/engine-formula/locale/zh-TW"),
+    import("@univerjs-pro/bases/locale/zh-TW"), import("@univerjs-pro/bases-ui/locale/zh-TW"), import("@univerjs-pro/bases-dashboard-ui/locale/zh-TW"),
+    import("@univerjs/thread-comment-ui/locale/zh-TW"), import("@univerjs-pro/bases-thread-comment-ui/locale/zh-TW"),
+  ]),
+  "ko-KR": () => Promise.all([
+    import("@univerjs/design/locale/ko-KR"), import("@univerjs/ui/locale/ko-KR"), import("@univerjs/engine-formula/locale/ko-KR"),
+    import("@univerjs-pro/bases/locale/ko-KR"), import("@univerjs-pro/bases-ui/locale/ko-KR"), import("@univerjs-pro/bases-dashboard-ui/locale/ko-KR"),
+    import("@univerjs/thread-comment-ui/locale/ko-KR"), import("@univerjs-pro/bases-thread-comment-ui/locale/ko-KR"),
+  ]),
+  "fr-FR": () => Promise.all([
+    import("@univerjs/design/locale/fr-FR"), import("@univerjs/ui/locale/fr-FR"), import("@univerjs/engine-formula/locale/fr-FR"),
+    import("@univerjs-pro/bases/locale/fr-FR"), import("@univerjs-pro/bases-ui/locale/fr-FR"), import("@univerjs-pro/bases-dashboard-ui/locale/fr-FR"),
+    import("@univerjs/thread-comment-ui/locale/fr-FR"), import("@univerjs-pro/bases-thread-comment-ui/locale/fr-FR"),
+  ]),
+  "es-ES": () => Promise.all([
+    import("@univerjs/design/locale/es-ES"), import("@univerjs/ui/locale/es-ES"), import("@univerjs/engine-formula/locale/es-ES"),
+    import("@univerjs-pro/bases/locale/es-ES"), import("@univerjs-pro/bases-ui/locale/es-ES"), import("@univerjs-pro/bases-dashboard-ui/locale/es-ES"),
+    import("@univerjs/thread-comment-ui/locale/es-ES"), import("@univerjs-pro/bases-thread-comment-ui/locale/es-ES"),
+  ]),
 };
 
 export type BaseSession = EditorSession;

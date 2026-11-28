@@ -45,14 +45,60 @@ const historyStyles: Record<string, () => Promise<unknown>> = {
 
 type Pack = () => Promise<{ default: object }>;
 const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
-  sheet: { "en-US": () => import("@univerjs-pro/sheets-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/sheets-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/sheets-history-ui/locale/ja-JP") },
-  doc: { "en-US": () => import("@univerjs-pro/docs-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/docs-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/docs-history-ui/locale/ja-JP") },
-  slide: { "en-US": () => import("@univerjs-pro/slides-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/slides-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/slides-history-ui/locale/ja-JP") },
-  base: { "en-US": () => import("@univerjs-pro/bases-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/bases-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/bases-history-ui/locale/ja-JP") },
-  board: { "en-US": () => import("@univerjs-pro/boards-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/boards-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/boards-history-ui/locale/ja-JP") },
+  sheet: {
+    "en-US": () => import("@univerjs-pro/sheets-history-ui/locale/en-US"),
+    "zh-CN": () => import("@univerjs-pro/sheets-history-ui/locale/zh-CN"),
+    "ja-JP": () => import("@univerjs-pro/sheets-history-ui/locale/ja-JP"),
+    "zh-TW": () => import("@univerjs-pro/sheets-history-ui/locale/zh-TW"),
+    "ko-KR": () => import("@univerjs-pro/sheets-history-ui/locale/ko-KR"),
+    "fr-FR": () => import("@univerjs-pro/sheets-history-ui/locale/fr-FR"),
+    "es-ES": () => import("@univerjs-pro/sheets-history-ui/locale/es-ES"),
+  },
+  doc: {
+    "en-US": () => import("@univerjs-pro/docs-history-ui/locale/en-US"),
+    "zh-CN": () => import("@univerjs-pro/docs-history-ui/locale/zh-CN"),
+    "ja-JP": () => import("@univerjs-pro/docs-history-ui/locale/ja-JP"),
+    "zh-TW": () => import("@univerjs-pro/docs-history-ui/locale/zh-TW"),
+    "ko-KR": () => import("@univerjs-pro/docs-history-ui/locale/ko-KR"),
+    "fr-FR": () => import("@univerjs-pro/docs-history-ui/locale/fr-FR"),
+    "es-ES": () => import("@univerjs-pro/docs-history-ui/locale/es-ES"),
+  },
+  slide: {
+    "en-US": () => import("@univerjs-pro/slides-history-ui/locale/en-US"),
+    "zh-CN": () => import("@univerjs-pro/slides-history-ui/locale/zh-CN"),
+    "ja-JP": () => import("@univerjs-pro/slides-history-ui/locale/ja-JP"),
+    "zh-TW": () => import("@univerjs-pro/slides-history-ui/locale/zh-TW"),
+    "ko-KR": () => import("@univerjs-pro/slides-history-ui/locale/ko-KR"),
+    "fr-FR": () => import("@univerjs-pro/slides-history-ui/locale/fr-FR"),
+    "es-ES": () => import("@univerjs-pro/slides-history-ui/locale/es-ES"),
+  },
+  base: {
+    "en-US": () => import("@univerjs-pro/bases-history-ui/locale/en-US"),
+    "zh-CN": () => import("@univerjs-pro/bases-history-ui/locale/zh-CN"),
+    "ja-JP": () => import("@univerjs-pro/bases-history-ui/locale/ja-JP"),
+    "zh-TW": () => import("@univerjs-pro/bases-history-ui/locale/zh-TW"),
+    "ko-KR": () => import("@univerjs-pro/bases-history-ui/locale/ko-KR"),
+    "fr-FR": () => import("@univerjs-pro/bases-history-ui/locale/fr-FR"),
+    "es-ES": () => import("@univerjs-pro/bases-history-ui/locale/es-ES"),
+  },
+  board: {
+    "en-US": () => import("@univerjs-pro/boards-history-ui/locale/en-US"),
+    "zh-CN": () => import("@univerjs-pro/boards-history-ui/locale/zh-CN"),
+    "ja-JP": () => import("@univerjs-pro/boards-history-ui/locale/ja-JP"),
+    "zh-TW": () => import("@univerjs-pro/boards-history-ui/locale/zh-TW"),
+    "ko-KR": () => import("@univerjs-pro/boards-history-ui/locale/ko-KR"),
+    "fr-FR": () => import("@univerjs-pro/boards-history-ui/locale/fr-FR"),
+    "es-ES": () => import("@univerjs-pro/boards-history-ui/locale/es-ES"),
+  },
 };
 const clientTexts: Record<PackLanguage, Pack> = {
-  "en-US": () => import("@univerjs-pro/collaboration-client-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/collaboration-client-ui/locale/ja-JP"),
+  "en-US": () => import("@univerjs-pro/collaboration-client-ui/locale/en-US"),
+  "zh-CN": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-CN"),
+  "ja-JP": () => import("@univerjs-pro/collaboration-client-ui/locale/ja-JP"),
+  "zh-TW": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-TW"),
+  "ko-KR": () => import("@univerjs-pro/collaboration-client-ui/locale/ko-KR"),
+  "fr-FR": () => import("@univerjs-pro/collaboration-client-ui/locale/fr-FR"),
+  "es-ES": () => import("@univerjs-pro/collaboration-client-ui/locale/es-ES"),
 };
 
 /** The texts of the collaboration client and of the product's history, in the editor's language. */

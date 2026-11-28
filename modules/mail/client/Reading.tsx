@@ -75,9 +75,13 @@ export function HtmlBody({ html, remote, inline = {}, label, onRemote }: {
 function PlainBody({ text }: { text: string }) {
   return <div className="ml-body-text">{text.split(/^(https?:\/\/[^\s<>"']+)$/gim).map((part, index) => {
     if (index % 2 === 0) return part;
-    const url = URL.parse(part);
-    if (!url || url.username || url.password) return part;
-    return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{part}</a>;
+    try {
+      const url = new URL(part);
+      if (url.username || url.password) return part;
+      return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{part}</a>;
+    } catch {
+      return part;
+    }
   })}</div>;
 }
 

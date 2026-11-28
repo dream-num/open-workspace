@@ -25,6 +25,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
+import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet } from "./sheet-selection.ts";
 import { selectedDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
@@ -929,8 +930,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
-      if ([input.sheetAction, input.docAction, input.chatAction, input.mailAction].filter(Boolean).length > 1) throw new WorkspaceError("invalid_input", "Choose one assistant shortcut.");
+      if ([input.slideAction, input.sheetAction, input.docAction, input.chatAction, input.mailAction].filter(Boolean).length > 1) throw new WorkspaceError("invalid_input", "Choose one assistant shortcut.");
       let bounded: Live["bounded"];
+      if (input.slideAction) bounded = selectedSlide(resolved);
       if (input.sheetAction) bounded = selectedSheet(input.sheetAction, resolved);
       if (input.docAction) bounded = selectedDocument(resolved);
       if (input.chatAction) bounded = chatConversation(resolved);

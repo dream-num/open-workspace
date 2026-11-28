@@ -258,7 +258,7 @@ test("in a sheet Copilot sees the file and the selection, and its reads and writ
 });
 
 async function officeModelContext() {
-  const requests: { messages: { role: string; content: string }[] }[] =
+  const requests: { tools: string[]; messages: { role: string; content: string }[] }[] =
     await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
   const first = requests.find(entry => entry.messages?.some(message => message.role === "user"))!;
   const context = first.messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
@@ -286,7 +286,9 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
     await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
     await expect(side.locator(".cp-text")).toHaveText(result);
     const { requests, first, context } = await officeModelContext();
-    expect(context).toMatchObject({ provider: `office.${kind}`, readOnDemand: [{ tool: read, input: { id: file.id } }] });
+    const reads = [{ tool: read, input: { id: file.id } }, ...(kind === "slide" && context.selection?.slide
+      ? [{ tool: read, input: { id: file.id, slideId: context.selection.slide } }] : [])];
+    expect(context).toMatchObject({ provider: `office.${kind}`, readOnDemand: reads });
     expect(JSON.stringify(first.messages)).not.toContain(original);
     expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(original)))).toBe(true);
     if (kind === "doc") expect(await ok(request)("office.doc.read", { id: file.id })).toContain(original + "\n" + result);
@@ -420,6 +422,45 @@ test("an older Docs suggestion cannot replace the newer document and the selecti
     data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "copilot_run_start", arguments: invalid } },
   });
   expect((await answer.json()).result.isError).toBe(true);
+});
+
+test("the Slides shortcut summarizes the active native slide without reading or editing its neighbors", async ({ page, request }) => {
+  const { id } = await tool(request, "office_document_create", { kind: "slide", name: "Project milestones" });
+  const added = await tool(request, "office_slide_add", { id, slides: [
+    { layout: "title", title: "Approved launch", notes: "Release on Friday afternoon." },
+    { layout: "title", title: "Budget review", notes: "Confidential reserve figure." },
+  ] });
+  await page.goto(`/#/file/${id}`);
+  await saved(page);
+  const resolved = page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok());
+  const side = await openPanel(page);
+  const { selection } = await (await resolved).json();
+  const selected = added.slides.find((slide: { id: string }) => slide.id === selection.slide);
+  const neighbor = added.slides.find((slide: { id: string }) => slide.id !== selection.slide);
+  expect(selected).toBeDefined();
+  const read = { id, slideId: selected.id };
+  await script([
+    { toolCalls: [{ name: "office_slide_read", arguments: { id } }] },
+    { toolCalls: [{ name: "office_slide_read", arguments: { id, slideId: neighbor.id } }] },
+    { toolCalls: [{ name: "office_slide_change", arguments: { id, slide: selected.id, change: "set_title", text: "Unrequested edit" } }] },
+    { toolCalls: [{ name: "office_slide_read", arguments: read }] },
+    { text: "The selected milestone is summarized." },
+  ]);
+  await side.getByRole("listitem").filter({ hasText: "Summarize this slide" }).click();
+  await expect(side.locator(".cp-text")).toHaveText("The selected milestone is summarized.");
+  const { requests, first } = await officeModelContext();
+  expect(first.tools).toEqual(["office_slide_read"]);
+  const replies = requests.at(-1)!.messages.filter((message: { role: string }) => message.role === "tool");
+  expect(replies.filter((message: { content: string }) => message.content.includes("only the selected slide"))).toHaveLength(2);
+  const wire = JSON.stringify(requests);
+  expect(wire).toContain(selected.notes);
+  expect(wire).not.toContain(neighbor.notes);
+  expect(wire).not.toContain(neighbor.elements[0].text);
+  expect((await tool(request, "office_slide_read", { id })).slides).toEqual(added.slides);
+  await tool(request, "office_slide_change", { id, change: "move", slide: selected.id, to: selected.number === 1 ? 2 : 1 });
+  expect((await ok(request)("office.slide.read", read)).slides).toEqual([expect.objectContaining({ id: selected.id, notes: selected.notes })]);
+  await tool(request, "office_slide_change", { id, change: "delete", slide: selected.id });
+  expect((await capability(request, "office.slide.read", read)).status).toBeGreaterThanOrEqual(400);
 });
 
 test("a request to rewrite this slide keeps the other slide intact (COP-03, COP-09)", async ({ page, request }) => {

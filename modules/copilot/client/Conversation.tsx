@@ -178,6 +178,10 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
     return view?.canDraftReply ? ["summarizeConversation", "draftReply"] : ["summarizeConversation"];
   }
+  if (resolved?.sight === "content" && resolved.providerId === providerId("office", "slide") &&
+      resolved.contentRefs.some(ref => ref.capability === capability("office.slide.read") && typeof ref.input.slideId === "string")) {
+    return ["summarizeSlide", "summarizeFile", "whatCanYouDo"];
+  }
   if (resolved?.sight === "content" && resolved.providerId.endsWith(".sheet")) return ["summarizeSheet", "totalRow", "explainSelection"];
   if (resolved?.sight === "content" || resolved?.sight === "file") return ["summarizeFile", "whatCanYouDo"];
   return ["whatCanYouDo", "recentFiles", "newSheet"];

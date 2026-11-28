@@ -1,7 +1,7 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { usedSkillSchema } from "@open-workspace/core/skills";
 import { contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
-import { INSTRUCTIONS_MAX, chatActions, docActions, mailActions, sheetActions, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput, type StartRun } from "@open-workspace/copilot-contracts";
+import { INSTRUCTIONS_MAX, chatActions, docActions, mailActions, sheetActions, slideActions, profileItems, promptInputs, runStates, stepOutcomes, type PromptInput, type StartRun } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { WeekDay } from "@open-workspace/core/localization";
 import type { ModelService } from "@open-workspace/server-core/models";
@@ -222,6 +222,7 @@ export function copilotCapabilities({ runs, contexts, profiles, models, readAlou
           input: promptInput,
           session: { type: "string", maxLength: 100, description: "The conversation to continue, as an earlier run answered. An id the caller has no conversation by starts a new one under it, as an AG-UI thread does; left out, a new conversation starts." },
           context: contextEnvelopeSchema,
+          slideAction: { type: "string", enum: [...slideActions], description: "Summarize only the active slide and its speaker notes by native ID. The deck and all changes are excluded." },
           sheetAction: { type: "string", enum: [...sheetActions], description: "Read only the active worksheet or selected cells. Workbook inventory and changes are excluded." },
           docAction: { type: "string", enum: [...docActions], description: "Read only the chosen native document range to summarize it or propose replacement text. These actions cannot edit any file." },
           chatAction: { type: "string", enum: [...chatActions], description: "Read only the selected unencrypted Chat conversation or thread to summarize it or suggest a reply for personal review. No message is posted." },

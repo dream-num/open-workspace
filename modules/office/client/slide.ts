@@ -267,7 +267,10 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         return {
           providerId: providerId("office", "slide"),
           ...(active ? { selection: { slide: active.getId() } } : {}),
-          contentRefs: [capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation")],
+          contentRefs: [
+            capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation"),
+            ...(active ? [capability("office.slide.read", { id: file.id, slideId: active.getId() }, "The active slide and its speaker notes")] : []),
+          ],
         };
       },
       save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,

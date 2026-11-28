@@ -48,6 +48,8 @@ The workspace's panel is 412px wide in all three editors, as Gemini's is in the 
 
 Narrow windows follow the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)); Google's editors have no page for a phone browser.
 
+OWS uses the existing Slides suggestion list for **Summarize this slide**. The action reads the selected slide and its speaker notes. The presentation-wide option stays available alongside it. Google documents presentation summaries and suggested prompts in its desktop side panel. [Google Slides help](https://support.google.com/docs/answer/14355071?co=GENIE.Platform%3DDesktop)
+
 ## Shared Copilot layout (C1, measured on 2026-11-22)
 
 At 1440×900, light theme. Where a value is Gemini's, it is the measure above; where Gemini's side panel is not measured, the value is chosen and says so.

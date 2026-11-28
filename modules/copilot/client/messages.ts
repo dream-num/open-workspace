@@ -91,6 +91,7 @@ export default {
   "copilot.sight.none": "Copilot doesn't see this page",
   "copilot.suggest.summarizeConversation": "Summarize this email conversation",
   "copilot.suggest.draftReply": "Prepare a reply in Drafts for me to review",
+  "copilot.suggest.summarizeSlide": "Summarize this slide",
   "copilot.suggest.summarizeSheet": "Summarize this sheet",
   "copilot.suggest.totalRow": "Add a total row below the data",
   "copilot.suggest.explainSelection": "Explain the selected cells",

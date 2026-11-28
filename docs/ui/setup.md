@@ -12,6 +12,7 @@ SET-027 gives first-run pages their own design. Google Workspace has no self-hos
 | A step | `--ow-color-surface`, 32px padding, radius 28px, 16px between parts; heading 28/36 regular in the display font; lead 16/24 in the variant color | 24px × 16px padding, radius 16px |
 | Fields | The sign-in page's outlined field: 52px high, radius 4px, 16/24 ([sign-in.md](sign-in.md)); a select of the same height | The same, full width |
 | Browser's proposals | Language, formats and time zone in three boxes, 8px × 12px, outlined in `--ow-color-outline-variant`, radius 8px; a 12/16 note under them | One under the other |
+| Camera and microphone notice (NIT-04) | On the LAN HTTP page, Chrome 158 measured the note at 560 × 32px, with 12px text and 16px line height. The browser removes the notice on trusted HTTPS and loopback. | 358 × 32px at 390 × 844, with the same two lines and no horizontal overflow |
 | Buttons | 40px high, radius 20px, 14/20 medium, 24px side padding; the main one filled `--ow-color-primary`, others outlined; at the end of the row | The same, wrapping |
 | The agent's first words | 16/24 on `--ow-color-primary-container`, radius 16px, 16px × 20px padding, a letter about every 30ms | The same |
 | A folded choice | One line, 14/20, outlined, radius 16px, 12px × 16px padding, opened in place | The same |

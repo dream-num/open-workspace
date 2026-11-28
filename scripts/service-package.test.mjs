@@ -123,7 +123,8 @@ test("the installed media service opens and closes a room on a native worker", {
 test("the installed media package runs offline with its enrolled identity and stops on removal", {
   timeout: 90_000, skip: !process.env.MEDIASOUP_WORKER_BIN && "run with the optional media worker installed",
 }, async t => {
-  const options = { WORKSPACE_RTC_WORKERS: "1", WORKSPACE_RTC_LISTEN_IP: "127.0.0.1", WORKSPACE_RTC_PORTS: "40000-40199" };
+  const firstPort = 23000 + Math.floor(Math.random() * 1000);
+  const options = { WORKSPACE_RTC_WORKERS: "2", WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS: "1", WORKSPACE_RTC_LISTEN_IP: "127.0.0.1", WORKSPACE_RTC_PORTS: String(firstPort) };
   const { prefix, archive, manifest } = await installedService(t, "media", secret => ({ ...options, WORKSPACE_RTC_MEDIA_SECRET: secret }), async settings => {
     assert.ok((await mediaServiceClient(settings).call("node.describe", {})).nodeId);
   }, true);
@@ -151,6 +152,8 @@ test("the installed media package runs offline with its enrolled identity and st
     const room = { callId: "local-installation", epoch: 1 };
     assert.equal((await media.call("node.describe", {})).nodeId, membership.file.node);
     assert.ok((await media.call("room.create", { ...room, workspace: "test", operationId: "open" })).routerRtpCapabilities.codecs.length);
+    const listeners = await Promise.all(["a", "b"].map(endpointId => media.call("transport.create", { ...room, endpointId, direction: "recv", operationId: endpointId })));
+    assert.deepEqual(listeners.map(t => t.iceCandidates[0].port).sort(), [firstPort, firstPort + 1]);
     assert.deepEqual(await media.call("room.close", { ...room, operationId: "close" }), { closed: true });
     assert.equal(await runCluster(["node", "remove", membership.file.node], env, { out() {}, err() {}, fetch }), 0);
     await Promise.race([running.stopped, delay(5000, undefined, { ref: false }).then(() => assert.fail("The revoked local media service is still running"))]);

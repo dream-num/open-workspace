@@ -82,7 +82,7 @@ export async function startLocalService({ data, role, version, membership, heart
   const port = Number(file.address.split(":")[1]);
   const secret = createHmac("sha256", file.privateKey).update("Open Workspace local " + role + " RPC").digest("base64url");
   const prefix = localServices[role].prefix;
-  const allowed = role === "media" ? /^WORKSPACE_RTC_(?:WORKERS|LISTEN_IP|ANNOUNCED_ADDRESS|PORTS|EXIT_ADDRESSES|CONSUMERS_PER_WORKER)$/ :
+  const allowed = role === "media" ? /^WORKSPACE_RTC_(?:WORKERS|LISTEN_IP|ANNOUNCED_ADDRESS|PORTS|EXIT_ADDRESSES|CONSUMERS_PER_WORKER|SINGLE_ROUTER_RECEIVERS)$/ :
     /^WORKSPACE_(?:RECORDING_(?:PORTS|SEGMENT_SECONDS|SESSIONS|TRACKS)|FFMPEG|FFPROBE)$/;
   const childEnv = { HOST: "127.0.0.1", PORT: String(port), [prefix + "_SECRET"]: secret };
   for (const [key, value] of Object.entries(env)) {

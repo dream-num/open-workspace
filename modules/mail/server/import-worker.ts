@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { mailImportReasons, type MailImportReason, type MailImportState, type MailImportView } from "@open-workspace/core/mail-import";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { RetryLater } from "@open-workspace/server-core/tasks";
@@ -9,8 +10,9 @@ import { hostAllowed, type MailSettings } from "./settings.ts";
 
 export interface RemoteImport { revision: number; state: Exclude<MailImportState, "ready"> | "ending"; reason?: MailImportReason; folders?: MailImportView["folders"]; failures?: MailImportView["failures"] }
 
-export function importWorker(settings: MailSettings, credentials: MailCredentials) {
-  async function pair(record: MailImportRecord, test: boolean) {
+export function importWorker(settings: MailSettings, credentials: MailCredentials, allowImap: (context: ExecutionContext, provider: "imap") => Promise<void>) {
+  async function pair(record: MailImportRecord, context: ExecutionContext, test: boolean) {
+    await allowImap(context, "imap");
     const { workspace, sourceOwner, source, target } = record;
     const { binding, secret } = await credentials.imap(workspace, { owner: sourceOwner, address: source });
     if (binding.provider !== "imap" || binding.kind && binding.kind !== "personal" || !binding.server || typeof secret !== "string") {
@@ -61,20 +63,20 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
     return { revision: result.revision!, state: result.state, ...(folders && { folders }), ...(failures && { failures }), ...(result.reason && { reason: result.reason }) };
   }
   return {
-    async check(record: MailImportRecord) {
+    async check(record: MailImportRecord, context: ExecutionContext) {
       if (!await settings.importWorker(record.workspace)) throw new WorkspaceError("precondition_failed", "Connect the deployment's private mail import worker first.");
-      await pair(record, true);
+      await pair(record, context, true);
     },
     async cancelAttempt(record: MailImportRecord) { await request(record, "/cancel", { revision: record.revision }); },
     status: (record: MailImportRecord) => request(record, "/renew", { revision: record.revision }),
-    async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>) {
+    async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>, context: ExecutionContext) {
       const existing = await request(record, "");
       // Its private retention period can end while the workspace is offline. A new action must never recreate that archive.
       if (existing?.state === "ended") return { ...existing, revision: record.revision };
       const recovering = (action === "run" || action === "retry") && existing?.revision === record.revision && existing.state === "stopped" && existing.reason === "interrupted";
       if (!recovering && existing?.revision === record.revision && existing.state !== "ending") return existing;
       return (await request(record, recovering ? "/resume" : action === "run" || action === "retry" ? "" : "/" + action,
-        { revision: record.revision, ...(action === "run" || action === "retry" ? { ...await pair(record, false), retryOnly: action === "retry" } : {}) }))!;
+        { revision: record.revision, ...(action === "run" || action === "retry" ? { ...await pair(record, context, false), retryOnly: action === "retry" } : {}) }))!;
     },
   };
 }

@@ -46,6 +46,9 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.ok((await tool("mail_import_create", malformed)).isError);
   assert.deepEqual(await ok("mail.import.list", {}), []);
   assert.equal((await capability("mail.import.create", pair, member)).status, 403);
+  await ok("admin.setting.change", { key: "mail.connect.providers", value: ["gmail"], expectedVersion: 0 });
+  assert.equal((await capability("mail.import.create", pair, admin)).status, 403);
+  await ok("admin.setting.change", { key: "mail.connect.providers", value: ["imap"], expectedVersion: 1 });
   const created = await ok<MailImportView>("mail.import.create", pair);
   assert.deepEqual(created, { id, source, target, state: "ready", revision: 0, folders: [], failures: [] });
   assert.ok((await tool("mail_import_get", { id }, member)).isError);

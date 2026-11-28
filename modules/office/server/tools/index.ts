@@ -21,7 +21,7 @@ import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
-import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, selectedText, textOf, type DocumentRange } from "./docs.ts";
+import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
@@ -78,6 +78,12 @@ const sheetView = {
     note: { type: "string" },
   },
   required: ["sheets", "sheet", "range", "values"],
+};
+
+const documentRange = {
+  type: "object", required: ["start", "end", "revision"], additionalProperties: false,
+  description: "The editor's selection in UTF-16 offsets, start inclusive and end exclusive, in its saved revision.",
+  properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 }, revision: { type: "integer", minimum: 0 }, segment: { type: "string", description: "A header or footer id. Omit for the main body." } },
 };
 
 export const office: ServerModule = {
@@ -194,34 +200,31 @@ export const office: ServerModule = {
         ...query, id: "office.doc.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
         description: "Reads a doc or smart doc. With an editor selection, returns only its plain text at the given revision. Without one, returns the whole document, a paragraph per line, headings starting with #, and lists and tables as lines.",
-        input: { type: "object", required: ["id"], properties: { id, range: {
-          type: "object", required: ["start", "end", "revision"], additionalProperties: false,
-          description: "The editor's selection in UTF-16 offsets, start inclusive and end exclusive, in its saved revision.",
-          properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 }, revision: { type: "integer", minimum: 0 }, segment: { type: "string", description: "A header or footer id. Omit for the main body." } },
-        } } },
+        input: { type: "object", required: ["id"], properties: { id, range: documentRange } },
         output: { type: "string" },
       }, async ({ id: given, range }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
         const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
         if (range) {
-          if (range.revision !== revision) throw new WorkspaceError("precondition_failed", "The document changed. Select the passage again.");
+          requireRangeRevision(range, revision);
           return selectedText(snapshot, range);
         }
         const text = snapshot === undefined ? "" : textOf(snapshot);
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         return text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
       }),
-      capability<{ id: string; text: string; mode?: "append" | "replace" }>({
+      capability<{ id: string; text: string; mode?: "append" | "replace" | "selection"; range?: DocumentRange }>({
         ...command, id: "office.doc.write", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. Answers with the document's text afterwards.",
+        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. With an editor range, rewrites only that passage at its saved revision and returns only the replacement. Other modes answer with the whole document text.",
         input: {
           type: "object", required: ["id", "text"],
-          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace"], description: "Left out, it is append." } },
+          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace", "selection"], description: "Defaults to selection with a range, otherwise append." }, range: documentRange },
         },
         output: { type: "string" },
-      }, async ({ id: given, text: content, mode = "append" }, context) => {
-        const written = present(content);
+      }, async ({ id: given, text: content, range, mode = range ? "selection" : "append" }, context) => {
+        if ((mode === "selection") !== Boolean(range)) throw new WorkspaceError("invalid_input", "Selection mode requires a range. Other modes do not accept a range.");
+        const written = present(range ? content.replace(/\r\n?/g, "\n") : content);
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");
         const owner = callerOf(context);
         const file = await fileOf(context, given, "doc", "smartdoc");
@@ -229,6 +232,7 @@ export const office: ServerModule = {
           const { snapshot: before, revision } = await collaboration.read(owner, file.id);
           const document = openDocument(api, file.id, file.name, before);
           const { mutations } = await recorded(api, async () => {
+            if (range) return revisePassage(document, range, written, revision);
             if (mode !== "replace") return appendText(document, written);
             // The new content is made beside the document, then put in its place as one edit.
             const scratch = `${file.id}-${randomUUID()}`;
@@ -237,7 +241,7 @@ export const office: ServerModule = {
             await replaceContent(api, document, next);
           });
           const changes = ofUnit(mutations, file.id);
-          const output = textOf(document.save());
+          const output = range ? written : textOf(document.save());
           if (changes.length) await submitToolChange(collaboration, context, file.id, changes, revision, { capability: "office.doc.write", kind: file.kind }, output);
           return output;
         });
@@ -251,11 +255,12 @@ export const office: ServerModule = {
           } else {
             document = before !== undefined ? openDocument(api, file.id, file.name, before)
               : modern ? emptySmartDocument(api, file.id, file.name) : newDocument(api, file.id, file.name, undefined);
-            appendText(document, written);
+            if (range) revisePassage(document, range, written, revision);
+            else appendText(document, written);
           }
           // What is replaced is the text; what else the file carried, such as its comments, stays with it.
           const snapshot = keepResources(document.save(), before);
-          const output = textOf(snapshot);
+          const output = range ? written : textOf(snapshot);
           await documents.save(owner, file.id, { snapshot, preview: docPreview(snapshot) }, revision, async (entry) => {
             await savedResult(entry.id, output);
             await changed(context, "office.doc.write", entry, contentRevision(entry));

@@ -1,5 +1,6 @@
 import { DocumentFlavor, getBodySlice, getDocsEmptySnapshot, JSONX, LocaleType, NamedStyleType, TextX, TextXActionType, type IDocumentData } from "@univerjs/core";
 import type { FUniver } from "@univerjs/core/facade";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { ToolInputError } from "./define.ts";
 
 /*
@@ -126,7 +127,7 @@ export function textOf(snapshot: unknown) {
 export interface DocumentRange { start: number; end: number; revision: number; segment?: string }
 
 /** SDK selections address the original UTF-16 stream, before paragraph and formatting markers are removed. */
-export function selectedText(snapshot: unknown, range: DocumentRange) {
+function streamForRange(snapshot: unknown, range: DocumentRange) {
   const doc = snapshot as IDocumentData | undefined;
   const { start, end, segment } = range;
   const body = segment ? doc?.headers?.[segment]?.body ?? doc?.footers?.[segment]?.body : doc?.body;
@@ -136,7 +137,33 @@ export function selectedText(snapshot: unknown, range: DocumentRange) {
   }
   const splitsPair = (offset: number) => /[\uD800-\uDBFF]/u.test(text.charAt(offset - 1)) && /[\uDC00-\uDFFF]/u.test(text.charAt(offset));
   if (splitsPair(start) || splitsPair(end)) throw new DocError("A document range cannot split a Unicode character.");
-  return text.slice(start, end).replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "");
+  return text;
+}
+
+export function requireRangeRevision(range: DocumentRange, revision: number) {
+  if (range.revision !== revision) throw new WorkspaceError("precondition_failed", "The document changed. Select the passage again.");
+}
+
+export function selectedText(snapshot: unknown, range: DocumentRange) {
+  return streamForRange(snapshot, range).slice(range.start, range.end).replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "");
+}
+
+export function revisePassage(document: Document, range: DocumentRange, content: string, revision: number) {
+  requireRangeRevision(range, revision);
+  const stream = streamForRange(document.save(), range);
+  const old = stream.slice(range.start, range.end);
+  // The SDK's section terminator, inline objects and table boundaries carry structure beyond visible prose.
+  if (range.end > stream.length - 2 || /[\u0000-\u0008\u000a-\u000c\u000e-\u001f]/.test(old)) {
+    throw new DocError("Select editable text without an object, table boundary or document end.");
+  }
+  if (/[\u0000-\u0008\u000b-\u000c\u000e-\u001f]/.test(content) || /[\ud800-\udfff]/u.test(content)) {
+    throw new DocError("The replacement must be well-formed plain text.");
+  }
+  const selected = { startOffset: range.start, endOffset: range.end, segmentId: range.segment };
+  if (!document.deleteRange(selected) || !document.insertText(range.start, content, range.segment)) {
+    throw new DocError("The document could not apply the replacement to this passage.");
+  }
+
 }
 
 /** The few lines a file list shows of a document, as the editor gives them. */

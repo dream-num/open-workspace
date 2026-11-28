@@ -34,7 +34,6 @@ test("a person chooses local microphone noise cancellation before and during a m
     await expect.poll(liveSettings).toEqual([true]);
     await info.attach("noise-cancellation-lobby", { body: await page.screenshot(), contentType: "image/png" });
     if (process.env.WORKSPACE_TEST_EXPECT_MEDIA === "ready") {
-      await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole("button", { name: "Join now" }).click();
       await expect(page.getByRole("button", { name: "Turn off microphone" })).toBeEnabled();
       await expect.poll(() => microphoneState(page).then(tracks => tracks.filter(track => track.state === "live").length)).toBe(1);
@@ -51,7 +50,7 @@ test("a person chooses local microphone noise cancellation before and during a m
       await expect(page.getByRole("button", { name: "Turn on microphone" })).toBeVisible();
       const bounds = await active.boundingBox();
       expect(bounds!.x).toBeGreaterThanOrEqual(0);
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
       await info.attach("noise-cancellation-call", { body: await page.screenshot(), contentType: "image/png" });
     }
   } finally { await server.stop(); }

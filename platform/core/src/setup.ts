@@ -36,6 +36,8 @@ export interface SetupStepDeclaration {
   useKinds?: string[];
   /** What is absent while the step waits, said beside it when it was left for later: "Voice input waits for it." */
   meanwhile?: string;
+  /** The deployment's to decide, not an organization's: shown to the deployment's administrators alone, as a connection to models is. */
+  deployment?: true;
 }
 
 /** The ids of the steps the platform's own modules declare, for the pages that draw them and the servers that declare them. */
@@ -91,7 +93,7 @@ const stepSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, module: { type: "string" }, order: { type: "number" }, title: { type: "string" }, description: { type: "string" },
     capabilities: { type: "array", items: { type: "string" } }, after: { type: "array", items: { type: "string" } }, required: { type: "boolean" },
-    useKinds: { type: "array", items: { type: "string" } }, meanwhile: { type: "string" },
+    useKinds: { type: "array", items: { type: "string" } }, meanwhile: { type: "string" }, deployment: { type: "boolean", description: "The deployment's administrators' alone." },
     state: { enum: [...setupStates] }, changedAt: { type: "number" },
     changedBy: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
     waitingFor: { type: "array", items: { type: "string" }, description: "The steps it needs that are not done yet." },
@@ -113,7 +115,7 @@ export const setupCapabilities = {
   get: {
     ...administration, module: "admin", id: "admin.setup.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
     acts: [{ act: "read", resource: "admin.setup" }],
-    description: "Lists the steps of the first set-up that the installed modules declare, in order, for the caller's organization: each with what it decides, the capabilities that do it in the order to call them, whether it is required, its state (todo, done, later, dismissed), who changed it and when, the steps it waits for, and what is absent while it waits. `left` counts the steps neither done nor dismissed. For the organization's administrators.",
+    description: "Lists the steps of the first set-up that the installed modules declare, in order, for the caller's organization (a step of the deployment's only to its administrators): each with what it decides, the capabilities that do it in the order to call them, whether it is required, its state (todo, done, later, dismissed), who changed it and when, the steps it waits for, and what is absent while it waits. `left` counts the steps neither done nor dismissed. For the organization's administrators.",
     input: { type: "object", additionalProperties: false, properties: {} },
     output: viewSchema,
   },

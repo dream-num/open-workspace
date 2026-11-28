@@ -52,6 +52,7 @@ export interface SummaryItem {
   text: string;
   assigneeId?: string;
   dueDate?: string;
+  edited?: { by: string; at: number };
   evidence: { transcriptRevision: number; segmentId: string; startMs: number; endMs: number }[];
 }
 export interface MeetingSummary {
@@ -85,6 +86,7 @@ export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource,
   structuredResult: array(object({
     kind: { enum: ["topic", "decision", "disagreement", "action"] }, text, assigneeId: id, dueDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+    edited: object({ by: id, at: number }),
     evidence: { ...array(object({ transcriptRevision: number, segmentId: id, ...span })), minItems: 1 },
   }, ["kind", "text", "evidence"])),
 }, ["id", "transcriptRef", "sourceRevision", "state", "revision", "structuredResult"]);

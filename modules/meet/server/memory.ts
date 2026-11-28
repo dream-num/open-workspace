@@ -7,6 +7,11 @@ export function memoryMeet(): MeetRepository {
   const store: Omit<MeetRepository, "atomically"> = {
     async meeting(workspace, id) { const found = state.meetings.get(id); return found && found.workspace === workspace ? copy(found) : undefined; },
     async meetingByCode(code) { const found = [...state.meetings.values()].find((meeting) => meeting.code === code); return found && copy(found); },
+    async insertMeeting(meeting) {
+      if (state.meetings.has(meeting.id) || [...state.meetings.values()].some(row => row.code === meeting.code)) return false;
+      state.meetings.set(meeting.id, copy(meeting));
+      return true;
+    },
     async putMeeting(meeting) {
       if ([...state.meetings.values()].some((entry) => entry.code === meeting.code && entry.id !== meeting.id)) throw new Error(`The code ${meeting.code} is taken.`);
       state.meetings.set(meeting.id, copy(meeting));

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { chromium, expect } from "@playwright/test";
+
+/** Optional native fixture: the page and its worker share the same isolated Stalwart and database as the HTTP and MCP checks. */
+export async function migrationPage(options: { origin: string; cookie: string; source: string; target: string; screenshots?: string; engine: string }) {
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    const [name, ...value] = options.cookie.split("=");
+    await page.context().addCookies([{ name, value: value.join("="), url: options.origin, httpOnly: true }]);
+    await page.goto(options.origin + "/#/admin/p/mail.settings");
+    const section = page.getByRole("region", { name: "Bring mail in" });
+    await expect(section).toBeVisible({ timeout: 20_000 });
+    await section.getByLabel("Source mailbox").selectOption({ value: JSON.stringify(["ada", options.source]) });
+    await section.getByLabel("Target mailbox").fill(options.target);
+    const check = section.getByRole("button", { name: "Test both mailboxes" });
+    await check.focus();
+    await page.keyboard.press("Enter");
+    const job = section.getByRole("region", { name: options.source + " → " + options.target }).last();
+    await expect(job).toContainText("Both mailboxes checked", { timeout: 15_000 });
+    const start = job.getByRole("button", { name: "Start import" });
+    const desktop = await start.boundingBox();
+    assert.ok(desktop);
+    await start.click();
+    await expect(job).toContainText("Completed", { timeout: 35_000 });
+    await expect(job.getByRole("table")).toContainText("Receipts");
+    if (options.screenshots) {
+      await job.getByRole("heading").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: options.screenshots + "/mail-import-" + options.engine + "-desktop.png" });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const end = job.getByRole("button", { name: "End import" });
+    await end.scrollIntoViewIfNeeded();
+    const phone = await end.boundingBox();
+    assert.ok(phone && phone.x + phone.width <= 390);
+    await expect(job.locator(".mail-import-count-label").first()).toBeVisible();
+    if (options.screenshots) await page.screenshot({ path: options.screenshots + "/mail-import-" + options.engine + "-phone.png" });
+    await end.click();
+    await job.getByRole("button", { name: "Cancel" }).click();
+    await expect(job).toContainText("Completed");
+    await end.click();
+    await job.getByRole("button", { name: "Erase working copy and end" }).click();
+    await expect(job).toContainText("Ended", { timeout: 30_000 });
+    console.log("Mail import controls (CSS px)", options.engine, { desktop: [desktop.width, desktop.height], phone: [phone.width, phone.height] });
+  } finally { await browser.close(); }
+}

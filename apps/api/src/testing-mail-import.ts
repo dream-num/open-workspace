@@ -11,18 +11,20 @@ import { accountsServer, type Headers } from "./testing.ts";
 /** Exercise the normal queue, capability registry, access checks and sealed source on an actual native mail server. */
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
+  webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>;
 }) {
   const { engine, source, target } = options;
   const { directory, token } = options;
   const key = randomBytes(32), pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const { capability, mcp, database, person, organization } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,admin,mail,notifications", WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
+  const { capability, mcp, database, person, organization, server } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,admin,mail,notifications",
+    ...(options.webRoot && { WORKSPACE_WEB_ROOT: options.webRoot, WORKSPACE_URL: "http://127.0.0.1:" + options.webPort }), WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: options.base, WORKSPACE_MAIL_STALWART_SECRET: options.serverSecret,
     WORKSPACE_MAIL_IMPORT_URL: options.workerUrl, WORKSPACE_MAIL_IMPORT_SECRET: token,
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const admin = await person("hedy", "owner"), member = await person("ada", "member");
+  const admin = await person("hedy", "owner", "default", 180_000), member = await person("ada", "member");
   await organization("other", "Other");
   const other = await person("other-owner", "owner", "other");
   async function ok<T>(id: string, input: object, who = admin) {
@@ -82,4 +84,9 @@ export async function qualifyMigration(t: TestContext, options: {
   const kept = JSON.stringify(await ok("mail.import.list", {}));
   for (const privateValue of [options.password, options.serverSecret, token, sealed, "private-marker"]) assert.equal(kept.includes(privateValue), false);
   await options.checkTarget();
+  if (options.browser) {
+    const origin = await server.app.listen({ port: options.webPort, host: "127.0.0.1" });
+    await options.browser({ origin, cookie: admin.cookie });
+    await options.checkTarget();
+  }
 }

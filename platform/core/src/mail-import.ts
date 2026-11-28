@@ -28,6 +28,8 @@ export interface MailImportView {
 }
 
 const text: JsonSchema = { type: "string", minLength: 1 };
+const id: JsonSchema = { type: "string", pattern: "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" };
+const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, pattern: "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$" };
 const count: JsonSchema = { type: "integer", minimum: 0 };
 const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
 export const mailImportViewSchema: JsonSchema = {
@@ -44,12 +46,12 @@ export const mailImportViewSchema: JsonSchema = {
 /** The source mailbox is an existing sealed Mail binding. An administrator may only request a target on the organization's instance. */
 export const mailImportCreateInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "sourceOwner", "source", "target"], properties: {
-    id: { type: "string", format: "uuid" }, sourceOwner: text, source: { type: "string", format: "email" }, target: { type: "string", format: "email" },
+    id, sourceOwner: { ...text, maxLength: 128 }, source: address, target: address,
   },
 };
 export const mailImportIdInput: JsonSchema & { type: "object" } = {
-  type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", format: "uuid" } },
+  type: "object", additionalProperties: false, required: ["id"], properties: { id },
 };
 export const mailImportChangeInput: JsonSchema & { type: "object" } = {
-  type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id: { type: "string", format: "uuid" }, revision: count },
+  type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id, revision: count },
 };

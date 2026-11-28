@@ -8,9 +8,17 @@ const listeners = new Map<number, { consumer: types.Consumer; transport: types.T
 const owned: types.Transport[] = [];
 let sender: { transport: types.Transport; producer: types.Producer } | undefined;
 
-async function connect(person: number, capabilities: types.RtpCapabilities, direction: "send" | "recv") {
+// Each page uses one browser and one router capability set; the Device only probes codec support.
+// Every signed-in endpoint still creates its own native WebRTC transport, DTLS connection and decoder.
+let probed: Promise<Device> | undefined;
+async function capabilitiesOf(routerRtpCapabilities: types.RtpCapabilities) {
   const device = await Device.factory();
-  await device.load({ routerRtpCapabilities: capabilities });
+  await device.load({ routerRtpCapabilities });
+  return device;
+}
+
+async function connect(person: number, capabilities: types.RtpCapabilities, direction: "send" | "recv") {
+  const device = await (probed ??= capabilitiesOf(capabilities));
   const { transport: description } = await signal(person, "transport.create", {
     direction, ...(direction === "recv" ? { rtpCapabilities: device.recvRtpCapabilities } : {}),
   });

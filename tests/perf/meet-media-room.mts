@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readlinkSync } from "node:fs";
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join as pathJoin } from "node:path";
-import { availableParallelism, cpus, tmpdir, totalmem } from "node:os";
+import { availableParallelism, cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "@playwright/test";
@@ -134,7 +134,10 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     if ((i - 1) % 64 === 0) {
       const publisher = await pages[0].evaluate(() => meetingFixture.publisherSample());
       const firstListener = (await pages[1].evaluate(() => meetingFixture.sample(1)))[0];
-      progress.checkpoints.push({ joined: endpoints.size, ms: Math.round(performance.now() - starting), publisher, firstListener });
+      const host = { load: loadavg()[0], availableBytes: freemem(), apiRss: process.memoryUsage().rss,
+        ...(process.platform === "linux" && { apiDescriptors: readdirSync("/proc/self/fd").length,
+          cpuPressure: readFileSync("/proc/pressure/cpu", "utf8").trim(), memoryPressure: readFileSync("/proc/pressure/memory", "utf8").trim() }) };
+      progress.checkpoints.push({ joined: endpoints.size, ms: Math.round(performance.now() - starting), publisher, firstListener, host });
     }
   }
   assert.equal(ports.size, 2, "real ICE candidates came from both native workers");

@@ -9,6 +9,7 @@ import type { CalendarView } from "./api";
 import { bookingRequestId } from "./booking-request";
 
 const days: WeekDay[] = [1, 2, 3, 4, 5, 6, 7];
+const workday = { startMinute: 9 * 60, endMinute: 17 * 60 };
 const period = (minutes: number) => [Math.floor(minutes % 1440 / 60), minutes % 60].map(part => String(part).padStart(2, "0")).join(":");
 const minutes = (clock: string) => {
   const [h, m] = clock.split(":").map(Number);
@@ -125,7 +126,7 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
 }) {
   const t = useT();
   const locale = useLocale();
-  const [windows, setWindows] = useState(() => (schedule?.windows ?? []).map((w, key) => ({ ...w, key })));
+  const [windows, setWindows] = useState(() => (schedule?.windows ?? days.slice(0, 5).map(weekday => ({ weekday, ...workday }))).map((w, key) => ({ ...w, key })));
   const nextKey = useRef(windows.length);
   const zoneId = schedule?.timeZone ?? zone;
   const zones = useMemo(() => [...new Set([zoneId, "UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])].sort(), [zoneId]);
@@ -146,14 +147,14 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
       })) });
   }
   function addWindow() {
-    const available: BookingWindow = { weekday: 1, startMinute: 540, endMinute: 1020 };
+    const available: BookingWindow = { weekday: 1, ...workday };
     setWindows([...windows, { ...available, key: nextKey.current++ }]);
   }
   return <form onSubmit={save}><fieldset className="cal-schedule-edit-fields" disabled={busy}>
     <label>{t("calendar.schedule.title")}<input name="title" required maxLength={1024} defaultValue={schedule?.title}/></label>
     <label>{t("calendar.addDescription")}<textarea name="description" maxLength={8000} rows={2} defaultValue={schedule?.description}/></label>
     <div className="cal-schedule-fields"><label>{t("calendar.timeZone")}<select name="timeZone" defaultValue={zoneId}>{zones.map(id => <option key={id}>{id}</option>)}</select></label>
-      <label>{t("calendar.schedule.duration")}<input type="number" name="durationMinutes" required min={1} max={1440} defaultValue={schedule?.durationMinutes ?? 30}/></label></div>
+      <label>{t("calendar.schedule.duration")}<input type="number" name="durationMinutes" required min={1} max={1440} defaultValue={schedule?.durationMinutes ?? 60}/></label></div>
     <fieldset><legend>{t("calendar.schedule.availability")}</legend>
       {windows.map(row => <div key={row.key} className="cal-schedule-period">
         <label>{t("calendar.schedule.day")}<select name={`day-${row.key}`} defaultValue={row.weekday}>{days.map(day => <option key={day} value={day}>{weekdays[day - 1]}</option>)}</select></label>
@@ -164,7 +165,7 @@ function ScheduleForm({ schedule, zone, busy, onSave, onCancel }: {
     </fieldset>
     <div className="cal-schedule-fields">
       <label>{t("calendar.schedule.lead")}<input type="number" required min={0} name="minimumLeadMinutes" defaultValue={schedule?.minimumLeadMinutes ?? 240}/></label>
-      <label>{t("calendar.schedule.advance")}<input type="number" required min={0} name="advanceDays" defaultValue={schedule?.advanceDays}/></label>
+      <label>{t("calendar.schedule.advance")}<input type="number" required min={0} name="advanceDays" defaultValue={schedule?.advanceDays ?? 60}/></label>
       <label>{t("calendar.schedule.buffer")}<input type="number" required min={0} max={1440} name="bufferMinutes" defaultValue={schedule?.bufferMinutes ?? 0}/></label>
       <label>{t("calendar.schedule.limit")}<input type="number" min={1} name="dailyLimit" defaultValue={schedule?.dailyLimit}/></label>
     </div>

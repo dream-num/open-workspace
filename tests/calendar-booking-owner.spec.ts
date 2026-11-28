@@ -18,6 +18,17 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
     await expect(dialog).toHaveAccessibleName("Create appointment schedule");
     await dialog.getByLabel("Schedule title").fill("Book a review");
     await dialog.getByLabel("Add description").fill("A short meeting with the organizer");
+    await expect(dialog.getByLabel("Appointment duration (minutes)")).toHaveValue("60");
+    await expect(dialog.getByLabel("Maximum advance (days)")).toHaveValue("60");
+    const weekdays = dialog.getByRole("combobox", { name: "Day", exact: true });
+    await expect(weekdays).toHaveCount(5);
+    for (let index = 0; index < 5; index++) {
+      await expect(weekdays.nth(index)).toHaveValue(String(index + 1));
+      await expect(dialog.getByLabel("From", { exact: true }).nth(index)).toHaveValue("09:00");
+      await expect(dialog.getByLabel("Until", { exact: true }).nth(index)).toHaveValue("17:00");
+    }
+    for (let index = 0; index < 5; index++) await dialog.getByRole("button", { name: "Remove time period" }).last().click();
+    await dialog.getByLabel("Appointment duration (minutes)").fill("30");
     await dialog.getByLabel("Maximum advance (days)").fill("21");
     await dialog.getByLabel("Daily limit").fill("2");
     await dialog.getByLabel("Buffer between appointments").fill("15");
@@ -59,7 +70,7 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
     await expect(dialog.getByText("Draft", { exact: true })).toBeVisible();
     const drafts = await list();
     expect(drafts).toHaveLength(1);
-    expect(drafts[0]).toMatchObject({ title: "Book a review", dailyLimit: 2, bufferMinutes: 15, minimumLeadMinutes: 240, advanceDays: 21,
+    expect(drafts[0]).toMatchObject({ title: "Book a review", durationMinutes: 30, dailyLimit: 2, bufferMinutes: 15, minimumLeadMinutes: 240, advanceDays: 21,
       windows: [{ weekday: 2, startMinute: 1200, endMinute: 1440 }, { weekday: 4, startMinute: 540, endMinute: 1020 }] });
     await dialog.getByRole("button", { name: "Publish booking page" }).click();
     const link = dialog.getByRole("link", { name: "Open booking page" });

@@ -138,7 +138,11 @@ copilotScenario("Ada's agent's proposal is a request only she decides, over HTTP
   await ok("workspace.request.decide", { id: listed[0].id, decision: "approve" }, ada);
   await ok("workspace.request.decide", { id: listed[0].id, decision: "approve" }, ada);
   await server.until(() => ok<{ occurrences: object[] }>("calendar.event.list", { from: "2027-06-01T00:00:00Z", to: "2027-06-02T00:00:00Z" }, ada), (found) => found.occurrences.length === 1, "the approved event is made");
-  const act = await ok<{ actor: { id: string; agent?: { id: string } }; outcome: string; operation?: { confirmedBy?: string } }[]>("admin.audit.list", { capability: "calendar.event.create" }, ada);
+  // The worker commits the event before the pipeline records its audit outcome.
+  const act = await server.until(
+    () => ok<{ actor: { id: string; agent?: { id: string } }; outcome: string; operation?: { confirmedBy?: string } }[]>("admin.audit.list", { capability: "calendar.event.create" }, ada),
+    records => records.some(record => record.outcome === "done"), "the approved event reaches the audit",
+  );
   const done = act.filter((record) => record.outcome === "done");
   assert.deepEqual(done.map((record) => [record.actor.id, record.actor.agent?.id, record.operation?.confirmedBy]), [["ada", agent.id, listed[0].id]]);
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 100 }, ada)).filter((event) => event.type.startsWith("workspace.request.") && event.data.id === listed[0].id);

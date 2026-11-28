@@ -346,16 +346,11 @@ test("a delegated tool uses its current grant role and scopes", async () => {
   assert.equal(observed?.delegation?.grant, via.grant);
 });
 
-test("past the most tools a request takes, a tool the person named by a word of it is not the one cut", async () => {
-  const entry = (id: string, module: string): Partial<CatalogEntry> => ({
-    id, module, description: "Does something.", input: { type: "object" }, effect: "none", channels: ["mcp"], availability: { state: "ready" },
-  });
-  // A large app comes first, then 140 distinct apps. The specifically named tool is last.
-  const entries = [
-    ...Array.from({ length: 140 }, (_, index) => entry(`drive.thing${index}.list`, "drive")),
-    ...Array.from({ length: 140 }, (_, index) => entry(`other${index}.thing.list`, `other${index}`)),
-    entry("fixture.text.summarize", "fixture"),
-  ];
+function catalogTool(id: string, module: string, kind: "query" | "command" = "query"): Partial<CatalogEntry> {
+  return { id, module, kind, description: "Does something.", input: { type: "object" }, effect: kind === "query" ? "none" : "write", channels: ["mcp"], availability: { state: "ready" } };
+}
+
+async function offeredFor(entries: Partial<CatalogEntry>[], prompts: string[]) {
   const offered: string[][] = [];
   const runs = createRuns({
     repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
@@ -364,15 +359,41 @@ test("past the most tools a request takes, a tool the person named by a word of 
       start(task, tools, hooks) { offered.push(tools.map((tool) => tool.capability)); return scripted(async () => ({ answer: "Done.", state: "done" })).start(task, tools, hooks); },
     },
   });
-  for (const prompt of ["Summarize the notes with the summary service.", "List my things."]) {
+  for (const prompt of prompts) {
     const started = await runs.start({ prompt }, ada);
     for await (const _event of runs.follow(started.id, 0, ada, new AbortController().signal)) { /* to its end */ }
   }
+  runs.close();
+  return offered;
+}
+
+test("past the most tools a request takes, a tool the person named by a word of it is not the one cut", async () => {
+  const entries = [
+    ...Array.from({ length: 140 }, (_, index) => catalogTool(`drive.thing${index}.list`, "drive")),
+    ...Array.from({ length: 140 }, (_, index) => catalogTool(`other${index}.thing.list`, `other${index}`)),
+    catalogTool("fixture.text.summarize", "fixture"),
+  ];
+  const offered = await offeredFor(entries, ["Summarize the notes with the summary service.", "List my things."]);
   assert.equal(offered[0].length, 128);
   assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
   assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
   assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
-  runs.close();
+});
+
+test("a crowded app still offers reading and changing each kind of item before repeating either", async () => {
+  const apps = ["calendar", "drive", "chat", "meet", "organization", "mail", "office", "sites"];
+  const kinds = ["appointment", "timezone", "businessday", "hours", "calendar", "invitation", "availability", "event"];
+  const entries = apps.flatMap(module => kinds.flatMap(kind =>
+    ["list", "get", "create", "update"].map(verb =>
+      catalogTool(`${module}.${kind}.${verb}`, module, verb === "list" || verb === "get" ? "query" : "command"))));
+  const [tools] = await offeredFor(entries, ["Set up the Acme review with Bob."]);
+  assert.equal(tools.length, 128);
+  for (const module of apps) {
+    for (const kind of kinds) {
+      assert.ok(tools.includes(`${module}.${kind}.list`), `can read ${module}.${kind}`);
+      assert.ok(tools.includes(`${module}.${kind}.create`), `can create ${module}.${kind}`);
+    }
+  }
 });
 
 test("a run reads its prompt's times in a frame fixed at its start; an ambiguous one holds every change until the person says which (G8, GAT-28)", async () => {

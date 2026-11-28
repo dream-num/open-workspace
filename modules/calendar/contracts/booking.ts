@@ -28,6 +28,7 @@ export interface AppointmentSchedule extends AppointmentSettings {
 export interface AppointmentSlot { start: Instant; end: Instant }
 /** The visitor's zone and local date select the UTC starts returned here. No busy or guest data crosses this boundary. */
 export interface PublicAppointmentPage {
+  version: number;
   title: string;
   description?: string;
   timeZone: TimeZoneId;
@@ -37,7 +38,7 @@ export interface PublicAppointmentPage {
   slots: AppointmentSlot[];
 }
 
-export interface GuestBookingInput { requestId: string; start: Instant; name: string; email: string }
+export interface GuestBookingInput { requestId: string; expectedVersion: number; start: Instant; name: string; email: string }
 export interface GuestBookingReceipt extends AppointmentSlot { title: string; timeZone: TimeZoneId }
 export interface ManagedBooking extends GuestBookingReceipt { cancelled: boolean }
 
@@ -63,10 +64,10 @@ export const appointmentSchemas = {
   settings: object(settings, requiredSettings),
   schedule: object({ ...settings, id: appointmentIdSchema, calendar: text(200), version: whole(1), publicId: appointmentIdSchema }, [...requiredSettings, "id", "calendar", "version"]),
   date: object({ date: plainDateSchema, timeZone: timeZoneSchema }),
-  page: object({ title: settings.title, description: settings.description, timeZone: timeZoneSchema, viewerTimeZone: timeZoneSchema,
+  page: object({ version: whole(1), title: settings.title, description: settings.description, timeZone: timeZoneSchema, viewerTimeZone: timeZoneSchema,
     date: plainDateSchema, durationMinutes: settings.durationMinutes, slots: { type: "array", items: object(interval) } },
-  ["title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
-  book: object({ requestId: appointmentIdSchema, start: instantSchema, name: text(200), email: guestAddress }),
+  ["version", "title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
+  book: object({ requestId: appointmentIdSchema, expectedVersion: whole(1), start: instantSchema, name: text(200), email: guestAddress }),
   receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
   manage: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } }),
   managed: object({ ...interval, title: settings.title, timeZone: timeZoneSchema, cancelled: { type: "boolean" } }),

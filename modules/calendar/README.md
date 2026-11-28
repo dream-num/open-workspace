@@ -14,6 +14,19 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 BP2 lets calendar owners create, publish and withdraw weekly appointment schedules through the six `calendar.appointment.*` capabilities. Guests can query one day of available times, reserve a slot anonymously and cancel their own booking through the private link sent by email. The event, native Meet meeting, booking receipt and queued confirmation commit together on SQLite and PostgreSQL. See the [appointment design](DESIGN.md#bp2-appointment-schedules) for the public data boundary.
 
+### Public booking HTTP
+
+A visitor supplies the published page identifier. These routes work without a workspace session. The six organizer operations use the capability registry and its HTTP, MCP, CLI and Flow channels.
+
+| Method and path | Input and outcome |
+| --- | --- |
+| GET `/workspace-api/bookings/:publicId` | Supply the visitor-local `date` and IANA `timeZone` as query parameters. The response contains the published settings, their version and the available start/end instants for that day. |
+| POST `/workspace-api/bookings/:publicId` | Supply `start`, `expectedVersion`, `name`, `email` and a fresh UUID `requestId`. An unchanged retry of a committed request returns the original receipt. A stale uncommitted offer requires a new selection. |
+| POST `/workspace-api/bookings/manage/get` | The guest's email link supplies the private `token` in the request body. The response describes that booking only. |
+| POST `/workspace-api/bookings/manage/cancel` | The same private `token` cancels the associated booking and returns its current state. |
+
+Guest operations currently use these public HTTP routes. Their MCP, CLI and Flow capabilities remain open under [#599](https://github.com/dream-num/open-workspace/issues/599). The private management credential belongs to the recipient.
+
 ## Owns
 
 - Calendars and events in the workspace's own database, behind the calendar contract; outside providers (CalDAV, Google, Microsoft) later

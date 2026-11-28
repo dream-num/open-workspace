@@ -14,3 +14,24 @@
 .office-review-list th, .office-review-list td { padding-block: 6px; padding-inline: 0 12px; text-align: start; vertical-align: top; }
 .office-review-list th { color: var(--ow-color-on-surface-variant); font-weight: 500; }
 .office-review-list td:last-child { display: flex; flex-wrap: wrap; gap: 8px; padding-inline-end: 0; }
+
+/* A worktree's review (MergeReview.tsx): the document as merging would leave it, beside what merging changes. It takes
+   most of the window, as Google Docs' review of suggested edits keeps the document in view beside its list; the
+   column beside the editor is 360px, the width of the workspace's side panel beside an editor (docs/ui/copilot.md). Its
+   size includes its padding: the workspace's dialogs leave theirs outside, which here would put a phone's beyond the
+   window. `.app-dialog.office-merge` weighs as much as the skin's own rule for dialogs and comes after it, since this
+   stylesheet loads with the dialog. */
+.app-dialog.office-merge { box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; inline-size: min(1200px, calc(100vw - 32px)); block-size: min(840px, calc(100vh - 32px)); overflow: hidden; }
+.office-merge-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; min-block-size: 0; }
+.office-merge-result { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-block-size: 0; }
+.office-merge h3 { font-size: var(--ow-font-size-14); font-weight: 500; margin-block: 0; }
+.office-merge-editor { position: relative; min-block-size: 280px; overflow: hidden; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); }
+.office-merge-side { display: grid; align-content: start; gap: 12px; min-block-size: 0; overflow: auto; }
+.office-merge-side .office-review-list th[scope="row"] { color: var(--ow-color-on-surface); font-weight: 500; white-space: nowrap; }
+.office-merge .dialog-actions { margin-block-start: 16px; }
+/* On a phone the result stands above the list, and the dialog takes the window. */
+@media (max-width: 599px) {
+  .app-dialog.office-merge { inline-size: calc(100vw - 16px); block-size: calc(100dvh - 16px); padding: 16px; }
+  .office-merge-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 1fr) auto; gap: 16px; overflow: auto; }
+  .office-merge-side { overflow: visible; }
+}

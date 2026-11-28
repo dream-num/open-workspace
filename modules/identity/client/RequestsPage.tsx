@@ -31,6 +31,7 @@ function titleOf(request: WorkspaceRequest, t: Translate) {
 /** What the approving button does, in its own text (AGP-030): the access given and to whom, or the one act allowed. */
 function approveText(request: WorkspaceRequest, t: Translate) {
   if (request.kind === "access") return t("identity.request.approve.access", { who: request.asker.name, access: accessOf(request.action) });
+  if (request.kind === "plan") return t("identity.request.approve.plan", { count: request.plan?.acts.length ?? 0 });
   const recipients = request.shown?.recipients ?? request.shown?.guests ?? [];
   return recipients.length ? t("identity.request.approve.once.to", { recipients: recipients.join(", "), count: recipients.length }) : t("identity.request.approve.once");
 }
@@ -59,6 +60,22 @@ function Facts({ request }: { request: WorkspaceRequest }) {
   }
   if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), request.decidedBy.name]);
   return <dl className="consent-organization">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><UserText>{value}</UserText></dd></div>)}</dl>;
+}
+
+/**
+ * The acts of a plan an administrator's own agent asks for (section 13.1 of the agent permissions), in the order they
+ * run: each as its capability says it, with what it acts on, its input and the agent's reason, which is data.
+ */
+function PlanActs({ request }: { request: WorkspaceRequest }) {
+  const t = useT();
+  if (!request.plan) return null;
+  return <><h2>{t("identity.request.plan.acts")}</h2>
+    <ol className="consent-plan">{request.plan.acts.map((act, index) => <li key={index} data-capability={act.capability}>
+      <strong><UserText>{act.description}</UserText></strong> <code>{act.capability}</code>
+      {act.target && <div><UserText>{t("identity.request.plan.on", { type: act.target.type, id: act.target.id })}</UserText></div>}
+      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><UserText>{JSON.stringify(act.input, null, 2)}</UserText></pre>
+      {act.why && <div><UserText>{t("identity.request.plan.why", { why: act.why })}</UserText></div>}
+    </li>)}</ol></>;
 }
 
 function One({ id }: { id: string }) {
@@ -97,6 +114,7 @@ function One({ id }: { id: string }) {
       {request?.description && request.kind !== "access" && <p><UserText>{request.description}</UserText></p>}
       {request?.message && <><h2>{t("identity.request.message")}</h2><p><UserText>{request.message}</UserText></p></>}
       {request && <Facts request={request}/>}
+      {request?.kind === "plan" && <PlanActs request={request}/>}
       {request?.kind === "access" && request.resource && request.mayDecide && <p><a href={`/d/${encodeURIComponent(request.resource.id)}`}>{t("identity.request.openFile")}</a></p>}
     </div>
     <div className="sign-in-ways">

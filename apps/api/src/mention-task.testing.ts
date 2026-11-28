@@ -698,5 +698,7 @@ test(engine + ": Chat mentions become A2A tasks without a configured model", asy
       return rooms;
     }, "The homeserver did not persist the indexed messages and revisions");
     assert.equal(containsSecret(rooms, secrets), false);
+    // Nothing on the outside agent's path asked for a model: none is configured, and no call was recorded (AGP-072).
+    assert.deepEqual(await api.database.models.usage("default", { limit: 10 }), []);
   });
 });

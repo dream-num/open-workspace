@@ -165,9 +165,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const checked = await done<{ findings: { severity: string; code: string }[] }>("automation_flow_verify", { id: flow.id, revision: flow.draftRevision }, assistant.headers);
     assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), []);
     await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, ada);
-    // Ada starts it herself: a run her assistant starts is the app's, whose step that leaves the workspace asks her
-    // first (decision 0042, AGP-031), and a flow's step does not wait for that answer yet (#485).
-    const started = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item: "Pens" } }, ada);
+    // Her assistant starts it over MCP: the run is the app's, and each step that leaves the workspace asks Ada first
+    // (decision 0042, AGP-031, section 13 item 2). The run waits for her confirmation, which her assistant cannot give;
+    // she approves it, and the step runs once.
+    const started = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { item: "Pens" } }, assistant.headers);
+    const confirm = async (step: number) => {
+      const asking = await until(() => run(started.run), (view) => view.state === "failed" || (view.state === "waiting" && view.steps[step]?.awaiting?.for === "request"));
+      assert.equal(asking.state, "waiting", JSON.stringify(asking.steps));
+      const request = asking.steps[step].awaiting!.request!;
+      assert.match(asking.reason ?? "", /^Waiting for ada to approve/i);
+      assert.equal((await tool("workspace_request_decide", { id: request, decision: "approve" }, assistant.headers)).isError, true, "an app does not decide for its person");
+      await ok("workspace.request.decide", { id: request, decision: "approve" }, ada);
+      return request;
+    };
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(service.at("/orders").length, 0, "nothing is sent before Ada's yes");
+    const ordering = await confirm(0);
 
     // The call carries the connection's proof: signed with its secret, by the scheme the service checks itself.
     const [placed] = await until(() => service.at("/orders").filter((call) => call.method === "POST"), (all) => all.length >= 1);
@@ -193,9 +206,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual([refused.status, refused.body.code], [400, "invalid_input"]);
     assert.equal((await run(started.run)).state, "waiting", "a refused callback leaves the run waiting");
 
-    // The right one resumes the flow, once.
+    // The right one resumes the flow, once; its next step, which bills, asks Ada again.
     const good = signedHeaders(signing, body);
     assert.deepEqual((await callback(address, body, good)).status, 202);
+    const invoicing = await confirm(1);
+    assert.notEqual(invoicing, ordering, "each act is confirmed on its own");
     const ended = await until(() => run(started.run), (view) => view.state === "done" || view.state === "failed");
     assert.equal(ended.state, "done", JSON.stringify(ended.steps));
     assert.deepEqual(ended.steps.map((step) => [step.name, step.state]), [["order", "done"], ["bill", "done"]]);
@@ -234,7 +249,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const stopped = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item: "Paper" } }, ada);
     const failed = await until(() => run(stopped.run), (view) => view.state === "failed" || view.state === "done" || view.state === "waiting");
     assert.deepEqual([failed.state, failed.steps[0].error?.code, failed.steps[0].error?.message], ["failed", "not_enabled", "The connection ERP is turned off."]);
-    assert.match(failed.steps[0].error?.hint ?? "", /Admin › Apps › Connections/);
+    assert.match(failed.steps[0].error?.hint ?? "", /Admin › Apps › Connections for flows/);
     assert.equal(service.at("/orders").filter((call) => call.json?.item === "Paper").length, 0);
     assert.equal((await ok<{ name: string }[]>("automation.connection.list", {}, ada)).some((entry) => entry.name === "ERP"), false);
 
@@ -292,10 +307,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(checked.findings.some((finding) => finding.code === "approval_needed" && finding.message.includes("CRM")));
     await ok("automation.flow.turnon", { id: flow.id, revision: flow.draftRevision }, ada);
 
-    // The flow waits for approval and says so; nothing has been sent.
-    // Started by Ada herself, as in AGT-10 (#485).
-    const first = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item: "Grace" } }, ada);
-    const waiting = await until(() => done<FlowRunView>("automation_run_get", { id: first.run }, assistant.headers), (view) => view.state === "waiting" || view.state === "failed" || view.state === "done");
+    // Her assistant starts it over MCP. First Ada confirms the act her assistant's run makes, as in AGT-10.
+    const first = await done<{ run: string }>("automation_flow_run", { id: flow.id, mode: "live", input: { item: "Grace" } }, assistant.headers);
+    const confirming = await until(() => run(first.run), (view) => view.state !== "queued" && view.state !== "running");
+    assert.deepEqual([confirming.state, confirming.steps[0].awaiting?.for], ["waiting", "request"], JSON.stringify(confirming.steps));
+    await ok("workspace.request.decide", { id: confirming.steps[0].awaiting!.request!, decision: "approve" }, ada);
+    // Then the flow waits for the connection's approval and says so; nothing has been sent.
+    const waiting = await until(() => done<FlowRunView>("automation_run_get", { id: first.run }, assistant.headers), (view) => (view.state === "waiting" && view.steps[0].waiting !== undefined) || view.state === "failed" || view.state === "done");
     assert.deepEqual([waiting.state, waiting.reason], ["waiting", "Waiting for an administrator to approve this flow's use of CRM."]);
     assert.deepEqual([waiting.steps[0].state, waiting.steps[0].waiting?.for, waiting.steps[0].waiting?.connection], ["waiting", "approval", crm.id]);
     assert.equal(service.at("/leads").length, 0);

@@ -133,7 +133,7 @@ copilotScenario("Copilot reads next Saturday in the person's zone and week rule,
   // Meanwhile the person moves to another zone and the organization forbids steps that leave the workspace.
   await server.capability("localization.preferences.update", { changes: { timeZone: { value: "Asia/Tokyo", expectedVersion: 1 } } });
   assert.equal((await server.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "forbidden", expectedVersion: 0 })).status, 200);
-  await server.tool("copilot_run_answer", { id: second.id, ask: waiting.ask!.id, allow: true });
+  await server.capability("workspace.request.decide", { id: waiting.ask!.id, decision: "approve" });
   const resumed = await until(server, second.id, ended);
   // The old context never stands in for current permissions: the step is refused by the rule as it is now.
   assert.equal(resumed.steps[0].outcome, "refused");

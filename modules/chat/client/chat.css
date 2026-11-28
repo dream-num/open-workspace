@@ -362,12 +362,13 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-thread .wide { display: none; }
   .ch-side { position: absolute; inset: 0; z-index: 5; }
   .ch-conversation-tools { gap: 0; }
-  /* Keep space names readable when its existing controls need a second row. */
-  .ch-conversation-head[data-kind="space"] {
+  /* Keep every conversation's name readable when its controls need a second row: a direct message's, a group's and
+     one's own have as many as a space's, and squeezed their name to nothing at 390px. */
+  .ch-conversation-head {
     flex-wrap: wrap; height: auto; min-height: var(--ow-control-height-64); gap: 0 8px; padding: 4px 12px;
   }
-  .ch-conversation-head[data-kind="space"] .ch-conversation-title { flex-basis: 12ch; }
-  .ch-conversation-head[data-kind="space"] .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
+  .ch-conversation-head .ch-conversation-title { flex-basis: 12ch; }
+  .ch-conversation-head .ch-conversation-tools { margin-inline-start: auto; max-width: 100%; flex-wrap: wrap; }
 }
 
 /* Translation (A5; docs/ui/chat.md, "Translate"): the text button under a translated message, as Google Chat's. */
@@ -402,3 +403,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-settings-sections { flex: 0 0 auto; }
   .ch-settings-sections a { width: auto; }
 }
+/* "Find a chat" (BR1): the shared recipient picker with its list in place under the field, inside the dialog, which
+   keeps its height while the list changes. */
+.ch-dialog.ch-find { min-height: min(520px, calc(100vh - 32px)); }
+.ch-find .pp-popup { position: static; width: 100%; max-width: none; max-height: 392px; margin-top: 4px; box-shadow: none; }
+.ch-find .dialog-actions { margin-top: auto; }

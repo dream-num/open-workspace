@@ -11,7 +11,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
 import { budgetOf, monthStart, organizationPolicyKeys, policyKeys, refKey, refOfKey, type ModelPolicy } from "./policy.ts";
-import type { ModelRef, ModelsRepository } from "./repository.ts";
+import { modelMeters, type ModelRef, type ModelsRepository } from "./repository.ts";
 
 /*
  * Policies and budgets as capabilities (A2; docs/design/models.md, sections 3 and 6). An organization's
@@ -58,10 +58,15 @@ const settingSchema: JsonSchema = {
   },
 };
 const budgetSchema: JsonSchema = {
-  type: "object", required: ["month", "spentMicros", "state", "warnPercent", "interactive"],
+  type: "object", required: ["month", "spentMicros", "meters", "state", "warnPercent", "interactive"],
   properties: {
     month: { type: "number", description: "The first moment of the calendar month (UTC) the budget runs over." },
     spentMicros: { type: "integer", description: "The estimated cost of the organization's calls this month, in millionths of a US dollar." },
+    meters: {
+      type: "object", required: [...modelMeters], additionalProperties: false,
+      description: "The same month's cost by whose it is, in millionths of a US dollar (AGP-073): people's conversations with their Workspace Agent, the agents working on their own, the organization's agent, and the workspace's services people, programs and flows called. They add up to `spentMicros`. Outside agents bring their own models: only the workspace services they call are here.",
+      properties: Object.fromEntries(modelMeters.map((meter) => [meter, { type: "integer" }])),
+    },
     limitMicros: { type: "integer", description: "The organization's monthly budget, in millionths of a US dollar. Absent: none." },
     personLimitMicros: { type: "integer", description: "Each person's monthly quota, in millionths of a US dollar. Absent: none." },
     state: { enum: ["ok", "warning", "reached"], description: "Below the soft limit, past it, or at the budget." },
@@ -149,7 +154,7 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
       version: 1, module: "models", execution: "inline", channels: ["http", "cli"], leftOut: administrationLeftOut, openWorld: false, administrative: true,
       kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "models.policy.get",
       acts: [{ act: "read", resource: "models.policy" }],
-      description: "The caller's organization's policy for AI models, for its administrators: each of its settings (the models allowed, whether people choose their own, the kinds of data kept on its own servers, the monthly budget, each person's quota, the share at which people are warned, what interactive work does at the budget) with its value in effect, where it comes from and the version to change it against with admin.setting.change; what was spent this month and where the budget stands; and every model of the deployment with whether the organization allows it.",
+      description: "The caller's organization's policy for AI models, for its administrators: each of its settings (the models allowed, whether people choose their own, the kinds of data kept on its own servers, the monthly budget, each person's quota, the share at which people are warned, what interactive work does at the budget) with its value in effect, where it comes from and the version to change it against with admin.setting.change; what was spent this month, by whose cost it is (people's conversations with their agent, the agents on their own, the organization's agent, the workspace's services), and where the budget stands; and every model of the deployment with whether the organization allows it.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: {
         type: "object", required: ["settings", "budget", "models", "dataKinds"],
@@ -174,15 +179,23 @@ export function policyCapabilitiesOf(options: PolicyOptions): Capability[] {
         return { key, ...(effective.value !== undefined ? { value: effective.value } : {}), source: effective.source, ...(effective.locked ? { locked: effective.locked } : {}), version: own.version };
       }));
       const allowed = settings.find((entry) => entry.key === policyKeys.allowedModels)?.value as string[] | undefined;
-      const budget = await budgetOf(configuration, repository, context, now());
+      // One moment for the whole answer, and the month's spend read once, by line: the lines always add up to it,
+      // even when a call is recorded while this is read (AGP-073).
+      const moment = now();
+      const month = monthStart(moment);
+      const budget = await budgetOf(configuration, repository, context, moment);
+      const lines = await repository.spentByMeter(context.workspace, month);
+      const meters = Object.fromEntries(modelMeters.map((meter) => [meter, lines[meter] ?? 0])) as Record<(typeof modelMeters)[number], number>;
+      const spentMicros = Object.values(meters).reduce((sum, micros) => sum + micros, 0);
       // The organization's own standing, whatever the reader's own quota says.
       const limit = budget.limitMicros;
-      const state = limit === undefined ? "ok" : budget.spentMicros >= limit ? "reached" : budget.spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
+      const state = limit === undefined ? "ok" : spentMicros >= limit ? "reached" : spentMicros >= limit * budget.warnPercent / 100 ? "warning" : "ok";
       const connections = new Map((await repository.connections()).map((connection) => [connection.id, connection]));
       return {
         settings, dataKinds: [...dataKinds],
         budget: {
-          month: monthStart(now()), spentMicros: budget.spentMicros, ...(limit !== undefined ? { limitMicros: limit } : {}),
+          month, spentMicros, meters,
+          ...(limit !== undefined ? { limitMicros: limit } : {}),
           ...(budget.personLimitMicros !== undefined ? { personLimitMicros: budget.personLimitMicros } : {}), state, warnPercent: budget.warnPercent, interactive: budget.interactive,
         },
         models: (await repository.models()).map((model) => {

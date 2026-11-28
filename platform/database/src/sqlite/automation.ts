@@ -175,12 +175,13 @@ export function sqliteAutomation(database: SqliteDatabase): AutomationRepository
     addWait: (wait) => addWait.run(...waitValues(wait) as never[]).changes > 0,
     waitOf: (run, step) => { const row = waitOf.get(run, step) as WaitRow | undefined; return row && waitRow(row); },
     wait: (workspace, id) => { const row = waitById.get(workspace, id) as WaitRow | undefined; return row && waitRow(row); },
-    waits: (workspace, { kind, state, eventType, limit }) => {
+    waits: (workspace, { kind, state, eventType, run, limit }) => {
       const where = ["workspace_id = ?"];
       const values: unknown[] = [workspace];
       if (kind) { where.push("kind = ?"); values.push(kind); }
       if (state) { where.push("state = ?"); values.push(state); }
       if (eventType) { where.push("event_type = ?"); values.push(eventType); }
+      if (run) { where.push("run_id = ?"); values.push(run); }
       return (database.prepare(`SELECT * FROM automation_waits WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...values as never[], limit) as WaitRow[]).map(waitRow);
     },
     settleWait: (id, state, at, body, by) => settleWait.run(state, at, body === undefined ? null : JSON.stringify(body), by ? JSON.stringify(by) : null, id).changes > 0,

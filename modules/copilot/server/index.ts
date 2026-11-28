@@ -20,6 +20,7 @@ import { TIME } from "@open-workspace/server-core/time";
 import type { BusinessCalendarRules } from "@open-workspace/intl/business";
 import { createTimeService } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
@@ -114,7 +115,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
     configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
@@ -140,18 +141,20 @@ export const copilot: ServerModule = {
       description: "Sorts what changed for a person since their agent last looked, and says whether any of it needs the agent to act, so that the main model is asked only when it does.",
     }],
     // What an administrator turns on (decision 0054). The person's own `copilot.readAloud` stays theirs: it says whether
-    // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read.
+    // each answer is read by itself, once "Answers read aloud" is on; off, the device's voice may still read. Each
+    // names the inside agent's line its calls are metered in (AGP-073): a person talking with their agent, or the
+    // agent working on its own.
     aiFeatures: [{
-      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true,
+      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
       description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
     }, {
-      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked",
+      id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked", meter: "conversation",
       description: "Turns what a person says into Copilot's prompt with a speech model; the audio goes to the model while they speak.",
     }, {
-      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked",
+      id: "copilot.answersAloud", name: "Copilot answers read aloud", uses: [COPILOT_SPEECH_USE], runs: "asked", meter: "conversation",
       description: "Reads an answer of Copilot aloud with a speech model when its person asks, sending the answer's text.",
     }, {
-      id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself",
+      id: "copilot.agentWork", name: "Workspace Agent on its own", uses: [AUTONOMOUS_USE, TRIAGE_USE], runs: "itself", meter: "onItsOwn",
       description: "Each person's agent works on its own, on a schedule within working hours and when something concerns its person, sending what changed and what the workspace's tools give back for them.",
     }],
   },
@@ -165,10 +168,12 @@ export const copilot: ServerModule = {
     const events = services.find(EVENTS);
     const authorization = services.find(AUTHORIZATION);
     const notifications = services.find(NOTIFICATIONS);
+    // What a person's agent asks of them is a request (AP3): its runs wait for one, its proposals are one.
+    const requests = services.find(REQUESTS);
     notifications?.catalog("copilot", notificationTexts);
 
     // A conversation is its person's alone: the live channel and subscriptions hear of it only for them.
-    // An agent's work, its proposals and its activity are its person's alone, as its events are (WA2).
+    // An agent's work and its activity are its person's alone, as its events are (WA2).
     authorization?.register({
       type: AGENT_RESOURCE,
       async resolve(workspace, ids) {
@@ -220,15 +225,15 @@ export const copilot: ServerModule = {
     authorization?.registerAgentLimits?.({ limit: (context, module) => agents.limit(context, module) });
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
-    const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships });
+    const work = createWork({ repository, registry, models, configuration, agents, tasks, events, notifications, memberships, ...(requests ? { requests } : {}) });
     // What only Copilot knows of a person's agent, for My agents, which identity serves and asks for when it is opened.
-    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration }));
+    services.provide(INSIDE_AGENT_FEED, agentFeed({ repository, policy, work, configuration, ...(requests ? { requests } : {}) }));
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
     const runs = createRuns({
       repository, registry, provider: piProvider(models), contexts, profiles, events, memberships, delegation: services.find(IDENTITY)?.delegation, isOn, agents,
-      tasks, audit: services.find(AUDIT_LOG), approvalsInProcess: config.roles.includes("api"), taskModel: (context) => models.available(CHAT_USE, context),
+      tasks, audit: services.find(AUDIT_LOG), ...(requests ? { requests } : {}), taskModel: (context) => models.available(CHAT_USE, context),
       work, backgroundProvider: piProvider(work.budgeted), skills, serverSkills: services.find(SERVER_SKILLS), time: services.find(TIME) ?? createTimeService(),
       // A business calendar and a document's own settings are other modules': read as the caller, through the catalog (G8).
       async calendar(id, version, context) {

@@ -1,0 +1,19 @@
+{
+  "name": "@open-workspace/connector-chat-webhooks",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Chat platforms' incoming webhooks: the addresses each accepts, the post of a text and the reading of the answer",
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./server.ts",
+    "./testing": "./fixtures.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [{ "export": "chatWebhooks", "from": "./server", "feature": "identity", "display": { "name": "Chat webhooks", "translations": { "zh-CN": { "name": "聊天平台 Webhook" } } }, "order": 35 }]
+  }
+}

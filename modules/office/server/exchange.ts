@@ -33,6 +33,7 @@ import { OFFICE_REPOSITORY } from "./locale/repository.ts";
 import { WORKTREE_ENGINE } from "./review/engine.ts";
 import { reviewHolds, worktreesOffered } from "./review/holds.ts";
 import { guardWorktrees, sdkWorktrees } from "./review/sdk.ts";
+import { worktreeHidden } from "./review/service.ts";
 import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
 import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -217,7 +218,9 @@ export const exchange: ServerModule = {
     // A worktree's own snapshot, changeset and session routes, under /universer-api/worktrees/:worktreeID, for the
     // editors that work in one. It takes its sessions' tickets from the main endpoint's store, as the SDK asks.
     const worktreeEndpoint = new UniverCollabWorktreeEndpoint(worktreeService, { ticketStore: nodes.ticketStore, ...(nodes.pubSub ? { pubSub: nodes.pubSub } : {}) });
-    // Who is in a worktree is shown as in the main document, and its rooms are joined by who may read its document.
+    // Who is in a worktree is shown as in the main document. Its rooms are joined by who may edit its document, by the
+    // reviewers its setting names and by the agent that wrote it, for its own (the owner, 2026-11-28): a reader who
+    // may not edit sees that the worktree exists and its state, not what it holds.
     worktreeEndpoint.use("connect", async (ctx, next) => {
       const context = ctx.session.customData?.context as ExecutionContext | undefined;
       const [person] = context ? await peopleIn(context.workspace, [ctx.session.userID], context.localization) : [];
@@ -226,7 +229,22 @@ export const exchange: ServerModule = {
       await next();
     });
     worktreeEndpoint.use("joinUnit", async (ctx, next) => {
-      if (!await worktreeGuard.joins(ctx.session.customData, ctx.worktreeID, ctx.unitID)) throw new CollabError("PERMISSION_DENIED", "You do not have access to this worktree's document.");
+      if (!await worktreeGuard.joins(ctx.session.customData, ctx.worktreeID, ctx.unitID)) throw new CollabError("PERMISSION_DENIED", worktreeHidden);
+      await next();
+    });
+    // The document a worktree's merge would make is shown to those who may review or merge it, not to every reader.
+    transport.use(async (context, next) => {
+      const path = new URL(context.incomingMessage.url ?? "/", "http://localhost").pathname;
+      const worktree = /^\/universer-api\/worktrees\/([^/]+)\/units\/[^/]+\/merge-preview$/.exec(path)?.[1];
+      if (worktree !== undefined) {
+        try {
+          await worktreeGuard.previews(context.customData, worktree);
+        } catch (error) {
+          if (!(error instanceof CollabError)) throw error;
+          context.response.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ code: "forbidden", message: error.message }));
+          return;
+        }
+      }
       await next();
     });
     transport.register(worktreeEndpoint);
@@ -251,6 +269,17 @@ export const exchange: ServerModule = {
       preHandler: allow("read"), schema: { hide: true },
     }, async (request) => {
       const answer = await collaborating.allowed(asked(request), [{ ...request.body, objectID: request.params.objectID }]);
+      return { error: answer.error, actions: answer.objectActions[0]?.actions ?? [] };
+    });
+    // The same for an editor that only shows a document, as a reviewer's preview of a worktree's merge does (AP5): the
+    // SDK's permission points then hold its canvas as they hold a viewer's, whatever else the caller may do.
+    app.post<{ Body: { requests?: { unitID: string; objectID: string; actions: UnitAction[] }[] } }>("/universer-api/authz/view/-/object/-/batch_allowed", {
+      preHandler: allow("read"), schema: { hide: true },
+    }, async (request) => collaborating.allowed(asked(request), request.body?.requests ?? [], true));
+    app.post<{ Params: { objectID: string }; Body: { unitID: string; objectID: string; actions: UnitAction[] } }>("/universer-api/authz/view/:objectType/object/:objectID/allowed", {
+      preHandler: allow("read"), schema: { hide: true },
+    }, async (request) => {
+      const answer = await collaborating.allowed(asked(request), [{ ...request.body, objectID: request.params.objectID }], true);
       return { error: answer.error, actions: answer.objectActions[0]?.actions ?? [] };
     });
     // The people named beside comments, as their organization shows them.

@@ -88,6 +88,12 @@ for (const engine of databaseKinds) {
     assert.equal(await grants.linkedGrant("default", speaker, "different-installation"), undefined);
     assert.deepEqual(await grants.linkedGrant("default", speaker, row.id), { account: "ada", grant: "grant", item: "reply-item" });
     assert.equal((await grants.deliveryItem(row.id, "delivery"))?.id, "reply-item");
+    // A person's choice to post the answer their agent kept for them is kept once (migration 274).
+    assert.equal(await grants.postChosen(row.id, "delivery"), false);
+    assert.equal(await grants.choosePost(row.id, "delivery", 20), true);
+    assert.equal(await grants.choosePost(row.id, "delivery", 21), false);
+    assert.equal(await grants.postChosen(row.id, "delivery"), true);
+    assert.equal(await grants.choosePost(row.id, "another-delivery", 20), false);
     await chat.atomically(async () => { await grants.unbindLink("default", speaker); });
     assert.equal(await grants.linkedGrant("default", { ...speaker, user: "another" }, row.id), undefined);
     await chat.atomically(store => store.remove("default", row.id));

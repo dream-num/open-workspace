@@ -109,17 +109,36 @@ export function clusterRepositoryContract(name: string, make: () => ClusterRepos
   test(`${name}: a lease is held by one machine at a time, renewed by it, let go by it alone, and taken over once it lapsed (N7)`, async () => {
     const store = await make();
     assert.equal(await store.lease("upgrade"), undefined);
-    assert.deepEqual(await store.takeLease("upgrade", "n1", 100, 115), { name: "upgrade", holder: "n1", takenAt: 100, expiresAt: 115 });
-    assert.deepEqual(await store.takeLease("upgrade", "n2", 105, 120), { name: "upgrade", holder: "n1", takenAt: 100, expiresAt: 115 }, "held: n2 does not get it");
-    assert.deepEqual(await store.takeLease("upgrade", "n1", 110, 125), { name: "upgrade", holder: "n1", takenAt: 100, expiresAt: 125 }, "renewed, keeping when it was taken");
-    assert.deepEqual(await store.takeLease("other", "n2", 110, 125), { name: "other", holder: "n2", takenAt: 110, expiresAt: 125 }, "each lease is its own");
+    // When a holder took a lease is the store's own time as it took it, whatever time the caller read.
+    const before = await store.now();
+    const first = await store.takeLease("upgrade", "n1", 100, 115);
+    assert.deepEqual({ ...first, takenAt: 0 }, { name: "upgrade", holder: "n1", takenAt: 0, expiresAt: 115 });
+    assert.ok(first.takenAt >= before && first.takenAt <= await store.now());
+    assert.deepEqual(await store.takeLease("upgrade", "n2", 105, 120), first, "held: n2 does not get it");
+    assert.deepEqual(await store.takeLease("upgrade", "n1", 110, 125), { ...first, expiresAt: 125 }, "renewed, keeping when it was taken");
+    assert.equal((await store.takeLease("other", "n2", 110, 125)).holder, "n2", "each lease is its own");
     await store.releaseLease("upgrade", "n2");
     assert.equal((await store.lease("upgrade"))?.holder, "n1", "only its holder lets it go");
-    assert.deepEqual(await store.takeLease("upgrade", "n2", 125, 140), { name: "upgrade", holder: "n2", takenAt: 125, expiresAt: 140 }, "lapsed: taken over");
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const taken = await store.takeLease("upgrade", "n2", 125, 140);
+    assert.deepEqual([taken.holder, taken.expiresAt], ["n2", 140], "lapsed: taken over");
+    assert.ok(taken.takenAt > first.takenAt, "a later holder's time is later");
     assert.equal((await store.takeLease("upgrade", "n1", 126, 141)).holder, "n2");
     await store.releaseLease("upgrade", "n2");
     assert.equal(await store.lease("upgrade"), undefined);
+    // Given back and taken again, its row made anew: still later, though the caller passes an earlier time (BR6).
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const again = await store.takeLease("upgrade", "n1", 1, 142);
+    assert.ok(again.takenAt > taken.takenAt);
     assert.equal((await store.takeLease("upgrade", "n1", 127, 142)).holder, "n1", "let go: free at once");
+    // Leases by a prefix of their names, and those that lapsed long ago forgotten (BR6's kept connections).
+    await store.takeLease("kept:a", "n1", 130, 140);
+    await store.takeLease("kept:b", "n2", 130, 160);
+    await store.takeLease("keptother", "n2", 130, 140);
+    assert.deepEqual((await store.leases("kept:")).map((lease) => [lease.name, lease.holder]), [["kept:a", "n1"], ["kept:b", "n2"]]);
+    assert.equal(await store.forgetLeases("kept:", 150), 1);
+    assert.deepEqual((await store.leases("kept")).map((lease) => lease.name), ["kept:b", "keptother"]);
+    assert.equal((await store.lease("upgrade"))?.holder, "n1", "other leases stay");
   });
 
   test(`${name}: what a change does inside atomically is undone when it fails`, async () => {

@@ -15,7 +15,7 @@ import type { ToolChange } from "../tool-changes.ts";
  *   ready     markReady, which freezes each unit's draft revision
  *   reopen    reopenWorktree, back to a draft
  *   discard   discardWorktree
- *   evaluate  evaluateWorktreeUnitMerge, without merging
+ *   evaluate  evaluateWorktreeUnitMerge, without merging; its `preview` snapshot is what the merge would make
  *   merge     mergeWorktree, whose final write passes the main service's middleware, the merger's access included
  *
  * The SDK's states are draft, ready, merging, merged and discarded; the workspace's written, submitted, merged and
@@ -26,8 +26,12 @@ import type { ToolChange } from "../tool-changes.ts";
 export interface WorktreeUnit { worktree: string; unit: string }
 
 export type WorktreeMerge = { status: "merged"; revision: number } | { status: "unchanged" } | { status: "conflict"; message: string };
-/** Whether a submitted worktree would merge now: it fits, behind the main document or not; it does not; it is merged. */
-export type WorktreeEvaluation = { status: "fits"; behind: boolean } | { status: "conflict"; message: string } | { status: "merged" };
+/**
+ * Whether a submitted worktree would merge now: it fits, behind the main document or not; it does not; it is merged.
+ * When it fits, `content` is what the main document would hold after the merge, in the shape its editor saves, when it
+ * was asked for: the SDK's preview snapshot where the main document moved since, the frozen draft itself otherwise.
+ */
+export type WorktreeEvaluation = { status: "fits"; behind: boolean; content?: unknown } | { status: "conflict"; message: string } | { status: "merged" };
 
 export interface WorktreeEngine {
   /** Makes the worktree from the main document as it is now. Answers that revision and the draft's first one. */
@@ -41,8 +45,8 @@ export interface WorktreeEngine {
   /** Lets its author write again. */
   reopen(caller: Caller, worktree: string): Promise<void>;
   discard(caller: Caller, worktree: string): Promise<void>;
-  /** What merging the frozen draft would come to, without merging it. */
-  evaluate(caller: Caller, at: WorktreeUnit): Promise<WorktreeEvaluation>;
+  /** What merging the frozen draft would come to, without merging it; with `content`, the document it would make. */
+  evaluate(caller: Caller, at: WorktreeUnit, content?: boolean): Promise<WorktreeEvaluation>;
   /** Merges the frozen draft into the main document as it is at that moment, as the caller, who needs to be allowed to edit it. */
   merge(caller: Caller, at: WorktreeUnit): Promise<WorktreeMerge>;
 }

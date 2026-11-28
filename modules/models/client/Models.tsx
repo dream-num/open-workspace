@@ -44,7 +44,11 @@ interface Feature {
 interface Usage {
   id: string; at: number; actor: { id: string; name: string }; module: string; use: string; connection: string; connectionName?: string; model: string;
   inputTokens?: number; outputTokens?: number; costMicros?: number; durationMs: number; outcome: string; detail?: string; attempt: number;
+  meter: Meter; app?: { id: string; name: string };
 }
+/** Whose cost a call is (AGP-073), as models.usage.list and models.policy.get name the lines. */
+const meters = ["conversation", "onItsOwn", "organizationAgent", "service"] as const;
+type Meter = (typeof meters)[number];
 
 const tabs = ["connections", "models", "features", "policies", "usage"] as const;
 type Tab = (typeof tabs)[number];
@@ -554,6 +558,7 @@ function UsageTab() {
   const t = useT();
   const locale = useLocale();
   const [outcome, setOutcome] = useState("");
+  const [meter, setMeter] = useState("");
   const [shown, setShown] = useState<Usage[]>();
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -566,7 +571,7 @@ function UsageTab() {
     if (!last) { setShown(undefined); setHasMore(false); }
     try {
       const page = await capability<Usage[]>("models.usage.list", {
-        ...(outcome ? { outcome } : {}), ...(last ? { before: last.at, beforeId: last.id } : {}), limit: 50,
+        ...(outcome ? { outcome } : {}), ...(meter ? { meter } : {}), ...(last ? { before: last.at, beforeId: last.id } : {}), limit: 50,
       });
       if (request !== pass.current) return;
       setShown((previous) => last ? [...previous ?? [], ...page] : page);
@@ -576,7 +581,7 @@ function UsageTab() {
     } finally {
       if (request === pass.current) setLoading(false);
     }
-  }, [outcome]);
+  }, [outcome, meter]);
   useEffect(() => { void load(); return () => { pass.current++; }; }, [load]);
   const when = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(at);
   const number = (value: number | undefined) => value === undefined ? "—" : new Intl.NumberFormat(locale).format(value);
@@ -587,19 +592,25 @@ function UsageTab() {
         <option value="">{t("models.usage.every")}</option>
         {["done", "failed", "rate_limited", "timeout", "waited", "cancelled"].map((each) => <option key={each} value={each}>{t(`models.outcome.${each}`)}</option>)}
       </select>
+      <select className="ad-input" aria-label={t("models.usage.meter")} value={meter} onChange={(event) => setMeter(event.target.value)}>
+        <option value="">{t("models.usage.everyMeter")}</option>
+        {meters.map((each) => <option key={each} value={each}>{t(`models.meter.${each}`)}</option>)}
+      </select>
       <button type="button" className="ad-button" onClick={() => void load()}>{t("models.usage.refresh")}</button>
     </div>
     <p className="md-hint">{t("models.usage.lead")}</p>
+    <p className="md-hint">{t("models.usage.outside")}</p>
     <Failure text={failure}/>
     {!shown && !failure && <p className="ad-message" role="status">{t("models.loading")}</p>}
     {shown && (shown.length === 0 ? <p className="ad-message">{t("models.usage.none")}</p>
       : <table className="ad-table md-table" aria-label={t("models.tab.usage")}>
-        <thead><tr><th>{t("models.usage.when")}</th><th>{t("models.uses.use")}</th><th>{t("models.usage.who")}</th><th>{t("models.models.model")}</th>
+        <thead><tr><th>{t("models.usage.when")}</th><th>{t("models.uses.use")}</th><th>{t("models.usage.who")}</th><th>{t("models.usage.meter")}</th><th>{t("models.models.model")}</th>
           <th>{t("models.usage.tokens")}</th><th>{t("models.usage.cost")}</th><th>{t("models.usage.time")}</th><th>{t("models.usage.outcome")}</th></tr></thead>
         <tbody>{shown.map((entry) => <tr key={entry.id}>
           <td>{when(entry.at)}</td>
           <td><code className="ad-code">{entry.use}</code>{entry.attempt > 0 && <span className="md-sub">{t("models.usage.fallback", { count: entry.attempt })}</span>}</td>
           <td>{entry.actor.name}</td>
+          <td>{t(`models.meter.${entry.meter}`)}{entry.app && <span className="md-sub">{t("models.usage.through", { app: entry.app.name })}</span>}</td>
           <td>{entry.model}<span className="md-sub">{entry.connectionName ?? entry.connection}</span></td>
           <td>{t("models.usage.tokensValue", { input: number(entry.inputTokens), output: number(entry.outputTokens) })}</td>
           <td>{cost(entry.costMicros)}</td>
@@ -615,7 +626,7 @@ function UsageTab() {
 interface PolicySetting { key: string; value?: unknown; source: string; locked?: { by: string; reason: string }; version: number }
 interface Policy {
   settings: PolicySetting[];
-  budget: { month: number; spentMicros: number; limitMicros?: number; personLimitMicros?: number; state: "ok" | "warning" | "reached"; warnPercent: number; interactive: "refuse" | "warn" };
+  budget: { month: number; spentMicros: number; meters: Record<Meter, number>; limitMicros?: number; personLimitMicros?: number; state: "ok" | "warning" | "reached"; warnPercent: number; interactive: "refuse" | "warn" };
   models: (Ref & { name: string; connectionName: string; private: boolean; enabled: boolean; allowed: boolean })[];
   dataKinds: string[];
 }
@@ -715,6 +726,10 @@ function PoliciesTab() {
         ? t("models.policies.spentNoLimit", { spent: money(spent.spentMicros), month: month(spent.month) })
         : t("models.policies.spent", { spent: money(spent.spentMicros), limit: money(spent.limitMicros), month: month(spent.month) })}
         {spent.state !== "ok" && <span className={`ad-status ${spent.state === "reached" ? "refused" : "task-waiting"} md-state`}>{t(`models.policies.state.${spent.state}`)}</span>}</p>
+      {/* The inside agents' lines apart from the workspace's services; every line counts against the budget (AGP-073). */}
+      <table className="ad-table md-table md-meters" aria-label={t("models.policies.byMeter")}>
+        <tbody>{meters.map((line) => <tr key={line}><th scope="row">{t(`models.meter.${line}`)}</th><td>{money(spent.meters[line])}</td></tr>)}</tbody>
+      </table>
       <form onSubmit={(event) => {
         event.preventDefault();
         void save([

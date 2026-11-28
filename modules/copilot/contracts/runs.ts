@@ -92,8 +92,15 @@ export type PromptInput = (typeof promptInputs)[number];
 /** The use of a speech model the composer's voice input asks by; the server's manifest declares it (VOI-001). */
 export const COPILOT_VOICE_USE = "copilot.voice";
 
-/** A question the run waits on: may it make this call? (Confirmation before what cannot be undone or leaves the workspace.) */
-export interface RunAsk { id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string }
+/**
+ * A question the run waits on: may it make this call? It is a request for the confirmation of that one act (AP3):
+ * `id` is the request's, decided on its page (`link`) or by `workspace.request.decide`, by the person signed in.
+ */
+export interface RunAsk {
+  id: string; call: string; capability: string; effect: CapabilityDefinition["effect"]; question: string; link?: string;
+  /** What the call would be made with, so that its person sees what they allow: whom a file is shared with, what is sent. */
+  input?: unknown;
+}
 
 export interface RunView {
   id: string;
@@ -182,6 +189,7 @@ export interface CopilotRuns {
   events(run: string, after: number, context: ExecutionContext): Promise<{ events: RunEvent[]; ended: boolean }>;
   /** The events after `after` as they come, until the run ends or `signal` stops it. */
   follow(run: string, after: number, context: ExecutionContext, signal: AbortSignal): AsyncIterable<RunEvent>;
+  /** Decides the request a run waits for, as its person signed in; an app or an agent is refused (AGP-035). */
   answer(run: string, ask: string, allow: boolean, context: ExecutionContext): Promise<RunView>;
   /** `input` says how the person gave it, as for a prompt. */
   steer(run: string, text: string, context: ExecutionContext, input?: PromptInput): Promise<RunView>;

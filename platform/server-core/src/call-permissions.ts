@@ -65,10 +65,10 @@ export interface ArtifactJobAuthority {
   /** Reads the delegation that the task scheduler persisted for this task. */
   grant(workspace: string, taskId: string): Promise<ArtifactJobGrant | undefined>;
   /** Checks the current placement policy before protected information leaves the workspace. */
-  regionAllows(workspace: string, grant: ArtifactJobGrant): Promise<boolean>;
+  regionAllows(context: ExecutionContext, grant: ArtifactJobGrant): Promise<boolean>;
 }
 export interface ArtifactPermissions {
-  registerJobs(source: ArtifactJobAuthority): void;
+  registerJobs(service: ArtifactJobGrant["service"], source: ArtifactJobAuthority): void;
   register(type: ArtifactType, source: ArtifactAuthority): void;
   record(context: ExecutionContext, call: string, action: "recording.start" | "recording.stop"): Promise<void>;
   artifact(context: ExecutionContext, resource: ResourceRef, action: ArtifactAction): Promise<void>;

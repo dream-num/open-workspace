@@ -1,5 +1,5 @@
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
-import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
 import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
@@ -594,8 +594,19 @@ export function accounts(config: Config, repository: AccountsRepository, members
         try {
           const joined = await memberships.answer(holder, request.params.id, accept, Date.now());
           // Someone who accepts goes to work in the organization they joined.
-          if (joined) await repository.setSessionWorkspace(sessionId(holder.token), joined.id);
-          return reply.send({ workspace: joined ?? null });
+          if (!joined) return reply.send({ workspace: null });
+          await repository.setSessionWorkspace(sessionId(holder.token), joined.id);
+          // The invitation is consumed. An unavailable destination must never turn this successful join into a failed one.
+          try {
+            const principal = await identity.identify(request.raw);
+            if (principal?.kind === "person" && !principal.via && principal.user.id === holder.user.id && principal.workspace?.id === joined.id) {
+              const destination = await memberships.arrival?.(contextFor(principal, "page"));
+              if (destination) return reply.send({ workspace: joined, destination });
+            }
+          } catch {
+            app.log.warn("Could not resolve the new member's invitation destination.");
+          }
+          return reply.send({ workspace: joined });
         } catch (error) {
           if (isWorkspaceError(error)) return reply.code(error.code === "not_found" ? 404 : 403).send({ message: error.message });
           throw error;

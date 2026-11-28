@@ -5,13 +5,15 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  administers, DOMAIN, domainOf, groupMembersVisibilities, joinPolicies, verificationRecord, workspaceRoles,
-  type GroupMembersVisibility, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
+  administers, createInvitationInput, DOMAIN, domainOf, groupMembersVisibilities, joinPolicies, verificationRecord, workspaceRoles,
+  type CreateInvitationInput, type GroupMembersVisibility, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange } from "@open-workspace/core/group-administration";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { invitationDestinations } from "./destinations.ts";
 import { DIRECTORY, type AgentSource, type SharedPlaces } from "@open-workspace/server-core/directory";
 import { LOCAL_USER } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
@@ -139,7 +141,8 @@ export async function cancelWaiting(tasks: Tasks, workspace: string, userId: str
 
 export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined,
   /** Whose verified address an address is: the accounts module answers it (`ACCOUNT_ADDRESSES`), looked up when used. */
-  addresses: () => AccountAddresses | undefined = () => undefined): Memberships {
+  addresses: () => AccountAddresses | undefined = () => undefined,
+  mayOpen?: ReturnType<typeof invitationDestinations>): Memberships {
   const pending = async (store: OrganizationRepository, user: User, emailVerified: boolean, now: number) =>
     emailVerified && user.email ? await store.invitationsFor(user.email, now) : [];
   return {
@@ -172,9 +175,9 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return found;
     },
     admit: ({ user, emailVerified, administrator }, now) => repository.atomically(async (store) => {
-      const join = async (workspace: string, as: WorkspaceRole, source: string) => {
+      const join = async (workspace: string, as: WorkspaceRole, source: string, destination?: InvitationDestination) => {
         if (await store.member(workspace, user.id)) return false;
-        await store.putMember(workspace, user.id, as, "active", source, now);
+        await store.putMember(workspace, user.id, as, "active", source, now, destination);
         await news(own(user, workspace), "organization.member.joined", { userId: user.id, role: as, source });
         return true;
       };
@@ -185,7 +188,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       }
       if (emailVerified && user.email) {
         for (const invitation of await store.invitationsFor(user.email, now)) {
-          await join(invitation.workspace, invitation.role, "invitation");
+          await join(invitation.workspace, invitation.role, "invitation", invitation.destination);
           await store.removeInvitation(invitation.id);
         }
         const held = await store.domain(domainOf(user.email) ?? "");
@@ -205,12 +208,17 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       await store.removeInvitation(id);
       if (!accept) return undefined;
       if (!await store.member(invitation.workspace, user.id)) {
-        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now);
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, invitation.destination);
         await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
       }
       const joined = await store.member(invitation.workspace, user.id);
       return joined?.state === "active" ? { id: invitation.workspace, name: invitation.workspaceName, role: joined.role } : undefined;
     }),
+    async arrival(context) {
+      if (!mayOpen) return undefined;
+      const destination = await repository.arrival(context.workspace, context.actor.id);
+      return destination && await mayOpen(context, destination) ? destination : undefined;
+    },
     groupExists: async (workspace, groupId) => Boolean(await repository.group(workspace, groupId)),
     administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
@@ -228,7 +236,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       const invitation = await store.takeInvitationByLink(tokenHash, now);
       if (!invitation) return undefined;
       if (!await store.member(invitation.workspace, user.id)) {
-        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now);
+        await store.putMember(invitation.workspace, user.id, invitation.role, "active", "invitation", now, invitation.destination);
         await news(own(user, invitation.workspace), "organization.member.joined", { userId: user.id, role: invitation.role, source: "invitation" });
       }
       const joined = await store.member(invitation.workspace, user.id);
@@ -248,6 +256,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   page?: string;
   /** Mail the workspace sends, where it can: an invitation's link goes out by it. */
   mail?: OutboundMail;
+  mayOpen?: ReturnType<typeof invitationDestinations>;
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
@@ -389,23 +398,23 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       check.administering(context);
       return repository.invitations(context.workspace);
     }),
-    capability<{ email: string; role?: WorkspaceRole; link?: boolean }>({
+    capability<CreateInvitationInput>({
       ...command, ...admin, id: "organization.invitation.create", idempotent: false, oneTimeResult: true,
       acts: [{ act: "send_invitation", resource: "organization.invitation", reaches: ["people", "outside"], undo: "organization.invitation.revoke" }],
-      description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. With link true the answer also carries a link, shown only in this answer, that makes an account of the workspace's own for that address once, or lets someone signed in join; where the workspace sends mail, the link is mailed instead when link is left out. An invitation lasts 30 days; inviting the same address again renews it and ends its earlier link.",
-      input: {
-        type: "object", required: ["email"], additionalProperties: false,
-        properties: { email: { type: "string" }, role, link: { type: "boolean", description: "Answer a link to give the person, which works once and ends with the invitation." } },
-      },
+      description: "Invites an address to the organization as a member, guest, admin or owner. Whoever signs in with that address, verified by their sign-in provider, joins. With link true the answer also carries a link, shown only in this answer, that makes an account of the workspace's own for that address once, or lets someone signed in join; where the workspace sends mail, the link is mailed instead when link is left out. An invitation lasts 30 days; inviting the same address again renews it and ends its earlier link. An optional destination names a readable document or Chat space and grants no access to it.",
+      input: createInvitationInput,
       output: { ...invitationSchema, properties: { ...(invitationSchema.properties as Record<string, JsonSchema>), link: { type: "string", description: "The invitation's link, shown only in this answer." } } },
-    }, async ({ email, role: as = "member", link }, context) => {
+    }, async ({ email, role: as = "member", link, destination }, context) => {
       check.administering(context);
       if (as === "owner" && context.role !== "owner" && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only an owner can invite an owner.");
       const address = email.trim().toLowerCase();
       if (!EMAIL.test(address)) throw new WorkspaceError("invalid_input", "That is not an email address.");
       const now = Date.now();
       const invitation = { id: randomUUID(), workspace: context.workspace, email: address, role: as, invitedBy: context.actor.id, createdAt: now, expiresAt: now + INVITATION_LIFE };
-      await repository.putInvitation(invitation);
+      if (destination && !await options.mayOpen?.(context, destination)) {
+        throw new WorkspaceError("not_found", "The invitation destination is unavailable.");
+      }
+      await repository.putInvitation(invitation, destination);
       // A link is a random token in the page's fragment, kept as its SHA-256: a copy of the database joins nobody.
       // Mailed only where the organization sends mail (K3): the port is there even where nothing leaves.
       const mails = options.mail !== undefined && (await options.mail.ready?.(context.workspace) ?? true);
@@ -604,7 +613,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
+    optional: [CAPABILITIES, { ...DOCUMENTS, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -643,7 +652,8 @@ export const organization: ServerModule = {
     const page = context.config.url && URL.canParse(context.config.url) ? new URL(context.config.url).origin : undefined;
     const events = services.find(EVENTS);
     const news: MemberNews = async (context, type, data) => { await events?.publish(context, type, data, { subject: String(data.userId) }); };
-    services.provide(MEMBERSHIPS, membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES)));
+    const mayOpen = invitationDestinations(services.find(CAPABILITIES), () => services.find(DOCUMENTS));
+    services.provide(MEMBERSHIPS, membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen));
     // A member suspended or removed takes the work they left waiting with them (ENT-012): conversions, exports and
     // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
     const tasks = services.find(TASKS);
@@ -691,6 +701,6 @@ export const organization: ServerModule = {
         },
       },
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail }), ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen }), ...directory] };
   },
 };

@@ -283,6 +283,7 @@ function expectedTables() {
     { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 },
+    { table: "setup_steps", rows: 0 },
   ];
 }
 

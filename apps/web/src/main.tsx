@@ -12,6 +12,7 @@ import "@open-workspace/interface-google/skin/shell.css";
 import "@open-workspace/interface-google/skin/home.css";
 // The apps install themselves before the first page asks which ones there are.
 import "./apps";
+import { publicPageFor } from "@open-workspace/client-core/apps";
 import { loadLocale } from "@open-workspace/client-core/i18n";
 import { loadWorkspaceLocalization } from "@open-workspace/client-core/localization";
 import { Workspace } from "@open-workspace/client-core/workspace";
@@ -21,4 +22,5 @@ installPack(google);
 
 // The catalogs of the current language, and English under them, come first, so the first frame is already in that
 // language. If they cannot be fetched the app still starts, and shows what it has.
-void Promise.allSettled([loadLocale(), loadWorkspaceLocalization()]).then(() => ReactDOM.createRoot(document.getElementById("root")!).render(<Workspace/>));
+const publicPage = publicPageFor(location.hash.slice(1));
+void Promise.allSettled([loadLocale(), ...(publicPage ? [] : [loadWorkspaceLocalization()])]).then(() => ReactDOM.createRoot(document.getElementById("root")!).render(<Workspace/>));

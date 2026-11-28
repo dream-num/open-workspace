@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { fileIdInRoute, readReturn } from "@open-workspace/core/navigation";
 import { linkRoute, sessionScope, useSession } from "./account";
-import { appById, appName, appOfKind, apps, brandSource, homeApp, kindById, landingAddress, pageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
+import { appById, appName, appOfKind, brandSource, homeApp, kindById, landingAddress, pageFor, publicPageFor, turnedOff, unavailableFileOf, viewFor, type AppManifest } from "./apps";
 import { followBrand } from "./brand";
 import { catalogRefresh } from "./catalog";
 import { useFormFactor } from "./formFactor";
@@ -40,13 +40,18 @@ const FILE_EVENTS = ["files.file.*"];
  */
 export function Workspace() {
   const [route, setRoute] = useState(getRoute);
+  const Guest = publicPageFor(route);
+  const inPublicPage = Boolean(Guest);
   useEffect(() => {
-    const change = () => setRoute(getRoute());
+    const change = () => {
+      const next = getRoute();
+      // Crossing this boundary discards the organization's localization and account caches.
+      if (Boolean(publicPageFor(next)) !== inPublicPage) location.reload();
+      else setRoute(next);
+    };
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
-  }, []);
-  const path = route.split("/", 2)[1] ?? "";
-  const Guest = apps().find(app => app.publicPage?.path === path)?.publicPage?.Page;
+  }, [inPublicPage]);
   if (Guest) return <Suspense fallback={<main className="message" role="status"/>}><Guest key={route} route={route}/></Suspense>;
   return <WorkspacePage route={route}/>;
 }

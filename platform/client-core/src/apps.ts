@@ -226,6 +226,11 @@ export function install(apps: AppManifest[]) {
 }
 
 export const apps = () => installed;
+/** Public links have their own page and never inherit a signed-in person's workspace data. */
+export function publicPageFor(route: string) {
+  const path = route.split("/", 2)[1] ?? "";
+  return installed.find(app => app.publicPage?.path === path)?.publicPage?.Page;
+}
 /** Whether the organization turned the app's service off, by what the session says. */
 export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) => Boolean(off?.includes(app.service ?? app.id));
 export const appById = (id: string) => installed.find((app) => app.id === id);

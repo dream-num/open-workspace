@@ -12,8 +12,8 @@ export default function PersonalImportDialog({ mailbox, onClose }: { mailbox: st
   }, []);
   return <dialog ref={dialog} className="ml-dialog ml-personal-import" aria-labelledby="mail-personal-title" onCancel={onClose}>
     <header><h2 id="mail-personal-title">{t("mail.import.personalTitle")}</h2>
-      <button type="button" className="ml-icon" aria-label={t("mail.web.dismiss")} onClick={onClose}><X size={20}/></button>
+      <button type="button" className="ml-round" aria-label={t("mail.web.dismiss")} onClick={onClose}><X size={20}/></button>
     </header>
-    <MailImports mailbox={mailbox}/>
+    <div className="ml-personal-import-body"><MailImports mailbox={mailbox}/></div>
   </dialog>;
 }

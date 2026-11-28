@@ -58,10 +58,9 @@ export async function personalMigrationPage(options: {
     await start.click();
     await expect(job).toContainText("Completed", { timeout: 35_000 });
     await expect(job.getByRole("table")).toBeVisible();
-    if (options.screenshots) {
-      await job.getByRole("heading").scrollIntoViewIfNeeded();
-      await page.screenshot({ path: options.screenshots + "/personal-import-" + options.engine + "-phone.png" });
-    }
+    await job.getByRole("heading").evaluate(element => element.scrollIntoView({ block: "start" }));
+    await expect(dialog.getByRole("button", { name: "Dismiss" })).toBeInViewport();
+    if (options.screenshots) await page.screenshot({ path: options.screenshots + "/personal-import-" + options.engine + "-phone.png" });
     await job.getByRole("button", { name: "End import" }).click();
     await job.getByRole("button", { name: "Erase working copy and end" }).click();
     await expect(job).toContainText("Ended", { timeout: 30_000 });

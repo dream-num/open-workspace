@@ -37,7 +37,14 @@
   .mail-import-count-label { display: inline; }
 }
 
-.ml-personal-import { border: 0; color: var(--ow-color-on-surface); }
+.ml-dialog.ml-personal-import { display: flex; flex-direction: column; gap: 0; overflow: hidden; padding: 0; border: 0; color: var(--ow-color-on-surface); }
+.ml-personal-import > header { flex: none; }
+.ml-personal-import-body { display: grid; gap: 12px; min-height: 0; overflow: auto; padding: 0 24px 24px; }
+@media (min-width: 601px) {
+  .ml-personal-import .mail-import-counts { width: 100%; border-collapse: collapse; }
+  .ml-personal-import .mail-import-counts th,
+  .ml-personal-import .mail-import-counts td { padding: 6px 4px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: start; }
+}
 .ml-personal-import::backdrop { background: rgb(0 0 0 / 32%); }
 .ml-personal-import .ad-form { display: grid; gap: 12px; }
 .ml-personal-import .ad-field { display: grid; gap: 4px; min-width: 0; }

@@ -3,6 +3,7 @@
 | Work | Acceptance |
 | --- | --- |
 | Build and start the local npm package with its assets | CL-11 installs on a clean Node 24 machine, opens the workspace and retains SQLite data after restart. The same package accepts PostgreSQL settings. |
+| Deliver the qualified tarball with a release | Publishing a GitHub release runs the clean install and upgrade checks, then attaches the same server tarball for installation with npm. |
 | Bootstrap the first administrator and install a service | The printed link can be claimed once and the installed service starts the chosen data directory after a restart. |
 | Upgrade the installation | A staged service moves from a fixture version to the current package in a private registry. Its signed-in session, file and secret key survive the upgrade on SQLite and PostgreSQL. A failed replacement restores that working version. |
 | Add optional services | Media, recorder, speech and chat each need their own service distribution and a local join. `add mail --test` (E1) fetches Stalwart's pinned release, checked by its checksum, and runs it on the loopback address beside the server. |

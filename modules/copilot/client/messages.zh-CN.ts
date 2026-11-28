@@ -93,6 +93,7 @@ export default {
   "copilot.sight.none": "智能助手看不到此页面",
   "copilot.suggest.summarizeConversation": "总结这封邮件的对话",
   "copilot.suggest.draftReply": "拟一封回复并存入草稿，供我审阅",
+  "copilot.suggest.summarizeSlide": "总结当前幻灯片",
   "copilot.suggest.summarizeSheet": "总结这张表格",
   "copilot.suggest.totalRow": "在数据下方添加合计行",
   "copilot.suggest.explainSelection": "解释选中的单元格",

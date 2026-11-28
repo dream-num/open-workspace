@@ -205,6 +205,11 @@ scenario("a program makes the slides of a presentation and changes them, over HT
   const read = await mcp("office.slide.read", { id: deck });
   assert.equal(read.refused, false);
   assert.deepEqual(read.output.slides.map((slide: { elements: { text: string }[] }) => slide.elements[0].text), ["Quarterly review", "Results"]);
+  const oneSlide = await mcp("office.slide.read", { id: deck, slideId: results.id });
+  assert.equal(oneSlide.refused, false);
+  assert.deepEqual(oneSlide.output.slides, [results]);
+  const position = await mcp("office.slide.read", { id: deck, slideId: "2" });
+  assert.equal(position.refused, true);
   const retitled = await mcp("office.slide.change", { id: deck, change: "set_title", slide: 2, text: "Results by region" });
   assert.equal(retitled.output.slides[1].elements.find((element: { role: string }) => element.role === "title").text, "Results by region");
   // The element keeps its place: the title is still the first thing on the slide.

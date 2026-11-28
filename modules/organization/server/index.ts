@@ -5,7 +5,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  administers, createInvitationInput, DOMAIN, domainOf, groupMembersVisibilities, joinPolicies, verificationRecord, workspaceRoles,
+  administers, createInvitationInput, DOMAIN, domainOf, groupMembersVisibilities, invitationArrival, joinPolicies, verificationRecord, workspaceRoles,
   type CreateInvitationInput, type GroupMembersVisibility, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -139,6 +139,12 @@ export async function cancelWaiting(tasks: Tasks, workspace: string, userId: str
   return cancelled;
 }
 
+async function memberArrival(repository: OrganizationRepository, context: ExecutionContext, mayOpen?: ReturnType<typeof invitationDestinations>) {
+  if (!mayOpen) return;
+  const destination = await repository.arrival(context.workspace, context.actor.id);
+  return destination && await mayOpen(context, destination) ? destination : undefined;
+}
+
 export function membershipsOf(repository: OrganizationRepository, news: MemberNews = async () => undefined,
   /** Whose verified address an address is: the accounts module answers it (`ACCOUNT_ADDRESSES`), looked up when used. */
   addresses: () => AccountAddresses | undefined = () => undefined,
@@ -217,11 +223,7 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return { id: invitation.workspace, name: invitation.workspaceName, role: joined.role,
         ...(!existing && invitation.destination ? { invitationDestination: invitation.destination } : {}) };
     }),
-    async arrival(context) {
-      if (!mayOpen) return undefined;
-      const destination = await repository.arrival(context.workspace, context.actor.id);
-      return destination && await mayOpen(context, destination) ? destination : undefined;
-    },
+    arrival: context => memberArrival(repository, context, mayOpen),
     groupExists: async (workspace, groupId) => Boolean(await repository.group(workspace, groupId)),
     administeredGroups: async (workspace, userId) => (await repository.administeredGroups(workspace, userId)).map(({ id }) => id),
     groupsOf: (workspace, userId) => repository.groupsOf(workspace, userId),
@@ -289,6 +291,12 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     ({ definition, run: run as Capability["run"] });
 
   return [
+    capability({
+      ...query, ...directory, ...invitationArrival, acts: [{ act: "read", resource: "organization.invitation" }],
+    }, async (_input, context) => {
+      const destination = await memberArrival(repository, context, options.mayOpen);
+      return { workspace: context.workspace, ...(destination && { destination }) };
+    }),
     capability<Record<string, never>>({
       ...query, ...directory, id: "organization.organization.get", acts: [{ act: "read", resource: "organization.organization" }],
       description: "The organization the caller works in: its name, who may join it without an invitation, and the caller's role there.",

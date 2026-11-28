@@ -41,7 +41,7 @@ In DingTalk's developer console, at `https://open-dev.dingtalk.com`, signed in a
 
 1. Create an internal app (application development, internal app) with the name the configuration's `app.name` gives.
 2. Under the app's capabilities add **Robot**, fill in its name, icon, summary, description and preview picture, and set the **message receiving mode** to **HTTP mode**. Leave the **message receiving address** empty for now: the workspace gives it once the RobotCode is entered.
-3. Under **Permission management**, request the two permissions of the configuration's `permissions`: the permission to send messages from an internal bot, and `Robot.SingleChat.ReadWrite`, which the workspace uses only to check the RobotCode.
+3. Under **Permission management**, request the three permissions of the configuration's `permissions`: the permission to send messages from an internal bot; `Robot.SingleChat.ReadWrite`, which the workspace uses only to check the RobotCode; and `qyapi_chat_read`, the read permission for basic information of groups, with which the workspace asks whether the person who mentions the robot is in the group.
 4. Under **Credentials and basic information**, read the **Client ID** and the **Client Secret** (DingTalk named them AppKey and AppSecret before), and on the robot's page the **RobotCode**.
 5. In the workspace, Admin › Apps › Chat platforms › the installation › Credentials: enter **Client ID**, **Client Secret** and **RobotCode**, then **Save credentials**. The page then shows the robot as identified and the **Request address**.
 6. Back on the robot's page, paste that address into the **message receiving address**, and **Publish** the robot.
@@ -64,6 +64,8 @@ In DingTalk's developer console, at `https://open-dev.dingtalk.com`, signed in a
 | `state` stays `pending` with all three set | DingTalk was busy when the workspace asked; it asks again by itself. Read again in a minute |
 | Messages get no answer and `verifiedAt` stays empty | The receiving address is not saved on the robot, the robot or the app is not published, the installation is `off`, or DingTalk cannot reach `WORKSPACE_URL` |
 | A mention gets no answer | The robot is not in that group; the person is of another DingTalk organization, which is ignored on purpose; the message is not text; or the person has not linked their account and missed the private reply: they mention it again for a fresh link |
+| A mention in a group gets no answer, though the person is linked | The workspace could not confirm the person is in the group: `qyapi_chat_read` was not granted, or the group is larger than one page of members and the person is not on the first. HTTP mode does not prove who spoke, so nothing is done without that answer |
+| A change the agent would make waits | HTTP mode does not prove who spoke, so every change, send or delete, and every read that sends data out, waits for the person's own yes on the private task page the robot links to. An answer that used their data reaches them alone until they post it there |
 | `forbidden` | The caller is not an owner or administrator of the organization |
 
 Signed messages, the text of their mentions and the signatures already taken are kept `setting:identity.platform.deliveryRetentionDays` days (7 unless changed).

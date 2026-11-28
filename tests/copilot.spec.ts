@@ -4,7 +4,7 @@ import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
-import { SERVER, startEmpty, tool } from "./support/workspace";
+import { SERVER, saved, startEmpty, tool } from "./support/workspace";
 
 /*
  * Copilot in the page (C1): the button in every header opens the panel on the right, as Gemini's side panel does; the
@@ -211,6 +211,36 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
     if (kind === "doc") expect(await ok(request)("office.doc.read", { id: file.id })).toContain(original + "\n" + result);
   });
 }
+
+test("the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09)", async ({ page, request }) => {
+  const selected = "The pilot opens Friday.";
+  const privateLine = "Internal budget is 9317.";
+  const original = selected + "\n" + privateLine;
+  const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Pilot plan", text: original });
+  await page.goto(`/#/file/${id}`);
+  await saved(page);
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 550, y: 100 } });
+  for (let i = 0; i < original.length; i++) await page.keyboard.press("ArrowLeft");
+  for (let i = 0; i < selected.length; i++) await page.keyboard.press("Shift+ArrowRight");
+  const side = await openPanel(page);
+  const unit = await request.post(`${SERVER}/workspace-api/files/${id}/unit`, { data: {} });
+  expect(unit.status()).toBe(200);
+  const range = { start: 0, end: selected.length, revision: (await unit.json()).revision };
+  await script([{ toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] }, { text: "Friday launch." }]);
+  await composer(page).fill("Summarize my selected passage.");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+  await expect(side.locator(".cp-text")).toHaveText("Friday launch.");
+  const requests: { messages: { role: string; content: string }[] }[] =
+    await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+  const messages = requests.find(entry => entry.messages?.some(message => message.role === "user"))!.messages;
+  const context = messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+  expect(JSON.parse(context)).toMatchObject({ provider: "office.doc", readOnDemand: [{ tool: "office_doc_read", input: { id, range } }] });
+  expect(JSON.stringify(messages)).not.toContain(selected);
+  expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(selected)))).toBe(true);
+  expect(JSON.stringify(requests)).not.toContain(privateLine);
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+});
 
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {
   const sheet = await budget(request, page);

@@ -80,10 +80,18 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     return {
       api: univerAPI, document, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
-      surface: () => ({
-        providerId: providerId("office", kind),
-        contentRefs: [capability("office.doc.read", { id: file.id }, "The text of the open document")],
-      }),
+      surface: saved => {
+        const provider = providerId("office", kind);
+        const range = selections.getActiveTextRange();
+        if (!range || range.startOffset === range.endOffset) {
+          return { providerId: provider, contentRefs: [capability("office.doc.read", { id: file.id }, "The text of the open document")] };
+        }
+        const selection = { start: range.startOffset, end: range.endOffset, ...(range.segmentId ? { segment: range.segmentId } : {}) };
+        const revision = together ? model?.getRev() : saved.revision;
+        return { providerId: provider, selection, contentRefs: saved.current && revision !== undefined
+          ? [capability("office.doc.read", { id: file.id, range: { ...selection, revision } }, "The selected document text")]
+          : [] };
+      },
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {
         const range = selections.getActiveTextRange();

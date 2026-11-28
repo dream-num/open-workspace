@@ -297,9 +297,14 @@ test("E2: Gmail keeps drafts, labels, archive and the Trash, and counts its fold
   const ada = as("ada");
   const GMAIL = "ada@gmail.test";
   await accounts.finish(ada, await signIn((await accounts.connect(ada, { provider: "gmail" })).authorizationUrl));
-  await control(stand, "deliver", { provider: "gmail", to: GMAIL, from: "carol@example.com", subject: "Budget", text: "Numbers inside." });
-  await control(stand, "deliver", { provider: "gmail", to: GMAIL, from: "dave@example.com", subject: "Lunch", text: "Friday?" });
-  const [lunch, budget] = (await mail.search(ada, { mailbox: GMAIL })).messages;
+  const receivedAt = Date.UTC(2026, 0, 5, 12);
+  await control(stand, "deliver", { provider: "gmail", to: GMAIL, receivedAt, from: "carol@example.com", subject: "Budget", text: "Numbers inside." });
+  await control(stand, "deliver", { provider: "gmail", to: GMAIL, receivedAt, from: "dave@example.com", subject: "Lunch", text: "Friday?" });
+  const { messages } = await mail.search(ada, { mailbox: GMAIL });
+  assert.deepEqual(messages.map(message => message.receivedAt), [receivedAt, receivedAt]);
+  const budget = messages.find(message => message.subject === "Budget");
+  const lunch = messages.find(message => message.subject === "Lunch");
+  assert.ok(budget && lunch && budget.id !== lunch.id, "both delivered messages have their own id");
   assert.deepEqual((await mail.folders(ada, { mailbox: GMAIL })).folders.find((entry) => entry.folder === "inbox"), { folder: "inbox", total: 2, unread: 2 });
 
   // Labels are Gmail's own: made, put on, found by, renamed and deleted with their messages kept.

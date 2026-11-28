@@ -1,6 +1,7 @@
 import type { PlatformFailure, PlatformRequest, PlatformResponse } from "@open-workspace/core/chat-platform";
 import type { ChatConversations, ConversationLink, DescribedConversation, PlatformConversation, PlatformConversations } from "@open-workspace/core/chat-platform-targets";
 import { slackSupport } from "./index.ts";
+import { slackFiles } from "./files.ts";
 import { responseData } from "./requests.ts";
 
 /*
@@ -53,8 +54,9 @@ function conversationOf(value: unknown): (PlatformConversation & { shared: boole
 
 export const slackConversations: ChatConversations = {
   name: "Slack",
+  files: slackFiles,
   // What the connector builds and was verified against Slack's stand-in: posts, thread replies, edits and mentions.
-  can: { post: true, threadReply: slackSupport.threads, edit: slackSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: slackSupport.directMessages, files: slackSupport.files },
+  can: { post: true, threadReply: slackSupport.threads, edit: slackSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: slackSupport.directMessages, files: true },
   link: slackLink,
   accepts: conversation => channel.test(conversation),
   describe: conversation => get("conversations.info", { channel: conversation }),

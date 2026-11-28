@@ -15,3 +15,5 @@ The [work package](https://github.com/dream-num/open-workspace/issues/455) cover
 - [x] Verify the setup screens in Chrome at both sizes (on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27).
 - [ ] Verify the generated manifest against a live Slack installation (the owner's).
 - [x] Run scheduled team work as the organization's service account (AGP-061), posted through Slack with each file as a labeled link ([schedule scenarios](../../apps/api/src/chat-platform-schedules.test.ts)).
+
+- [x] BR3. Share selected, authorized Drive uploads in one channel post, with one final completion after the byte and policy checks. BAT-02 exercises the staged upload alongside an unchanged native Drive link on SQLite and PostgreSQL.

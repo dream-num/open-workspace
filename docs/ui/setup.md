@@ -14,7 +14,7 @@ The pages the terminal's link opens and Admin's list of what is left (FR1, [requ
 | Browser's proposals | Language, formats and time zone in three boxes, 8px × 12px, outlined in `--ow-color-outline-variant`, radius 8px; a 12/16 note under them | One under the other |
 | Buttons | 40px high, radius 20px, 14/20 medium, 24px side padding; the main one filled `--ow-color-primary`, others outlined; at the end of the row | The same, wrapping |
 | The agent's first words | 16/24 on `--ow-color-primary-container`, radius 16px, 16px × 20px padding, a letter about every 30ms | The same |
-| Meet your Workspace Agent (FR2) | In Chrome, the person's existing face occupies 96×96px above the name and character. The step follows speech and precedes features. | At 390×844 the same 96×96px face uses its still image under reduced motion. The five step labels wrap into two rows and fit their cells. |
+| Meet your Workspace Agent (FR2) | In Chrome, the person's 96×96px face sits beside the shape, body and eyes controls under the name and character. The step follows speech and precedes features. | At 390×844 the controls wrap below the 96×96px face, which uses its still image under reduced motion. The five step labels wrap into two rows and fit their cells. |
 | A folded choice | One line, 14/20, outlined, radius 16px, 12px × 16px padding, opened in place | The same |
 | Features | A row per feature, outlined, radius 16px: an 18px check box, its name 14/20, what it does, the model it would use and, for one that runs by itself, what it sends, each 12/16 | The same |
 | Motion | A step turns into the next: the coming page fades in from 8px below, 240ms, `cubic-bezier(0.2, 0, 0, 1)` unless the pack names `--ow-motion-easing`; only opacity and transform move | The same |

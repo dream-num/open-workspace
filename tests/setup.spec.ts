@@ -70,7 +70,7 @@ async function makeAdministrator(page: Page) {
   await page.getByRole("button", { name: "Create account" }).click();
 }
 
-test("SUT-01, SUT-03, SUT-04, SUT-06: the link opens the steps of what was installed once, a model is kept once it answered, and what is left is in Admin", async ({ page, browser }) => {
+test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what was installed once, a model is kept once it answered, and what is left is in Admin", async ({ page, browser }) => {
   test.setTimeout(240_000);
   const stub = await startModelStub();
   const server = await freshServer();
@@ -123,8 +123,51 @@ test("SUT-01, SUT-03, SUT-04, SUT-06: the link opens the steps of what was insta
     await test.info().attach("first-run-agent-phone", { body: await page.locator(".setup-frame").screenshot(), contentType: "image/png" });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.setViewportSize({ width: 1440, height: 900 });
+    const readAgent = async () => {
+      const response = await page.request.post(server.origin + "/workspace-api/capabilities/copilot.agent.get", { data: {} });
+      expect(response.ok()).toBe(true);
+      return response.json() as Promise<{ face: { shape: string; color: string; eyes: string }; firstFace: { shape: string }; version: number }>;
+    };
+    const initial = await readAgent();
+    const different = initial.face.shape === "ghost" ? "star" : "ghost";
+    const shape = page.getByRole("combobox", { name: "Shape" });
+    await shape.selectOption(different);
+    await expect(face).toHaveAttribute("data-shape", different);
+    expect((await readAgent()).version).toBe(initial.version);
+    await page.getByRole("button", { name: "Skip changes" }).click();
+    await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
+    expect((await readAgent()).face).toEqual(initial.face);
+
+    await steps.getByRole("button", { name: "Meet your Workspace Agent" }).click();
+    await page.getByRole("radio", { name: "Light eyes" }).click();
+    await page.getByRole("button", { name: "Draw at random" }).click();
+    await expect(page.getByRole("radio", { name: "Dark eyes" })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(face).toHaveAttribute("data-shape", initial.firstFace.shape);
+    await shape.selectOption(different);
+    // Another caller changes the same identity while the preview is open. Its version survives the stale save.
+    const renamed = await page.request.post(server.origin + "/workspace-api/capabilities/copilot.agent.update", { data: { name: "Juniper Grove", expectedVersion: initial.version } });
+    expect(renamed.ok()).toBe(true);
+    await page.getByRole("button", { name: "Keep this identity and continue" }).click();
+    await expect(page.getByRole("alert")).toContainText("changed since it was read");
+    await expect(page.getByRole("heading", { name: "Juniper Grove" })).toBeVisible();
+    await expect(face).toHaveAttribute("data-shape", initial.face.shape);
+    await shape.selectOption(different);
+    const red = page.getByRole("radiogroup", { name: "Color", exact: true }).getByRole("radio", { name: "Red", exact: true });
+    const redColor = await red.getAttribute("title");
+    await red.click();
+    const eyes = page.getByRole("radio", { name: "Light eyes" });
+    await eyes.click();
+    await expect(red).toHaveAttribute("aria-checked", "true");
+    await expect(eyes).toHaveAttribute("aria-checked", "true");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(face.locator("svg")).toBeVisible();
+    expect(await face.locator("svg").innerHTML()).toContain(redColor);
+    expect((await face.locator("svg").innerHTML()).toLowerCase()).toContain("#ffffff");
+    await expect(page.locator('input[type="file"]')).toHaveCount(0);
     await page.getByRole("button", { name: "Keep this identity and continue" }).click();
     await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
+    expect((await readAgent()).face).toEqual({ shape: different, color: redColor, eyes: "#ffffff" });
     await expect(page.getByRole("checkbox", { name: "Copilot", exact: true })).toBeChecked();
     await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();

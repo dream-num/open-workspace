@@ -299,3 +299,7 @@
 .cp-time-list li[data-state="ambiguous"], .cp-time-list li[data-state="unresolved"] { color: var(--ow-color-on-surface); }
 .cp-time-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 4px; }
 .cp-time-hint { display: block; }
+
+.cp-setup-appearance { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
+.cp-setup-appearance .cp-face-controls { min-width: 0; }
+@media (max-width: 600px) { .cp-setup-appearance { grid-template-columns: minmax(0, 1fr); } }

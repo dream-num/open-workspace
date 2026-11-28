@@ -5,7 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Placement } from "@open-workspace/server-core/authorization";
 import { memoryAccess } from "./memory.ts";
-import { createAuthorization, type AccessPolicy } from "./service.ts";
+import { createAuthorization, type AccessPolicy, type AuthorizationOptions } from "./service.ts";
 
 /* The decisions (docs/design/permissions.md, sections 3 to 6): AT-05, AT-07, and the rules of giving access. */
 
@@ -17,10 +17,11 @@ const tree = new Map<string, Placement>([
 const as = (id: string, role: WorkspaceRole = "member"): ExecutionContext => ({ workspace: "acme", role, actor: { id, name: id, kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: "r" });
 const file = (id: string) => ({ workspace: "acme", type: "drive.file", id });
 
-function setup(policy: Partial<AccessPolicy> = {}, placement = (id: string, _context: ExecutionContext) => tree.get(id)) {
+function setup(policy: Partial<AccessPolicy> = {}, placement = (id: string, _context: ExecutionContext) => tree.get(id),
+  options: Partial<Pick<AuthorizationOptions, "repository" | "changed">> = {}) {
   const authorization = createAuthorization({
     repository: memoryAccess(), groupsOf: async (_workspace, user) => user === "bob" ? ["finance"] : [],
-    isMember: async (_workspace, user) => user !== "stranger", policy: async () => ({ floors: {}, shareWithMembers: true, ...policy }), now: () => 1000,
+    isMember: async (_workspace, user) => user !== "stranger", policy: async () => ({ floors: {}, shareWithMembers: true, ...policy }), now: () => 1000, ...options,
   });
   authorization.register({
     type: "drive.file",
@@ -238,16 +239,26 @@ test("an administrator manages a file they have no role on, and locks a setting 
 
 test("a handover only clears the successor's named grant while they actually own the file", async () => {
   let owner = "ada";
-  const authorization = setup({}, () => ({ owner, parents: [] }));
+  const change: Record<string, unknown>[] = [];
+  const repository = memoryAccess();
+  let transfer = false;
+  repository.withTransactionReads = async read => {
+    if (transfer) owner = "grace";
+    return read();
+  };
+  const authorization = setup({}, () => ({ owner, parents: [] }), {
+    repository, changed: async (_context, _resource, event) => { change.push(event); },
+  });
   const admin = as("hedy", "admin");
   const grace = { kind: "user", id: "grace" } as const;
   const budget = file("budget");
   await authorization.administerGrant(admin, budget, grace, "viewer");
   const before = await authorization.administerRevoke(admin, budget, grace, "ownership-transfer");
   assert.ok(before.grants.some(grant => grant.subject.kind === "user" && grant.subject.id === grace.id));
-  owner = "grace";
+  transfer = true;
   const after = await authorization.administerRevoke(admin, budget, grace, "ownership-transfer");
   assert.equal(after.owner, grace.id);
+  assert.deepEqual(change.at(-1), { subject: grace, owner: grace.id, byAdministrator: true });
   assert.deepEqual(after.grants, []);
   assert.equal((await authorization.check(as(grace.id), budget, "read")).owner, true);
 });

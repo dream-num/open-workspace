@@ -13,7 +13,7 @@ await verifyLinuxPackage({
     assert.match(run("dpkg-deb", ["-f", archive, "Version"]), /-1$/u);
   },
   install,
-  expectFailedUpgrade(file, run) { assert.throws(() => install(file, run), /dpkg failed/u); },
+  expectFailedUpgrade(file, run, message = /dpkg failed/u) { assert.throws(() => install(file, run), message); },
   remove(run) { run("dpkg", ["--remove", pkg]); },
   purge(run) { run("dpkg", ["--purge", pkg]); },
   async candidates(archive, work, run) {

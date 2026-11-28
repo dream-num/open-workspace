@@ -34,9 +34,9 @@ export async function verifyLinuxPackage(packages) {
   const install = file => packages.install(file, run);
   const cli = (args, input) => run("/usr/bin/open-workspace", args, { env, input });
   const release = () => readlink(current);
-  const running = async () => {
+  const running = async (enabled = "enabled") => {
     assert.equal(control("is-active", unit), "active");
-    assert.equal(control("is-enabled", unit), "enabled");
+    assert.equal(control("show", "-p", "UnitFileState", "--value", unit), enabled);
     assert.equal(control("show", "-p", "User", "--value", unit), "open-workspace");
     const pid = control("show", "-p", "MainPID", "--value", unit);
     assert.equal(await realpath("/proc/" + pid + "/exe"), join(await release(), "bin/node"));
@@ -58,8 +58,8 @@ export async function verifyLinuxPackage(packages) {
     cli(["setup", link, "--name", "Native Tester", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "installed lantern orchard river\n");
     const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Native installation", text: "Kept through upgrade" })));
     const key = await readFile(join(data, "secret.key"));
-    const retained = async () => {
-      await running();
+    const retained = async (enabled = "enabled") => {
+      await running(enabled);
       assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
       assert.deepEqual(await readFile(join(data, "secret.key")), key);
       assert.equal(await readFile(envFile, "utf8"), config);
@@ -67,10 +67,22 @@ export async function verifyLinuxPackage(packages) {
       assert.equal((await stat("/etc/open-workspace")).mode & 0o777, 0o750);
     };
     const { good, bad } = await packages.candidates(archive, work, run);
+    const unitFile = "/etc/systemd/system/" + unit;
+    const ownedUnit = await readFile(unitFile, "utf8");
+    const changedUnit = ownedUnit + "\n# Locally replaced unit\n";
+    await writeFile(unitFile, changedUnit);
+    control("daemon-reload");
+    await packages.expectFailedUpgrade(good, run, /service definition has changed/u);
+    assert.equal(await readFile(unitFile, "utf8"), changedUnit);
+    assert.equal(await release(), first);
+    await writeFile(unitFile, ownedUnit);
+    control("daemon-reload");
+    control("disable", unit);
     await install(good);
     const upgraded = await release();
     assert.notEqual(upgraded, first);
-    await retained();
+    await retained("disabled");
+    control("enable", unit);
     await packages.expectFailedUpgrade(bad, run);
     assert.equal(await release(), upgraded, "the failed service activation restored the previous release");
     await retained();

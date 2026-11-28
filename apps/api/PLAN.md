@@ -68,3 +68,7 @@ Proves: CL-05 and CL-09 in `src/upgrade.test.ts` (PostgreSQL with an object stor
 
 - [x] Exercise single-use replies from inline and queued delivery through their descendant sends over HTTP and MCP on both databases.
 - [x] Exercise the six refusal resolutions, exact and kind-wide items, folder moves, service accounts and task reach through HTTP and MCP on both databases.
+
+## BP1 single-machine LAN HTTPS
+
+- [x] Advertise the enrolled HTTPS origin and bind a gateway to its private IPv4 address, with the account backend on loopback.

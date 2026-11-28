@@ -11,3 +11,8 @@
 | Enable a cluster | N2: `open-workspace cluster enable --database postgres://… --objects s3://… --bus redis://…` (`apps/api/src/enable.ts`), with the server stopped, moves the SQLite data, the files and the settings to the shared stores and makes the machine the cluster's first; the capability `workspace.cluster.enable` asks the running server to do it as it next starts (`apps/api/src/enable.test.ts`). CL-13's editing across both machines waits on N4's license for several nodes; collaborative documents the Univer Server SDK keeps on the machine still stop the move, as `pnpm db:move` does. |
 
 Track tested steps and release decisions in [#51](https://github.com/dream-num/open-workspace/issues/51).
+
+### BP1 local HTTPS
+
+- [x] Prepare one private IPv4 identity, renew its server certificate under the enrolled authority, and expose the accounts server on that address over HTTPS. See the [installation guide](../../docs/guides/installation.md#https-on-a-private-ipv4-address).
+- [ ] Qualify OS-managed enrollment, a phone profile and DNS-based renewal on the supported targets.

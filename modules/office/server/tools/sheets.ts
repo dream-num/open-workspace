@@ -54,10 +54,11 @@ export function openWorkbook(api: FUniver, id: string, name: string, snapshot: u
   return api.createWorkbook({ ...(snapshot as object | undefined), id, name });
 }
 
-function sheetNamed(workbook: Workbook, name: string | undefined): Worksheet {
+function sheetNamed(workbook: Workbook, name: string | undefined, includeSheets = true): Worksheet {
   if (name === undefined) return workbook.getSheets()[0] ?? workbook.getActiveSheet();
   const sheet = workbook.getSheetByName(name);
   if (!sheet) {
+    if (!includeSheets) throw new SheetError("The selected worksheet is no longer available.");
     const names = workbook.getSheets().map((entry) => entry.getSheetName());
     throw new SheetError(`There is no sheet named "${name}". The sheets are: ${names.join(", ")}.`, {
       detail: { fields: ["sheet"], allowed: { sheet: names } },
@@ -90,9 +91,9 @@ export interface SheetView {
 }
 
 /** The values of a block: the one asked for, or everything the sheet holds. */
-export function readSheet(workbook: Workbook, sheetName?: string, range?: string): SheetView {
-  const sheet = sheetNamed(workbook, sheetName);
-  const view: SheetView = { sheets: listed(workbook), sheet: sheet.getSheetName(), range: null, values: [] };
+export function readSheet(workbook: Workbook, sheetName?: string, range?: string, includeSheets = true): SheetView {
+  const sheet = sheetNamed(workbook, sheetName, includeSheets);
+  const view: SheetView = { sheets: includeSheets ? listed(workbook) : [], sheet: sheet.getSheetName(), range: null, values: [] };
   const holds = extent(sheet);
   if (!range && !holds.rows) return view;
   const asked = range ? block(sheet, range) : { top: 0, left: 0, ...holds };

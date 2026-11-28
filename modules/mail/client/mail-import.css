@@ -37,7 +37,7 @@
   .mail-import-count-label { display: inline; }
 }
 
-.ml-dialog.ml-personal-import { display: flex; flex-direction: column; gap: 0; overflow: hidden; padding: 0; border: 0; color: var(--ow-color-on-surface); }
+.ml-dialog.ml-personal-import { display: flex; flex-direction: column; gap: 0; overflow: clip; padding: 0; border: 0; color: var(--ow-color-on-surface); }
 .ml-personal-import > header { flex: none; }
 .ml-personal-import-body { display: grid; gap: 12px; min-height: 0; overflow: auto; padding: 0 24px 24px; }
 @media (min-width: 601px) {

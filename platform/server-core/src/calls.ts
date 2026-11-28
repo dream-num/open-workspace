@@ -2,6 +2,7 @@ import type {
   AdmissionDecision, CallMode, CallOrigin, CallPolicy, CallView, InvitationView, JoinAnswer, ParticipantView,
 } from "@open-workspace/core/call";
 import type { JoinCall } from "@open-workspace/core/call-invitations";
+import type { AttendanceChange, AttendanceReport, AttendanceSelection } from "@open-workspace/core/call-attendance";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { token } from "./module.ts";
@@ -79,6 +80,13 @@ export interface Calls {
 }
 
 export const CALLS = token<Calls>("rtc.calls", "calls, their participants, admission and media");
+
+/** Meet checks the organizer. RTC rechecks the call's organization and meeting before reading its timed seats. */
+export interface CallAttendance {
+  get(context: ExecutionContext, selection: AttendanceSelection): Promise<AttendanceReport>;
+  change(context: ExecutionContext, change: AttendanceChange): Promise<AttendanceReport>;
+}
+export const CALL_ATTENDANCE = token<CallAttendance>("rtc.attendance", "attendance at one meeting occurrence");
 
 /*
  * When an origin is held and for whom (R5): a recording follows Google Meet, which saves a meeting's recording in its

@@ -31,7 +31,7 @@ export const scheduleOperations = {
     input: input({ calendar: calendarId, settings: appointmentSchemas.settings }), output, acts: [{ ...resource, act: "create" }] },
   update: { ...write, id: "calendar.appointment.update", description: "Replace a schedule's complete settings at its current version. Published changes affect the times shown to visitors.",
     openWorld: true, input: input({ ...revision, settings: appointmentSchemas.settings }), output,
-    acts: [{ ...resource, act: "edit" }, { ...resource, act: "publish", reaches: ["outside"] }] },
+    acts: [{ ...resource, act: "write_draft" }, { ...resource, act: "publish", reaches: ["outside"] }] },
   publish: { ...write, id: "calendar.appointment.publish", description: "Publish this version as a booking page accessible to anyone with its public link.",
     openWorld: true, input: input(revision), output, acts: [{ ...resource, act: "publish", reaches: ["outside"], undo: "calendar.appointment.withdraw" }] },
   withdraw: { ...write, id: "calendar.appointment.withdraw", description: "Withdraw this schedule's public link. Existing appointments and their individual guest links are retained.",
@@ -65,8 +65,13 @@ export function appointmentCapabilities(repository: CalendarRepository, access: 
   }
   return (Object.keys(scheduleOperations) as (keyof typeof scheduleOperations)[]).map(action => ({
     definition: scheduleOperations[action],
-    ...(action === "update" && { acts: async (raw: Record<string, unknown>, context: ExecutionContext) =>
-      (await find(repository, context, raw as Input)).publicId ? scheduleOperations.update.acts : [scheduleOperations.update.acts[0]] }),
+    resources: (raw, context) => ({ targets: [{ workspace: context.workspace, type: CALENDAR, id: (raw as Input).calendar }], uses: [] }),
+    ...(action === "update" && { acts: async (raw: Record<string, unknown>, context: ExecutionContext) => {
+      const input = raw as Input;
+      const current = await find(repository, context, input);
+      if (current.version !== input.expectedVersion) throw changed();
+      return [current.publicId ? scheduleOperations.update.acts[1] : scheduleOperations.update.acts[0]];
+    } }),
     async run(raw, context) {
       const input = raw as Input;
       if (action === "list" || action === "get") {

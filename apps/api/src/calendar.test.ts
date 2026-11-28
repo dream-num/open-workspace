@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { CALENDAR_REPOSITORY, type CalendarRepository } from "@open-workspace/calendar-server/repository";
+import { installed } from "./modules.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 /*
@@ -16,9 +18,13 @@ interface Occurrence { id: string; event: string; calendar: string; recurrenceId
 interface EventView { id: string; calendar: string; uid: string; version: number; title: string; time: Record<string, unknown>; defaults?: string[]; exdates?: string[]; overrides?: { recurrenceId: string }[]; recurrence?: string; canEdit: boolean; invited?: boolean; hidden?: boolean; attachments: object[]; description?: string; location?: string }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  const start = async (t: Parameters<typeof accountsServer>[0]) => {
+  const start = async (t: Parameters<typeof accountsServer>[0], observe?: (repository: CalendarRepository) => void) => {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-    const app = await accountsServer(t, { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) });
+    const app = await accountsServer(t, { WORKSPACE_MODULES: MODULES, WORKSPACE_TESTING: "1", ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }) },
+      observe && installed.map(module => module.manifest.id !== "calendar" ? module : { ...module, start(context, services) {
+        observe(services.get(CALENDAR_REPOSITORY));
+        return module.start(context, services);
+      } }));
     if (pg) t.after(() => pg.stop());
     const hedy = await app.person("hedy", "owner");
     const grace = await app.person("grace", "member");
@@ -64,8 +70,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const live = await mcp<{ publicId: string; version: number }>("calendar.appointment.publish", { ...target, expectedVersion: draft.version });
     assert.match(live.publicId, /^[0-9a-f-]{36}$/);
     const other = await http<{ id: string }>("calendar.calendar.create", { name: "Unrelated calendar", timeZone: NEW_YORK });
-    const grant = kindGrant("calendar.calendar", "read", "edit");
-    const editor = await app.app("Schedule editor", grace, { items: [{ ...grant, resource: { ...grant.resource, id: calendar }, audience: "organization" }] });
+    const grant = kindGrant("calendar.calendar", "read", "write_draft");
+    const editor = await app.app("Schedule editor", grace, { items: [{ ...grant, resource: { ...grant.resource, id: calendar } }] });
     const edit = { ...target, expectedVersion: live.version, settings: { ...settings, description: "Bring your questions" } };
     assert.equal((await app.capability("calendar.appointment.update", edit, editor.headers)).status, 403);
     assert.equal((await app.capability("calendar.appointment.get", { ...target, calendar: other.id }, editor.headers)).status, 403);
@@ -79,6 +85,37 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.notEqual(again.publicId, live.publicId);
     assert.deepEqual(await published("calendar.appointment.changed"), ["create", "update", "publish", "update", "withdraw", "publish"]
       .map((action, index) => ({ action, id: created.id, version: index + 1 })));
+  });
+
+  test(`${engine}: approval to edit a draft cannot cover a future published revision`, async t => {
+    let release!: () => void, reached!: () => void, hold = false;
+    const read = new Promise<void>(resolve => { reached = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
+    const { app, grace, http } = await start(t, repository => {
+      const find = repository.appointmentSchedule.bind(repository);
+      t.mock.method(repository, "appointmentSchedule", async (...args: Parameters<typeof find>) => {
+        const schedule = await find(...args);
+        if (hold) { hold = false; reached(); await released; }
+        return schedule;
+      });
+    });
+    const calendar = "primary:grace", settings = { title: "Office hours", timeZone: "UTC", durationMinutes: 30,
+      minimumLeadMinutes: 0, advanceDays: 7, bufferMinutes: 0, windows: [{ weekday: 5, startMinute: 540, endMinute: 660 }] };
+    const { id } = await http<{ id: string }>("calendar.appointment.create", { calendar, settings });
+    const grant = kindGrant("calendar.calendar", "write_draft");
+    const draftEditor = await app.app("Private draft editor", grace, { items: [{ ...grant, resource: { ...grant.resource, id: calendar } }] });
+    const authorizedDraft = await app.capability("calendar.appointment.update", { calendar, id, expectedVersion: 1, settings }, draftEditor.headers);
+    assert.equal(authorizedDraft.status, 200, JSON.stringify(authorizedDraft.body));
+    hold = true;
+    const update = app.capability("calendar.appointment.update", { calendar, id, expectedVersion: 3, settings: { ...settings, title: "Changed by app" } }, draftEditor.headers);
+    try {
+      await read;
+      await http("calendar.appointment.publish", { calendar, id, expectedVersion: 2 });
+    } finally { release(); }
+    const result = await update;
+    assert.deepEqual([result.status, result.body.code], [409, "conflict"]);
+    const live = await http<{ version: number; title: string }>("calendar.appointment.get", { calendar, id });
+    assert.deepEqual([live.version, live.title], [3, "Office hours"]);
   });
 
   test(`${engine}: unsigned booking pages disclose only published details and free slots, then disappear on withdrawal or owner removal`, async (t) => {

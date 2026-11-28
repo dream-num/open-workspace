@@ -15,7 +15,7 @@ const text = value => {
 const systemd = value => '"' + text(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("%", "%%").replaceAll("$", () => "$$") + '"';
 const xml = value => text(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-export function serviceDefinition(platform, args, user) {
+export function serviceDefinition(platform, args, user, logFile) {
   if (!/^[a-z_][a-z0-9_.-]*\$?$/iu.test(user)) throw new Error("Supply a valid operating-system account for the service.");
   if (platform === "linux") return [
     "[Unit]", "Description=Open Workspace", "After=network.target", "", "[Service]",
@@ -28,6 +28,7 @@ export function serviceDefinition(platform, args, user) {
     '<plist version="1.0"><dict>', '<key>Label</key><string>' + name + '</string>',
     '<key>UserName</key><string>' + xml(user) + '</string>', '<key>ProgramArguments</key><array>',
     ...args.map(value => "<string>" + xml(value) + "</string>"), '</array>',
+    ...(logFile ? ['<key>StandardOutPath</key><string>' + xml(logFile) + '</string>', '<key>StandardErrorPath</key><string>' + xml(logFile) + '</string>'] : []),
     '<key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>', '</dict></plist>', '',
   ].join("\n");
   throw new Error("Service installation supports systemd on Linux and launchd on macOS.");
@@ -159,7 +160,7 @@ export async function manageService(action, options, host = hostService()) {
       if (options.envFile) args.push("--env-file=" + options.envFile);
       args.push(join(directory, "current", bin), "start", "--service", "--data", data);
       if (options.port) args.push("--port", options.port);
-      await writeDefinition(host, serviceDefinition(host.platform, args, user));
+      await writeDefinition(host, serviceDefinition(host.platform, args, user, options.logFile));
       written = true;
     }
     data ??= saved.data;

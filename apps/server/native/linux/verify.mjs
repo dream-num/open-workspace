@@ -44,6 +44,8 @@ export async function verifyLinuxPackage(packages) {
   };
   try {
     packages.check(archive, run);
+    const system = (await readFile("/etc/os-release", "utf8")).match(/^PRETTY_NAME=(.+)$/mu)?.[1] ?? "Linux";
+    console.log(system, process.arch, "SHA-256", run("sha256sum", [archive]));
     assert.equal(control("show", "-p", "LoadState", "--value", unit), "not-found");
     await mkdir("/etc/open-workspace");
     const config = "PORT=" + port + "\n";

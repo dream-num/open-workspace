@@ -7,6 +7,7 @@ import type { WeekDay } from "@open-workspace/core/localization";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { Contexts } from "./context.ts";
 import type { Profiles, ProfileChange } from "./profile.ts";
+import { identityProposalSchema } from "./setup-conversation.ts";
 import { CHAT_USE, type Runs } from "./runs.ts";
 import type { ReadAloud } from "./speech.ts";
 
@@ -96,7 +97,7 @@ const run: JsonSchema = {
     id: { type: "string" }, session: { type: "string", description: "The conversation it belongs to." }, state: { type: "string", enum: [...runStates] },
     prompt: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
     answer: { type: "string", description: "The answer as far as it is written." }, target,
-    context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
+    context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, identityProposal: identityProposalSchema, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
     profileVersion: { type: "string" }, provider: { type: "string" }, use: { type: "string" }, startedAt: { type: "number" }, endedAt: { type: "number" },
     error: { type: "string" }, steps: { type: "array", items: step }, ask,
     skills: { type: "array", items: usedSkillSchema, description: "The caller's skills the run was given: named with @ or given, then those whose line fitted." },

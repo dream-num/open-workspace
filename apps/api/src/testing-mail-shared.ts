@@ -115,8 +115,32 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
   const once1 = await ok<{ send: string; messageId: string }>("mail.message.send", { mailbox: BOB, send: "grace-hello-1", to: [ALICE], subject: "Hello once", text: "Hi" }, grace);
   const once2 = await ok<{ send: string; messageId: string }>("mail.message.send", { mailbox: BOB, send: "grace-hello-1", to: [ALICE], subject: "Hello once", text: "Hi" }, grace);
   assert.deepEqual(once2, once1);
-  await t.waitFor(async () => assert.equal((await ok<{ total: number }>("mail.message.search", { mailbox: ALICE, subject: "Hello once" }, ada)).total, 1), { timeout: 20_000, interval: 150 });
+  const receivedOnce = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: ALICE, subject: "Hello once" }, ada));
+  assert.equal(receivedOnce.length, 1);
   assert.equal((await capability("mail.message.send", { mailbox: BOB, send: "grace-hello-1", to: [ALICE], subject: "Other", text: "Hi" }, grace)).status, 409);
+
+  await t.test("MAIL-023: moving a labelled message to Trash hides it from All Mail until restored", async () => {
+    const id = receivedOnce[0].id;
+    const target = { mailbox: ALICE, messages: [id] };
+    const { label } = await tool<{ label: { id: string } }>("mail_label_create", { mailbox: ALICE, name: "Projects" }, ada);
+    const ids = async (view: { folder: string } | { label: string }) => {
+      const result = await ok<{ messages: Summary[] }>("mail.message.search", { mailbox: ALICE, subject: "Hello once", ...view }, ada);
+      return result.messages.map(message => message.id);
+    };
+    await ok("mail.message.label", { ...target, add: [label.id] }, ada);
+    await tool("mail_message_move", { ...target, to: "archive" }, ada);
+    assert.deepEqual(await ids({ folder: "inbox" }), []);
+    assert.deepEqual(await ids({ label: label.id }), [id]);
+    await ok("mail.message.move", { ...target, to: "trash" }, ada);
+    assert.deepEqual(await ids({ folder: "trash" }), [id]);
+    assert.deepEqual(await ids({ folder: "all" }), []);
+    assert.deepEqual(await ids({ label: label.id }), []);
+    await tool("mail_message_move", { ...target, to: "inbox" }, ada);
+    assert.deepEqual(await ids({ folder: "inbox" }), [id]);
+    assert.deepEqual(await ids({ label: label.id }), [id]);
+    await ok("mail.label.delete", { mailbox: ALICE, label: label.id }, ada);
+    assert.deepEqual(await ids({ folder: "all" }), [id]);
+  });
 
   // Grace is taken off: after a refresh her list has no support@, and opening it directly is refused.
   await ok("mail.shared.member.set", { mailbox: SUPPORT, user: "grace", read: false, sendAs: false, manage: false });

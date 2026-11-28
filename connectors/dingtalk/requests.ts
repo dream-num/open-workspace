@@ -1,4 +1,4 @@
-import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
+import type { PlatformAnswer, PlatformBearer, PlatformCredentialRequest, PlatformCredentials, PlatformFailure, PlatformIdentified, PlatformMention, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformSpeaker, PlatformState } from "@open-workspace/core/chat-platform";
 import { directConversation } from "./receive.ts";
 import { entered, id, parsed } from "./values.ts";
 
@@ -10,6 +10,9 @@ const json = { "content-type": "application/json" };
 const toPeople = "/v1.0/robot/oToMessages/batchSend";
 const toGroup = "/v1.0/robot/groupMessages/send";
 const robotQuery = "/v1.0/robot/plugins/query";
+const groupMembers = "/v1.0/im/innerGroups/members/query";
+/** The page of a group's members asked for at once. DingTalk's SDK gives 200 as the example of a page of group members. */
+export const memberPage = 200;
 
 /**
  * Plain text, `sampleText`, for every message: DingTalk shows it as written. Its Markdown and its cards read the text
@@ -48,6 +51,14 @@ export function dingtalkRequests(robotCode?: string) {
       // Without the robot code there is nothing to send as, so no bearer is asked for.
       if (clientId === undefined || clientSecret === undefined || entered(credentials, "robotCode") === undefined) return { failed: "unknown" };
       return { method: "POST", url: dingtalkHost + "/v1.0/oauth2/accessToken", headers: json, body: JSON.stringify({ appKey: clientId, appSecret: clientSecret }) };
+    },
+
+    /** Whether the speaker is in the group, asked of DingTalk's query of an internal group's members with the speaker's userId. */
+    membership(mention: PlatformMention): PlatformRequest {
+      const { conversation, speaker } = mention;
+      if (speaker?.platform !== "dingtalk" || !id(speaker.user) || !id(conversation)) return { kind: "unsupported", feature: "threads" };
+      if (conversation.startsWith(directConversation)) return { kind: "unsupported", feature: "directMessages" };
+      return request(groupMembers, { openConversationId: conversation, userId: speaker.user, maxResults: memberPage });
     },
 
     /** The robot's own message to the speaker alone, in their conversation with the robot. */
@@ -120,6 +131,24 @@ export function dingtalkSent(response: PlatformResponse, request?: Sendable): Pl
     if (listed(invalidStaffIdList)) return { failed: "not_in_conversation" };
   }
   return id(processQueryKey) ? { message: processQueryKey } : { failed: "unknown" };
+}
+
+/**
+ * A member is the speaker whose userId DingTalk lists among the group's. A page that does not list them while more
+ * follow tells nothing, and is not read as a no: nothing is handed over, and the post is not taken.
+ */
+export function dingtalkMember(response: PlatformResponse, mention: PlatformMention): boolean | PlatformFailure {
+  const result = answered(response, {});
+  if ("failed" in result) return result;
+  const { userIds, hasMore } = result.data;
+  if (!Array.isArray(userIds) || !userIds.every(id)) return { failed: "unknown" };
+  if (userIds.includes(mention.speaker.user)) return true;
+  return hasMore === true ? { failed: "unknown" } : false;
+}
+
+/** A direct conversation is addressed by the speaker's own userId, so it is theirs and nobody else's. */
+export function dingtalkOwnConversation(mention: PlatformMention): boolean {
+  return mention.speaker?.platform === "dingtalk" && id(mention.speaker.user) && mention.conversation === directConversation + mention.speaker.user;
 }
 
 export type { Sendable };

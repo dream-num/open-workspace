@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accessToken, conversationId, robotCode, staffId, testCredentials } from "./fixtures.ts";
 import { directConversation } from "./receive.ts";
-import { dingtalkAuthorized, dingtalkHost, dingtalkIdentified, dingtalkRequests, dingtalkSent } from "./requests.ts";
+import { dingtalkAuthorized, dingtalkHost, dingtalkIdentified, dingtalkMember, dingtalkOwnConversation, dingtalkRequests, dingtalkSent, memberPage } from "./requests.ts";
 
 const requests = dingtalkRequests(robotCode);
 const speaker = { platform: "dingtalk", workspace: "dingtestcorp", user: staffId };
@@ -76,4 +76,30 @@ test("DingTalk's answers and refusals", () => {
   assert.deepEqual(refused("invalidParameter.token.invalid"), { failed: "unknown" });
   assert.deepEqual(dingtalkSent({ status: 429, body: "" }, group), { failed: "rate_limited" });
   assert.deepEqual(dingtalkSent({ status: 500, body: "<html></html>" }, group), { failed: "unknown" });
+});
+
+test("a speaker's membership is asked of the group with their userId, and read from DingTalk's list of its members", () => {
+  const mention = { installation: robotCode, speaker, text: "hello", conversation: conversationId, deliveryId: "msgtest", sentAt: 1 };
+  const request = requests.membership(mention);
+  assert.ok(request.kind === "request");
+  assert.deepEqual([request.method, request.url, request.authorization], ["POST", dingtalkHost + "/v1.0/im/innerGroups/members/query", "bearer"]);
+  assert.deepEqual(JSON.parse(request.body), { openConversationId: conversationId, userId: staffId, maxResults: memberPage });
+  // A direct conversation is addressed by the speaker's own userId: it is theirs, and nothing is asked. One that names
+  // another person is not theirs.
+  assert.equal(dingtalkOwnConversation({ ...mention, conversation: directConversation + staffId }), true);
+  assert.deepEqual(requests.membership({ ...mention, conversation: directConversation + staffId }), { kind: "unsupported", feature: "directMessages" });
+  assert.equal(dingtalkOwnConversation({ ...mention, conversation: directConversation + "test-other-staff" }), false);
+  assert.equal(dingtalkOwnConversation(mention), false);
+  assert.deepEqual(requests.membership({ ...mention, speaker: { ...speaker, platform: "slack" } }), { kind: "unsupported", feature: "threads" });
+  const answer = (value: object, status = 200) => dingtalkMember({ status, body: JSON.stringify(value) }, mention);
+  assert.equal(answer({ userIds: ["test-other-staff", staffId], hasMore: false }), true);
+  assert.equal(answer({ userIds: ["test-other-staff"], hasMore: false }), false);
+  assert.equal(answer({ userIds: [], hasMore: false }), false);
+  // A page that does not list the speaker while more follow says nothing of them: it is not a no, and not a yes.
+  assert.deepEqual(answer({ userIds: ["test-other-staff"], hasMore: true, nextToken: "next" }), { failed: "unknown" });
+  // An answer that is not DingTalk's list, or a refusal, proves nothing.
+  assert.deepEqual(answer({}), { failed: "unknown" });
+  assert.deepEqual(answer({ userIds: [staffId, 7] }), { failed: "unknown" });
+  assert.deepEqual(answer({ code: "Forbidden.AccessDenied", message: "denied" }, 403), { failed: "unknown" });
+  assert.deepEqual(answer({}, 429), { failed: "rate_limited" });
 });

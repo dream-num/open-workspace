@@ -34,7 +34,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
   const postgres = engine === "postgres" ? await startTestPostgres() : undefined;
   const lines: string[] = [];
   const requests: Sent[] = [];
-  let exchanges = 0, queries = 0;
+  let exchanges = 0, queries = 0, members = 0;
   let tasks!: Tasks;
   const observer: ServerModule = {
     manifest: { id: "dingtalkfixture", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS] },
@@ -58,6 +58,12 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
       if (body.robotCode !== robotCode) return { status: 400, body: '{"code":"invalidRequest.robotCodeNotMatch","message":"robotCode not match","requestid":"test"}' };
       return { status: 200, body: JSON.stringify({ pluginInfoList: [] }) };
     }
+    // HTTP mode does not prove who spoke, so the speaker's membership of the group is asked before a hand-over.
+    if (path === "/v1.0/im/innerGroups/members/query") {
+      members++;
+      assert.equal(body.openConversationId, conversationId);
+      return { status: 200, body: JSON.stringify({ userIds: [staffId], hasMore: false }) };
+    }
     requests.push({ path, body });
     if (path === "/v1.0/robot/oToMessages/batchSend") return { status: 200, body: JSON.stringify({ processQueryKey: "test-private-key", invalidStaffIdList: [], flowControlledStaffIdList: [] }) };
     return { status: 200, body: JSON.stringify({ processQueryKey: `test-group-key-${requests.length}` }) };
@@ -65,7 +71,7 @@ async function fixture(t: TestContext, engine: typeof engines[number]) {
   try {
     const server = await accountsServer(t, { WORKSPACE_URL: page, ...(postgres ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await postgres.database() } : {}) },
       [...installed, observer], { log: createLogger({ level: "debug", format: "json", write: line => { lines.push(line); } }), outsideTransport });
-    return { ...server, lines, requests, exchanges: () => exchanges, queries: () => queries, tasks: () => tasks };
+    return { ...server, lines, requests, exchanges: () => exchanges, queries: () => queries, members: () => members, tasks: () => tasks };
   } finally {
     if (postgres) t.after(() => postgres.stop());
   }
@@ -220,9 +226,14 @@ for (const engine of engines) {
     const handed = events[0].data as { account: string; deliveryId: string; speaker: object; installation: string };
     assert.deepEqual([handed.account, handed.deliveryId, handed.installation], ["dingtalk-admin", second, robotCode]);
     assert.ok(!JSON.stringify(events).includes("summarize the plan"));
-    // A message written to the robot needs no mention, and its conversation is the person.
+    // The speaker was found among the group's members before each hand-over.
+    const asked = ws.members();
+    assert.ok(asked > 0);
+    // A message written to the robot needs no mention, and its conversation is the person: theirs alone, so DingTalk is
+    // not asked whether they are in it.
     assert.equal((await post(signed(message({ msgId: "msgdirect", conversationType: "1", isInAtList: undefined }), at()))).status, 200);
     assert.equal((await saved("msgdirect"))?.mention?.conversation, "user:" + staffId);
+    assert.equal(ws.members(), asked);
     assert.equal(ws.requests.length, 1);
 
     // Each state and the answer are messages of the robot's own in the group, and a state is not changed in place.

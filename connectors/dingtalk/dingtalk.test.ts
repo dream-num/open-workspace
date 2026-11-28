@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatPlatformContract } from "@open-workspace/server-core/chat-platform/testing";
-import { accessToken, chatbotUserId, message, now, respelled, robotCode, signed, testCredentials } from "./fixtures.ts";
+import { accessToken, chatbotUserId, message, now, respelled, robotCode, signed, staffId, testCredentials } from "./fixtures.ts";
 import { dingtalkConnector, dingtalkHost } from "./index.ts";
 import { signatureWindow } from "./signature.ts";
 
@@ -27,6 +27,9 @@ chatPlatformContract("DingTalk", () => {
     refusal: { status: 400, body: JSON.stringify({ code: "group.disbanded", message: "The group was dissolved.", requestid: "test-request" }) },
     stateText: body => JSON.parse(JSON.parse(body).msgParam).content,
     issued: { response: { status: 200, body: JSON.stringify({ accessToken, expireIn: 7200 }) }, bearer: accessToken, expiresIn: 7200 },
+    // The query of an internal group's members: the speaker among them, and a group they are not in.
+    membership: { member: { status: 200, body: JSON.stringify({ userIds: ["test-other-staff", staffId], hasMore: false }) },
+      stranger: { status: 200, body: JSON.stringify({ userIds: ["test-other-staff"], hasMore: false }) } },
   };
 });
 
@@ -39,6 +42,8 @@ test("DingTalk states what this connector does, what it keeps and where it sends
   assert.equal(connector.bearerHeader, "x-acs-dingtalk-access-token");
   assert.deepEqual(connector.origins, ["https://api.dingtalk.com"]);
   assert.equal(connector.exchangeOrigin, "https://api.dingtalk.com");
+  // HTTP mode signs the time and not the body, so the speaker is not proved with the message.
+  assert.equal(connector.speakerSigned, false);
   assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: false, editAnswer: false, states: true, directMessages: true, files: false, links: false });
   const identify = connector.identify({ robotCode });
   assert.equal(identify.kind, "request");

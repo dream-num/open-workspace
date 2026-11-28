@@ -10,6 +10,8 @@ export async function vacationPage(page: Page, origin: string, mailbox: string, 
     return result.json();
   }
   const get = () => call("mail.vacation.get", { mailbox });
+  // Start a new document after seeding the person’s region settings, as a fresh sign-in does.
+  await page.goto("about:blank");
   await page.goto(origin + "/#/mail/" + encodeURIComponent(mailbox) + "/inbox");
   const settings = page.getByRole("button", { name: "Mail settings" });
   const dialog = page.getByRole("dialog", { name: "Vacation responder", exact: true });

@@ -263,3 +263,18 @@ test("a worker asked to stop takes nothing new, lets what it holds finish in tim
   const slow = (await tasks.get(slowTask.id))!;
   assert.deepEqual([slow.state, slow.attempts], ["done", 2]);
 });
+
+test("work that goes on after a wait runs as the task it goes on from: the same person, scopes and app, whoever asks", async () => {
+  const { tasks, repository } = setup();
+  tasks.define(kind(async () => ({})));
+  const through: ExecutionContext = { ...ada, scopes: ["read"], delegation: { grant: "g-app", client: "app", name: "Ada's assistant" } };
+  const first = await tasks.enqueue("test.thing.do", {}, through);
+  // Whoever ends the wait, a callback with nobody's grant, asks for the next part as the person alone.
+  const next = await tasks.enqueue("test.thing.do", {}, { ...ada, requestId: "r9" }, { like: first.id });
+  const [earlier, later] = [await repository.get(first.id), await repository.get(next.id)];
+  assert.deepEqual([later?.actor, later?.scopes, later?.grantId], [earlier?.actor, ["read"], "g-app"]);
+  // An earlier task of another organization, or of another kind, is not gone on from.
+  await assert.rejects(tasks.enqueue("test.thing.do", {}, grace, { like: first.id }), /no such task/);
+  tasks.define(kind(async () => ({}), { kind: "test.other.do" }));
+  await assert.rejects(tasks.enqueue("test.other.do", {}, ada, { like: first.id }), /no such task/);
+});

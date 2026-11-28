@@ -109,3 +109,24 @@ const tenant = "ALTER TABLE chat_platform_installations ADD COLUMN tenant TEXT;"
 export const chatPlatformTenantMigration: Migration = {
   id: 269, name: "identity: the platform organization a chat installation's first verified post named", sqlite: tenant, postgres: tenant,
 };
+
+// Where each installation's kept connection stands (BR6, BRG-061): the worker process that holds it and the fence of
+// its lease, connected or reconnecting with its reason and since when, what it left to resume from, and what the
+// platform said of the app that an administrator should know. Written by its holder alone, under that fence.
+const connections = (time: string) => `
+  CREATE TABLE chat_platform_connections (
+    installation_id TEXT PRIMARY KEY REFERENCES chat_platform_installations(id) ON DELETE CASCADE,
+    holder TEXT NOT NULL,
+    fence ${time} NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('connected','reconnecting')),
+    reason TEXT,
+    since ${time} NOT NULL,
+    resume TEXT,
+    notes TEXT,
+    updated_at ${time} NOT NULL
+  );
+`;
+
+export const chatPlatformConnectionsMigration: Migration = {
+  id: 272, name: "identity: the connections the workers keep for chat installations", sqlite: connections("INTEGER"), postgres: connections("BIGINT"),
+};

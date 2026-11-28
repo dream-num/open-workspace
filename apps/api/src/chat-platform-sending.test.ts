@@ -279,7 +279,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     for (let round = 0; round < elsewhere.length; round++) await ws.drive();
     for (const task of queued) {
       const ended = await ws.tasks.get(task);
-      assert.deepEqual([ended?.state, ended?.error?.code], ["failed", "forbidden"]);
+      assert.deepEqual([ended?.state, ended?.error?.code], ["failed", "invalid_input"]);
       checkSecrets(ended);
     }
     assert.deepEqual(seen.map(url => new URL(url).pathname), ["/api/auth.test"]);

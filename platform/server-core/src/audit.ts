@@ -51,6 +51,8 @@ export interface AuditRecord {
     /** Duration and terminal state of a measured operation. */
     seconds?: number;
     ending?: string;
+    /** For a call of a model: whose cost it is, an inside agent's line or a workspace service (modules/models; AGP-073). */
+    meter?: "conversation" | "onItsOwn" | "organizationAgent" | "service";
     /** For a residency check that refused: what was about to be done with the data, and where (region.ts). */
     residency?: { action: "store" | "process" | "send"; organizationRegion: string; region?: string; destination?: string };
     /** For something handed from one owner to another (ENT-014): whose it was and whose it became, by their ids. */
@@ -80,6 +82,8 @@ export interface AuditRecord {
     recipients?: string[];
     /** For a call refused: the way out the refusal named (AGP-034), and the request that now waits to be decided, if one was made. */
     refusal?: { resolution?: string; request?: string };
+    /** For an act that ran once a request let it: the confirmation, or the plan of an administrator's own agent, that approved it. */
+    confirmedBy?: string;
     /** For a call answered with a task to follow: that task. */
     queued?: string;
     /** For an undo: the operation it undid. */

@@ -7,7 +7,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type {
-  TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
+  AgentMeter, TranslateInput, EmbedInput, Embeddings, GenerateInput, GenerateResult, ModelNeed, ModelService, ModelUseDeclaration, SpeakInput, SpokenAudio, TranscribeInput, TranscriptResult,
   TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
@@ -19,7 +19,7 @@ import type { ModelPolicy } from "./policy.ts";
 import { presetOf } from "./presets.ts";
 import { failureOf, ProviderFailure, providerFor as sdkProvider, type Endpoint, type Provider } from "./providers/index.ts";
 import { translateBatches, translateWith } from "./providers/translation.ts";
-import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
+import type { ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelsRepository, UsageOutcome, UsageRecord, UseSetting } from "./repository.ts";
 
 /*
  * One call (docs/design/models.md, section 4). A use is served only while its feature is on for the caller's
@@ -47,7 +47,22 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository, UsageOutc
  */
 
 /** A use as a module declared it, with the module. */
-export interface DeclaredUse { declaration: ModelUseDeclaration; module: string }
+/** A use a loaded module declares, with the inside agent's line its feature is metered in, where it names one. */
+export interface DeclaredUse { declaration: ModelUseDeclaration; module: string; meter?: AgentMeter }
+
+/**
+ * Whose cost a call is (AGP-073), from what the server set on the call's context and the use's declaration. A call an
+ * inside agent makes, which its module names on the actor, is that agent's: the organization's agent for a service
+ * account, else the agent on its own where its module says so, else its person's conversation. A call nobody's agent
+ * makes takes the line its use's feature declares, the organization's agent again for a service account; anything
+ * else is a workspace service, whoever asked: a person, a flow, an outside app.
+ */
+export function meterOf(use: Pick<DeclaredUse, "meter">, context: Pick<ExecutionContext, "actor">): ModelMeter {
+  const { actor } = context;
+  if (actor.agent) return actor.kind === "service" ? "organizationAgent" : actor.agent.onItsOwn ? "onItsOwn" : "conversation";
+  if (!use.meter) return "service";
+  return actor.kind === "service" ? "organizationAgent" : use.meter;
+}
 
 export interface CallsOptions {
   repository: ModelsRepository;
@@ -318,7 +333,7 @@ export function createCalls(options: CallsOptions): Calls {
       id: randomUUID(), workspace: context.workspace, at: now(), actor: context.actor, channel: context.channel, capability: CALL_AUDIT, outcome,
       requestId: context.requestId, ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.taskId ? { taskId: context.taskId } : {}),
       ...(context.delegation ? { delegation: context.delegation } : {}),
-      operation: { service: "models", use: use.declaration.id, ending: why },
+      operation: { service: "models", use: use.declaration.id, ending: why, meter: meterOf(use, context) },
     // The call is refused either way; a record that cannot be written does not let it through.
     }).catch(() => undefined);
   }
@@ -329,6 +344,7 @@ export function createCalls(options: CallsOptions): Calls {
     const entry: UsageRecord = {
       id: randomUUID(), workspace: call.context.workspace, at: started, actor: call.context.actor, module: call.use.module, use: call.use.declaration.id,
       connection: connection.id, model: model.model, operation: call.operation, durationMs: Math.max(0, now() - started), outcome, requestId: call.context.requestId, attempt,
+      meter: meterOf(call.use, call.context), ...(call.context.delegation ? { app: { id: call.context.delegation.client, name: call.context.delegation.name } } : {}),
       ...(tokens.inputTokens !== undefined ? { inputTokens: tokens.inputTokens } : {}), ...(tokens.outputTokens !== undefined ? { outputTokens: tokens.outputTokens } : {}),
       ...(tokens.audioSeconds !== undefined ? { audioSeconds: Math.round(tokens.audioSeconds * 100) / 100 } : {}), ...(detail ? { detail: call.operation === "transcribe" || call.operation === "translate" ? outcome : detail } : {}),
     };

@@ -24,10 +24,14 @@ export function feishuConnector(botUserId?: string, platform: FeishuPlatform = "
     credentials: feishuCredentials,
     // The tenant access token is issued for the app's id and secret.
     sendsWith: ["appId", "appSecret"],
+    // Feishu signs the encrypted body with the Encrypt Key, so its statement of who spoke comes with the message.
+    speakerSigned: true,
     // Every event names the app it was sent to, and the developer console shows the same App ID.
     installationFrom: "appId",
-    // Feishu's host or Lark's: the sender refuses a request to any other before it adds the tenant access token.
-    origin: feishuHosts[platform],
+    // Feishu's host or Lark's: the sender refuses a request to any other before it adds the tenant access token,
+    // and the exchange of the app's secret goes there too.
+    origins: [feishuHosts[platform]],
+    exchangeOrigin: feishuHosts[platform],
     verify: validFeishuDelivery,
     open: openFeishu,
     deliveryId: feishuDeliveryId,

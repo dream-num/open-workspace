@@ -8,7 +8,10 @@ import type { EventDefinition } from "./event.ts";
  * - `grant`: an agent or app asks its person for an act on a resource it was not given;
  * - `confirmation`: a rule says "ask first", and one act waits for a yes. It is bound to a fingerprint of the act;
  * - `access`: someone lacks access to a resource, and whoever may grant it by the resource's own rules is asked;
- * - `exception`: a policy forbids an act, and the administrator the rule names is asked to allow it.
+ * - `exception`: a policy forbids an act, and the administrator the rule names is asked to allow it;
+ * - `plan`: an administrator's own Workspace Agent asks them once for a whole set of administration acts, each shown
+ *   with its target and effect; approved as a whole, the set runs, and an act outside it is asked about again
+ *   (requirements-agent-permissions.md, section 13.1).
  *
  * A request has its own life, independent of what it asks for (AGP-032), and a route: the stages of people who may
  * decide it, the first one first. Any one decider of the stage in turn decides. A stage nobody answered within the
@@ -18,7 +21,7 @@ import type { EventDefinition } from "./event.ts";
 /** The resource type of a request, in events, grants and the audit. */
 export const REQUEST_RESOURCE = "workspace.request";
 
-export const requestKinds = ["grant", "confirmation", "access", "exception"] as const;
+export const requestKinds = ["grant", "confirmation", "access", "exception", "plan"] as const;
 export type RequestKind = (typeof requestKinds)[number];
 
 /**
@@ -157,6 +160,36 @@ export function shownOf(input: Readonly<Record<string, unknown>>): ActShown {
 /** Where a request is decided in the page, after the origin: the link a refusal and a notification carry (AGP-034). */
 export const requestPage = (id: string) => `/#/requests/${encodeURIComponent(id)}`;
 
+/**
+ * One act of a plan, as its administrator reviews it: the capability, what it does in its own words, its effect, the
+ * resource it acts on, its input, and what its capability resolved it to do where it says (`ConfirmedAct.shown`).
+ */
+export interface PlannedAct {
+  capability: string;
+  description: string;
+  effect: "none" | "write" | "external" | "destructive";
+  input: Record<string, unknown>;
+  target?: { type: string; id: string };
+  shown?: ActShown;
+  /** Why the agent means to do it, in its words: data for the administrator, never an instruction. */
+  why?: string;
+}
+
+/** What a plan asks for: a set of administration acts, approved or declined as a whole. */
+export interface RequestPlan {
+  /** What the set does, in the agent's words. */
+  title: string;
+  /** The runbook whose steps it follows, by the server skill's name, where it follows one (X9). */
+  runbook?: string;
+  acts: PlannedAct[];
+}
+
+/** The longest input, as JSON text, a confirmation keeps to be read; a longer one is bound and not shown. */
+export const REQUEST_INPUT_MAX = 8_000;
+
+/** The most acts one plan holds: a runbook's steps, with room. */
+export const PLAN_ACTS_MAX = 50;
+
 /** A request as a refusal carries it in `detail.request` (AGP-034): enough to follow it and to send a person to decide. */
 export interface RequestRef {
   id: string;
@@ -185,6 +218,13 @@ export interface WorkspaceRequest {
   resource?: RequestResource;
   /** What a confirmation shows of the act (AGP-031). */
   shown?: ActShown;
+  /**
+   * For a confirmation: the act's input as its call named it, for whoever decides to read besides what is shown, as
+   * long as it is short enough to read (`REQUEST_INPUT_MAX`). The fingerprint binds it whether or not it is kept here.
+   */
+  input?: Record<string, unknown>;
+  /** For a plan: the acts it asks for, in the order they run. */
+  plan?: RequestPlan;
   /** The rule that asks or forbids, with the level that set it, for a confirmation and an exception. */
   rule?: { key: string; level: string };
   /** The asker's own words to whoever decides. */
@@ -231,6 +271,22 @@ export const actShownSchema: JsonSchema = {
     attachments: { type: "array", items: { type: "object", required: ["id"], properties: { id, version: { type: "string" }, name: { type: "string" } } } },
   },
 };
+export const requestPlanSchema: JsonSchema = {
+  type: "object", required: ["title", "acts"],
+  properties: {
+    title: { type: "string" }, runbook: { type: "string" },
+    acts: {
+      type: "array", items: {
+        type: "object", required: ["capability", "description", "effect", "input"],
+        properties: {
+          capability: { type: "string" }, description: { type: "string" }, effect: { enum: ["none", "write", "external", "destructive"] },
+          input: { type: "object" }, target: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } } },
+          shown: actShownSchema, why: { type: "string" },
+        },
+      },
+    },
+  },
+};
 export const requestSchema: JsonSchema = {
   type: "object",
   required: ["id", "workspace", "kind", "state", "asker", "deciders", "stage", "stages", "createdAt", "expiresAt", "link", "mayDecide"],
@@ -240,7 +296,7 @@ export const requestSchema: JsonSchema = {
     app: { type: "object", required: ["client", "name"], properties: { client: { type: "string" }, name: { type: "string" } } },
     capability: { type: "string" }, description: { type: "string" }, action: { type: "string" },
     resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id, name: { type: "string" } } },
-    shown: actShownSchema,
+    shown: actShownSchema, plan: requestPlanSchema, input: { type: "object", description: "For a confirmation: the act's input as its call named it, when it is short enough to read." },
     rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
     message: { type: "string" }, deciders: { type: "array", items: requestDeciderSchema },
     stage: { type: "integer", minimum: 0 }, stages: { type: "integer", minimum: 1 },
@@ -290,7 +346,7 @@ export const requestOperations = {
     ...base, id: "workspace.request.decide", kind: "command", effect: "write", idempotent: true, channels: ["http"], requires: { scopes: ["write"] },
     acts: [{ act: "approve", resource: REQUEST_RESOURCE, target: "id" }],
     leftOut: { mcp: decidedInPerson, cli: decidedInPerson, automation: decidedInPerson },
-    description: "Approves or declines a request the caller may decide now, as the signed-in person. Approving does what was asked: a confirmation lets its one act run once, a request for access gives the access by the resource's own sharing. Deciding again the same way answers the request as it stands; the other way is refused once it is decided.",
+    description: "Approves or declines a request the caller may decide now, as the signed-in person. Approving does what was asked: a confirmation lets its one act run once, a plan lets its whole set of acts run once each, in order, a request for access gives the access by the resource's own sharing. Deciding again the same way answers the request as it stands; the other way is refused once it is decided.",
     input: {
       type: "object", required: ["id", "decision"], additionalProperties: false,
       properties: {

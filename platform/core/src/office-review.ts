@@ -91,10 +91,28 @@ export interface DocumentWorktree {
   reviewed?: WorktreeStep & { decision: "approved" | "changes_requested"; note?: string };
   merged?: WorktreeStep & { revision: number };
   discarded?: WorktreeStep;
+  /**
+   * Answered by office.worktree.open: the address, after the workspace's own, of the page a browser agent opens to work
+   * in this worktree (`agentPage`), to which it adds `?token=` and its access token.
+   */
+  page?: string;
   /** What the caller may do to it now. An agent never reviews or merges, whatever its access (AGP-052). */
   canSubmit: boolean;
   canMerge: boolean;
+  /**
+   * Whether the caller may see the document a merge of this submitted worktree would make (office.worktree.preview
+   * with `content`, the review's editor): its owner, its managers and its named reviewers, and the agent that wrote
+   * it. Every other reader sees its state and whether it fits, not its content (the owner, 2026-11-28).
+   */
+  canPreview: boolean;
   canDiscard: boolean;
+  /**
+   * Whether the caller may read what the worktree holds and join its room: its author, for its own; a person who may
+   * edit the document; and those who see its merge's result (`canPreview`'s people), so that a reviewer the setting
+   * names reads the worktree they review. Every other reader of the document sees that it exists and its state, not
+   * its content (the owner, 2026-11-28).
+   */
+  canRead: boolean;
 }
 
 /** Whether a worktree still takes its author's changes. */
@@ -111,4 +129,21 @@ export interface WorktreePreview {
   message?: string;
   /** The main document's revision now: give it to office.worktree.merge as expectedRevision. */
   revision: number;
+  /**
+   * Asked with `content`, and when it fits: what the main document would hold after the merge, in the shape its editor
+   * saves (a workbook's, a document's, a presentation's, a smart table's or a board's data), so that a reviewer, a
+   * person or a program, looks at the result before merging it.
+   */
+  content?: unknown;
 }
+
+/**
+ * The page a browser agent works in (AGP-053): the document opened for the app the agent is, with the app's token.
+ * An agent driving a person's browser cannot be told from the person; on this page the editor asks its session's ticket
+ * and its every request with the app's token, so its changes carry the app's delegation and are held like any app's.
+ * The token is given after the address as `?token=`, taken out of the address before the page's shell reads it, and
+ * kept by that document's editor alone; the address as it was opened stays in the browser's own history. The page's
+ * live session needs the person to be signed in in that browser.
+ */
+export const agentPage = (file: string) => `#/file/${encodeURIComponent(file)}/agent`;
+export const AGENT_PAGE_TOKEN = "token";

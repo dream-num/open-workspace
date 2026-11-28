@@ -15,8 +15,10 @@ export function slackConnector(botUserId?: string): ChatPlatformConnector {
     supports: slackSupport,
     credentials: slackCredentials,
     sendsWith: ["botToken"],
-    // The identity's sender refuses a request to any other host before it adds the bot token.
-    origin: slackOrigin,
+    // Slack signs the request body with the signing secret, so its statement of who spoke comes with the message.
+    speakerSigned: true,
+    // The identity's sender refuses a request to any other origin before it adds the bot token.
+    origins: [slackOrigin],
     verify: validSlackSignature,
     deliveryId: slackDeliveryId,
     read: delivery => readSlack(delivery, botUserId),

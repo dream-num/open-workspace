@@ -44,3 +44,35 @@ test("event redelivery retries a failed task enqueue and keeps one run and task"
   assert.ok(kept[0].task);
   assert.equal((await tasks.get(kept[0].task))?.state, "queued");
 });
+
+test("a run that ends settles the requests its steps waited for, and nothing else (AP3)", async () => {
+  const repository = memoryAutomation();
+  const tasks = createTasks({ repository: memoryTasks() });
+  tasks.defineQueue({ name: "automation", concurrency: 1, organizationShare: 1, timeoutMs: 1000, maxWaiting: 100, maxWaitingPerOrganization: 100 });
+  const events = createEvents({ outbox: memoryOutbox(), tasks });
+  events.declare("automation", Object.values(flowEvents));
+  const runner = startRunner({ repository, tasks, events, registry: createRegistry(), blocked: async () => [],
+    limits: async () => ({ runsPerDay: 30, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 0, pauseAfterFailingDays: 0 }) });
+  const actor = { id: "ada", name: "Ada", kind: "person" as const };
+  const run = (id: string) => ({ id, flow: "f1", workspace: "default", revision: 1, mode: "live" as const, state: "waiting" as const, at: 0, correlationId: id, actor });
+  const wait = (id: string, of: string, kind: "request" | "event") => ({
+    id, workspace: "default", run: of, flow: "f1", step: `/do/0/${id}`, kind, state: "pending" as const, createdAt: 0, until: 1, eventType: kind === "request" ? `request-${id}` : "notes.note.created", actor,
+  });
+  for (const id of ["r1", "r2", "r3", "r4"]) await repository.putDocumentRun(run(id));
+  await repository.addWait(wait("w1", "r1", "request"));
+  await repository.addWait(wait("w2", "r1", "request"));
+  await repository.addWait(wait("w3", "r1", "event"));
+  await repository.addWait(wait("w4", "r2", "request"));
+  await repository.addWait(wait("w5", "r3", "request"));
+  await repository.addWait(wait("w6", "r4", "request"));
+  const stateOf = async (id: string) => (await repository.wait("default", id))?.state;
+
+  // Waiting again keeps them; cancelled, failed or done, the run waits for no request any more.
+  await runner.end(run("r1"), "waiting");
+  assert.deepEqual(await Promise.all(["w1", "w2"].map(stateOf)), ["pending", "pending"]);
+  await runner.end(run("r1"), "cancelled");
+  assert.deepEqual(await Promise.all(["w1", "w2", "w3", "w4"].map(stateOf)), ["cancelled", "cancelled", "pending", "pending"], "only the run's own requests are settled");
+  await runner.end(run("r2"), "failed", { code: "forbidden", message: "Declined." });
+  await runner.end(run("r3"), "done");
+  assert.deepEqual(await Promise.all(["w4", "w5", "w6"].map(stateOf)), ["cancelled", "cancelled", "pending"]);
+});

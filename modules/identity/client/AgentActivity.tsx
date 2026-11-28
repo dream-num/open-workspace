@@ -23,11 +23,14 @@ function hrefOf(resource: ActivityStep["resource"]): string | undefined {
   return undefined;
 }
 
-/** A step in words: its acts on what it names, or what was said of it when it names nothing. */
+/**
+ * A step in words: its acts on what it names, or what was said of it when it names nothing it may show: the agent's
+ * module's own words, "Run Send the contract to finance", or the capability's first sentence. What cannot be named
+ * is never shown by its kind's code: the step's details give the kind and id.
+ */
 export function stepPhrase(t: Translate, locale: string, step: Pick<ActivityStep, "acts" | "resource" | "title">): string {
-  if (!step.resource || !step.acts.length) return step.title;
-  // What cannot be named is never shown by its kind's code: the step's details give the kind and id.
-  const resource = step.resource.name ? embedded(step.resource.name) : t("identity.agents.unnamed");
+  if (!step.resource?.name || !step.acts.length) return step.title;
+  const resource = embedded(step.resource.name);
   const phrases = step.acts.map(({ act }) => {
     const key = `workspace.grantAct.${act}`;
     const text = t(key, { form: "row", resource });

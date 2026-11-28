@@ -1,13 +1,14 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { activityOutcomes, failureKinds, proposalStates, sourceKinds, workStates, type ProposalState } from "@open-workspace/copilot-contracts";
+import { activityOutcomes, failureKinds, sourceKinds, workStates } from "@open-workspace/copilot-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Work } from "./work.ts";
 import type { Agents } from "./workspace-agent.ts";
 
 /*
  * The agent's work on its own as capabilities (WA2; WSA-040): its person reads where it stands, wakes it or hands it a
- * task, stops and resumes it; lists, accepts and declines its proposals. What it did is read, and undone, in My agents
+ * task, stops and resumes it. Its proposals are requests its person decides (workspace.request.list, .get, .decide;
+ * AP3). What it did is read, and undone, in My agents
  * (identity.activity.list, identity.activity.undo), for this agent and every other of the person's. The
  * page and programs use the same implementation, over HTTP, MCP, the command line and flows. Each change is an event
  * about the agent (`copilot.agent`), which the live channel brings only to its person.
@@ -18,7 +19,7 @@ const base = { version: 1, module: "copilot", execution: "inline", openWorld: fa
 const all = ["http", "mcp", "cli", "automation"] as const;
 const query = { ...base, kind: "query", effect: "none", idempotent: true, channels: all, requires: { scopes: ["read"] } } as const;
 const command = { ...base, kind: "command", effect: "write", channels: all, requires: { scopes: ["write"] } } as const;
-const personOnly = "Answering the agent's proposals and letting it work again are its person's own decisions, made by them or an assistant they use, not a step of a flow that runs later.";
+const personOnly = "Letting the agent work again is its person's own decision, made by them or an assistant they use, not a step of a flow that runs later.";
 
 const effect = { type: "string", enum: ["none", "write", "external", "destructive"] };
 const ref = { type: "object", required: ["workspace", "type", "id"], properties: { workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" } } } as const;
@@ -27,23 +28,12 @@ const source: JsonSchema = {
   type: "object", required: ["kind"], description: "What started it: its schedule, an event (by its type and id), its person, a conversation or a routine.",
   properties: { kind: { type: "string", enum: [...sourceKinds] }, name: { type: "string" }, id: { type: "string" }, resource: ref },
 };
-const proposal: JsonSchema = {
-  type: "object", required: ["id", "agent", "state", "capability", "input", "title", "effect", "to", "why", "source", "createdAt", "expiresAt"],
-  properties: {
-    id: { type: "string" }, agent: { type: "string" }, state: { type: "string", enum: [...proposalStates] },
-    capability: { type: "string", description: "What the agent wants to call." }, input: { type: "object", description: "With what input." }, title: { type: "string" }, effect,
-    to: { type: "array", items: { type: "string" }, description: "Whom it reaches, as the input names them." }, why: { type: "string" }, rule: ruled, source,
-    run: { type: "string", description: "The agent's run that proposed it." }, createdAt: { type: "number" }, expiresAt: { type: "number", description: "When it lapses unanswered." },
-    answeredAt: { type: "number" }, answeredBy: { type: "string", description: "The person who answered; never their agent." },
-    reason: { type: "string", description: "Why it lapsed or failed." }, activity: { type: "string", description: "The activity its acceptance made." },
-  },
-};
 const activity: JsonSchema = {
   type: "object", required: ["id", "agent", "at", "capability", "title", "effect", "outcome", "source"],
   properties: {
     id: { type: "string" }, agent: { type: "string" }, at: { type: "number" }, capability: { type: "string" }, title: { type: "string" }, effect,
     outcome: { type: "string", enum: [...activityOutcomes], description: "done; refused by a rule; proposed to its person; failed." },
-    source, run: { type: "string" }, proposal: { type: "string" }, rule: ruled, reason: { type: "string" },
+    source, run: { type: "string" }, confirmation: { type: "string", description: "The request its person was asked to decide, for a proposal and the act its approval ran." }, rule: ruled, reason: { type: "string" },
     resource: { ...ref, description: "What it made or changed." },
   },
 };
@@ -70,7 +60,7 @@ const status: JsonSchema = {
       type: "object", required: ["timeZone", "workingDays", "hours", "source", "working"], description: "The working hours the agent keeps, from the person's calendar or the defaults.",
       properties: { timeZone: { type: "string" }, workingDays: { type: "array", items: { type: "integer" } }, hours: { type: "array", items: { type: "object", properties: { start: { type: "string" }, end: { type: "string" } } } }, source: { type: "string", enum: ["calendar", "default"] }, working: { type: "boolean" } },
     },
-    waiting: { type: "integer", description: "Proposals waiting for the person." }, failures: { type: "array", items: failure }, outputs: { type: "array", items: activity },
+    waiting: { type: "integer", description: "Requests of the agent's waiting for the person's decision: its proposals and what its runs ask." }, failures: { type: "array", items: failure }, outputs: { type: "array", items: activity },
   },
 };
 const id = { type: "string", minLength: 1, maxLength: 100 };
@@ -81,16 +71,6 @@ export const workEvents: EventDefinition[] = [
     type: "copilot.agent.acted", version: 1, resource: AGENT_RESOURCE,
     description: "A person's agent did something on its own, or tried to: done, refused by a rule, proposed to its person, or failed. Read what it did with identity.activity.list.",
     data: agentData({ activity: { type: "string" }, capability: { type: "string" }, outcome: { type: "string", enum: [...activityOutcomes] }, source: { type: "string", enum: [...sourceKinds] }, resource: ref }, ["activity", "capability", "outcome", "source"]),
-  },
-  {
-    type: "copilot.proposal.created", version: 1, resource: AGENT_RESOURCE,
-    description: "A person's agent proposed something its rules do not let it do directly: it waits for its person's yes. Read it with copilot.proposal.list.",
-    data: agentData({ proposal: { type: "string" }, capability: { type: "string" }, effect, to: { type: "array", items: { type: "string" } } }, ["proposal", "capability", "effect", "to"]),
-  },
-  {
-    type: "copilot.proposal.answered", version: 1, resource: AGENT_RESOURCE,
-    description: "A proposal of an agent was accepted or declined by its person, or lapsed, or failed when it was accepted.",
-    data: agentData({ proposal: { type: "string" }, state: { type: "string", enum: proposalStates.filter((state) => state !== "waiting") }, by: { type: "string", description: "The person who answered." } }, ["proposal", "state"]),
   },
   {
     type: "copilot.agent.stopped", version: 1, resource: AGENT_RESOURCE,
@@ -114,7 +94,7 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
   return [
     define({
       ...query, id: "copilot.agent.status", acts: [{ act: "read", resource: "copilot.agent" }],
-      description: "Reads where the caller's Workspace Agent stands in its work on its own (the Agent page): whether proactive mode is on and who set it; its state (working, idle, outside working hours, out of budget, stopped, off, not configured, suspended) with the reason; what it is doing now; when it looks next and last looked; today's model calls against its daily budget; the working hours it keeps; how many proposals wait; what failed, with what to do; and what it made.",
+      description: "Reads where the caller's Workspace Agent stands in its work on its own (the Agent page): whether proactive mode is on and who set it; its state (working, idle, outside working hours, out of budget, stopped, off, not configured, suspended) with the reason; what it is doing now; when it looks next and last looked; today's model calls against its daily budget; the working hours it keeps; how many of its requests wait for the person's decision; what failed, with what to do; and what it made.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: status,
     }, (_input, call) => work.status(call), (_input, call) => agents.delegatedResource(call, "read")),
@@ -122,7 +102,7 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
     define<{ task?: string }>({
       ...command, id: "copilot.agent.wake", idempotent: false,
       acts: [{ act: "run_once", resource: "copilot.agent", reaches: ["outside"] }, { act: "spend", resource: "models.use" }],
-      description: "Wakes the caller's Workspace Agent now, outside its schedule: it reads what changed since it last looked, and with a task, works on it in the background as the person's agent, within its rules and its daily budget. Proposals it makes appear in copilot.proposal.list, and what it does in identity.activity.list. Answers with the agent's status.",
+      description: "Wakes the caller's Workspace Agent now, outside its schedule: it reads what changed since it last looked, and with a task, works on it in the background as the person's agent, within its rules and its daily budget. What it proposes waits as requests for the person (workspace.request.list with role decider), and what it does is in identity.activity.list. Answers with the agent's status.",
       input: { type: "object", additionalProperties: false, properties: { task: { type: "string", minLength: 1, maxLength: 4000, description: "Work to hand the agent, in words: \"prepare a brief for the Acme meeting\"." } } },
       output: status,
     }, (input, call) => work.wakeNow(call, input.task)),
@@ -146,27 +126,5 @@ export function workCapabilities(work: Work, agents: Agents): Capability[] {
       output: { type: "object", required: ["resumed", "at"], properties: { resumed: { type: "string" }, at: { type: "number" } } },
     }, (input, call) => work.resume(call, input), (input, call) => agents.delegatedResource(call, "edit", input)),
 
-    define<{ state?: ProposalState; limit?: number }>({
-      ...query, id: "copilot.proposal.list", acts: [{ act: "read", resource: "copilot.proposal" }],
-      description: "Lists the proposals of the caller's Workspace Agent, the latest first: what it wants to do and may not do directly, to whom, why and from which source, and whether each waits, was accepted, declined, lapsed or failed. One past its time lapses as it is listed.",
-      input: { type: "object", additionalProperties: false, properties: { state: { type: "string", enum: [...proposalStates] }, limit: { type: "integer", minimum: 1, maximum: 200 } } },
-      output: { type: "array", items: proposal },
-    }, (input, call) => work.proposals(call, input)),
-
-    define<{ id: string; input?: Record<string, unknown> }>({
-      ...command, id: "copilot.proposal.accept", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
-      acts: [{ act: "approve", resource: "copilot.proposal" }],
-      description: "Accepts a proposal of the caller's agent, as it was or with a changed input: the agent does it now, as the person's agent, checked again against its rules and the person's access, and the acceptance is recorded as the person's. A proposal no longer true, or past its time, lapses instead. Answers with the proposal and what the act answered.",
-      input: { type: "object", additionalProperties: false, required: ["id"], properties: { id, input: { type: "object", description: "The input changed before accepting; left out, the proposal's own." } } },
-      output: { type: "object", required: ["proposal", "output"], properties: { proposal, output: { description: "What the act answered." } } },
-    }, (input, call) => work.accept(call, input.id, input.input)),
-
-    define<{ id: string }>({
-      ...command, id: "copilot.proposal.decline", idempotent: false, channels: ["http", "mcp", "cli"], leftOut: { automation: personOnly },
-      acts: [{ act: "decline", resource: "copilot.proposal" }],
-      description: "Declines a proposal of the caller's agent: nothing is done, and it stays in the list as declined. Answers with the proposal.",
-      input: { type: "object", additionalProperties: false, required: ["id"], properties: { id } },
-      output: proposal,
-    }, (input, call) => work.decline(call, input.id)),
   ];
 }

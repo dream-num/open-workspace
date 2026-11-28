@@ -30,6 +30,6 @@ test("Slack advertises the operations built for this step", () => {
   assert.deepEqual(connector.credentials, [{ id: "signingSecret", secret: true }, { id: "botToken", secret: true }]);
   assert.deepEqual(connector.sendsWith, ["botToken"]);
   assert.equal(connector.installationFrom, undefined);
-  assert.equal(connector.origin, "https://slack.com");
+  assert.deepEqual(connector.origins, ["https://slack.com"]);
   assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true });
 });

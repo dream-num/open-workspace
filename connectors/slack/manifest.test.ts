@@ -8,7 +8,7 @@ test("the Slack manifest keeps the full supplied URL and requests only the bot s
   assert.deepEqual(manifest({ appName: "Workspace", requestUrl }), {
     display_information: { name: "Workspace" },
     features: { bot_user: { display_name: "Workspace" } },
-    oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write"] } },
+    oauth_config: { scopes: { bot: ["app_mentions:read", "chat:write", "channels:read", "groups:read"] } },
     settings: { event_subscriptions: { request_url: requestUrl, bot_events: ["app_mention"] } },
   });
   for (const url of ["http://example.test", "https://user@example.test", "https://example.test/events#fragment"]) {

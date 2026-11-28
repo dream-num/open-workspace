@@ -1,6 +1,7 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { deliveryRow, deliveryValues, installationRow, installationValues, signatureStatements, updateValues, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
+import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
+  updateValues, type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformRepository {
@@ -47,6 +48,21 @@ export function postgresChatPlatforms(database: PostgresDatabase): ChatPlatformR
     },
     async update(on, row) { await on.query("UPDATE chat_platform_installations SET installation = $1, bot_user_id = $2, credentials = $3, state = $4, updated_at = $5, verified_at = $6, reason = $7, revoked_at = $8, tenant = $9 WHERE workspace_id = $10 AND id = $11", updateValues(row)); },
     async remove(on, workspace, id) { await on.query("DELETE FROM chat_platform_installations WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
+    async activeOn(on, platforms) {
+      return (await on.query<InstallationRow>("SELECT * FROM chat_platform_installations WHERE state = 'active' AND installation <> ('pending:' || id) AND platform = ANY($1) ORDER BY workspace_id, id",
+        [[...platforms]])).rows.map(installationRow);
+    },
+    async connection(on, id) {
+      const row = (await on.query<ConnectionRow>("SELECT * FROM chat_platform_connections WHERE installation_id = $1", [id])).rows[0];
+      return row && connectionRow(row);
+    },
+    async holdConnection(on, id, holder, fence, at) {
+      const took = (await on.query(holdConnectionStatement(index => "$" + index), holdConnectionValues(id, holder, fence, at))).rowCount === 1;
+      return took ? connectionRow((await on.query<ConnectionRow>("SELECT * FROM chat_platform_connections WHERE installation_id = $1", [id])).rows[0]) : undefined;
+    },
+    async setConnection(on, row) {
+      return (await on.query(setConnectionStatement(index => "$" + index), setConnectionValues(row))).rowCount === 1;
+    },
     async claim(on, row) {
       return (await on.query("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (installation_id, delivery_id) DO NOTHING", deliveryValues(row))).rowCount === 1;
     },

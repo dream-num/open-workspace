@@ -93,3 +93,19 @@ The package has scenarios of its own, from VOI-013 and VOI-022 of [requirements-
 | V5-03 | An answer that adds, replaces or reorders words, that answers the transcript instead of tidying it, or that keeps too little of it, is not taken, and the words stay as said with the reason; a model out of reach is a refusal, not a guess | VOI-013 | `server/tidy.test.ts`; `apps/api/src/voice-tidy.test.ts` on both databases |
 | V5-05 | What reads aloud for a person: a speech model where one is configured, else the device's own voice where the organization allows engines on the device, in the person's order of preference; a voice of the device maker's service only where the deployment lists it and the organization turned its switch on; no cloud model and no maker's service where speech stays in the company; otherwise nothing, with the reason. Over HTTP and MCP | VOI-022, VOI-007, VOI-040 | `apps/api/src/copilot-speech.test.ts` on both databases |
 | V5-06 | A text is read through a use of the kind speech: what a voice reads at once goes to the model with the organization's voice, the audio comes back, a model that fails is followed by the use's next, and usage keeps the attempt and no word and counts nothing against the budget of seconds heard | VOI-022, VOI-006, VOI-008 | `server/calls.test.ts`; `apps/api/src/copilot-speech.test.ts` on both databases |
+
+## AP7: Work without a model, and the inside agents' costs metered apart
+
+Needs: A2, A6, AP2, AP4. [Requirements on agent permissions](../../docs/requirements-agent-permissions.md), AGP-072 and AGP-073.
+
+1. The manifest's `meter` on an inside agent's AI feature, by addition in `platform/server-core/src/models.ts` and checked in `manifest.ts`; `ModelMeter` for a record's line; `operation.meter` on the audit record. Done
+2. Copilot names its features' lines: its panel, voice input and answers read aloud `conversation`, the agent's work on its own `onItsOwn`. Done
+3. Each attempt keeps its line and the outside app it came through (migration 266 on both databases); `models.usage.list` answers and filters by line; `models.policy.get` answers the month by line; a refused call's audit record names its line. Done
+4. Admin › AI models: the line and the app in Usage with a filter, the month by line in Policies. Done
+5. An outside agent's whole path on a deployment with no model. Done: AGP-AT-01
+
+| Id | Scenario | Requirements | Held by |
+| --- | --- | --- | --- |
+| AGP-AT-01 | A deployment of one person, no model: an outside agent makes a sheet, writes 12, 34 and a sum and reads back 46; follows a task it queued; an act that leaves the workspace asks her first and runs once approved; her activity names the agent; Copilot says once, with the reason, that it needs a model and is not offered as a tool; no model call, no usage, nothing spent on any line | AGP-072 | `apps/api/src/no-model.test.ts` over HTTP and MCP on SQLite and PostgreSQL; `tests/no-model.spec.ts` (written, run on the Mac runner where it says so in the pull request) |
+| AP7-02 | Each call keeps whose cost it is and the app it came through; usage lists and filters by line over HTTP and MCP; the month's budget by line adds up to the spend; a call refused at a person's quota names its line in the audit and asks no model | AGP-073 | `apps/api/src/model-meters.test.ts` on SQLite and PostgreSQL; `server/calls.test.ts` (the organization's agent); the repository's contract on memory, SQLite and PostgreSQL |
+| AP7-03 | An outside agent mentioned in Chat answers over A2A where no model is configured, and no model call is recorded | AGP-072, AGP-087 | `apps/api/src/mention-task.testing.ts` through `agent-connectors.test.ts` on both databases |

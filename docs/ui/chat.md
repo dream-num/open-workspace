@@ -148,3 +148,11 @@ Built by V3 for VOI-030 to VOI-034. What Google Chat shows for speaking was read
 ## Notifications
 
 The shared inbox, bell and desktop preferences are documented in [Notifications](notifications.md), which sets them beside Chat's Settings › Notifications measured above and Gmail's Desktop notifications.
+
+## The conversation with oneself and the recipient picker
+
+BR1 ([requirements-chat-bridges.md](../requirements-chat-bridges.md), BRG-011, BRG-012). One's own conversation is named "<name> (you)", as Google Chat names a direct message to oneself, sits first among Direct messages once it holds anything, and its header says "Only you can see this conversation" in the place a group conversation's size is shown. Its timeline, composer, threads and search are a direct message's, measured above.
+
+The recipient picker (`platform/client-core/src/people/RecipientPicker.tsx`) takes the rows, headings and list of the mention picker measured above: rows 44px, a 32px picture or tile, the name 14px/20px and a second line 12px/16px, headings 500 14px/20px `#444746`, the current row `#e1e3e1`, "No more results" in `#747775`. A space is a tile with radius 8px on `#f0f4f9`, as in the drawer. Its field holds the chosen recipients as chips 28px high, radius 14px, on Chat's people field (44px high, radius 8px). In Chat's "Find a chat" dialog the list stands in place under the field.
+
+**Not compared.** Google Chat's and Slack's conversation with oneself (Slack's "you" row and its "Send to yourself"), Google Chat's "Find people, spaces and apps" and Slack's "Share message" picker were not opened or measured for BR1: the machine it was built on had no access to the products. A later reading should measure the share pickers' row heights and section headings and Slack's own-conversation header, and record them here.

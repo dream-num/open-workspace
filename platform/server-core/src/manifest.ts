@@ -1,7 +1,7 @@
 import { EVENT_TYPE } from "@open-workspace/core/event";
 import { declarationProblems } from "@open-workspace/core/ontology";
 import { dataKinds } from "./data-policy.ts";
-import { MODEL_USE_ID, modelKinds, modelNeeds, modelRuns } from "./models.ts";
+import { agentMeters, MODEL_USE_ID, modelKinds, modelNeeds, modelRuns } from "./models.ts";
 import type { ServerModule } from "./module.ts";
 
 /**
@@ -74,6 +74,7 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
       }
       if (!modelRuns.includes(feature.runs)) problems.push(`${manifest.id}: the AI feature ${feature.id} runs ${feature.runs}, which is not one of ${modelRuns.join(", ")}.`);
       if (feature.runs === "itself" && feature.proposed) problems.push(`${manifest.id}: the AI feature ${feature.id} runs by itself, so the quick set-up never proposes it ticked.`);
+      if (feature.meter !== undefined && !agentMeters.includes(feature.meter)) problems.push(`${manifest.id}: the AI feature ${feature.id} is metered as ${feature.meter}, which is not one of ${agentMeters.join(", ")}.`);
     }
     for (const use of new Set((manifest.models ?? []).map((declared) => declared.id))) {
       if (own(use) && !grouped.has(use)) problems.push(`${manifest.id}: the use ${use} belongs to none of its AI features.`);

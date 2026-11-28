@@ -1,5 +1,5 @@
 /*
- * Admin › Apps › Connections governs outside MCP servers and their tools (X8, AGF-022 to AGF-025 and AGF-028)
+ * Admin › Connections › Outside services and agents governs outside MCP servers and their tools (X8, AGF-022 to AGF-025 and AGF-028)
  * and outside agents, their review, audience and places (AGP-081 to AGP-083). The Agent access management
  * comparison is in docs/ui/admin.md. Agent claims are rendered as text, and no picture is loaded from their address.
  */
@@ -77,7 +77,7 @@ function ConnectorList() {
   const added = all.filter((connector) => connector.addedBy);
   const waiting = all.flatMap((connector) => connector.operations.filter((operation) => operation.state === "new" || operation.state === "changed").map((operation) => ({ connector, operation })));
   return <section className="fl-admin cn-admin">
-    <nav className="cn-crumb"><a href="#/admin/p/console.apps">{t("flows.connectors.apps")}</a><span aria-hidden="true">›</span>{t("flows.connectors.adminTitle")}</nav>
+    <nav className="cn-crumb"><span>{t("flows.connectors.section")}</span><span aria-hidden="true">›</span>{t("flows.connectors.adminTitle")}</nav>
     <header className="cn-heading"><div><h1>{t("flows.connectors.adminTitle")}</h1>
       <p className="ad-lead">{t("flows.connectors.reviewLead")}</p></div>
       <button type="button" className="ad-button" onClick={() => setEditing("new")}><Plus size={18}/>{t("flows.connectors.addConnector")}</button>

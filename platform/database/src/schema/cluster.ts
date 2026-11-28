@@ -93,14 +93,19 @@ export const clusterLeasesMigration: Migration = { id: 228, name: "the cluster's
 export interface LeaseRow { name: string; holder: string; taken_at: number; expires_at: number }
 export const leaseRow = (row: LeaseRow): LeaseRecord => ({ name: row.name, holder: row.holder, takenAt: Number(row.taken_at), expiresAt: Number(row.expires_at) });
 /**
- * Takes a lease in one statement, the same in both databases with their own placeholders: written when no one holds
- * it, its holder holds it again, or it lapsed; a renewal keeps when it was taken.
+ * Takes a lease in one statement, the same in both databases with their own placeholders and clock (`now`, the
+ * database's time in milliseconds as the statement runs): written when no one holds it, its holder holds it again, or
+ * it lapsed by `at` (the fourth value). A new holder's `taken_at` is the database's time inside the statement, not a
+ * time its caller read before, so that a later holder's is never earlier, even after the lease was given back and its
+ * row removed; a renewal keeps it. Values: name, holder, until, at.
  */
-export const takeLeaseStatement = (mark: (index: number) => string) => `
-  INSERT INTO cluster_leases (name, holder, taken_at, expires_at) VALUES (${mark(1)}, ${mark(2)}, ${mark(3)}, ${mark(4)})
+export const takeLeaseStatement = (mark: (index: number) => string, now: string) => `
+  INSERT INTO cluster_leases (name, holder, taken_at, expires_at) VALUES (${mark(1)}, ${mark(2)}, ${now}, ${mark(3)})
   ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at,
     taken_at = CASE WHEN cluster_leases.holder = excluded.holder THEN cluster_leases.taken_at ELSE excluded.taken_at END
-  WHERE cluster_leases.holder = excluded.holder OR cluster_leases.expires_at <= excluded.taken_at`;
+  WHERE cluster_leases.holder = excluded.holder OR cluster_leases.expires_at <= ${mark(4)}`;
+export const sqliteNow = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+export const postgresNow = "(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
 
 export interface EndpointRow { node_id: string; process: string; role: string; address: string; state: string; heartbeat_at: number }
 export const endpointRow = (row: EndpointRow): EndpointRecord => ({

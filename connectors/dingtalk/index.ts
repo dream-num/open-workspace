@@ -26,9 +26,11 @@ export function dingtalkConnector(botUserId?: string): ChatPlatformConnector {
     sendsWith: ["clientId", "clientSecret", "robotCode"],
     // Every message names the robot it was sent to, and the developer console shows the same RobotCode.
     installationFrom: "robotCode",
+    speakerSigned: true,
     bearerHeader: "x-acs-dingtalk-access-token",
-    // The sender refuses a request to any other host before it adds the access token.
-    origin: dingtalkHost,
+    // The sender refuses a request to any other host before it adds the access token, and sends the secret only there.
+    origins: [dingtalkHost],
+    exchangeOrigin: dingtalkHost,
     verify: validDingtalkDelivery,
     signatureId: dingtalkSignatureId,
     tenant: dingtalkTenant,

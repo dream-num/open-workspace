@@ -119,12 +119,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     for (const who of [ada, grace]) assert.equal((await api.capability("copilot.policy.update",
       { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, who)).status, 200);
     const oldRoot = await admit("g-task");
-    assert.equal((await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "ask", expectedVersion: 0 }, ada)).status, 200);
+    // The bot's reply goes to the thread where Grace mentioned it: it answers her own asking. A rule that forbids what
+    // leaves the workspace still forbids it; one that asks first does not ask her back (section 13.1, answer 21).
+    assert.equal((await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "forbidden", expectedVersion: 0 }, ada)).status, 200);
     const byPolicy = await invoke("HTTP", "identity.platform.mention.reply",
       { installationId: local, deliveryId: "g-task", text: "Fixture answer" }, graceApp.headers);
-    assert.equal(byPolicy.error?.detail?.resolution, "approve_yourself");
+    assert.equal(byPolicy.error?.detail?.resolution, "forbidden_by_policy");
     assert.match(byPolicy.error.message, /copilot.agentExternalActions/);
-    const configured = await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "allowed", expectedVersion: 1 }, ada);
+    const configured = await api.capability("admin.setting.change", { key: "copilot.agentExternalActions", value: "ask", expectedVersion: 1 }, ada);
     assert.equal(configured.status, 200);
     await t.test("invalid destinations and unsupported links never build or queue a request", async () => {
       const answer = { installationId: local, deliveryId: "g-task", text: "Files" };
@@ -156,6 +158,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const { request } = task?.input as { request: { body: string } };
       assert.deepEqual(JSON.parse(request.body), { conversation: mention.event.channel, thread: mention.event.ts, text: answer.text, links });
     });
+    // Under "ask first", her replies went out and she was asked nothing about them.
+    assert.deepEqual((await api.capability("workspace.request.list", { role: "decider" }, grace)).body, [], "Grace is asked nothing about her own reply");
 
     const items = async (who: Headers): Promise<GrantItem[]> => ((await invoke("MCP", "identity.app.grant.list", { app: local }, who)).value as GrantItem[])
       // Apart from the one item the fixture's app was connected with.

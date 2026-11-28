@@ -114,7 +114,7 @@ scenario("a skill for administrators is listed and read by an administrator, ove
   const grace = await person("grace", "admin");
   type Listed = { name: string; audience: string; version: string }[];
   const names = (listed: Listed) => listed.map((skill) => skill.name);
-  const administration = ["admin-agent-permissions", "admin-agent-rules", "admin-apps", "admin-drive", "admin-models", "admin-sign-in", "admin-slack", "admin-dingtalk", "admin-workspace-mail"];
+  const administration = ["admin-agent-permissions", "admin-agent-rules", "admin-apps", "admin-chat-targets", "admin-drive", "admin-models", "admin-sign-in", "admin-slack", "admin-dingtalk", "admin-workspace-mail"];
 
   // Over HTTP: added by the parts that own them, with no list edited, and only for whoever administers.
   const forGrace = (await capability("workspace.skills.list", {}, grace)).body as Listed;

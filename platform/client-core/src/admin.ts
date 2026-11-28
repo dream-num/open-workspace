@@ -3,15 +3,16 @@ import type { ComponentType } from "react";
 
 /*
  * What modules add to the Admin console (ADM-02). The console is laid out as Google's: Home, then Directory, Devices,
- * Apps, Security, Reporting, Billing and Account, each a group of pages. A module contributes a page to a section by
+ * Apps, Security, Reporting, Billing and Account, each a group of pages, with Connections after Apps for what the
+ * workspace connects to outside it (the owner, 2026-11-28), which Google's console has no section for. A module contributes a page to a section by
  * saying so in its package.json (`"openWorkspace": { "admin": [...] }`, scripts/modules.mjs), and the console shows
  * it without being edited. The console itself keeps the pages Google's has and nothing here has built yet, greyed,
  * each naming the work package that brings it; a contributed page with the same id takes such a page's place.
  * Every module's settings are pages too, under Apps, drawn by the console from their definitions.
  */
 
-export type AdminSection = "directory" | "devices" | "apps" | "security" | "reporting" | "billing" | "account";
-export const adminSections: readonly AdminSection[] = ["directory", "devices", "apps", "security", "reporting", "billing", "account"];
+export type AdminSection = "directory" | "devices" | "apps" | "connections" | "security" | "reporting" | "billing" | "account";
+export const adminSections: readonly AdminSection[] = ["directory", "devices", "apps", "connections", "security", "reporting", "billing", "account"];
 
 /** What an Admin page is given: the address after `#/admin/p/<id>`, if any. */
 export interface AdminPageProps { route: string; delegatedGroup?: AdministeredGroup }

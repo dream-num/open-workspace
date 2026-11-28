@@ -16,7 +16,7 @@ export const browserChatPlatform: ChatPlatform = {
   connect(bot) {
     const connector = slackConnector(bot);
     // Every fixture request goes to the stand-in's address, so that is the origin the sender holds them to.
-    return { ...connector, platform: "test-chat", origin: new URL(address).origin, identify: request,
+    return { ...connector, platform: "test-chat", origins: [new URL(address).origin], identify: request,
       answer(reply) {
         const built = connector.answer(reply);
         return built.kind === "unsupported" ? built : request(reply);
@@ -31,8 +31,20 @@ export const browserChatPlatform: ChatPlatform = {
   },
 };
 
+/**
+ * Discord-shaped webhook addresses the testing server answers itself, for the page's tests of chat targets (BR2): one
+ * that takes a post, and one whose webhook was removed. No other webhook is answered here.
+ */
+export const fixtureWebhooks = {
+  accepting: "https://discord.com/api/webhooks/100000000000000001/test-fixture-accepting",
+  removed: "https://discord.com/api/webhooks/100000000000000002/test-fixture-removed",
+};
+
 export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedOutsideTransport {
   return incoming => {
+    const webhook = incoming.url.split("?")[0];
+    if (webhook === fixtureWebhooks.accepting) return Promise.resolve({ status: 200, body: JSON.stringify({ id: "1" }) });
+    if (webhook === fixtureWebhooks.removed) return Promise.resolve({ status: 404, body: JSON.stringify({ message: "Unknown Webhook", code: 10015 }) });
     if (incoming.url !== address) return outside(incoming);
     const body = incoming.headers.authorization === "Bearer test-revoked" ? { ok: false, error: "token_revoked" } :
       { ok: true, bot_id: "test-app-bot", user_id: "test-bot", ts: "123.45" };

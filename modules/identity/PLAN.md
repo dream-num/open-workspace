@@ -100,6 +100,22 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Draw one input per declared credential on the Admin page, labelled by platform and field id in English and Chinese, and name Feishu's and Lark's installation ID as the App ID.
 - [x] List each platform's declared credentials on its card, with whether each is a secret, and name platforms and a platform's installation id by messages.
 
+## BR4 Microsoft Teams through the same installation
+
+- [x] Read the keys a platform publishes for what it signs (`signingKeys`) through the guarded transport outside any transaction, keep them for the platform for the time the connector names, read them again sooner only when a delivery does not verify with keys older than five minutes, and answer 503 while there are none. `server/chat-platform-keys.test.ts`.
+- [x] Name the bot from a credential where the platform has no lookup (`bot`): the credentials are still exchanged once when they are entered, so a refused secret turns the installation off as it does elsewhere, and a hand-entered bot id is refused.
+- [x] Hand the installation's id to the connector's manifest, for a platform whose app configuration names it. The [Teams API test](../../apps/api/src/chat-platform-teams.test.ts) covers the three on both databases, and Slack's and Feishu's tests run unchanged.
+- [x] Name Teams and its three credentials on the Admin page in English and Chinese.
+- [x] The review and the owner's answer of 2026-11-28: for a platform whose speaker is unsigned, ask the speaker's membership before a hand-over and start the agent with `confirmChanges`; send a private reply in two steps and post a neutral notice where the platform refuses it; retry `unavailable`; check `origins` and `exchangeOrigin`; look the installation up before reading keys, wait a minute after a failed reading, read again only for an unknown key; 403 for `"forbidden"`. `apps/api/src/chat-platform-teams.test.ts` and `chat-platform-teams-runs.test.ts` on both databases.
+- [x] Item 28: keep an answer that used the person's data for them alone on such a platform, privately and on the task page, with "Post to the conversation" (`identity.platform.task.post`, migration 274); show the asked call's input on the task page; retry identification when the platform is unavailable; refuse an unsigned connector without membership.
+
+## BR5 Google Chat through the same installation
+
+- [x] Take BR4's additions by merging PR #512's branch: keys a platform publishes read and kept by the receiver, a bot named by a credential, a speaker the message does not prove asked for its membership, its agent's changes and open-world reads confirmed by its person, and an answer that used their data kept for them (items 27 and 28), `origins` and `exchangeOrigin`. `server/chat-platform-keys.test.ts`.
+- [x] Word the notice of a refused private reply by platform (`identity.platformLink.privateRefused.<platform>`, Google Chat's says to write to the app in a direct message).
+- [x] Name Google Chat and its five credentials on the Admin page in English and Chinese.
+- [x] AGP-AT-09 for Google Chat over HTTP and MCP on both databases ([the API test](../../apps/api/src/chat-platform-google-chat.test.ts)), and a body forged under a captured token whose change waits for its person's yes and whose answer with Bob's data reaches him alone until he posts it, with the real Copilot ([the runs test](../../apps/api/src/chat-platform-google-chat-runs.test.ts)). Slack's and Feishu's tests run unchanged.
+
 ## AP10 DingTalk through the same installation
 
 - [x] Take a signature that covers only its time with the first delivery that carries it, in the receiver's transaction, by its hash: migration 268 on both databases, purged with the deliveries.
@@ -109,7 +125,7 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 
 ## AP8.3 Chat platform setup (AGP-091)
 
-- [x] Contribute Admin › Apps › Chat platforms with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
+- [x] Contribute Admin › Apps › Chat platforms (since 2026-11-28 Admin › Connections › Chat platforms) with platform support, installation setup, write-only credentials, server state, turn-off and confirmed removal.
 - [x] Add [browser scenarios](../../tests/chat-platforms.spec.ts) at 1440×900 and 390×844 using a registry-injected connector and two organizations.
 - [x] Verify both setup viewports on the shared Playwright servers with Chrome, on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27.
 
@@ -119,6 +135,14 @@ Proves: WAT-09 and WAT-26 with `modules/copilot` and `modules/authorization` (`a
 - [x] Resolve two speakers in one conversation independently, record use, and stop hand-over after revocation (first half of AGP-AT-03).
 - [x] Send private invitations through the guarded sender after the receipt commits. Exercise single delivery, a failed send and credential redaction in the [link integration test](../../apps/api/src/chat-platform-links.test.ts).
 - [x] Run sign-in and consent in Chrome at both viewports, on the owner's Mac runner (Chrome, production build, SQLite), 2026-11-27.
+
+## BR6 Kept connections (BRG-061)
+
+- [x] The receiver as one function the HTTP route and a kept connection both call, with a step in its transaction once a delivery is taken.
+- [x] The source of the workers' kept connections for active installations of platforms with `keep`; the connection's state and resume point by its holder (migration 272).
+- [x] The connection's state in `installation.list` and in Admin, the event of its change, no address for such a platform.
+- [x] Two-step sends (`next`, `pending`) and the connector's Authorization scheme in the sender.
+- [x] AGP-AT-09, BAT-09 and BAT-11 for Discord on SQLite and PostgreSQL (`apps/api/src/chat-platform-discord.test.ts`).
 
 ## AP8.4 Speaker grants and personal agent runs (AGP-060, AGP-090)
 
@@ -173,6 +197,20 @@ Requirements AGP-003, AGP-040 to AGP-044. The contract is `platform/core/src/age
 - [x] Issue and revoke through the shared on-use port, redeem once, authenticate the author through the connector, and honor the organization's lifetime (AGP-002, AGP-084).
 - [x] Exercise policy, resource access and live grants with an authenticated task principal on SQLite and PostgreSQL.
 - [x] Take a task's bearer on capability routes and MCP, where the pipeline holds it to the recorded reach and original grant-item ids (#470): the named file is read, another is refused, a replacement item does not widen the task, and a second member's task reads nothing of a file they cannot see (AGP-AT-07; `apps/api/src/task-credentials.test.ts`, both databases).
+
+## BR2 chat platform connections and targets
+
+The [work package](https://github.com/dream-num/open-workspace/issues/501), on BR1's contracts.
+
+- [x] Contracts: a platform's webhook and an app's conversations as connectors declare them, targets as administrators see them, the reasons a send fails, `identity.platform.target.*` and its event (`platform/core/src/chat-platform-targets.ts`).
+- [x] Keep targets on both databases (migration 276) with their addresses and secrets in the secret store.
+- [x] Webhooks of Slack, Teams, Google Chat, Discord, Feishu and Lark (`connectors/chat-webhooks`); a Slack channel and a Feishu or Lark group from a link or by name.
+- [x] Send test message with reasons in words; sending within each platform's rate.
+- [x] Who may send; CHAT_TARGETS for the recipient picker, for a purpose, and its check by id.
+- [x] Admin › Connections › Chat platforms: targets beside the installations, in the console's own Connections section (the owner, 2026-11-28).
+- [x] From the review: sends queued through `CHAT_TARGETS.send` and checked again when they run; rules only as the lead settled it (made by a manager of the source in the rule audience, sent as the rule); every app conversation read from the platform first (team, Slack Connect, ids); one target per address; the rate on the platform's unit; missing permissions said as such.
+- [x] BAT-04 over HTTP and MCP on SQLite and PostgreSQL (`apps/api/src/chat-targets.test.ts`); the page's spec `tests/chat-targets.spec.ts`, passed on the owner's Mac runner.
+- [ ] A Teams channel, a Google Chat space and a Discord channel through their apps, with BR4 to BR6.
 
 ## Every step
 

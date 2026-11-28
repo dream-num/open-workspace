@@ -36,10 +36,15 @@ export interface PlatformMention {
   deliveryId: string;
   /** Unix milliseconds when the original message was sent. */
   sentAt: number;
+  /** Written to the bot directly, in a conversation of the speaker and the bot alone, where the platform says so. */
+  directMessage?: boolean;
+  /** The platform could not place the speaker inside the installation, as a direct message from someone of none of
+   * its servers: taken from a linked speaker alone, and nobody else is invited to link. */
+  outside?: boolean;
 }
 
 /** Ignored delivery codes are for logs and counters, never shown to a person. */
-export const platformIgnoreReasons = ["unreadable", "not_a_mention", "from_a_bot", "edited", "incomplete", "outside_installation", "not_linked"] as const;
+export const platformIgnoreReasons = ["unreadable", "not_a_mention", "from_a_bot", "edited", "incomplete", "outside_installation", "not_linked", "not_a_member"] as const;
 export type PlatformIgnoreReason = (typeof platformIgnoreReasons)[number];
 
 export type PlatformEvent =
@@ -78,9 +83,10 @@ export interface PlatformState {
   text: string;
 }
 
-/** The caller adds credentials and sends the request. */
+/** The caller adds credentials and sends the request. `pending` is never sent: where a platform sends a message in two
+ * steps, it is what the connector's `next` builds the second request from, kept with the first. */
 export type PlatformRequest =
-  | { kind: "request"; method: string; url: string; authorization: "bearer"; headers: Record<string, string>; body: string }
+  | { kind: "request"; method: string; url: string; authorization: "bearer"; headers: Record<string, string>; body: string; pending?: string }
   | { kind: "unsupported"; feature: keyof PlatformSupport };
 
 export interface PlatformResponse {
@@ -88,7 +94,10 @@ export interface PlatformResponse {
   body: string;
 }
 
-export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "unknown"] as const;
+/** `missing_permission`: the app was not granted a scope or permission the request needs (Slack's missing_scope).
+ * `unavailable` is the platform saying it cannot answer now (a busy dependency, a precondition of concurrent
+ * changes): the request is tried again later, as a rate limit is, without a wait the platform named. */
+export const platformSendFailures = ["rate_limited", "not_in_conversation", "revoked", "missing_permission", "unknown", "unavailable"] as const;
 export type PlatformFailure = { failed: (typeof platformSendFailures)[number] };
 export type PlatformSent = { message: string } | PlatformFailure;
 export type PlatformIdentified = { botUserId: string } | PlatformFailure;
@@ -106,6 +115,12 @@ export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFai
 
 export interface PlatformManifestOptions {
   appName: string;
+  /** The installation's id once it is known: a platform whose app configuration names the app's own id (Teams'
+   * bot id) writes it from this. Absent where it is not known yet (`installationFrom`). */
+  installation?: string;
+  /** The installation's last change in Unix milliseconds, which only grows: a platform whose app configuration has a
+   * version that must rise with each change (Teams' app) derives it from this. */
+  revision?: number;
   /** Absent while the installation's id is not known yet (`installationFrom`): the configuration is then written
    * without the address, which the administrator copies once it is. */
   requestUrl?: string;
@@ -120,6 +135,10 @@ export interface PlatformCredentialField {
 /** The values of the fields a connector declared, by id. A field that was not entered yet is absent. */
 export type PlatformCredentials = Readonly<Record<string, string>>;
 
+/** One step of reading the keys a platform publishes for what it signs: the next public HTTPS address to read with
+ * GET, or the keys to hand to `verify` and the seconds they may be kept, or a failure when an answer is not usable. */
+export type PlatformKeyStep = { read: string } | { keys: string; keepFor: number } | PlatformFailure;
+
 export interface ChatPlatformConnector {
   readonly platform: string;
   readonly supports: Readonly<PlatformSupport>;
@@ -129,21 +148,43 @@ export interface ChatPlatformConnector {
   /** The ids among them that requests are sent with: the one credential that is itself the bearer, or those
    * `authorize` exchanges for one. A change to them identifies the bot again, and `revoked` is said of them alone. */
   readonly sendsWith: readonly string[];
+  /** False where the platform's statement of who spoke does not cover the message it came with: Bot Framework's
+   * token binds the bot, its time and the service address, not the body, so a captured token can carry another body
+   * naming another speaker. A mention there may be read and answered, but every act of the speaker's agent that
+   * writes, sends or deletes waits for the person's own confirmation in the workspace (requirements-agent-permissions
+   * 13.1 and section 11 items 27 and 28); an answer that used the person's data goes to them alone until they post
+   * it. True where the statement is signed with the body (Slack, Feishu) or came over a connection the workspace
+   * opened (Discord's Gateway). */
+  readonly speakerSigned: boolean;
+  /** Where present, the only origins a request that carries the bearer may be sent to; the caller refuses any other
+   * before it adds the bearer. */
+  readonly origins?: readonly string[];
+  /** Where present, the only origin of `authorize`'s exchange, checked apart from `origins`. */
+  readonly exchangeOrigin?: string;
   /** Where the platform's own id of an installation is one of these credentials, its id: the administrator then
    * enters it once, as that credential, and a mention's `installation` is its value. Absent where the administrator
    * names the installation when creating it. The credential is not a secret, since it is part of an address. */
   readonly installationFrom?: string;
-  /** Where a platform does not read `Authorization: Bearer`: the header that carries the bearer as it is, with no
-   * scheme (DingTalk's `x-acs-dingtalk-access-token`). Absent, the caller sends `Authorization: Bearer`. A request the
-   * connector builds names neither header. */
+  /** The scheme of the Authorization header requests are sent with, `Bearer` where absent: Discord takes a bot token
+   * as `Bot`. */
+  readonly authorizationScheme?: string;
+  /** Where a platform does not read Authorization at all: the header that carries the bearer as it is, with no
+   * scheme (DingTalk's `x-acs-dingtalk-access-token`). Absent, the caller sends Authorization with
+   * `authorizationScheme`. A request the connector builds names neither header. */
   readonly bearerHeader?: string;
-  /** The one origin every request the connector builds goes to, scheme, host and port as a URL's `origin` gives them
-   * (`https://slack.com`). The caller refuses a request to any other, queued or not, before it adds a credential, so
-   * that what was queued cannot carry the bearer elsewhere. Absent, the caller checks no origin. */
-  readonly origin?: string;
-  /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds.
-   * Credentials that lack what the check needs verify nothing. */
-  verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number): boolean;
+  /** Present where the platform signs what it delivers with keys it publishes, not with a credential (Bot
+   * Framework's OpenID metadata, then the key set it names). Given the answers read so far, in order, it names the
+   * next address to read or returns the keys. The caller reads them outside any transaction, keeps them for the
+   * platform until they are older than `keepFor`, reads them again sooner when a delivery does not verify with keys
+   * that are older than a few minutes, and hands them to `verify`. Without keys such a connector verifies nothing. */
+  signingKeys?(answers: readonly PlatformResponse[]): PlatformKeyStep;
+  /** Verify the original body with the installation's credentials and the caller's clock in Unix milliseconds,
+   * and, for a connector with `signingKeys`, the keys they gave. Credentials that lack what the check needs verify
+   * nothing. */
+  verify(delivery: PlatformDelivery, credentials: PlatformCredentials, now: number, keys?: string): boolean | "forbidden";
+  /** For a connector with `signingKeys`: whether the keys hold the one the delivery names. A refused delivery reads
+   * the keys again only when they do not, so that refusals do not make the caller read them each time. */
+  keyKnown?(delivery: PlatformDelivery, keys: string): boolean;
   /** Present where a platform encrypts what it delivers. After verification it returns the delivery with its plain
    * body, which deliveryId, read and the registry's installation then take, or nothing when the credentials do
    * not open it. A connector without it is given the delivery as it arrived. */
@@ -173,6 +214,17 @@ export interface ChatPlatformConnector {
   identify(credentials?: PlatformCredentials): PlatformRequest;
   /** The caller also passes the request it sent, for a platform whose answer does not repeat the bot's id. */
   identified(response: PlatformResponse, request?: Extract<PlatformRequest, { kind: "request" }>): PlatformIdentified;
+  /** Present where the platform does not prove the speaker with the message (`speakerSigned` false): the request that
+   * asks whether the speaker is a member of the conversation, sent with the bearer before the mention is handed
+   * over, and the reading of its answer. A speaker who is not a member makes nothing. */
+  membership?(mention: PlatformMention): PlatformRequest;
+  member?(response: PlatformResponse, mention: PlatformMention): boolean | PlatformFailure;
+  /** Present where the platform offers no lookup and the bot's id follows from a credential that is no secret
+   * (Teams' bot is `28:` and the app's id). `identify` then answers unsupported and is not sent: the caller
+   * exchanges the credentials once with `authorize`, so that a refused secret is known when it is entered, as a
+   * lookup would show it, and takes the id this returns. Nothing while that credential is missing. A bot named this
+   * way counts as identified: `supports.identify` is true for such a connector. */
+  bot?(credentials: PlatformCredentials): string | undefined;
   private(target: PlatformReplyTarget, speaker: PlatformSpeaker, text: string): PlatformRequest;
   /** Non-HTTPS links and links on a platform without link support return unsupported. */
   answer(reply: PlatformAnswer, messageId?: string): PlatformRequest;
@@ -180,6 +232,10 @@ export interface ChatPlatformConnector {
   /** The message id can be passed to a later edit. Platform error text stays inside the connector. The caller
    * also passes the request it sent, for a platform whose answer to an edit does not repeat the message's id. */
   sent(response: PlatformResponse, request?: Extract<PlatformRequest, { kind: "request" }>): PlatformSent;
+  /** Present where a platform sends some messages in two steps, such as a private message that first opens the
+   * conversation with the person (Discord's Create DM, Teams' Create Conversation): the answer to a request that carries `pending`, read into the request that
+   * follows it, or a failure. The caller sends that one in its place and reads its answer with `sent`. */
+  next?(response: PlatformResponse, request: Extract<PlatformRequest, { kind: "request" }>): Extract<PlatformRequest, { kind: "request" }> | PlatformFailure;
   manifest(options: PlatformManifestOptions): Record<string, unknown>;
 }
 
@@ -200,7 +256,7 @@ export const platformLinkSchema = object({
 }, ["organization", "speaker", "account", "linkedAt"]);
 export const platformIdentifiedSchema: JsonSchema = { oneOf: [object({ botUserId: id }), object({ failed: { enum: platformSendFailures } })] };
 export const platformMentionSchema = object({
-  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" },
+  installation: id, speaker: platformSpeakerSchema, text, conversation: id, thread: id, deliveryId: id, sentAt: { type: "integer" }, directMessage: flag, outside: flag,
 }, ["installation", "speaker", "text", "conversation", "deliveryId", "sentAt"]);
 export const platformEventSchema: JsonSchema = {
   oneOf: [
@@ -218,7 +274,8 @@ export const platformAnswerSchema = object({ ...target, text, links: platformAns
 export const platformStateSchema = object({ state: { enum: taskStates }, text });
 export const platformRequestSchema: JsonSchema = {
   oneOf: [
-    object({ kind: { const: "request" }, method: id, url: id, authorization: { const: "bearer" }, headers, body: text }),
+    object({ kind: { const: "request" }, method: id, url: id, authorization: { const: "bearer" }, headers, body: text, pending: text },
+      ["kind", "method", "url", "authorization", "headers", "body"]),
     object({ kind: { const: "unsupported" }, feature: { enum: Object.keys(features) } }),
   ],
 };
@@ -228,6 +285,7 @@ export const platformBearerSchema: JsonSchema = {
   oneOf: [object({ bearer: id, expiresIn: { type: "integer", minimum: 1 } }), object({ failed: { enum: platformSendFailures } })],
 };
 export const platformSentSchema: JsonSchema = { oneOf: [object({ message: id }), object({ failed: { enum: platformSendFailures } })] };
-export const platformManifestOptionsSchema = object({ appName: id, requestUrl: id }, ["appName"]);
+export const platformManifestOptionsSchema = object({ appName: id, installation: id, revision: { type: "integer" }, requestUrl: id }, ["appName"]);
 export const platformCredentialFieldSchema = object({ id, secret: flag });
+
 export const platformManifestSchema: JsonSchema = { type: "object" };

@@ -3,6 +3,7 @@ import { session as whoIsHere } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { describeSurface } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
 import { runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
@@ -154,7 +155,8 @@ export async function say(prompt: string, input: PromptInput = "text") {
 export async function answer(turn: Turn, allow: boolean) {
   if (!turn.ask) return;
   try {
-    await callCapability("copilot.run.answer", { id: turn.run.id, ask: turn.ask.id, allow });
+    // The question is a request for the confirmation of that act (AP3): it is decided as any request is, by its person.
+    await callCapability(requestOperations.decide.id, { id: turn.ask.id, decision: allow ? "approve" : "decline" });
   } catch (error) {
     if (!(error instanceof CapabilityRefusal && error.code === "conflict")) set({ ...state, error: messageOf(error) });
   }

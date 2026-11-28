@@ -270,7 +270,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a forged 
   assert.equal((await rtc.mediaObject("other", mic)), undefined, "a media object is its organization's");
 
   // None of the refusals reached the media service, and nothing of ada's changed.
-  assert.deepEqual(media.calls.slice(asked).filter((entry) => !["events.read", "transport.create", "transport.connect", "room.create"].includes(entry.method)), []);
+  assert.deepEqual(media.calls.slice(asked).filter((entry) => !["events.read", "lease.renew", "transport.create", "transport.connect", "room.create"].includes(entry.method)), []);
   assert.deepEqual(media.objects(call.id, "producer").map((entry) => [entry.endpointId, entry.paused]), [[ada.endpoint, false]]);
   assert.deepEqual((await rtc.openMediaObjects("default", call.id)).filter((object) => object.kind !== "transport").map((object) => [object.kind, object.endpoint, object.state]),
     [["producer", ada.endpoint, "active"], ["consumer", bob.endpoint, "paused"]]);

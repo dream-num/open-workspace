@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stalwartClient } from "@open-workspace/mail-server/stalwart";
 import type { MailSenderView } from "@open-workspace/core/notification";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -229,4 +230,31 @@ for (const database of ["sqlite", "postgres"] as const) test(`${database}: SUT-0
     rows.some(task => task.idempotencyKey?.includes("mail.first-day:")));
   assert.equal(deliveries.filter(task => task.idempotencyKey?.includes("mail.first-day:")).length, 1);
   assert.equal((await ours("alice@openworkspace.test")).length, 0);
+  // An administrator may keep outbound mail off. The already installed local Inbox still receives the welcome.
+  await set("outbound.route", "off");
+  const local = { user: "hedy", address: "alice@openworkspace.test", bound: true };
+  const localStart = Date.now();
+  await ok("mail.admin.binding.set", local, hedy);
+  await ok("mail.admin.binding.set", local, hedy);
+  const localWelcome = await until(() => inbox(url, local.address, secret).then(list => list.filter(message => message.subject === "Welcome to your Open Workspace")), list => list.length > 0, 55_000);
+  assert.equal(localWelcome.length, 1);
+  assert.equal(localWelcome[0].from[0].email, "postmaster@openworkspace.test");
+  assert.ok(Date.now() - localStart < 60_000);
+  context.diagnostic(`The local-only inbox contained its welcome after ${Date.now() - localStart} ms with the outbound route off.`);
+  const allTasks = await store.work.tasks.list({ workspace: "default", states: ["done", "waiting", "running"], limit: 100 });
+  assert.equal(allTasks.filter(task => task.kind === "outbound.message.send" && (task.input as { to: string }).to === local.address).length, 0);
+  let loseReply = true;
+  const client = stalwartClient({ url, user: "admin", secret }, { fetch: async (input, init) => {
+    const response = await fetch(input, init);
+    if (loseReply && typeof init?.body === "string" && JSON.parse(init.body).methodCalls?.some(([method]: [string]) => method === "Email/set")) {
+      loseReply = false;
+      await response.arrayBuffer();
+      throw new Error("The test connection ended after the mailbox kept the welcome.");
+    }
+    return response;
+  } });
+  const sample = { subject: "A retried welcome", text: "Open your workspace", language: "en-US" };
+  await assert.rejects(client.welcomeLocal(local.address, "test-recovery", sample));
+  await client.welcomeLocal(local.address, "test-recovery", sample, true);
+  assert.equal((await inbox(url, local.address, secret)).filter(message => message.subject === sample.subject).length, 1);
 });

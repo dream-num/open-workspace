@@ -1,0 +1,572 @@
+# Business Plus feature matrix
+
+This baseline compares the fully installed Open Workspace with [Google’s Business edition comparison](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions) and the product help linked in each row. The scope is the Business Plus column, including inherited features. Google lists some features twice under product, security or allowance headings. The product-help section breaks out common workflows in services whose edition entry only names the app.
+
+**Reading the evidence.** A `done` row identifies a registered capability and an exact Playwright scenario for the stated outcome. `partial` records an existing part of the behavior and its outstanding acceptance. `missing` means matching implementation evidence has not been identified in this inventory. A dash marks evidence still to collect. An `out of scope` row needs the owner’s recorded approval and reason. A green evidence check verifies the references. CI runs the scenarios. Product parity requires every row to be done or explicitly excluded.
+
+**Edition boundaries.** Limits and trial terms can change. Follow the linked section for regional availability, promotional access and domain verification. Separately purchased Colab Pro and chat interoperability are listed by Google as add-ons and carry no base-plan entitlement. The comparison lists Voice logging as an audit source. Voice service licensing is separate. Google’s original product names identify the comparison. [The owner measures AI parity by the result a user can obtain with a company-selected model](https://github.com/dream-num/open-workspace/issues/525#issuecomment-7235518878). The Google-specific models, names and allowances below describe vendor differences. Functional outcomes still require evidence.
+
+**Updating a row.** Use the exact scenario from `pnpm exec playwright test --list`, in the form `file.spec.ts :: test title`. Separate capability ids with a comma and a space. Keep the official source and describe any outstanding work. Run `pnpm check` after editing.
+
+<!-- inventory -->
+
+### Apps and services
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Direct messaging and team spaces | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Chat | chat.conversation.create, chat.message.send | chat.spec.ts :: CAT-01 and CAT-21: two members follow a thread live, in order, and a phone's width keeps the timeline's place | partial | Direct messages and spaces work. See individual policy rows below. |
+| File storage with browser editors | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Drive / Office | drive.file.list, office.document.create | editors.spec.ts :: edits and restores a spreadsheet with a live formula and custom formatting | partial | Storage and all three editors exist. Individual editor capabilities have separate gaps. |
+| Video calls | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Meet / RTC | meet.session.join | meet-media.spec.ts :: two people see and hear each other, share a screen, and devices open only by their own act (RAT-33) | partial | Two people exchange real media. The larger meeting tiers remain unqualified. |
+| Employee directory administration | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Organization | organization.people.search | people.spec.ts :: the group page finds people as one types, by name and by reading, and names show the person card (PAT-03, PAT-09) | partial | Directory search and membership exist. Complete directory administration remains unqualified. |
+| Website authoring and publication | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Sites | sites.project.create, sites.release.publish | sites.spec.ts :: a publisher shares a release with two named viewers and the third stays outside (SAT-18) | partial | Editing, publishing and restricted releases work. Anonymous publication remains open. |
+| Personal task management | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | To-dos | todos.item.create, todos.item.schedule | todos.spec.ts :: LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished in the calendar, done in Tasks, its source one click away | partial | Lists, items and calendar planning exist. Verify starring and assigned-task entry points. |
+| Keep notes and checklists | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Keep (BP6) | — | — | missing | The workspace has no Keep module. |
+| Collaborative Colab notebooks | [Google](https://knowledge.workspace.google.com/admin/users/access/turn-google-colab-on-or-off-for-users) | Notebook tools | — | — | missing | The owner has not excluded Colab. |
+| Private organizational AI assistant | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Copilot / Models | copilot.run.start | — | partial | Model routing exists. Verify provider-specific data protection and access. |
+| Company inboxes and calendars | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Mail / Calendar | mail.message.send, calendar.event.create | calendar.spec.ts :: an event is made from the grid, opened, changed and deleted, and the dialog follows Google Calendar's | partial | Both modules exist. Provider and calendar gaps are tracked below. |
+| Workspace Studio workflow authoring | [Google](https://workspace.google.com/studio) | Automation | automation.flow.draft | flows-ai.spec.ts :: FAT-02: Ada describes a flow and its flowchart appears: the mail starter, Extract, Add row, a Check if with two paths and a Chat message on one; nothing has run | partial | Visual workflows and AI drafts work. Qualify Studio-equivalent limits and integrations. |
+| Group discussion service | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#service-availability) | Organization / Mail | organization.group.list | — | partial | Directory groups exist. Mailing-list and collaborative-inbox acceptance is outstanding. |
+| AppSheet Core no-code apps | [Google](https://knowledge.workspace.google.com/admin/appsheet/manage-appsheet-in-your-organization) | App builder (BP10) | — | — | missing | Bases and Flows are foundations. No equivalent app builder is qualified. Core also comes with eligible Starter and Standard subscriptions. |
+| Control access to additional Google services | [Google](https://knowledge.workspace.google.com/admin/users/advanced/turn-on-or-off-additional-google-services) | Admin | — | — | missing | Define and test policy for the additional services separately. |
+| Create videos in Vids | [Google](https://workspace.google.com/products/vids/) | Media (BP8) | — | — | missing | Qualify a complete video-authoring workflow. |
+| Search content across the organization's apps | [Google](https://knowledge.workspace.google.com/cloud-search/what-is-google-cloud-search) | Knowledge | knowledge.search | knowledge-indexing.spec.ts :: KAT-05: an administrator turns off indexing of a space in Admin, and its messages stop being found | partial | Search and indexing exist. Coverage of every included service is outstanding. |
+| Vault retention and discovery | [Google](https://support.google.com/vault/answer/2462365) | Vault (BP13) | — | — | missing | Retention, holds, search and exports require a governance workflow. |
+
+### Service capacity and support
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Business tenancy for 1–300 people | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#usage) | Organization | organization.member.list | — | partial | Verify provisioning and operation at 300 seats. |
+| Organization storage pool of 5 TB per licensed person | [Google](https://support.google.com/mail/answer/6374270) | Storage (BP17) | — | — | missing | Prove pooling and the 5 TB allocation per licensed seat. |
+| Expand the storage pool | [Google](https://knowledge.workspace.google.com/admin/storage/buy-more-google-workspace-storage-for-your-organization) | Storage (BP17) | — | — | missing | Verify how an administrator expands a self-hosted storage pool. |
+| Contracted availability of 99.9% | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#usage) | Operations | — | — | missing | Verify the service commitment for a self-hosted deployment. |
+| Standard customer support | [Google](https://workspace.google.com/support/) | Operations | — | — | missing | Verify the service commitment for a self-hosted deployment. |
+
+### Clients and access
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Desktop browser compatibility | [Google](https://knowledge.workspace.google.com/admin/support/troubleshooting/supported-browsers-for-google-workspace) | Client platform | — | — | partial | Browser CI exercises Chromium. Verify the other supported browsers. |
+| Desktop, phone and tablet access | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#access) | Client platform | — | — | partial | Responsive browser layouts exist. Native and tablet coverage is incomplete. |
+| Work while disconnected | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#access) | Chat / Office | chat.message.send | chat.spec.ts :: CAT-04: a message written offline is sent once the connection returns, and arrives once | partial | Offline Chat sends are tested. The remaining offline suite needs evidence. |
+| Outlook desktop access | [Google](https://support.google.com/a/topic/22447) | Client platform | — | — | missing | Exercise the supported clients end to end. |
+| External clients using POP or IMAP | [Google](https://knowledge.workspace.google.com/admin/sync/about-imap-and-pop-clients) | Client platform | — | — | missing | Exercise the supported clients end to end. |
+
+### Moving data into the workspace
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Small-team mail migration below 100 people | [Google](https://knowledge.workspace.google.com/admin/migrate/migrate-email-with-the-new-data-migration-service) | Mail | mail.account.connect | — | partial | Provider and import tools exist. Qualify a small-team migration end to end. |
+| Cross-service migration of files, calendars, contacts and mail | [Google](https://knowledge.workspace.google.com/admin/getting-started/migrate-your-organizations-data-to-google-workspace) | Mail / Drive | — | — | missing | Qualify the migration path with representative source data. |
+| Import mail from a webmail provider | [Google](https://knowledge.workspace.google.com/admin/getting-started/migrate-from-gmail-or-webmail-to-google-workspace) | Mail | mail.account.connect | mail.spec.ts :: MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft 365 in Web Mail, reconnects one and is refused where Microsoft says so | partial | Accounts connect. Copying an existing mailbox needs separate import evidence. |
+| Import an Outlook mailbox | [Google](https://knowledge.workspace.google.com/admin/migrate/migrate-email-with-the-new-data-migration-service) | Mail | mail.attachment.preview | mail.spec.ts :: MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .msg whose body is only compressed RTF | partial | Outlook message reading exists. Qualify complete mailbox migration. |
+| Member-initiated import | [Google](https://knowledge.workspace.google.com/admin/getting-started/have-users-migrate-their-own-data) | Mail / Drive | — | — | missing | Qualify the migration path with representative source data. |
+| Import from Exchange | [Google](https://knowledge.workspace.google.com/admin/migrate/about-gwmme) | Mail / Drive | — | — | missing | Qualify the migration path with representative source data. |
+| Enterprise-scale migration tooling | [Google](https://support.google.com/workspacemigrate/topic/9225647) | Mail / Drive | — | — | missing | Qualify the migration path with representative source data. |
+
+### Reporting
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Organization trend summary | [Google](https://knowledge.workspace.google.com/admin/reports/reports-overview) | Admin | admin.audit.list | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | Searchable audit exists. Qualify this report and its edition-specific scope. |
+| Organization-level app adoption | [Google](https://knowledge.workspace.google.com/admin/reports/view-apps-reports-on-your-organization) | Admin | admin.audit.list | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | Searchable audit exists. Qualify this report and its edition-specific scope. |
+| Activity reports by member or administrator | [Google](https://support.google.com/a/topic/9026833) | Admin | admin.audit.list | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | Searchable audit exists. Qualify this report and its edition-specific scope. |
+| Hosting emissions report | [Google](https://knowledge.workspace.google.com/admin/reports/view-your-organizations-carbon-footprint-report) | Admin | — | — | missing | Add a report and demonstrate the stated coverage. |
+| Search and investigate audit records | [Google](https://knowledge.workspace.google.com/admin/reports/about-the-audit-and-investigation-tool) | Admin | admin.audit.list | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | Searchable audit exists. Qualify this report and its edition-specific scope. |
+| Insights into sensitive files in Drive | [Google](https://knowledge.workspace.google.com/admin/security/dlp-data-protection-insights-reports) | Drive / Admin | — | — | missing | Qualify the sensitive-file insights report. This is distinct from enforcing DLP rules. |
+| Attendance reporting for organizers | [Google](https://support.google.com/meet/answer/10090454) | Admin | — | — | missing | Add a report and demonstrate the stated coverage. |
+
+### Account and data protection
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cloud-service sign-in lifetime | [Google](https://knowledge.workspace.google.com/admin/security/set-session-length-for-google-cloud-services) | Identity / Admin | — | — | missing | Verify the organization-level policy and its enforcement. |
+| Require encrypted connections | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/tls-and-ssl-connections) | Identity / Admin | — | — | missing | Verify the organization-level policy and its enforcement. |
+| Require a second authentication factor | [Google](https://knowledge.workspace.google.com/admin/security/protect-your-business-with-2-step-verification) | Identity | identity.browser.list | — | partial | Account sign-in exists. Qualify enrollment, enforcement and recovery. |
+| Password strength and monitoring | [Google](https://knowledge.workspace.google.com/admin/users/enforce-and-monitor-password-requirements-for-users) | Identity | — | — | partial | Verify the complete password policy including administrator reporting. |
+| Export organizational data | [Google](https://knowledge.workspace.google.com/admin/migrate/export-all-your-organizations-data) | Identity / Admin | — | — | missing | Verify the organization-level policy and its enforcement. |
+| Hardware authentication keys | [Google](https://knowledge.workspace.google.com/admin/security/manage-a-users-security-settings#securitykey) | Identity / Admin | — | — | missing | Verify the organization-level policy and its enforcement. |
+| Trusted partner domains | [Google](https://knowledge.workspace.google.com/admin/domains/allow-external-sharing-with-only-trusted-domains) | Authorization / Drive | drive.access.grant | — | partial | Group and file grants exist. Trusted-domain policy needs evidence. |
+| Drive data exposure reporting | [Google](https://knowledge.workspace.google.com/admin/security/dlp-data-protection-insights-reports) | Drive / Admin | — | — | missing | Qualify the sensitive-file insights report. This is distinct from enforcing DLP rules. |
+| Workspace sign-in lifetime | [Google](https://knowledge.workspace.google.com/admin/security/set-session-length-for-google-services) | Identity | — | — | partial | Verify organization-configured session duration across all apps. |
+| Security posture recommendations | [Google](https://knowledge.workspace.google.com/admin/security/security-advisor-for-data-protection) | Identity / Admin | — | — | missing | Verify the organization-level policy and its enforcement. |
+
+### Investigation
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Security alerts for administrators | [Google](https://knowledge.workspace.google.com/admin/security/about-the-alert-center) | Admin | — | — | missing | Verify the administrator investigation workflow. |
+| Search activity logs in the investigation console | [Google](https://knowledge.workspace.google.com/admin/reports/about-the-audit-and-investigation-tool) | Admin | admin.audit.list | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | Searchable audit exists. Qualify this report and its edition-specific scope. |
+
+### Data residency
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| One organization-wide at-rest data region | [Google](https://knowledge.workspace.google.com/admin/compliance/choose-a-geographic-location-for-your-data#set_policy) | Region | region.assignment.get | regions.spec.ts :: an administrator sees where the organization's data lives, registers a region, limits where data may go, and a refusal is in the audit log | partial | Region assignment and movement work. Verify at-rest coverage of every included service. |
+
+### Audit event families
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Administrator actions | [Google](https://knowledge.workspace.google.com/admin/reports/admin-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Calendar changes | [Google](https://knowledge.workspace.google.com/admin/reports/calendar-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Chat activity | [Google](https://knowledge.workspace.google.com/admin/reports/chat-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Chrome browser actions | [Google](https://knowledge.workspace.google.com/admin/reports/chrome-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Drive file activity | [Google](https://knowledge.workspace.google.com/admin/reports/drive-log-events) | Admin | admin.audit.list | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | The workspace records operations. Compare this event family and its filters. |
+| Group administration | [Google](https://knowledge.workspace.google.com/admin/reports/groups-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Keep activity | [Google](https://knowledge.workspace.google.com/admin/reports/keep-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Meet calls | [Google](https://knowledge.workspace.google.com/admin/reports/meet-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Meeting recordings stored in Drive | [Google](https://knowledge.workspace.google.com/admin/reports/meet-recordings-in-drive-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Vault audit activity | [Google](https://knowledge.workspace.google.com/admin/reports/vault-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Administrator access to data | [Google](https://knowledge.workspace.google.com/admin/reports/admin-data-action-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Chrome synchronization | [Google](https://knowledge.workspace.google.com/admin/reports/chrome-sync-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Organization search | [Google](https://knowledge.workspace.google.com/admin/reports/cloud-search-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Address book activity | [Google](https://knowledge.workspace.google.com/admin/reports/contacts-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Context-aware access decisions | [Google](https://knowledge.workspace.google.com/admin/reports/context-aware-access-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Data Studio activity | [Google](https://knowledge.workspace.google.com/admin/reports/data-studio-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Device activity | [Google](https://knowledge.workspace.google.com/admin/reports/device-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Directory synchronization | [Google](https://knowledge.workspace.google.com/admin/reports/directory-sync-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Email activity | [Google](https://knowledge.workspace.google.com/admin/reports/gmail-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Education data transfer (Graduation) | [Google](https://knowledge.workspace.google.com/admin/reports/graduation-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Enterprise group changes | [Google](https://knowledge.workspace.google.com/admin/reports/groups-enterprise-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| LDAP access | [Google](https://knowledge.workspace.google.com/admin/reports/secure-ldap-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| OAuth authorizations | [Google](https://knowledge.workspace.google.com/admin/reports/oauth-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Profile changes | [Google](https://knowledge.workspace.google.com/admin/reports/profile-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Rules execution | [Google](https://knowledge.workspace.google.com/admin/reports/rule-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| SAML sign-in | [Google](https://knowledge.workspace.google.com/admin/reports/saml-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Takeout exports | [Google](https://knowledge.workspace.google.com/admin/reports/takeout-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+| Task activity | [Google](https://knowledge.workspace.google.com/admin/reports/tasks-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| User sign-in and account changes | [Google](https://knowledge.workspace.google.com/admin/reports/user-log-events) | Admin | admin.audit.list | — | partial | The workspace records operations. Compare this event family and its filters. |
+| Voice activity | [Google](https://knowledge.workspace.google.com/admin/reports/voice-log-events) | Admin | — | — | missing | Qualify the event family, filters and visibility in Admin. |
+
+### Device policies
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mobile screen-lock passcodes | [Google](https://knowledge.workspace.google.com/admin/devices/require-passwords-for-managed-mobile-devices#basic) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+| Windows login with workspace credentials | [Google](https://knowledge.workspace.google.com/admin/devices/overview-enhanced-desktop-security-for-windows#requirements) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+| Network policies for ChromeOS and meeting hardware | [Google](https://knowledge.workspace.google.com/admin/devices/set-up-networks-for-managed-devices-wi-fi-ethernet-vpn-cellular#mobile) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+| Mobile passcode complexity | [Google](https://knowledge.workspace.google.com/admin/devices/require-passwords-for-managed-mobile-devices#advanced) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+| Managed networks on mobile | [Google](https://knowledge.workspace.google.com/admin/devices/set-up-networks-for-managed-devices-wi-fi-ethernet-vpn-cellular#mobile) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+| Mobile security restrictions | [Google](https://knowledge.workspace.google.com/admin/devices/apply-universal-settings-for-mobile-devices-and-endpoints#securitysettings) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+| Android work/personal separation | [Google](https://knowledge.workspace.google.com/admin/devices/apply-settings-for-android-mobile-devices#work) | Endpoint management (BP14) | — | — | missing | Qualify enforcement on a managed device. |
+
+### Fleet operations
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline mobile fleet policies | [Google](https://knowledge.workspace.google.com/admin/devices/set-up-basic-mobile-device-management) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Baseline desktop fleet policies | [Google](https://knowledge.workspace.google.com/admin/devices/overview-manage-users-computers-and-smart-home-devices) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Verify device posture | [Google](https://knowledge.workspace.google.com/admin/devices/turn-endpoint-verification-on-or-off) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Inventory organization-owned endpoints | [Google](https://knowledge.workspace.google.com/admin/devices/add-company-owned-devices-to-the-inventory#requirements) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Administrator-initiated remote sign-out | [Google](https://knowledge.workspace.google.com/admin/devices/sign-a-user-out-of-a-managed-google-account) | Identity / Admin | identity.browser.list | — | partial | Sessions can be managed. Qualify a device-targeted administrative sign-out. |
+| Remove the managed account from a phone | [Google](https://knowledge.workspace.google.com/admin/devices/wipe-corporate-data-from-a-device#account-wipe) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Deny a device access | [Google](https://knowledge.workspace.google.com/admin/devices/approve-block-unblock-or-delete-a-managed-device#block) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Desktop Drive synchronization | [Google](https://knowledge.workspace.google.com/admin/devices/use-drive-for-desktop-with-google-endpoint-management) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Advanced mobile administration | [Google](https://knowledge.workspace.google.com/admin/devices/set-up-advanced-mobile-management) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Unattended Android enrollment | [Google](https://knowledge.workspace.google.com/admin/devices/create-custom-zero-touch-configurations-for-android-devices) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Require device approval | [Google](https://knowledge.workspace.google.com/admin/devices/require-admin-approval-for-device-access) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Erase a managed device | [Google](https://knowledge.workspace.google.com/admin/devices/wipe-corporate-data-from-a-device#device-wipe) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Manage Windows devices | [Google](https://knowledge.workspace.google.com/admin/devices/overview-enhanced-desktop-security-for-windows#requirements) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+| Inventory company Android hardware | [Google](https://knowledge.workspace.google.com/admin/devices/add-company-owned-devices-to-the-inventory#requirements) | Endpoint management (BP14) | — | — | missing | Qualify the action on a managed device. |
+
+### Managed mobile applications
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Distribute private and public Android apps | [Google](https://knowledge.workspace.google.com/admin/devices/manage-mobile-apps-for-your-organization#requirements) | Endpoint management (BP14) | — | — | missing | Verify application deployment or policy on a managed device. |
+| Distribute public iOS apps | [Google](https://knowledge.workspace.google.com/admin/devices/manage-mobile-apps-for-your-organization) | Endpoint management (BP14) | — | — | missing | Verify application deployment or policy on a managed device. |
+| Manage Android runtime grants | [Google](https://knowledge.workspace.google.com/admin/devices/manage-mobile-apps-for-your-organization#runtime_permissions) | Endpoint management (BP14) | — | — | missing | Verify application deployment or policy on a managed device. |
+| Assign mobile applications by audience | [Google](https://knowledge.workspace.google.com/admin/devices/manage-mobile-apps-for-your-organization) | Endpoint management (BP14) | — | — | missing | Verify application deployment or policy on a managed device. |
+| Publish internal Android web applications | [Google](https://knowledge.workspace.google.com/admin/devices/publish-private-android-web-apps) | Endpoint management (BP14) | — | — | missing | Verify application deployment or policy on a managed device. |
+| Push configuration into managed Android apps | [Google](https://knowledge.workspace.google.com/admin/devices/manage-mobile-apps-for-your-organization#managed_configurations) | Endpoint management (BP14) | — | — | missing | Verify application deployment or policy on a managed device. |
+
+### Device inventory and reporting
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Inspect a phone's basic attributes | [Google](https://knowledge.workspace.google.com/admin/devices/view-mobile-device-details) | Endpoint management (BP14) | — | — | missing | Verify the inventory fields or report on enrolled hardware. |
+| Inspect computers and smart devices | [Google](https://knowledge.workspace.google.com/admin/devices/view-computer-and-smart-home-device-details) | Endpoint management (BP14) | — | — | missing | Verify the inventory fields or report on enrolled hardware. |
+| Baseline Chrome and mobile inventory reports | [Google](https://knowledge.workspace.google.com/admin/devices/device-reports) | Endpoint management (BP14) | — | — | missing | Verify the inventory fields or report on enrolled hardware. |
+| Detailed mobile fleet reports | [Google](https://knowledge.workspace.google.com/admin/devices/view-mobile-device-details#apps) | Endpoint management (BP14) | — | — | missing | Verify the inventory fields or report on enrolled hardware. |
+| Device audit trail | [Google](https://knowledge.workspace.google.com/admin/reports/device-log-events) | Endpoint management (BP14) | — | — | missing | Verify the inventory fields or report on enrolled hardware. |
+
+### Directory integrations
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Workspace as a single sign-on identity provider | [Google](https://support.google.com/a/topic/7556794) | Identity | identity.ssoapp.create | — | partial | OIDC relying-party registration exists. Verify SAML and the client catalog. |
+| Workspace using the company's identity provider | [Google](https://knowledge.workspace.google.com/admin/apps/about-sso) | Identity | identity.browser.list | accounts.spec.ts :: signs people in through the directory, keeps their files apart and signs them out | partial | External OIDC sign-in works. Qualify supported identity protocols. |
+| Over 200 ready-made SAML integrations | [Google](https://support.google.com/a/table/9217027) | Identity | — | — | missing | Qualify the directory integration. |
+| Provision accounts across unlimited SAML integrations | [Google](https://knowledge.workspace.google.com/admin/users/advanced/about-automated-user-provisioning) | Identity | — | — | missing | Qualify the directory integration. |
+| Encrypted LDAP directory access | [Google](https://knowledge.workspace.google.com/admin/apps/about-the-secure-ldap-service) | Directory (BP15) | — | — | missing | An optional TLS LDAP service with client certificates remains to be qualified. |
+
+### AI features — Gmail
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mail assistant panel | [Google](https://support.google.com/mail/answer/14355636) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Draft mail from a prompt | [Google](https://support.google.com/mail/answer/13955415) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Context-sensitive reply proposals | [Google](https://support.google.com/mail/answer/15464729) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Summarize an email conversation | [Google](https://support.google.com/mail/answer/16561387) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Suggest meeting times in email | [Google](https://support.google.com/mail/answer/13469141#suggest_times_gemini) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Salesforce context for email assistance | [Google](https://support.google.com/mail/answer/15976055) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Proofread outgoing mail | [Google](https://support.google.com/mail/answer/16887555) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Calendar
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Calendar assistant for scheduling | [Google](https://support.google.com/calendar/answer/16690875) | Calendar / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Chat
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Chat assistant panel | [Google](https://support.google.com/chat/answer/15345722) | Chat / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Summarize a conversation | [Google](https://support.google.com/chat/answer/12918975) | Chat / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Summarize conversations and attached files together | [Google](https://support.google.com/chat/answer/15345722) | Chat / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Translate incoming messages automatically | [Google](https://support.google.com/chat/answer/15711193) | Translation / Chat | translation.automatic.set | chat.spec.ts :: CAT-44 and CAT-45: with automatic translation on, another's message shows in the reader's language; a reader who left it off, the list and the sender see it as written | done | Readers can independently enable automatic translation of incoming messages. |
+
+### AI features — Meet
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Automatically take meeting notes | [Google](https://support.google.com/meet/answer/14754931) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Improve microphone sound, appearance and lighting | [Google](https://support.google.com/meet/answer/14441737) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Mark video with a watermark | [Google](https://support.google.com/meet/answer/15481228) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Adapt audio across nearby devices | [Google](https://support.google.com/meet/answer/14263133) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Create a background from a prompt | [Google](https://support.google.com/meet/answer/13954947) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Live interpretation across languages | [Google](https://support.google.com/meet/answer/16221730) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Ask about the meeting in progress | [Google](https://support.google.com/meet/answer/16024610) | Meet / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Docs
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Create an image in a document | [Google](https://support.google.com/docs/answer/15559738) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Create audio from a document | [Google](https://support.google.com/docs/answer/16386234) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Create a document from instructions | [Google](https://support.google.com/docs/answer/15541387) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Sheets
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Call a model from a cell | [Google](https://support.google.com/docs/answer/15877199) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Predict values while filling a range | [Google](https://support.google.com/docs?p=gemini-enhanced-smart-fill) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Slides
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Create an illustration in a slide | [Google](https://support.google.com/docs/answer/13951829) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Isolate an image subject | [Google](https://support.google.com/docs/answer/14665097) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Revise the wording on a slide | [Google](https://support.google.com/docs/answer/16488002) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Draft or modify individual slides | [Google](https://support.google.com/docs/answer/16961475) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Generate a whole presentation | [Google](https://support.google.com/docs/answer/17111393) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Vids
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Generate a presenter avatar | [Google](https://support.google.com/docs/answer/16334946) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Synthesize a video scene | [Google](https://support.google.com/docs/answer/16143507) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Start a video from a prompt | [Google](https://support.google.com/docs/answer/15067819) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Generate spoken narration | [Google](https://support.google.com/docs/answer/15070345) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Generate still imagery for a video | [Google](https://support.google.com/docs/answer/16091479) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Compose a soundtrack | [Google](https://support.google.com/docs/answer/16855124) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Make a narrated video from a deck | [Google](https://support.google.com/docs/answer/15577408) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Turn a deck into an avatar-led video | [Google](https://support.google.com/docs/answer/15577408) | Media / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Forms
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Draft a questionnaire | [Google](https://support.google.com/docs/answer/16346789) | Forms / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Analyze submitted form answers | [Google](https://support.google.com/docs/answer/16231981) | Forms / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Suggest new questions | [Google](https://support.google.com/docs/answer/16363314) | Forms / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Drive
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| File assistant panel | [Google](https://support.google.com/drive/answer/14356148) | Drive / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Ask questions about a PDF | [Google](https://support.google.com/drive/answer/15141241) | Drive / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+
+### AI features — Gemini app
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Produce research reports | [Google](https://support.google.com/gemini/answer/15719111) | Copilot / Models | — | — | missing | No matching app-specific acceptance evidence identified. Google lists 20 reports per day. |
+| Reusable specialist assistants (Gems) | [Google](https://support.google.com/gemini/answer/15146780) | Copilot | copilot.agent.get | — | partial | Personal agents and shared skills exist. Qualify reusable assistants with their own instructions. |
+| Reusable assistant skills | [Google](https://support.google.com/gemini?p=b_ws_skills) | Copilot | copilot.skill.create, copilot.skill.turnon | skills.spec.ts :: WAT-29: Ada describes a skill, reads the draft, names it and turns it on; @ offers it and the answer names it; off, @ no longer offers it | done | A member creates and activates a reusable skill and uses it from the assistant. |
+| Interactive writing and coding canvas | [Google](https://support.google.com/gemini/answer/16047321) | Copilot / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Browser-integrated assistant | [Google](https://support.google.com/chrome/answer/16283624) | Copilot / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Assistant in the no-code app builder | [Google](https://support.google.com/appsheet/answer/14699210) | Copilot / Models | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Protected access to the Pro assistant | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Pro access to features & models with enterprise-grade security & privacy. |
+| Pro assistant rate allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 25 prompts per 4 hours. |
+| Thinking assistant rate allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 300 prompts per day. |
+| Access to the Fast model | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists General access. |
+| Million-token assistant context | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Copilot / Models | — | — | missing | No matching app-specific acceptance evidence identified. Google lists 1 million. |
+| Daily spoken summaries in the assistant | [Google](https://support.google.com/gemini/answer/16047373) | Copilot / Models | — | — | missing | No matching app-specific acceptance evidence identified. Google lists Up to 20 audio overviews per day. |
+| Connect the assistant to workspace applications | [Google](https://support.google.com/gemini/answer/14959807) | Copilot | copilot.context.resolve | — | partial | App context and capabilities exist. Qualify the listed app connections. Google lists General access. |
+| Connect GitHub or upload a code folder | [Google](https://support.google.com/gemini/answer/16176929) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists General access. |
+| Generate or edit images with the standard image model | [Google](https://support.google.com/gemini/answer/14286560) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 100 images per day. |
+| Redo generated images with the premium image model | [Google](https://support.google.com/gemini/answer/14286560#redo_image) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 100 images per day. |
+| Schedule assistant actions | [Google](https://support.google.com/gemini/answer/16316416) | Automation / Copilot | automation.schedule.preview | flows.spec.ts :: GAT-16: a flow on a schedule shows its rule and its zone, is turned on from the page, and says when it runs next | partial | Scheduled workflows exist. Qualify personal timed assistant actions and their limit. Google lists Up to 10 active actions at a time. |
+| Generate short music tracks | [Google](https://support.google.com/gemini/answer/16901237) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 50 tracks per day. |
+| Generate longer music tracks | [Google](https://support.google.com/gemini/answer/16901237) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 20 tracks per day. |
+| Create video with the assistant | [Google](https://support.google.com/gemini/answer/16126339) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 3 videos per day using Omni. |
+| Create decks with the assistant | [Google](https://support.google.com/gemini/answer/16047321) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Up to 20 presentations per day. |
+| Other model-specific tools | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Copilot / Models | — | — | missing | Verify the comparable outcome using a company-selected model. Google lists Usage limits subject to the selected model. |
+
+### AI features — Gemini Notebook
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Notebook research service with expanded allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini-features) | Gemini Notebook / Models | — | — | missing | No matching app-specific acceptance evidence identified. Google lists Higher level access. |
+
+### AI allowances — Docs
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Imitate document formatting or writing style | [Google](https://support.google.com/docs/answer/15541879) | Office / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 30 per month. |
+
+### AI allowances — Drive
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spoken summary of a PDF | [Google](https://support.google.com/drive/answer/16685527) | Drive / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 20 per day. |
+| Organize Drive files with a model | [Google](https://support.google.com/drive/answer/16671865) | Drive / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 30 per month. |
+
+### AI allowances — Sheets
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Monthly spreadsheet model calls | [Google](https://support.google.com/docs/answer/15877199) | Office / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 5,000 per month. |
+| Generate and revise spreadsheets | [Google](https://support.google.com/docs/answer/16959434) | Office / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 100 per month. |
+| Create a spreadsheet canvas | [Google](https://support.google.com/docs/answer/17035851) | Office / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 60 per month. |
+
+### AI allowances — Vids
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Monthly video avatar allowance | [Google](https://support.google.com/docs/answer/16334946) | Media / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 25 per month. |
+| Monthly synthetic video duration | [Google](https://support.google.com/docs/answer/16143507) | Media / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 500 seconds per month. |
+| Monthly short soundtrack allowance | [Google](https://support.google.com/docs/answer/16855124) | Media / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 50 per month. |
+| Monthly full-length soundtrack allowance | [Google](https://support.google.com/docs/answer/16855124) | Media / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 20 per month. |
+
+### AI allowances — Shared with Slides and Vids
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shared premium image generation for decks and videos | [Google](https://support.google.com/docs/answer/16443280) | Media / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists 30 per month. |
+| Promotional avatar-led video conversion from slides | [Google](https://support.google.com/docs/answer/15577408) | Media / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Promotional access. |
+
+### AI allowances — Gemini app
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pro model prompt allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#advanced-gemini) | Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Up to 25 prompts per 4 hours. |
+| Thinking model prompt allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#advanced-gemini) | Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Up to 300 prompts per day. |
+| Fast model access | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#advanced-gemini) | Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists General access. |
+| Other model-specific allowances | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#advanced-gemini) | Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Varies by feature. |
+
+### AI allowances — Other core services
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Expanded Notebook allowance | [Google](https://knowledge.workspace.google.com/admin/generative-ai/gemini-notebook/turn-gemini-notebook-on-or-off-for-users) | Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Higher level access. |
+
+### Mail addresses and distribution
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mail on a verified company domain | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#addresses) | Mail | mail.status.get | workspace-mail.spec.ts :: Apps › Workspace mail: nothing leaves until a way is chosen, the domain's records are shown, and a failed test says why | partial | Domain records and outbound configuration are presented. Live company mail delivery needs qualification. |
+| Alias addresses for a single mailbox | [Google](https://knowledge.workspace.google.com/admin/users/add-or-delete-an-alternate-email-address-email-alias) | Mail | — | — | missing | Qualify address administration and delivery. |
+| Mail at secondary company domains | [Google](https://knowledge.workspace.google.com/admin/domains/add-a-user-alias-domain-or-secondary-domain) | Mail | — | — | missing | Qualify address administration and delivery. |
+| Administrator-owned email distribution lists | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#addresses) | Organization / Mail | organization.group.members | — | partial | Group membership exists. Email distribution requires delivery evidence. |
+| Member-owned email distribution lists | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#addresses) | Organization / Mail | organization.group.admin.add | group-administration.spec.ts :: a delegated group administrator sets member policy within the organization's limits (WAT-25) | partial | Delegated administrators can manage a group. Qualify list mail delivery. |
+| Personalized bulk email | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#addresses) | Mail | — | — | missing | Qualify address administration and delivery. |
+
+### Mail capacity
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mailbox usage charged to the shared 5 TB pool | [Google](https://support.google.com/mail/answer/6374270) | Storage / Mail | — | — | partial | The cross-app pooled storage policy and licensed-seat accounting are outstanding. |
+| 25 MB outbound attachments | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#email-usage) | Mail / Storage | — | — | missing | Test the published limit and its boundary. |
+| 50 MB inbound attachments | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#email-usage) | Mail / Storage | — | — | missing | Test the published limit and its boundary. |
+| Per-message recipient allowance | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#email-usage) | Mail / Storage | — | — | missing | Test the published limit and its boundary. Google lists 2,000 (500 external). |
+| Daily distinct recipient allowance | [Google](https://knowledge.workspace.google.com/admin/gmail/gmail-sending-limits-in-google-workspace) | Mail / Storage | — | — | missing | Test the published limit and its boundary. Google lists 3,000 (2,000 external, 500 external for trial accounts). |
+
+### Mail protection
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Filter spam and block infected mail | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#email-security) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Advertising-free mailbox | [Google](https://support.google.com/googlecloud/answer/6056650#ads) | Mail | mail.mailbox.list | mail.spec.ts :: MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, replied to as it, searched, and taken away | partial | Web Mail has a working inbox. An ad-free experience has no explicit acceptance test. |
+| Organization mail filtering rules | [Google](https://support.google.com/a/topic/9974692) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Retention policy for messages and conversations | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/manage-email-storage-with-auto-delete-settings) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Trusted sender IP ranges | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/allowlists-denylists-and-approved-senders) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Personal sender blocking | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/allowlists-denylists-and-approved-senders) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Mandatory legal signatures in outgoing mail | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/add-a-standard-footer-to-outgoing-emails) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Administrator controls over POP and IMAP access | [Google](https://knowledge.workspace.google.com/admin/sync/turn-pop-and-imap-on-or-off-for-users) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Extra malware and impersonation defenses | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/advanced-phishing-and-malware-protection) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Execute suspect attachments in isolation | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/set-up-rules-to-detect-harmful-attachments) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+| Preserve and discover mail and messages with Vault | [Google](https://support.google.com/vault/answer/2462365) | Mail | — | — | missing | Qualify the policy through the mail provider. |
+
+### Mail routing
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fallback address for unknown recipients | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/email-routing-and-delivery-options-for-google-workspace#catch-all) | Mail | — | — | missing | Demonstrate routing with real delivery. |
+| Mixed-provider split and dual delivery | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/email-routing-and-delivery-options-for-google-workspace) | Mail | — | — | missing | Demonstrate routing with real delivery. |
+| Accept mail through an incoming gateway | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/set-up-an-inbound-mail-gateway) | Mail | — | — | missing | Demonstrate routing with real delivery. |
+| Organization-wide outgoing mail gateway | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/add-an-outbound-gateway-for-outgoing-email) | Mail | mail.status.get | workspace-mail.spec.ts :: Apps › Workspace mail: nothing leaves until a way is chosen, the domain's records are shown, and a failed test says why | partial | Workspace mail offers an outgoing provider. Qualify full routing and delivery for the domain. |
+| SMTP relay for alternate sender addresses | [Google](https://knowledge.workspace.google.com/admin/gmail/advanced/allow-per-user-outbound-gateways) | Mail | — | — | missing | Demonstrate routing with real delivery. |
+| Poll multiple external POP accounts | [Google](https://support.google.com/mail/answer/21288) | Mail | — | — | missing | Demonstrate routing with real delivery. |
+
+### Drive and editors
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Desktop Drive client | [Google](https://knowledge.workspace.google.com/admin/drive/set-up-drive-for-desktop-for-your-organization) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Analyze external data with Connected Sheets | [Google](https://knowledge.workspace.google.com/admin/drive/use-connected-sheets-in-your-organization) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Manage file sharing roles | [Google](https://knowledge.workspace.google.com/admin/drive/manage-external-sharing-for-your-organization) | Drive | drive.access.grant, drive.access.get | sharing.spec.ts :: Ada shares a file and a folder with Grace, who may do what her role says and sees nothing beside them (AT-05, AT-06, AT-07, AT-19) | done | Sharing roles constrain what a second person can read and change. |
+| Document proofreading | [Google](https://support.google.com/docs/answer/57859#proofread) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Manage shared-drive members, creation and cross-drive moves | [Google](https://knowledge.workspace.google.com/admin/drive/set-up-shared-drives-for-your-organization) | Drive | drive.drive.create, drive.drive.member.add | team-drives.spec.ts :: a shared drive retains files when its last manager leaves and an administrator appoints another (W15) | partial | Shared-drive creation, membership and manager recovery exist. Qualify cross-boundary moves. |
+| Administrator control over document creation | [Google](https://knowledge.workspace.google.com/admin/drive/turn-file-creation-and-upload-on-or-off-for-users) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Detailed Drive activity reports | [Google](https://knowledge.workspace.google.com/admin/reports/drive-log-events) | Drive / Admin | admin.audit.list, admin.audit.export | enterprise.spec.ts :: the audit shows who downloaded a file, filtered by kind and file, and exports it as CSV | partial | File audit filters and export work. Qualify the full event and reporting inventory. |
+| Request electronic signatures on documents and PDFs | [Google](https://knowledge.workspace.google.com/admin/drive/turn-esignature-on-or-off-for-users) | Office / Drive (BP11) | — | — | missing | Qualify signer requests, signature fields, signed PDFs and their audit trail. |
+| Extract structured fields from smart chips | [Google](https://support.google.com/docs/answer/13524011) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Run a document approval process | [Google](https://knowledge.workspace.google.com/admin/drive/manage-approvals) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Attach organization-defined labels and fields | [Google](https://knowledge.workspace.google.com/admin/security/get-started-as-a-classification-labels-admin) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Organization template gallery | [Google](https://knowledge.workspace.google.com/admin/drive/turn-custom-drive-templates-on-or-off-for-users) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| AI tools alongside files and editors | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#gemini) | Copilot / Office | copilot.context.resolve | — | partial | Copilot resolves app context. Individual editor AI actions need evidence. |
+| Detect ransomware activity | [Google](https://knowledge.workspace.google.com/admin/drive/detect-ransomware-and-recover-files-in-drive-for-desktop) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+| Shared-drive sharing restrictions and quotas | [Google](https://knowledge.workspace.google.com/admin/drive/manage-shared-drives-as-an-admin) | Drive | drive.drive.update | team-drives.spec.ts :: a shared drive retains files when its last manager leaves and an administrator appoints another (W15) | partial | Sharing ceilings exist. Prove quotas and limit handling per shared drive. |
+| Default branded documents and themes | [Google](https://knowledge.workspace.google.com/admin/drive/what-are-default-templates-and-themes) | Drive / Office | — | — | missing | Demonstrate the file or editor behavior. |
+
+### Meet
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Meetings lasting up to 24 hours | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#google-meet) | Meet / RTC | meet.session.join | — | partial | Meetings run. A 24-hour session still needs a duration test. |
+| 500 interactive meeting participants | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#google-meet) | Meet / RTC | meet.session.join | meet-media.spec.ts :: two people see and hear each other, share a screen, and devices open only by their own act (RAT-33) | partial | Two-person media works. No 500-person load result is established. |
+| Invite people from another organization | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#google-meet) | Meet | rtc.participant.admit | meet.spec.ts :: a guest asks to enter a later occurrence and sees only that call's messages | partial | Guest admission exists. Qualify the complete external attendee flow. |
+| Protected meeting admission and media | [Google](https://knowledge.workspace.google.com/admin/meet/google-meet-security-and-privacy-for-it-admins) | Meet / RTC | rtc.participant.restrict | meet-media.spec.ts :: what a host stopped is silent for everyone, comes back only by the person's own act, and a forged unmute is refused (RAT-07) | partial | Permission checks and media restrictions are covered. Security acceptance is broader. |
+| Present a screen in a call | [Google](https://support.google.com/a/users/answer/9848723) | Meet / RTC | rtc.call.join | meet-media.spec.ts :: two people see and hear each other, share a screen, and devices open only by their own act (RAT-33) | done | Two members see the offered screen after the presenter selects it. |
+| Native Android and iOS calls | [Google](https://support.google.com/a/users/answer/7334174#meet) | Meet / RTC | rtc.call.join | meet-media.spec.ts :: a phone joins with its camera, turns to the other one, is turned, and comes back from the background as the same participant (RAT-34) | partial | The mobile browser joins. Native iOS and Android have separate acceptance. |
+| Telephone dial-in from supported countries | [Google](https://support.google.com/a/users/answer/9846752) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Signal a raised hand | [Google](https://support.google.com/meet/answer/10159750) | RTC | rtc.participant.hand | — | partial | The raised-hand capability exists. Qualify the full participant interface. |
+| Meeting emoji reactions | [Google](https://support.google.com/meet/answer/13151720) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Distribute meeting video over an enterprise CDN | [Google](https://knowledge.workspace.google.com/admin/meet/overview-hosting-large-live-streams) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Schedule Meet through Outlook | [Google](https://support.google.com/meet/answer/9050245) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Raise a hand from room equipment | [Google](https://support.google.com/meethardware/answer/11227928) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Programmatic access to meeting media | [Google](https://knowledge.workspace.google.com/admin/meet/control-media-api-access-in-google-meet) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Suppress microphone noise | [Google](https://support.google.com/a/users/answer/9848870#filter-noise) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Split attendees into smaller rooms | [Google](https://support.google.com/a/users/answer/10291263) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Keep recordings in Drive | [Google](https://support.google.com/a/users/answer/9846751) | Recording / Drive | recording.recording.start, recording.recording.get | recording-drive.spec.ts :: the organizer finds a meeting's recording in Meet Recordings in Drive and plays it, and an invited colleague finds it shared with them (R5) | partial | The real-recorder scenario is present. Record a qualifying run with both optional services. |
+| Vote in meeting polls | [Google](https://support.google.com/a/users/answer/10296268) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Moderate meeting questions and answers | [Google](https://support.google.com/a/users/answer/10290958) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Delegate hosting to another participant | [Google](https://support.google.com/meet/answer/10885841) | Meet / RTC | rtc.call.end | meet.spec.ts :: a member leaves a meeting for themselves and a co-host can end it for everyone | partial | Co-hosts can end sessions. Verify assignment and all delegated controls. |
+| Present a slide deck with in-call controls | [Google](https://support.google.com/a/users/answer/11414989) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| File meeting transcripts in Drive | [Google](https://knowledge.workspace.google.com/admin/meet/turn-meeting-transcription-on-or-off) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Choose recording quality for shared screens | [Google](https://knowledge.workspace.google.com/admin/meet/turn-meet-recording-on-or-off-for-your-organization#Quality-for-screen-shares) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Admit participants from a waiting room | [Google](https://knowledge.workspace.google.com/admin/meet/manage-waiting-room-settings-for-your-users) | Meet / RTC | rtc.participant.admit | meet.spec.ts :: a guest asks to enter a later occurrence and sees only that call's messages | partial | A guest asks to join and is admitted. Qualify configurable waiting rooms. |
+| In-call AI assistance | [Google](https://support.google.com/meet/topic/14073938) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Attendance report starting at two attendees | [Google](https://knowledge.workspace.google.com/admin/meet/let-organizers-get-reports-on-meeting-attendance-and-live-stream-views) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+| Automatically capture recordings, transcripts and notes | [Google](https://knowledge.workspace.google.com/admin/meet/choose-automatic-meeting-artifact-settings-for-your-organization) | Recording / Meet | recording.recording.start | recording-drive.spec.ts :: the organizer finds a meeting's recording in Meet Recordings in Drive and plays it, and an invited colleague finds it shared with them (R5) | partial | Manual capture and Drive filing exist. Verify automatic capture, transcription and notes together. |
+| Translate spoken meeting audio | [Google](https://knowledge.workspace.google.com/admin/meet/turn-speech-translation-on-or-off-for-meet) | Meet / RTC | — | — | missing | Verify the behavior in a meeting. |
+
+### Chat
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Set history on individual conversations | [Google](https://knowledge.workspace.google.com/admin/chat/turn-chat-history-on-or-off-for-an-organization) | Chat | — | — | missing | Verify the conversation or administrator behavior. |
+| Direct and group messages with external people | [Google](https://knowledge.workspace.google.com/admin/chat/chatting-with-external-users) | Chat | chat.conversation.update | chat.spec.ts :: CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they may not do, and guests turned off | partial | Guest space policy is exercised. Qualify external accounts and controls at the stated scope. |
+| Organization policy for external messaging | [Google](https://knowledge.workspace.google.com/admin/chat/chatting-with-external-users) | Chat | chat.conversation.update | chat.spec.ts :: CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they may not do, and guests turned off | partial | Guest space policy is exercised. Qualify external accounts and controls at the stated scope. |
+| Control third-party Chat applications | [Google](https://knowledge.workspace.google.com/admin/chat/allow-users-to-install-chat-apps) | Chat / Identity | identity.platform.installation.list | — | partial | Platform installations exist. Qualify per-app Chat access controls. |
+| Find and join searchable spaces | [Google](https://support.google.com/a/users/answer/11219858#discoverablespaces) | Chat | chat.conversation.browse, chat.conversation.join | — | partial | Conversation browsing and joining exist. Qualify discoverability and audience rules. |
+| Organization defaults for space history | [Google](https://knowledge.workspace.google.com/admin/chat/set-a-space-history-option-for-users) | Chat | — | — | missing | Verify the conversation or administrator behavior. |
+| Accept invitations automatically | [Google](https://knowledge.workspace.google.com/admin/chat/automatically-accept-chat-invitations) | Chat | — | — | missing | Verify the conversation or administrator behavior. |
+| Allow or block spaces with external members | [Google](https://knowledge.workspace.google.com/admin/chat/control-external-chat-and-spaces-chat-options#externalspaces) | Chat | chat.conversation.update | chat.spec.ts :: CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they may not do, and guests turned off | partial | Guest space policy is exercised. Qualify external accounts and controls at the stated scope. |
+| Assistant inside Chat | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#ai-chat) | Chat / Copilot | translation.automatic.set | chat.spec.ts :: CAT-44 and CAT-45: with automatic translation on, another's message shows in the reader's language; a reader who left it off, the list and the sender see it as written | partial | Chat translates incoming messages. Other assistant functions need separate evidence. |
+| Limit file sharing in conversations | [Google](https://knowledge.workspace.google.com/admin/chat/control-file-sharing-in-chat) | Chat / Drive | chat.file.grant | chat.spec.ts :: CAT-15 to CAT-18: a card is restricted to who may open it, granted to the conversation, uploaded into Drive, and taken away | partial | The sender can grant and revoke access to a file shared into a room. Verify organization-level controls. |
+| Expire organization messages automatically | [Google](https://knowledge.workspace.google.com/admin/chat/automatically-delete-chat-messages-for-your-organization) | Chat | — | — | missing | Verify the conversation or administrator behavior. |
+
+### Groups
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Mail distribution groups | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#groups) | Organization / Mail | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | partial | Directory groups exist. Qualify the listed group workflow. |
+| Invite groups to events and share files with them | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#groups) | Organization / Mail | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | partial | Directory groups exist. Qualify the listed group workflow. |
+| Team inboxes with moderated discussions | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#groups) | Organization / Mail | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | partial | Directory groups exist. Qualify the listed group workflow. |
+| Members administer their own groups | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#groups) | Organization / Mail | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | partial | Directory groups exist. Qualify the listed group workflow. |
+| Apply policies to configuration groups | [Google](https://knowledge.workspace.google.com/admin/getting-started/editions/compare-business-editions#groups) | Organization / Mail | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | partial | Directory groups exist. Qualify the listed group workflow. |
+| Expand nested groups' membership | [Google](https://knowledge.workspace.google.com/admin/groups/view-a-groups-members#view_nested) | Organization / Mail | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | partial | Directory groups exist. Qualify the listed group workflow. |
+| Inspect group membership | [Google](https://knowledge.workspace.google.com/admin/groups/track-group-information-in-the-groups-list#Inspect_Group_Membership) | Organization | organization.group.members | people.spec.ts :: a group shows one card wherever it is named, with its members only where the organization lets the reader see them (PAT-11) | done | Authorized readers can see group members in the directory card. |
+| Preset sharing audiences | [Google](https://knowledge.workspace.google.com/admin/groups/about-target-audiences) | Organization / Mail | — | — | missing | Qualify group administration and the consuming application. |
+
+### Calendar
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shared team calendars | [Google](https://knowledge.workspace.google.com/admin/calendar/create-and-share-a-group-calendar) | Calendar | calendar.calendar.create, calendar.access.share | calendar.spec.ts :: a calendar shared for free and busy only shows when its owner is busy, never what with (AT-36) | partial | Calendars support sharing, including free/busy access. Qualify full team scheduling. |
+| Attach an online meeting to a calendar event | [Google](https://knowledge.workspace.google.com/admin/calendar/control-video-conferencing-for-google-calendar-events-for-admins) | Calendar / Meet | calendar.event.create, meet.meeting.create | recording-drive.spec.ts :: a recording started while its meeting's Calendar event is on is attached to the event, and its guest opens it from there (R5) | partial | Meeting and calendar records can be linked. Qualify the event creation flow. |
+| Automatically populate a calendar with events | [Google](https://knowledge.workspace.google.com/admin/calendar/automatically-add-events-to-calendars) | Calendar | — | — | missing | Qualify the calendar feature end to end. |
+| Reserve rooms and equipment | [Google](https://knowledge.workspace.google.com/admin/calendar/create-buildings-features-and-calendar-resources) | Calendar | — | — | missing | Qualify the calendar feature end to end. |
+| Exchange calendar synchronization | [Google](https://support.google.com/a/topic/2798684) | Calendar | — | — | missing | Qualify the calendar feature end to end. |
+| Public appointment booking pages | [Google](https://support.google.com/calendar/answer/11608416) | Calendar | — | — | missing | Qualify the calendar feature end to end. |
+| Share one's work location | [Google](https://knowledge.workspace.google.com/admin/calendar/turn-working-location-on-or-off-for-users) | Calendar | — | — | missing | Qualify the calendar feature end to end. |
+| Personal time-allocation insights | [Google](https://knowledge.workspace.google.com/admin/calendar/turn-time-insights-on-or-off-for-users) | Calendar | — | — | missing | Qualify the calendar feature end to end. |
+
+### AI allowances — Meet
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Promotional access to translated meeting speech | [Google](https://support.google.com/meet/answer/16221730) | Meet / Models | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Promotional access. |
+
+### AI allowances — Slides
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Promotional presentation generation | [Google](https://support.google.com/docs/answer/17111393) | Office / Copilot | — | — | missing | Qualify the behavior and allowance with the configured provider. Google lists Promotional access until December 1, 2026. |
+
+### AI allowances — Workspace Studio
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Promotional AI workflow generation | [Google](https://support.google.com/workspace-studio/answer/16444479) | Automation | automation.flow.draft | flows-ai.spec.ts :: FAT-02: Ada describes a flow and its flowchart appears: the mail starter, Extract, Add row, a Check if with two paths and a Chat message on one; nothing has run | partial | The workspace can draft a flow from a prompt. Qualify the edition-specific allowance. Google lists Promotional access. |
+
+### Product workflows
+
+| Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
+| --- | --- | --- | --- | --- | --- | --- |
+| Form authoring and response collection | [Google](https://support.google.com/docs/answer/6281888) | Forms (BP4) | — | — | missing | Qualify creating, publishing and answering a form. |
+| Questions with a file upload into Drive | [Google](https://support.google.com/docs/answer/7322334) | Forms / Drive | — | — | missing | Qualify file collection with respondent permissions. |
+| Sections selected from an answer | [Google](https://support.google.com/docs/answer/141062) | Forms (BP4) | — | — | missing | Qualify branching and submission on each path. |
+| Score responses against a quiz answer key | [Google](https://support.google.com/docs/answer/7032287) | Forms (BP4) | — | — | missing | Qualify scoring and returning results. |
+| Send responses into a spreadsheet | [Google](https://support.google.com/docs/answer/2917686) | Forms / Office | — | — | missing | Qualify linked response rows. |
+| Edit and organize personal notes and checklists | [Google](https://support.google.com/keep/answer/2888240) | Keep (BP6) | — | — | missing | Qualify note creation, retrieval and list editing. |
+| Share a note with collaborators | [Google](https://support.google.com/keep/answer/6101196) | Keep (BP6) | — | — | missing | Qualify sharing and revocation. |
+| Turn a note into a document | [Google](https://support.google.com/keep/answer/6320648) | Keep / Office | — | — | missing | Qualify conversion with the note content preserved. |
+| Open Tasks alongside another app | [Google](https://support.google.com/tasks/answer/106237) | To-dos / Client platform | — | — | missing | Qualify side-panel access in each supported app. |
+| Make and organize personal task lists | [Google](https://support.google.com/tasks/answer/7675771) | To-dos | todos.list.create | — | partial | The capability exists. Qualify list management in the browser. |
+| Create and finish a personal task | [Google](https://support.google.com/tasks/answer/7675838) | To-dos | todos.item.create, todos.item.complete | todos.spec.ts :: LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished in the calendar, done in Tasks, its source one click away | done | A member creates a task, schedules it and completes it. |
+| Choose external appointment times | [Google](https://support.google.com/calendar/answer/10729749) | Calendar (BP2) | — | — | missing | Verify booking from a public appointment page. |
+| Limit bookable slots and reserve buffer time | [Google](https://support.google.com/calendar/answer/11423292) | Calendar (BP2) | — | — | missing | Qualify bounds, gaps and booking conflicts. |
+| Request and complete signatures on a final PDF | [Google](https://support.google.com/docs/answer/12315692) | Office / Drive (BP11) | — | — | missing | Qualify signer access, the completed document and the audit trail. |
+| Research notebook with selected sources | [Google](https://support.google.com/gemininotebook/answer/16206563) | Knowledge / Copilot (BP9) | knowledge.search, knowledge.answer | — | partial | Search and sourced answers exist. Notebook-scoped workflows need acceptance. |
+| Build and deploy no-code apps with the Core plan | [Google](https://support.google.com/appsheet/answer/10105400) | App builder (BP10) | — | — | missing | Qualify views, access, actions and automatic workflows as one app. |
+| Retain data under default and custom rules | [Google](https://knowledge.workspace.google.com/vault/getting-started/vault-overview) | Vault (BP13) | — | — | missing | Verify retained content survives ordinary deletion. |
+| Hold data for a legal matter | [Google](https://knowledge.workspace.google.com/vault/getting-started/vault-overview) | Vault (BP13) | — | — | missing | Verify a hold takes precedence over ordinary retention. |
+| Search retained evidence by matter | [Google](https://knowledge.workspace.google.com/vault/getting-started/vault-overview) | Vault (BP13) | — | — | missing | Qualify each supported data source and the matter permissions. |
+| Export evidence from a matter | [Google](https://knowledge.workspace.google.com/vault/getting-started/vault-overview) | Vault (BP13) | — | — | missing | Verify the export and its audit trail. |
+
+<!-- end inventory -->

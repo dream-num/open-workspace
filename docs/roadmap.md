@@ -350,7 +350,7 @@ From [the requirements on chat platforms, forwarding and their automation](requi
 
 | Id | Package | Area | Needs | Must pass | Status |
 | --- | --- | --- | --- | --- | --- |
-| BP0 | Inventory the included features, record the evidence and verify completed rows | `docs`, `scripts` | None | BPT-01 to BPT-03 | in progress on `wp/bp0-business-plus-parity` ([#525](https://github.com/dream-num/open-workspace/issues/525)) |
+| BP0 | Inventory the included features, record the evidence and verify completed rows | `docs`, `scripts` | None | BPT-01 to BPT-03 | [Matrix](parity/business-plus.md) and BPT-01 to BPT-03 evidence checks in `scripts/parity.test.mjs` ([#525](https://github.com/dream-num/open-workspace/issues/525)). The matrix records the product gaps. |
 
 ## The second phase
 

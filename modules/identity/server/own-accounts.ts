@@ -603,12 +603,12 @@ export function ownAccounts(options: OwnAccountsOptions) {
           // The invitation is taken in the organization's own transaction; one opened twice finds nothing the second time.
           const joined = await memberships.redeemLink?.(link.hash, user, now).catch(() => undefined);
           if (!joined) {
-            await repository.removeUser(id);
+            await repository.atomically(store => store.removeUser(id));
             throw USED();
           }
           workspace = joined.id;
         } else {
-          await repository.claimAdministrator(email, id);
+          await repository.atomically(store => store.claimAdministrator(email, id));
         }
         await memberships.admit({ user, emailVerified: verified, administrator: await repository.isAdministrator(id) }, now);
         workspace ??= (await memberships.of(id))[0]?.id;

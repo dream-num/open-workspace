@@ -22,6 +22,8 @@ import { token } from "./module.ts";
 export interface Identity {
   /** The principal a request acts for, or `undefined` when the caller has to sign in first. */
   identify(request?: IncomingMessage): Promise<Principal | undefined>;
+  /** Rechecks a specific person's deployment role for pending administrative work. */
+  isDeploymentAdministrator?(user: string): Promise<boolean>;
   /** How people can sign in, for the page that asks them to. */
   methods(): SignInMethod[];
   /** What the page is told of the caller: who they are, their organizations and the invitations waiting for them. */
@@ -51,6 +53,7 @@ export function localIdentity(workspace: () => Promise<WorkspaceSummary>): Ident
   const identify = async (): Promise<Principal> => ({ user, kind: "person", scopes: ["read", "write", "admin"], workspace: await workspace() });
   return {
     identify,
+    isDeploymentAdministrator: async id => id === LOCAL_USER,
     methods: () => methods,
     async session() {
       const principal = await identify();

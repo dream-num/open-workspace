@@ -1,4 +1,4 @@
-import type { FilesRepository } from "@open-workspace/drive-server/repository";
+import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
@@ -18,7 +18,33 @@ const put = `
 `;
 
 export function postgresFiles(database: PostgresDatabase): FilesRepository {
+  const reads = ["access", "config", "organization"];
+  const files = catalog(database, reads);
+  const checklist = catalog(database, [...reads, "identity", "models", "setup"]);
+  return { ...files, checklistTransaction: checklist.atomically };
+}
+
+/** Only a checklist commit also holds the stores behind the registered setup probes, in the standard lock order. */
+function catalog(database: PostgresDatabase, reads: string[]): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
+    async firstDayOwners(on, workspace, after, limit) {
+      return (await on.query<{ user_id: string }>(`SELECT f.user_id FROM drive_first_day_files f
+        WHERE f.workspace_id = $1 AND f.user_id > $2 AND NOT EXISTS (
+          SELECT 1 FROM drive_first_day_withdrawals w WHERE w.workspace_id = f.workspace_id AND w.user_id = f.user_id)
+        ORDER BY f.user_id LIMIT $3`, [workspace, after, limit])).rows.map(row => row.user_id);
+    },
+    async firstDayWithdrawn(on, workspace, user) {
+      return !!(await on.query("SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rowCount;
+    },
+    async withdrawFirstDay(on, workspace, user) {
+      await on.query("INSERT INTO drive_first_day_withdrawals (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [workspace, user]);
+    },
+    async firstDayPair(on, workspace, user) {
+      return (await on.query<FirstDayPair>("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rows[0];
+    },
+    async claimFirstDayPair(on, workspace, user, { guide, checklist }) {
+      return (await on.query("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = $1 AND user_id = $2) ON CONFLICT (workspace_id, user_id) DO NOTHING", [workspace, user, guide, checklist])).rowCount === 1;
+    },
     async createTeamDrive(on, workspace, id, creator) {
       await on.query("INSERT INTO team_drives (workspace_id, drive_id) VALUES ($1, $2)", [workspace, id]);
       await on.query("INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES ($1, $2, $3, 'manager')", [workspace, id, creator]);
@@ -72,7 +98,7 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
       return ((await on.query("UPDATE files SET owner = $1 WHERE workspace_id = $2 AND id = $3", [owner, workspace, id])).rowCount ?? 0) > 0;
     },
     async taken(on, ids) {
-      const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1)", [ids])).rows.map((row) => row.id));
+      const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1) UNION ALL SELECT guide FROM drive_first_day_files WHERE guide = ANY($1) UNION ALL SELECT checklist FROM drive_first_day_files WHERE checklist = ANY($1)", [ids])).rows.map((row) => row.id));
       return ids.filter((id) => found.has(id));
     },
     // The content goes with its entry by the constraint between them.
@@ -151,5 +177,5 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
     async expiredUploads(on, now, limit) {
       return (await on.query<UploadRow>("SELECT * FROM file_uploads WHERE expires_at < $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).rows.map(storedUpload);
     },
-  }, { lock: "drive", reads: ["access", "config", "organization"], readJoins: ["catalog", "teamDrives"] });
+  }, { lock: "drive", reads, readJoins: ["catalog", "teamDrives"] });
 }

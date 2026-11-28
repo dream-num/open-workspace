@@ -156,14 +156,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
       // The administrator's step is done once an administrator of the deployment can sign in: with an account of the
       // workspace's own that has a way in, or through the company's provider (FR1).
       const store = services.get(ACCOUNTS_REPOSITORY);
-      services.find(SETUP_PROBES)?.derive(administratorStep.id, async () => {
-        for (const { userId } of await store.administrators()) {
-          if (!userId) continue;
-          if (!(await store.ownAccountOf(userId))) return true;
-          if ((await store.password(userId)) || (await store.passkeys(userId)).length) return true;
-        }
-        return false;
-      });
+      services.find(SETUP_PROBES)?.derive(administratorStep.id, () => store.hasAdministratorSignIn());
       const catalog = services.find(CAPABILITIES);
       const apps = services.find(APPS_REPOSITORY);
       const repository = services.find(CHAT_PLATFORM_REPOSITORY);
@@ -496,6 +489,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
     ...providers.map(({ id, kind, name }) => ({ id, kind, name, start: routes.signIn(id) })),
   ];
   const identity: Identity = {
+    isDeploymentAdministrator: id => repository.isAdministrator(id),
     async identify(request) {
       if (request?.headers.authorization) return await apps?.identify(request) ?? undefined;
       const holder = await holderOf(request);

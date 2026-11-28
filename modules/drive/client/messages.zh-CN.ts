@@ -1,6 +1,19 @@
 // Drive's messages in Simplified Chinese.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "drive.setup.samples": "我的云端硬盘中的示例",
+  "drive.setup.samplesCreate": "创建示例文件",
+  "drive.setup.samplesCreating": "正在创建文件…",
+  "drive.setup.sampleGuide": "入门文档",
+  "drive.setup.sampleSnapshot": "此清单是快照。此服务器无法在保存更新时核实谁可以查看这份清单。",
+  "drive.setup.samplePaused": "此清单已暂停自动更新。",
+  "drive.setup.sampleAdminSteps": "在管理后台查看最新步骤",
+  "drive.setup.sampleChecklist": "设置清单表格",
+  "drive.setup.samplesRemove": "将示例文件移至回收站",
+  "drive.setup.samplesRemoved": "已从设置中移除示例文件。你可以在云端硬盘的回收站中恢复文件。",
+  "drive.setup.sampleRemoveError": "未能移除示例文件，请重试。",
+  "drive.setup.sampleReadError": "无法加载示例文件。",
+  "drive.setup.sampleCreateError": "无法创建示例文件，请重试。",
   "drive.aProjectKeepsTheFilesOf": "共享云端硬盘集中存放组织的文件，与“我的文件”分开。",
   "drive.aProjectStaysAtTheTop": "共享云端硬盘只能放在顶层。",
   "drive.actions": "操作",

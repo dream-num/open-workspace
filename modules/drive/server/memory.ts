@@ -14,6 +14,9 @@ export interface MemoryOptions {
 }
 
 export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
+  let firstDayWithdrawals = new Set<string>();
+  let firstDayPairs = new Map<string, { guide: string; checklist: string }>();
+  const pairKey = (workspace: string, user: string) => JSON.stringify([workspace, user]);
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
   let marks = new Map<string, FileMark>();
@@ -33,6 +36,28 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   };
   const store: FilesRepository = {
     readOnly: options.readOnly,
+    async firstDayOwners(workspace, after, limit) {
+      return [...firstDayPairs.keys()].filter(key => !firstDayWithdrawals.has(key))
+        .map(key => JSON.parse(key) as [string, string]).filter(([org, user]) => org === workspace && user > after)
+        .map(([, user]) => user).sort().slice(0, limit);
+    },
+    async firstDayWithdrawn(workspace, user) {
+      return firstDayWithdrawals.has(pairKey(workspace, user));
+    },
+    async withdrawFirstDay(workspace, user) {
+      writing();
+      firstDayWithdrawals.add(pairKey(workspace, user));
+    },
+    async firstDayPair(workspace, user) {
+      return firstDayPairs.get(pairKey(workspace, user));
+    },
+    async claimFirstDayPair(workspace, user, pair) {
+      writing();
+      const key = pairKey(workspace, user);
+      if (firstDayWithdrawals.has(key) || firstDayPairs.has(key)) return false;
+      firstDayPairs.set(key, { ...pair });
+      return true;
+    },
     async createTeamDrive(workspace, id, creator) {
       writing();
       await pause();
@@ -106,7 +131,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     async taken(ids) {
       await pause();
-      return ids.filter((id) => files.has(id));
+      const reserved = new Set([...firstDayPairs.values()].flatMap(({ guide, checklist }) => [guide, checklist]));
+      return ids.filter((id) => files.has(id) || reserved.has(id));
     },
     async remove(workspace, ids) {
       writing();
@@ -228,10 +254,12 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {
-      const before = { files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts) };
+      const before = { firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs), files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members), uploads: new Map(uploads), drafts: new Map(drafts) };
       try {
         return await change(store);
       } catch (error) {
+        firstDayWithdrawals = before.firstDayWithdrawals;
+        firstDayPairs = before.firstDayPairs;
         files = before.files;
         contents = before.contents;
         marks = before.marks;

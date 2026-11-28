@@ -16,7 +16,7 @@ export type Cell = string | number | boolean | null;
 /** A read returns at most this many cells; a larger block is cut off at whole rows and says so. */
 const MOST_CELLS = 20_000;
 /** The widest and longest a sheet may be made to grow, the limits of the Excel format. */
-const MOST_ROWS = 1_048_576;
+export const MOST_ROWS = 1_048_576;
 const MOST_COLUMNS = 16_384;
 
 export class SheetError extends ToolInputError {}

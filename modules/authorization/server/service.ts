@@ -475,6 +475,12 @@ export function createAuthorization(options: AuthorizationOptions): Authorizatio
       if (!decision.answers.list_access.allowed) throw refusal("list_access", decision.answers.list_access.limitedBy!, data);
       return accessList(context, resource, placement, data);
     },
+    async privateTo(user, resource, placement) {
+      if (placement.boundary || placement.owner !== user) return false;
+      // A group or organization may gain another member at any time. Its grant always broadens the audience.
+      const grants = await repository.grants(resource.workspace, resource.type, [resource.id, ...placement.parents]);
+      return grants.every(({ subject }) => subject.kind === "user" && subject.id === user);
+    },
     async gains(context, resource, before, after) {
       if (resource.workspace !== context.workspace) throw unknown();
       const data = await loaded(context, resource.type, new Map([[resource.id, before]]), false, [after]);

@@ -5,7 +5,7 @@ import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license"
 import { readDeploymentFile } from "./config/loader.ts";
 import { readNodeFile, withNodeEnvironment, type NodeFile } from "./cluster/node-file.ts";
 import { check, fromText } from "./config/values.ts";
-import { platformSettings, s3PathStyle } from "./config/platform.ts";
+import { platformSettings, s3PathStyle, serviceLanHttpsSetting } from "./config/platform.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /** Decision 0056 limits an access token to one hour. An organization can shorten its mention task credentials. */
@@ -342,6 +342,14 @@ function processOf(env: NodeJS.ProcessEnv, node: NodeFile | undefined): Pick<Con
   const roles = rolesOf(env.WORKSPACE_ROLES, env.WORKSPACE_WORKER, node?.roles);
   const others = roles.includes("api") || roles.includes("collab");
   return { roles, worker: !roles.includes("worker") ? "off" : others ? "embedded" : "only" };
+}
+
+/** A native service's persistent equivalent of the installed foreground command's --lan-https option. */
+export function serviceLanHttps(env: NodeJS.ProcessEnv = process.env, file?: Config["deploymentFile"]): boolean {
+  const configured = file?.[serviceLanHttpsSetting.key];
+  const fromFile = configured === undefined ? serviceLanHttpsSetting.default : check(serviceLanHttpsSetting, configured);
+  const fromEnv = fromText(serviceLanHttpsSetting, env.WORKSPACE_SERVICE_LAN_HTTPS ?? "");
+  return (fromEnv ?? fromFile) === true;
 }
 
 export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {

@@ -603,7 +603,7 @@ test("a resumed proposal can use only its original confirmation, including a cha
   duringWrite = true;
   assert.equal((await refused(registry.execute(capability, input, original))).code, "conflict");
   assert.equal(writes, 0);
-  assert.deepEqual(await requests.list(signedIn(), { role: "decider", state: "waiting" }), []);
+  assert.deepEqual(await requests.list(signedIn(), { role: "decider", states: ["waiting"] }), []);
 });
 
 test("a key whose confirmed act ran answers what it answered, without asking again, and only for the app that gave it (issue 483)", async () => {

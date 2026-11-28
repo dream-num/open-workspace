@@ -127,6 +127,7 @@ const resourceKindFlags = {
   "mail.label": true, // A mailbox label that can be applied to messages.
   "mail.delivery": true, // A record of a Mail message's delivery and status.
   "mail.binding": true, // The administrative binding between workspace identities and mail accounts.
+  "calendar.bookingpage": true, // Only the published page and the ability to book a guest slot on it.
   "calendar.calendar": true, // A calendar, including its sharing and the intervals exposed by free/busy lookup.
   "calendar.event": true, // An event or occurrence in a calendar, including its guest list.
   "calendar.invitation": true, // An invitation to a Calendar event or occurrence.

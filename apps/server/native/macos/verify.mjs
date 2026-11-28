@@ -35,11 +35,15 @@ const running = async () => {
   const job = run("/bin/launchctl", ["print", domain]);
   const pid = Number(/^\s*pid = (\d+)$/mu.exec(job)?.[1]);
   assert.ok(pid > 0);
-  assert.equal(run("/bin/ps", ["-p", String(pid), "-o", "user="]), "_openworkspace");
+  assert.equal(run("/bin/ps", ["-p", String(pid), "-o", "uid="]), run("/usr/bin/id", ["-u", "_openworkspace"]));
   const ready = JSON.parse(await readFile(join(data, ".service-ready.json"), "utf8"));
   assert.equal(ready.pid, pid);
   assert.equal(ready.release, await release());
-  assert.ok(run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"]).split("\n").includes("n" + join(ready.release, "bin/node")));
+  const executables = run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "txt", "-Fn"]).split("\n")
+    .filter(line => line.startsWith("n") && line.endsWith("/bin/node"));
+  const expected = await stat(join(ready.release, "bin/node"));
+  const mapped = await Promise.all(executables.map(line => stat(line.slice(1))));
+  assert.ok(mapped.some(file => file.dev === expected.dev && file.ino === expected.ino));
   assert.equal((await fetch(origin + "/workspace-api/health/ready")).status, 200);
 };
 try {

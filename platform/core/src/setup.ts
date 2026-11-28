@@ -38,6 +38,11 @@ export interface SetupStepDeclaration {
   meanwhile?: string;
 }
 
+/** The ids of the steps the platform's own modules declare, for the pages that draw them and the servers that declare them. */
+export const platformSteps = {
+  administrator: "identity.administrator", connection: "models.connection", speech: "models.speech", features: "models.features",
+} as const;
+
 /** Where a step stands for an organization. `todo` is never stored: it is what a step is until it is changed. */
 export const setupStates = ["todo", "done", "later", "dismissed"] as const;
 export type SetupStepState = (typeof setupStates)[number];

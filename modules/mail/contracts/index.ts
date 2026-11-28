@@ -615,6 +615,11 @@ const string = (description: string) => ({ type: "string", description });
 
 /** What Mail publishes (EVT-05). */
 export const mailEvents: EventDefinition[] = [{
+  type: "mail.import.changed", version: 1, resource: "mail.mailbox",
+  description: "An administrator scheduled or completed a change to a mailbox migration. Mailbox owners can receive its state; only administrators can look up the pair.",
+  data: { type: "object", additionalProperties: false, required: ["id", "revision", "state"],
+    properties: { id: string("The migration ID."), revision: { type: "integer" }, state: string("The migration state.") } },
+}, {
   type: "mail.connection.tested", version: 1,
   description: "An administrator tested the organization's mail instance. In test mode the test sent a message from Alice to Bob and one outside the demonstration domain, which must be refused.",
   data: {

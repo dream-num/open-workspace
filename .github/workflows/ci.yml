@@ -36,6 +36,7 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       image: ${{ steps.decide.outputs.image }}
       parity_only: ${{ steps.decide.outputs.parity_only }}
+      native_mail: ${{ steps.decide.outputs.native_mail }}
       # Only repository branches can use machines with a persistent dependency store.
       local_unit: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
     steps:
@@ -63,13 +64,14 @@ jobs:
             fi
           fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
           code=false; image=false
           echo "$changed" | grep -Ev '(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/labels\.yml$)' | grep -q . && code=true
           echo "$changed" | grep -Eq '^(compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
           if [ "$code" = false ] && echo "$changed" | grep -Fxq docs/parity/business-plus.md; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-import\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
@@ -216,6 +218,31 @@ jobs:
           WORKSPACE_TEST_S3_ACCESS_KEY_ID: workspace
           WORKSPACE_TEST_S3_SECRET_ACCESS_KEY: workspace-test-only
           WORKSPACE_TEST_REDIS_URL: redis://127.0.0.1:6379
+
+      - name: Real Stalwart installation and Vandelay migration on SQLite and PostgreSQL
+        if: matrix.shard == 1 && needs.changes.outputs.native_mail == 'true'
+        env:
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_STALWART: "1"
+        run: |
+          # A partial download cannot poison the persistent cache. Both fixtures check the same release before execution.
+          cache="$RUNNER_TOOL_CACHE/open-workspace-mail-archives"
+          mkdir -p "$cache"
+          fetch_release() {
+            local repo="$1" tag="$2" file="$3" expected="$4"
+            if ! echo "$expected  $cache/$file-$tag" | sha256sum --check --status 2>/dev/null; then
+              curl --fail --location --silent --show-error --retry 3 --max-time 180 \
+                "https://github.com/stalwartlabs/$repo/releases/download/$tag/$file" -o "$RUNNER_TEMP/$file" || return 1
+              echo "$expected  $RUNNER_TEMP/$file" | sha256sum --check --status || return 1
+              mv "$RUNNER_TEMP/$file" "$cache/$file-$tag" || return 1
+            fi
+            echo "$cache/$file-$tag"
+          }
+          WORKSPACE_TEST_STALWART_ARCHIVE=$(fetch_release stalwart v1.2.0 stalwart-x86_64-unknown-linux-gnu.tar.gz ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8)
+          WORKSPACE_TEST_VANDELAY_ARCHIVE=$(fetch_release vandelay v1.0.8 vandelay-x86_64-unknown-linux-gnu.tar.gz adc6c985515f27c2288b60e5638c67ab9993e66154d6f0de6d5f152f974dbbc0)
+          export WORKSPACE_TEST_STALWART_ARCHIVE WORKSPACE_TEST_VANDELAY_ARCHIVE
+          pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile --prefer-offline
+          node --test --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts
 
   # Keep the required check's name stable and fail it if the static checks or any unit shard failed.
   check:

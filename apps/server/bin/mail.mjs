@@ -19,7 +19,8 @@ import { join } from "node:path";
 export const STALWART = {
   version: "1.2.0",
   assets: {
-    // stalwart-aarch64-apple-darwin.tar.gz of v1.2.0, published 2026-11-23.
+    // SHA-256 digests of the official v1.2.0 release assets.
+    "linux-x64": { file: "stalwart-x86_64-unknown-linux-gnu.tar.gz", sha256: "ee79b1552acc3c89e4354405c7a716874826e4db7537a4b32c7b1677e08688c8" },
     "darwin-arm64": { file: "stalwart-aarch64-apple-darwin.tar.gz", sha256: "7c06bbdff6d3e9ee83d31a2d9ceb21f6dd69173970c57a84870740b326491b26" },
   },
 };
@@ -85,7 +86,7 @@ async function install(data, platform, release, fetcher, log) {
 /** Runs the instance. In recovery mode it serves only its management on the loopback port; otherwise its listeners. */
 function run(binary, data, connection, recovery) {
   const env = {
-    ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost",
+    ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}`,
     ...(recovery ? { STALWART_RECOVERY_MODE: "true", STALWART_RECOVERY_MODE_BIND: "127.0.0.1", STALWART_RECOVERY_MODE_PORT: String(connection.port) } : {}),
   };
   return spawn(binary, ["--config", join(directory(data), "config.json")], { env, stdio: ["ignore", "ignore", "pipe"] });
@@ -246,7 +247,7 @@ export async function startMailTest(data, env = process.env) {
   env.WORKSPACE_MAIL_STALWART_SECRET ??= connection.secret;
   const logFile = await open(join(directory(data), "stalwart.log"), "a", 0o600);
   const child = spawn(binary, ["--config", join(directory(data), "config.json")], {
-    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost" },
+    env: { ...process.env, STALWART_RECOVERY_ADMIN: `${connection.user}:${connection.secret}`, STALWART_HOSTNAME: "localhost", STALWART_PUBLIC_URL: `http://127.0.0.1:${connection.port}` },
     stdio: ["ignore", logFile.fd, logFile.fd],
   });
   child.on("exit", () => { void logFile.close(); });

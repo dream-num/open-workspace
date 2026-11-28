@@ -108,6 +108,9 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     // The administrator makes support@ in Admin › Apps › Mail, lets Ada read and send, and Grace only read.
     await visit(hedy, "#/admin/p/mail.settings");
     await expect(hedy.getByRole("region", { name: "Status" })).toContainText("Local test running");
+    const imports = hedy.getByRole("region", { name: "Bring mail in" });
+    await expect(imports.getByLabel("Target mailbox")).toBeVisible();
+    await expect(imports.getByRole("button", { name: "Test both mailboxes" })).toBeDisabled();
     const people = hedy.getByRole("table", { name: "People's mailboxes" });
     await expect(people.getByRole("row", { name: /Ada Lovelace/ })).toContainText(ALICE);
     const sharedRegion = hedy.getByRole("region", { name: "Shared mailboxes" });

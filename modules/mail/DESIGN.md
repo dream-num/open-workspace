@@ -171,6 +171,11 @@ The rule for following a Google product, and the screens to capture, are in [doc
 
 - **A send is found in Stalwart's queue by its envelope id** (2026-11-25, option A of the Message-ID join left open in E4). The queue names no Message-ID, and MAIL-031's join "by message id and queue id" had held only for the queue id. Of the two ways to a join that is exact, reading the queued message's blob as the administrator, or giving the send's id as the envelope's ENVID (RFC 3461) at submission, which Stalwart keeps as `x:QueuedMessage.envId`, the owner chose the second: each submission gives an ENVID, delivery tracking joins a queue entry to its send by it exactly, and the join by sender, recipients and time stays only for sends made before, which have none (see "E4 as built", Stalwart's queue). The ENVID is an opaque id with nothing personal in it: a caller's send id that is not a UUID is not used, a random one is.
 
+### Personal mailbox imports (MAIL-107)
+
+An organization can enable personal imports in its Mail settings. A member selects an active Stalwart mailbox which the organization bound to them personally, enters the old address and an allowed IMAP endpoint, and supplies the source password or OAuth token in a direct signed-in form. The form sends the credential to the same private worker used by administrative imports. A program may prepare and control an import on a mailbox its grant covers. The credential form requires a human session.
+
+Personal imports have their own enrollment marker and owner. The public inputs contain the target address for the permission check and no owner selector. Lists and controls identify only the member’s personal imports on that target. Administrative imports retain their existing access boundary. Before a copy can start, the server checks the current binding, organization policy, IMAP host rules and residency restrictions. A member can still erase their own private working credential and archive after the organization disables new personal copies. The existing JSON import record carries the enrollment marker on both databases.
 
 ## Personal vacation replies (MAIL-028)
 

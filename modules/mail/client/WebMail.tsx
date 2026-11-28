@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -6,9 +6,9 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { AppPanels } from "@open-workspace/client-core/panels";
-import { AppsLauncher, download, errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Tag, Trash2, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
@@ -21,6 +21,8 @@ import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import "./mail.css";
+
+const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
 
 /*
  * Web Mail (E2; MAIL-020 to MAIL-023, MAIL-027), after Gmail as measured on 2026-11-20 and 2026-11-23
@@ -353,6 +355,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [notice, setNotice] = useState("");
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
+  const [importing, setImporting] = useState<string>();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
   const answers = useRef(mailboxAnswers()).current;
@@ -536,6 +539,9 @@ export default function WebMail({ app, route }: AppPageProps) {
       {options && current && <SearchOptions key={typed} mailbox={current} query={parseSearch(typed)} onSearch={search} onClose={() => setOptions(false)}/>}
     </div>
     <div className="ph-bar-end">
+      {current?.provider === "stalwart" && current.kind === "personal" && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
+        <button type="button" onClick={() => setImporting(current.address)}><MoveToInbox size={18}/>{t("mail.import.personalTitle")}</button>
+      </Popover>}
       <AppPanels current={app.id}/>
       <AppsLauncher current={app.id}/>
       {mailboxes && <MailboxMenu mailboxes={mailboxes} current={current} onChoose={choose} onAdd={canAdd ? () => setAdding({}) : undefined}/>}
@@ -545,7 +551,12 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   if (problem) return <div className="ml-page">{bar}<p className="ml-empty" role="alert">{problem}</p></div>;
   if (!status || !mailboxes) return <div className="ml-page">{bar}<p className="ml-empty" role="status">{t("mail.web.loading")}</p></div>;
-  const dialog = adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
+  const dialog = importing && current?.address === importing
+    ? <Suspense fallback={null}><PersonalImportDialog key={importing} mailbox={importing} onClose={() => {
+      setImporting(undefined);
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ml-settings .popover-trigger")?.focus());
+    }}/></Suspense>
+    : adding && <AddMailbox options={status.connect ?? []} mailboxes={mailboxes} reconnect={adding.reconnect} onClose={() => setAdding(undefined)} onAdded={added}/>;
   const said = connectSaid && <p className="ml-problem" role="alert">{t(`mail.web.connect.${["denied", "unknown", "expired"].includes(connectSaid) ? connectSaid : "failed"}`)}</p>;
   if (!mailboxes.length && !place.mailbox) {
     const off = status.mode === "off" && !canAdd;

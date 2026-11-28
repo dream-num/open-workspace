@@ -1,0 +1,54 @@
+.mail-import-cutover summary {
+  cursor: pointer;
+  padding-block: 12px;
+  line-height: var(--ow-font-line-20);
+}
+.mail-import-cutover li + li { margin-block-start: 8px; }
+
+.mail-import-count-label { display: none; }
+
+@media (max-width: 600px) {
+  .ad-table.mail-import-counts {
+    display: block;
+    width: 100%;
+  }
+  .mail-import-counts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .mail-import-counts tbody { display: block; }
+  .mail-import-counts tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 12px;
+  }
+  .mail-import-counts tbody tr + tr { border-top: 1px solid var(--ow-color-outline-variant); }
+  .ad-table.mail-import-counts tbody th,
+  .ad-table.mail-import-counts tbody td {
+    width: auto;
+    border: 0;
+    padding: 4px 0;
+  }
+  .mail-import-counts tbody th { grid-column: 1 / -1; text-align: start; }
+  .mail-import-counts tbody td { display: flex; align-items: baseline; gap: 6px; }
+  .mail-import-count-label { display: inline; }
+}
+
+.ml-dialog.ml-personal-import { display: flex; flex-direction: column; gap: 0; overflow: clip; padding: 0; border: 0; color: var(--ow-color-on-surface); }
+.ml-personal-import > header { flex: none; }
+.ml-personal-import-body { display: grid; gap: 12px; min-height: 0; overflow: auto; padding: 0 24px 24px; }
+@media (min-width: 601px) {
+  .ml-personal-import .mail-import-counts { width: 100%; border-collapse: collapse; }
+  .ml-personal-import .mail-import-counts th,
+  .ml-personal-import .mail-import-counts td { padding: 6px 4px; border-bottom: 1px solid var(--ow-color-outline-variant); text-align: start; }
+}
+.ml-personal-import::backdrop { background: rgb(0 0 0 / 32%); }
+.ml-personal-import .ad-form { display: grid; gap: 12px; }
+.ml-personal-import .ad-field { display: grid; gap: 4px; min-width: 0; }
+.ml-personal-import input, .ml-personal-import select { box-sizing: border-box; width: 100%; padding: 7px 10px; font: inherit; }
+.ml-personal-import .ad-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ml-personal-import .ad-button { justify-self: start; min-height: 36px; padding-inline: 16px; border: 1px solid var(--ow-color-outline); border-radius: 20px; background: var(--ow-color-surface); color: var(--ow-color-primary); cursor: pointer; }
+.ml-personal-import h3 { overflow-wrap: anywhere; }

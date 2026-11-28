@@ -135,6 +135,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "mail_draft_save", "mail_draft_get", "mail_draft_send", "mail_draft_discard", "mail_folder_list", "mail_label_create", "mail_label_rename",
     "mail_label_delete", "mail_message_label", "mail_message_move", "mail_mailbox_watch",
     "mail_vacation_get", "mail_vacation_update",
+    // A member can manage their own imports through a program. Only their browser accepts the old mailbox login.
+    "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",
     // The graph beside the index (KG2). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",

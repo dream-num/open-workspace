@@ -4,7 +4,7 @@ import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
-import { SERVER, startEmpty, tool } from "./support/workspace";
+import { SERVER, saved, startEmpty, tool } from "./support/workspace";
 
 /*
  * Copilot in the page (C1): the button in every header opens the panel on the right, as Gemini's side panel does; the
@@ -181,6 +181,14 @@ test("in a sheet Copilot sees the file and the selection, and its reads and writ
   expect((await tool(request, "office_sheet_read", { id, range: "A4:B4" })).values).toEqual([["Total", 1300]]);
 });
 
+async function officeModelContext() {
+  const requests: { messages: { role: string; content: string }[] }[] =
+    await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+  const first = requests.find(entry => entry.messages?.some(message => message.role === "user"))!;
+  const context = first.messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+  return { requests, first, context: JSON.parse(context) };
+}
+
 for (const kind of ["doc", "smartdoc", "slide"] as const) {
   test(`the assistant reads the open ${kind} on demand before answering (COP-03, COP-09)`, async ({ page, request }) => {
     const name = "Launch plan";
@@ -201,16 +209,44 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
     await composer(page).press("Enter");
     await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
     await expect(side.locator(".cp-text")).toHaveText(result);
-    const requests: { messages: { role: string; content: string }[] }[] =
-      await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
-    const first = requests.find(entry => entry.messages?.some(message => message.role === "user"))!;
-    const context = first.messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
-    expect(JSON.parse(context)).toMatchObject({ provider: `office.${kind}`, readOnDemand: [{ tool: read, input: { id: file.id } }] });
+    const { requests, first, context } = await officeModelContext();
+    expect(context).toMatchObject({ provider: `office.${kind}`, readOnDemand: [{ tool: read, input: { id: file.id } }] });
     expect(JSON.stringify(first.messages)).not.toContain(original);
     expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(original)))).toBe(true);
     if (kind === "doc") expect(await ok(request)("office.doc.read", { id: file.id })).toContain(original + "\n" + result);
   });
 }
+
+test("a request to rewrite this slide keeps the other slide intact (COP-03, COP-09)", async ({ page, request }) => {
+  const presentation = await tool(request, "office_document_create", { kind: "slide", name: "Project update" });
+  const id = presentation.id;
+  const original = "We anticipate opening the pilot for participants next week.";
+  const revised = "The pilot opens next week.";
+  await tool(request, "office_slide_add", { id, slides: [{ layout: "title", title: original }] });
+  await page.goto(`/#/file/${id}`);
+  await saved(page);
+  await page.getByRole("menubar").getByRole("menuitem", { name: "Slide", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Duplicate slide", exact: true }).click();
+  const read = () => tool(request, "office_slide_read", { id });
+  await expect.poll(async () => (await read()).slides.length).toBe(2);
+  const active = (await read()).slides[1].id;
+  const side = await openPanel(page);
+  await script([
+    { toolCalls: [{ name: "office_slide_read", arguments: { id } }] },
+    { toolCalls: [{ name: "office_slide_change", arguments: { id, change: "set_title", slide: active, text: revised } }] },
+    { text: revised },
+  ]);
+  await composer(page).fill("Make the title on this slide shorter. Leave the other slide as it is.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.slide.change")).toContainText("Done");
+  await expect(side.locator(".cp-text")).toHaveText(revised);
+  const { first, context } = await officeModelContext();
+  expect(context.selection).toEqual({ slide: active });
+  expect(JSON.stringify(first.messages)).not.toContain(original);
+  const result = (await read()).slides;
+  expect(result[0].elements).toEqual(expect.arrayContaining([expect.objectContaining({ text: original })]));
+  expect(result[1].elements).toEqual(expect.arrayContaining([expect.objectContaining({ text: revised })]));
+});
 
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {
   const sheet = await budget(request, page);

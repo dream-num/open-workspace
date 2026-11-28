@@ -95,7 +95,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
       accessKeyId: process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID ?? "workspace",
       secretAccessKey: process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY ?? "workspace-test-only",
     } });
-    const objects = { client, bucket, prefix: randomUUID() };
+    const objects = { client, bucket, prefix: `${process.env.CLOUD_S3_TEST_PREFIX ?? "office-tests"}/${randomUUID()}` };
     const owner = { userID: "ada" };
     const dbContext = { ...owner, customData: {}, request: {} };
     let db = await openWorkspaceDatabase(kind, options);

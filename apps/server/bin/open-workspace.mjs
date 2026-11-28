@@ -57,8 +57,9 @@ if (command === "start" || command.startsWith("--")) {
     // The local mail test, where `add mail --test` set it up, runs beside the server and is given to it as settings.
     await startMailTest(process.env.WORKSPACE_DATA, process.env);
     let lan;
-    if (values["lan-https"]) {
-      const { readConfig } = await import("../runtime/platform/server-core/src/config.js");
+    const { readConfig, serviceLanHttps } = await import("../runtime/platform/server-core/src/config.js");
+    const serviceHttps = values.service && serviceLanHttps(process.env, settings);
+    if (values["lan-https"] || serviceHttps) {
       const { prepareLanListener } = await import("../runtime/apps/api/src/lan-https.js");
       lan = await prepareLanListener(readConfig(), configuredUrl);
       process.env.WORKSPACE_URL = lan.origin;

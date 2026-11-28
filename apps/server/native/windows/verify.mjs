@@ -31,12 +31,15 @@ let installNumber = 0;
 async function msi(option, path, succeeds = true) {
   const log = join(work, "msi-" + ++installNumber + ".log");
   const out = spawnSync(join(system, "msiexec.exe"), [option, path, "/qn", "/norestart", "/l*v", log], { windowsHide: true, timeout: 270_000 });
-  if (out.error || ((out.status === 0) !== succeeds)) {
+  // With /norestart Windows Installer may finish successfully and request a later restart.
+  const completed = out.status === 0 || out.status === 3010;
+  if (out.error || completed !== succeeds) {
     // MSI writes verbose logs in UTF-16LE. Keep diagnostics, excluding property dumps or application output.
     const lines = (await readFile(log, "utf16le").catch(() => "")).split(/\r?\n/u);
     const selected = lines.filter(line => /(?:Error:|Error [0-9]{3,}|returned actual error code|Return value 3|Exception|failed \()/iu.test(line));
     throw new Error("Windows Installer " + option + " returned " + (out.error?.code ?? out.status) + ". " + safe(selected.slice(-18).join("\n")));
   }
+  if (out.status === 3010) console.info("Windows Installer completed " + option + " and requested a restart.");
 }
 async function running() {
   const state = query();

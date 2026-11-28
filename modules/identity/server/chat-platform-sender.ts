@@ -38,6 +38,12 @@ export function queuePlatformRequest(tasks: Tasks, as: ExecutionContext, id: str
   return tasks.enqueue(platformSendTask, { id, request, deliveryId }, as);
 }
 
+/** The header that carries the bearer: Authorization with the connector's scheme, or the header a platform that does
+ * not read Authorization names, with the bearer as it is (DingTalk's). */
+function presented(platform: ChatPlatformConnector, bearer: string): Record<string, string> {
+  return platform.bearerHeader === undefined ? { authorization: `${platform.authorizationScheme ?? "Bearer"} ${bearer}` } : { [platform.bearerHeader]: bearer };
+}
+
 interface QueuedIdentification {
   id: string;
   /** The mark of what requests were sent with when this was queued. It names references, never a secret. */
@@ -92,7 +98,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     }
     try {
       response = await transport({ method: request.method, url: request.url, body: request.body,
-        headers: { ...request.headers, authorization: `${platform.authorizationScheme ?? "Bearer"} ${bearer}` }, timeoutMs: ATTEMPT_TIMEOUT });
+        headers: { ...request.headers, ...presented(platform, bearer) }, timeoutMs: ATTEMPT_TIMEOUT });
       result = interpret(response);
     } catch {
       // A transport or parser error may contain the authorization header or the platform's raw response.
@@ -146,7 +152,7 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
     if (typeof bearer !== "string") throw new WorkspaceError(bearer.failed === "rate_limited" ? "rate_limited" : "unavailable", "The chat platform did not issue a bearer.");
     try {
       const { status, body } = await transport({ method: request.method, url: request.url, body: request.body,
-        headers: { ...request.headers, authorization: `${platform.authorizationScheme ?? "Bearer"} ${bearer}` }, timeoutMs: ATTEMPT_TIMEOUT });
+        headers: { ...request.headers, ...presented(platform, bearer) }, timeoutMs: ATTEMPT_TIMEOUT });
       return { status, body };
     } catch {
       // A transport error may contain the authorization header.
@@ -230,9 +236,12 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
       const bot = platform.bot(credentials);
       return bot ? { botUserId: bot } : { failed: "unknown" };
     }
-    const request = platform.identify();
+    // A call may name what the administrator entered and is no secret, such as DingTalk's robot code.
+    const named = Object.fromEntries(platform.credentials.filter(field => !field.secret && credentials[field.id] !== undefined)
+      .map(field => [field.id, credentials[field.id]]));
+    const request = platform.identify(named);
     if (request.kind === "unsupported") return request;
-    return transmit(platform, request, credentials, response => platform.identified(response));
+    return transmit(platform, request, credentials, response => platform.identified(response, request));
   }
 
   function stillIdentifying(row: StoredInstallation | undefined, input: QueuedIdentification): row is StoredInstallation {
@@ -266,6 +275,8 @@ export function chatPlatformSender(chat: ChatPlatformServices, transport: Guarde
    */
   async function member(row: StoredInstallation, mention: PlatformMention): Promise<boolean | PlatformFailure> {
     const platform = connector(row);
+    // A conversation that is the speaker's own by how it is addressed (DingTalk's direct one) has nothing to ask.
+    if (platform.ownConversation?.(mention) === true) return true;
     const request = platform.membership?.(mention);
     if (!request || request.kind !== "request" || !platform.member) return { failed: "unknown" };
     const credentials = await readCredentials(secrets, platform, row);

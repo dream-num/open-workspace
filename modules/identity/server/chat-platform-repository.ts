@@ -13,6 +13,9 @@ export interface StoredInstallation extends Omit<ChatInstallation, "installation
   installation: string;
   /** By the ids the platform's connector declares. */
   credentials: Record<string, StoredCredential>;
+  /** For a connector with `tenant`: the platform's organization the first verified delivery named, which every later
+   * one must name. It goes with the installation's id: another id is another app, still to be heard from. */
+  tenant?: string;
 }
 
 /**
@@ -94,7 +97,11 @@ export interface ChatPlatformRepository {
   /** Writes the row while its holder still holds the connection under the same fence; answers whether it did. */
   setConnection(row: StoredConnection): Promise<boolean>;
   claim(row: StoredChatDelivery): Promise<boolean>;
+  /** Takes a signature that covers its time and not the body (DingTalk's) for the first delivery that carries it, by
+   * its hash. False when the installation took it already. Kept and purged with the deliveries. */
+  takeSignature(installationId: string, signatureHash: string, receivedAt: number): Promise<boolean>;
   delivery(installationId: string, deliveryId: string): Promise<StoredChatDelivery | undefined>;
+  /** The organizations with kept deliveries or taken signatures, which `purge` removes once they are old. */
   workspacesWithDeliveries(): Promise<string[]>;
   purge(workspace: string, before: number): Promise<void>;
   atomically<T>(change: (store: ChatPlatformRepository) => Promise<T>): Promise<T>;

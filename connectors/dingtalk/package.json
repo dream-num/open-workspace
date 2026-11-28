@@ -1,0 +1,19 @@
+{
+  "name": "@open-workspace/connector-dingtalk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DingTalk robot mentions signed by the app's secret, robot message requests and the app's configuration",
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./server.ts",
+    "./testing": "./fixtures.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*",
+    "@open-workspace/server-core": "workspace:*"
+  },
+  "openWorkspace": {
+    "server": [{ "export": "dingtalk", "from": "./server", "feature": "identity", "display": { "name": "DingTalk", "translations": { "zh-CN": { "name": "钉钉" } } }, "order": 35 }]
+  }
+}

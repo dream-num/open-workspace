@@ -83,7 +83,7 @@ A message with `chat_type` `p2p` is written to the bot and needs no mention. In 
 
 ## Requests to send
 
-Every address is under the platform's host: `https://open.feishu.cn` or `https://open.larksuite.com`.
+Every address is under the platform's host: `https://open.feishu.cn` or `https://open.larksuite.com`, which the connector declares as its `origin`; identity's sender refuses a request to any other before it asks for or adds the tenant access token.
 
 **The bearer.** `authorize(credentials)` builds `POST /open-apis/auth/v3/tenant_access_token/internal` with `app_id` and `app_secret` in its body, from the credentials `appId` and `appSecret`. It is the only request with a secret in it, it presents no bearer, and its type has no place for one. `authorized` returns `tenant_access_token` and `expire`, which is in seconds. Feishu answers the same bearer until it has less than thirty minutes left. Every other request declares `authorization: "bearer"` and carries no credential; the caller adds the bearer when it sends.
 

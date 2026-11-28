@@ -36,7 +36,7 @@ export interface ChatPlatformServices {
 }
 
 function checkManualId(connector: ChatPlatformConnector, botUserId?: string) {
-  if (botUserId !== undefined && (connector.bot !== undefined || connector.identify().kind !== "unsupported")) {
+  if (botUserId !== undefined && (connector.supports.identify || connector.bot !== undefined)) {
     throw new WorkspaceError("invalid_input", "This platform identifies the bot from its credentials.");
   }
 }
@@ -155,6 +155,7 @@ export function installationCapabilities(chat: ChatPlatformServices & { sender: 
           // Another app is another destination: its first verified request is still to come.
           row.installation = named;
           row.verifiedAt = undefined;
+          row.tenant = undefined;
         }
         row.botUserId = revoked || retry ? undefined : botUserId ?? row.botUserId;
         for (const [id, value] of Object.entries(entered)) {

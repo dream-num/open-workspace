@@ -39,6 +39,8 @@ for (const platform of ["feishu", "lark"] as const) {
       { id: "verificationToken", secret: true }, { id: "encryptKey", secret: true }]);
     assert.deepEqual(connector.sendsWith, ["appId", "appSecret"]);
     assert.equal(connector.installationFrom, "appId");
+    assert.deepEqual(connector.origins, [feishuHosts[platform]]);
+    assert.equal(connector.exchangeOrigin, feishuHosts[platform]);
     assert.deepEqual(connector.supports, { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true });
     const identify = connector.identify();
     assert.equal(identify.kind, "request");

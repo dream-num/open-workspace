@@ -22,6 +22,12 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
     assert.equal(await repo.destination("test-chat", "test-team"), undefined);
     assert.equal((await repo.destination("test-chat", "test-public-id"))?.id, "first");
     await repo.update({ ...installation, credentials, updatedAt: 13 });
+    // The platform's organization a first verified post named is kept, and forgotten with the installation's id.
+    assert.equal((await repo.installation("default", "first"))?.tenant, undefined);
+    await repo.update({ ...installation, credentials, tenant: "test-tenant", updatedAt: 13 });
+    assert.equal((await repo.destination("test-chat", "test-team"))?.tenant, "test-tenant");
+    await repo.update({ ...installation, credentials, updatedAt: 13 });
+    assert.equal((await repo.installation("default", "first"))?.tenant, undefined);
     const row: StoredChatDelivery = { installationId: installation.id, deliveryId: "delivery", receivedAt: 100, state: "ignored", outcome: "from_a_bot" };
     assert.deepEqual((await Promise.all([repo.claim(row), repo.claim(row)])).sort(), [false, true]);
     assert.ok(await repo.create({ ...installation, id: "second", installation: "another-team" }));
@@ -35,6 +41,31 @@ export function chatPlatformRepositoryContract(engine: string, open: (t: TestCon
     await repo.remove("default", "second");
     assert.equal(await repo.delivery("second", "delivery"), undefined);
     await repo.purge("default", 101);
+    assert.deepEqual(await repo.workspacesWithDeliveries(), []);
+  });
+
+  test(`${engine}: a signature that covers its time alone is taken once per installation and purged with the deliveries`, async t => {
+    const repo = await open(t);
+    const installation: StoredInstallation = { id: "first", appName: "Test", installation: "test-robot", platform: "test-chat", workspace: "default",
+      state: "active", botUserId: "test-robot", credentials: {}, createdBy: "test-admin", createdAt: 10, updatedAt: 10 };
+    assert.ok(await repo.create(installation));
+    assert.ok(await repo.create({ ...installation, id: "second", installation: "another-robot" }));
+    const hash = "b".repeat(64);
+    assert.deepEqual((await Promise.all([repo.takeSignature("first", hash, 100), repo.takeSignature("first", hash, 100)])).sort(), [false, true]);
+    // Another installation has signatures of its own.
+    assert.ok(await repo.takeSignature("second", hash, 100));
+    await assert.rejects(repo.atomically(async store => { assert.ok(await store.takeSignature("first", "c".repeat(64), 100)); throw new Error("rollback"); }));
+    assert.ok(await repo.takeSignature("first", "c".repeat(64), 100));
+    // A signature alone keeps its organization in the purge.
+    assert.deepEqual(await repo.workspacesWithDeliveries(), ["default"]);
+    await repo.purge("elsewhere", 101);
+    await repo.purge("default", 100);
+    assert.equal(await repo.takeSignature("first", hash, 150), false);
+    await repo.purge("default", 101);
+    assert.deepEqual(await repo.workspacesWithDeliveries(), []);
+    assert.ok(await repo.takeSignature("first", hash, 200));
+    await repo.remove("default", "first");
+    await repo.purge("default", 201);
     assert.deepEqual(await repo.workspacesWithDeliveries(), []);
   });
 

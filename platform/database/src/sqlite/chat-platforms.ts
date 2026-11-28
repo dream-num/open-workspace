@@ -1,20 +1,23 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, updateValues,
-  type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
+import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
+  updateValues, type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepository {
   const list = database.prepare("SELECT * FROM chat_platform_installations WHERE workspace_id = ? ORDER BY platform, installation");
   const one = database.prepare("SELECT * FROM chat_platform_installations WHERE workspace_id = ? AND id = ?");
   const dest = database.prepare("SELECT * FROM chat_platform_installations WHERE platform = ? AND installation = ?");
-  const create = database.prepare("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (platform, installation) DO NOTHING");
-  const update = database.prepare("UPDATE chat_platform_installations SET installation = ?, bot_user_id = ?, credentials = ?, state = ?, updated_at = ?, verified_at = ?, reason = ?, revoked_at = ? WHERE workspace_id = ? AND id = ?");
+  const create = database.prepare("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (platform, installation) DO NOTHING");
+  const update = database.prepare("UPDATE chat_platform_installations SET installation = ?, bot_user_id = ?, credentials = ?, state = ?, updated_at = ?, verified_at = ?, reason = ?, revoked_at = ?, tenant = ? WHERE workspace_id = ? AND id = ?");
   const remove = database.prepare("DELETE FROM chat_platform_installations WHERE workspace_id = ? AND id = ?");
   const claim = database.prepare("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, delivery_id) DO NOTHING");
   const delivery = database.prepare("SELECT * FROM chat_platform_deliveries WHERE installation_id = ? AND delivery_id = ?");
-  const orgs = database.prepare("SELECT DISTINCT i.workspace_id FROM chat_platform_installations i JOIN chat_platform_deliveries d ON d.installation_id = i.id");
+  const signatures = signatureStatements(() => "?");
+  const takeSignature = database.prepare(signatures.take);
+  const orgs = database.prepare(signatures.organizations);
   const purge = database.prepare("DELETE FROM chat_platform_deliveries WHERE received_at < ? AND installation_id IN (SELECT id FROM chat_platform_installations WHERE workspace_id = ?)");
+  const purgeSignatures = database.prepare(signatures.purge);
   const connection = database.prepare("SELECT * FROM chat_platform_connections WHERE installation_id = ?");
   const holdConnection = database.prepare(holdConnectionStatement(() => "?"));
   const setConnection = database.prepare(setConnectionStatement(() => "?"));
@@ -72,11 +75,15 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
     },
     setConnection: row => setConnection.run(...setConnectionValues(row)).changes === 1,
     claim: row => claim.run(...deliveryValues(row)).changes === 1,
+    takeSignature: (installation, hash, at) => takeSignature.run(installation, hash, at).changes === 1,
     delivery(installation, id) {
       const row = delivery.get(installation, id) as DeliveryRow | undefined;
       return row && deliveryRow(row);
     },
     workspacesWithDeliveries: () => (orgs.all() as { workspace_id: string }[]).map(row => row.workspace_id),
-    purge: (workspace, before) => void purge.run(before, workspace),
+    purge(workspace, before) {
+      purge.run(before, workspace);
+      purgeSignatures.run(before, workspace);
+    },
   });
 }

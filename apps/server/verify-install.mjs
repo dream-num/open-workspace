@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 
 const executable = process.argv[2] && resolve(process.argv[2]);
 const data = await mkdtemp(join(tmpdir(), "workspace-install-"));
@@ -102,6 +103,15 @@ async function invoke(name, body) {
 
 let stop;
 try {
+  // A fresh OIDC installation can name one administrator using just the installed package.
+  const bootstrap = join(data, "oidc-bootstrap");
+  const admin = (email) => promisify(execFile)(executable ? process.execPath : "npx",
+    [...(executable ? [executable] : ["--yes", "@open-workspace/server"]), "admin", "first", email, "--data", bootstrap], {
+      cwd: data, env: { ...process.env, WORKSPACE_AUTH: "oidc", WORKSPACE_DATABASE: "sqlite", WORKSPACE_DATABASE_URL: "" },
+    });
+  assert.match((await admin("first@example.com")).stdout, /verified by the provider/);
+  await assert.rejects(admin("second@example.com"), error => /has an administrator already/.test(error.stderr));
+
   stop = await start();
   for (const entry of ["", "picker", "editor"]) {
     const page = await fetch(address + (entry ? "/embed/" + entry + "/" : "/"));

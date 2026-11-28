@@ -11,6 +11,8 @@ npm install --global ./open-workspace-server-*.tgz
 open-workspace start
 ```
 
+With company sign-in, name the first administrator on the server machine with `open-workspace admin first ada@example.com --data ./workspace-data`. Use the same deployment settings and data directory when starting the server. The verified address can claim the role once. See [accounts](../../docs/guides/accounts.md).
+
 To build from source, use the package manager pinned in the root manifest:
 
 ```sh

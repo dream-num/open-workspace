@@ -437,6 +437,7 @@ export default function WebMail({ app, route }: AppPageProps) {
 
   useEffect(() => {
     if (!address || !place.message || !mailboxes) { setThread(undefined); return; }
+    setListProblem("");
     void answers.ask("thread", address, () => mailApi.thread(address, place.message!)).then((answer) => {
       if (!answer) return;
       setThread(answer.value);

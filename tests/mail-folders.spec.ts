@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
  * Web Mail's folders, labels and drafts (E2's second part; MAIL-023), against the JMAP stand-in of tests/support,
@@ -25,7 +25,7 @@ async function startStandIn() {
   standIn = child;
   return /(http:\/\/\S+)/.exec(line)![1];
 }
-async function setting(page: Page, key: string, value: unknown) {
+async function setting(page: Page, key: string, value?: unknown) {
   const settings = await call<{ key: string; own?: { version: number } }[]>(page, "admin.setting.list", { scope: "organization" });
   await call(page, "admin.setting.change", { key, value, expectedVersion: settings.find((entry) => entry.key === key)?.own?.version ?? 0 });
 }
@@ -34,17 +34,24 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;
+  let inFixtureOrganization = false;
   const createdBindings: { user: string; address: string }[] = [];
   try {
+    const organization = await call<{ id: string }>(hedy, "organization.organization.create", { name: "Mail folder acceptance" });
+    await workIn(hedy, organization.id);
+    inFixtureOrganization = true;
+    for (const [page, email] of [[ada, "ada@example.com"], [grace, "grace@example.com"]] as const) {
+      const invitation = await call<{ id: string }>(hedy, "organization.invitation.create", { email, role: "member" });
+      expect((await page.request.post(api("invitations/" + invitation.id))).ok()).toBe(true);
+      await workIn(page, organization.id);
+    }
     const address = await startStandIn();
     await setting(hedy, "mail.stalwart.mode", "test");
     await setting(hedy, "mail.stalwart.url", address);
     await setting(hedy, "mail.stalwart.secret", SECRET);
     const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
     const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
-    const { bindings } = await call<{ bindings: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get");
     for (const binding of [{ user: idOf("Ada Lovelace"), address: ALICE }, { user: idOf("Grace Hopper"), address: BOB }]) {
-      if (bindings.some(existing => existing.user === binding.user && existing.address === binding.address)) continue;
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: true });
       createdBindings.push(binding);
     }
@@ -75,7 +82,12 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await expect(folders.getByLabel("1 unread")).toBeVisible();
 
     // A label made from the conversation's Labels menu is put on it and listed in the navigation.
-    await list.getByRole("link", { name: /Quarterly numbers/ }).click();
+    const conversation = await list.getByRole("link", { name: /Quarterly numbers/ }).getAttribute("href");
+    expect(conversation).toBeTruthy();
+    // A denied mailbox must not leave its error on an authorized, directly opened conversation.
+    await ada.evaluate(mailbox => { location.hash = "#/mail/" + encodeURIComponent(mailbox) + "/inbox"; }, BOB);
+    await expect(ada.getByRole("alert")).toBeVisible();
+    await ada.evaluate(route => { location.hash = route; }, conversation!);
     await expect(ada.getByRole("heading", { name: "Quarterly numbers", level: 2 })).toBeVisible();
     await ada.getByRole("button", { name: "Labels" }).click();
     await ada.getByRole("menu", { name: "Label as:" }).getByRole("menuitem", { name: "Create new label" }).click();
@@ -151,7 +163,11 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     for (const binding of createdBindings) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
-    await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);
+    if (inFixtureOrganization) {
+      for (const key of ["mail.stalwart.mode", "mail.stalwart.url", "mail.stalwart.secret"]) {
+        await setting(hedy, key).catch(() => undefined);
+      }
+    }
     await closeAccounts(accounts);
   }
 });

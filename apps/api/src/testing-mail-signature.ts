@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
 import { kindGrant, type accountsServer, type Headers } from "./testing.ts";
 
+interface SignatureAnswer { state: string; text: string }
 export async function qualifySignature(server: Awaited<ReturnType<typeof accountsServer>>, owner: Headers, other: Headers, mailbox: string, recipient: string,
   inbox?: (subject: string, text: string) => Promise<void>) {
   const { capability, mcp, app, confirm } = server;
@@ -15,7 +15,7 @@ export async function qualifySignature(server: Awaited<ReturnType<typeof account
   assert.equal((await read(elsewhere.headers)).status, 403);
   const before = await read(delegated.headers);
   assert.equal(before.status, 200);
-  const original = before.body as SenderSignature;
+  const original = before.body as SignatureAnswer;
   const change = { mailbox, expectedState: original.state, text: "-- \nBob from Suite" };
   assert.equal((await capability("mail.signature.update", change, limited.headers)).status, 403);
   assert.equal((await capability("mail.signature.update", { ...change, text: "\u00e9".repeat(1024) }, owner)).status, 400);
@@ -27,7 +27,7 @@ export async function qualifySignature(server: Awaited<ReturnType<typeof account
     result = await update();
   }
   assert.ok(!result.isError, result.content[0]?.text);
-  const saved = JSON.parse(result.content[0].text) as SenderSignature;
+  const saved = JSON.parse(result.content[0].text) as SignatureAnswer;
   assert.equal(saved.text, change.text);
   assert.notEqual(saved.state, original.state);
   assert.equal((await capability("mail.signature.update", { ...change, text: "Stale" }, owner)).status, 409);

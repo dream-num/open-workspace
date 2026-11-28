@@ -470,9 +470,9 @@ export function accounts(config: Config, repository: AccountsRepository, members
   }
 
   /** Starts a session for someone who signed in: answers its cookie and the id it is kept under. */
-  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE) {
+  async function startSession(userId: string, now: number, lifetime = SESSION_LIFE, store = repository) {
     const token = randomBytes(32).toString("base64url");
-    await repository.putSession(sessionId(token), userId, now, now + lifetime);
+    await store.putSession(sessionId(token), userId, now, now + lifetime);
     return { cookie: cookie(sessionCookie, token, { seconds: lifetime / 1000, secure }), id: sessionId(token) };
   }
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
@@ -502,7 +502,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
       if (!holder) return undefined;
       const { principal } = await principalOf(holder);
       // A set-up session makes the administrator and nothing else: the pipeline and every route hold it to that (FR1).
-      if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE } });
+      if (await selfKept?.setupSession(holder)) return Object.assign(principal, { [principalSetup]: { workspace: principal.workspace?.id ?? DEFAULT_WORKSPACE, sessionId: sessionId(holder.token) } });
       // A session's request may carry a proof by one of its person's browser keys; a program's never does.
       const browser = request && browserSide ? await browserSide.browserOf(request, holder.user.id) : undefined;
       return browser ? { ...principal, [principalBrowser]: browser } : principal;

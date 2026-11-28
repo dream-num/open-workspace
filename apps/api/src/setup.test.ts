@@ -325,7 +325,10 @@ for (const engine of engines) {
       assert.equal((await server.begin(second!)).status, 404);
       await server.ok("identity.setup.administrator", { name: "Ada Lovelace", email: "ada@example.com", organization: "Analytical Engines" }, two);
       assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, one)).status, 401, "the earlier session is no one");
-      assert.equal((await server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, two)).status, 200);
+      // Two submissions from the same form enroll the first credential once.
+      const enroll = () => server.call("PUT", accountRoutes.setPassword, { password: PASSWORD }, two);
+      const both = await Promise.all([enroll(), enroll()]);
+      assert.deepEqual(both.map((response) => response.status).sort(), [200, 403]);
       // Once the account has its way in, the set-up's session changes it no more: that needs a fresh sign-in.
       const again = await server.call("PUT", accountRoutes.setPassword, { password: "another lantern orchard river", current: PASSWORD }, two);
       assert.equal(again.status, 403, JSON.stringify(again.body));

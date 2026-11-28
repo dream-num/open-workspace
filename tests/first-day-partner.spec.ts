@@ -82,6 +82,7 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     await expect(page).toHaveURL(address);
     await expect(page.locator("canvas:visible").first()).toBeVisible();
     const present = partner.getByRole("button", { name: "People in this file (1)" });
+    await expect(present).toBeVisible({ timeout: 15_000 });
     await present.click();
     await expect(partner.getByRole("list", { name: "Other people in this file" }).getByText("Ada Lovelace", { exact: true })).toBeVisible();
     const alsoHere = page.getByRole("button", { name: "People in this file (1)" });

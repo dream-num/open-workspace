@@ -86,6 +86,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const sheet = await ok("office.sheet.read", { id: first.checklist });
     assert.deepEqual(sheet.values.map(([title]: string[]) => title), ["Setup step", ...pending.map(step => step.title)]);
     assert.equal((await ok("drive.file.list", {})).length, 3);
+    await ok("drive.file.update", { id: first.guide, name: "My onboarding notes" });
+    assert.deepEqual(await ok("drive.samples.get", {}), first);
+    assert.deepEqual(await ok("drive.samples.ensure", {}), first);
     const theirSet = await server.mcp("tools/call", { name: "drive_samples_get", arguments: {} }, member);
     assert.deepEqual(JSON.parse(theirSet.body.result.content[0].text), { state: "new" });
     assert.notEqual((await server.capability("office.doc.read", { id: first.guide }, member)).status, 200);

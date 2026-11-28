@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createServer, type AddressInfo } from "node:net";
+import { captureSmtp, mailText, type ReceivedMail } from "./testing-smtp.ts";
 import { after, before, test, type TestContext } from "node:test";
 import type { MailSenderView, NoticeView, NotificationPage } from "@open-workspace/core/notification";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
@@ -21,40 +21,10 @@ import { accountsServer, type Headers } from "./testing.ts";
  *   sent without the bell reaches no list. Each is a declared event and in the audit log; members cannot send one.
  */
 
-interface Received { from: string; to: string; data: string }
-const received: Received[] = [];
-let relayPort = 0;
-const relay = createServer((socket) => {
-  let buffer = "";
-  let from = "";
-  let to = "";
-  let data: string[] | undefined;
-  const say = (line: string) => socket.write(`${line}\r\n`);
-  say("220 relay ready");
-  socket.on("error", () => undefined);
-  socket.on("data", (chunk) => {
-    buffer += chunk.toString("latin1");
-    let end: number;
-    while ((end = buffer.indexOf("\r\n")) >= 0) {
-      const line = buffer.slice(0, end);
-      buffer = buffer.slice(end + 2);
-      if (data) {
-        if (line === ".") { received.push({ from, to, data: data.join("\r\n") }); data = undefined; say("250 queued"); } else data.push(line);
-        continue;
-      }
-      const verb = line.split(" ")[0].toUpperCase();
-      if (verb === "EHLO") socket.write("250-relay\r\n250 AUTH PLAIN\r\n");
-      else if (verb === "AUTH") say(Buffer.from(line.split(" ")[2] ?? "", "base64").toString("utf8") === "\u0000relay@acme.test\u0000app-password" ? "235 ok" : "535 no");
-      else if (verb === "MAIL") { from = /<([^>]*)>/.exec(line)?.[1] ?? ""; say("250 ok"); }
-      else if (verb === "RCPT") { to = /<([^>]*)>/.exec(line)?.[1] ?? ""; say(to.endsWith("@refused.test") ? "550 5.1.1 no such user" : "250 ok"); }
-      else if (verb === "DATA") { data = []; say("354 go on"); }
-      else if (verb === "QUIT") { say("221 bye"); socket.end(); }
-      else say("502 unknown");
-    }
-  });
-});
-before(() => new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", () => { relayPort = (relay.address() as AddressInfo).port; resolve(); })));
-after(() => relay.close());
+const received: ReceivedMail[] = [];
+let relay: Awaited<ReturnType<typeof captureSmtp>>;
+before(async () => { relay = await captureSmtp(received); });
+after(() => relay?.close());
 
 async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
   const end = Date.now() + timeout;
@@ -65,7 +35,6 @@ async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean,
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-const textOf = (data: string) => Buffer.from((data.split("Content-Transfer-Encoding: base64\r\n\r\n")[1] ?? "").split("\r\n--")[0].replace(/\r\n/g, ""), "base64").toString("utf8");
 
 async function workspace(context: TestContext, database: "sqlite" | "postgres", extraModules: string[] = [], hook?: (mail: OutboundMail) => void) {
   received.length = 0;
@@ -153,7 +122,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   await verify("acme.test", 1000);
   await set("outbound.route", "smtp");
   await set("outbound.smtp.host", "127.0.0.1");
-  await set("outbound.smtp.port", relayPort);
+  await set("outbound.smtp.port", relay.port);
   await set("outbound.smtp.security", "none");
   const meetingsMade = async () => (await store.work.outbox.list({ workspace: "default", type: "meet.meeting.created", limit: 50 })).length;
   const createdEvents = async () => (await store.work.outbox.list({ workspace: "default", type: "calendar.event.created", limit: 50 })).length;
@@ -181,7 +150,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   const actual = await until(() => received.filter(m => m.to.startsWith("guest")), messages => messages.length > 0);
   assert.deepEqual(actual.map(m => [m.from, m.to]), [["no-reply@acme.test", guest.email]]);
   assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [1, 1, 1]);
-  const text = textOf(actual[0].data), code = /#\/meet\/([a-z]{3}-[a-z]{4}-[a-z]{3})/.exec(text)?.[1];
+  const text = mailText(actual[0].data), code = /#\/meet\/([a-z]{3}-[a-z]{4}-[a-z]{3})/.exec(text)?.[1];
   assert.ok(code, text);
   assert.match(text, /#\/bookings\/manage\/[A-Za-z0-9_-]{43}/);
   const { meeting } = await ok<{ meeting: { id: string; host: { id: string }; start: number } }>("meet.meeting.get", { code }, hedy);
@@ -199,7 +168,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   const second = { ...guest, requestId: randomUUID(), email: "other@example.test", start: `${date}T10:30:00Z` };
   assert.equal((await reserve(pages[0], second)).status, 200);
   const another = await until(() => received.find(mail => mail.to === second.email), mail => Boolean(mail));
-  const otherToken = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(textOf(another!.data))![1];
+  const otherToken = /#\/bookings\/manage\/([A-Za-z0-9_-]{43})/.exec(mailText(another!.data))![1];
   assert.notEqual(token, otherToken);
   assert.equal((await manage("cancel", "x".repeat(43))).status, 404);
   assert.equal((await manage("cancel", token)).body.cancelled, true);
@@ -233,7 +202,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   await verify("acme.example", 2_000);
   await set("outbound.route", "smtp");
   await set("outbound.smtp.host", "127.0.0.1");
-  await set("outbound.smtp.port", relayPort);
+  await set("outbound.smtp.port", relay.port);
   await set("outbound.smtp.security", "none");
   await set("outbound.smtp.user", "relay@acme.test");
   await set("outbound.smtp.password", "app-password");
@@ -247,7 +216,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   await ok("organization.invitation.create", { email: "newcomer@example.com" }, hedy);
   const [invited] = await until(() => received, (mail) => mail.length >= 1);
   assert.deepEqual([invited.from, invited.to], ["no-reply@acme.test", "newcomer@example.com"]);
-  assert.match(textOf(invited.data), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
+  assert.match(mailText(invited.data), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
   assert.match(invited.data, /^From: ".+" <no-reply@acme\.test>$/m);
 
   // Over MCP, once the organization opens administration to apps: the state, and a test to an address that is refused.
@@ -261,7 +230,7 @@ test(database + ": the workspace's own mail leaves only as the organization chos
   assert.match(failing.value.lastFailure!.reason, /550 5\.1\.1 no such user/);
   // A test that reaches the relay makes it ready again.
   await ok("outbound.message.test", { to: "hedy@example.com" }, hedy);
-  const isTest = (entry: Received) => entry.to === "hedy@example.com" && /^Subject: Test message from /m.test(entry.data);
+  const isTest = (entry: ReceivedMail) => entry.to === "hedy@example.com" && /^Subject: Test message from /m.test(entry.data);
   assert.ok((await until(() => received, (mail) => mail.some(isTest))).some(isTest));
   await until(() => ok<MailSenderView>("outbound.sender.get", {}, hedy), (answer) => answer.state === "ready" && answer.lastSent !== undefined);
 

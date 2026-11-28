@@ -124,17 +124,19 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
 for (const database of ["sqlite", "postgres"] as const) {
 test(database + ": racing anonymous booking pages commit one real meeting, private event and SMTP confirmation per slot", async t => {
   let refuseQueue = false, holdRoute = false;
-  const preparing = Promise.withResolvers<void>(), proceed = Promise.withResolvers<void>();
+  let reached!: () => void, release!: () => void;
+  const preparing = new Promise<void>(resolve => { reached = resolve; });
+  const released = new Promise<void>(resolve => { release = resolve; });
   const { call, ok, hedy, set, verify, database: store } = await workspace(t, database, ["calendar", "todos", "rtc", "meet"], port => {
     const prepare = port.prepare!.bind(port);
-    t.mock.method(port, "prepare", async (workspace: string) => {
+    port.prepare = async workspace => {
       const queue = await prepare(workspace);
-      if (holdRoute) { holdRoute = false; preparing.resolve(); await proceed.promise; }
+      if (holdRoute) { holdRoute = false; reached(); await released; }
       return async (message: Parameters<typeof queue>[0]) => {
         if (refuseQueue) throw new Error("The queue could not accept the message");
         await queue(message);
       };
-    });
+    };
   });
   const date = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10), weekday = new Date(`${date}T12:00:00Z`).getUTCDay() || 7;
   const calendar = "primary:hedy";
@@ -159,9 +161,9 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
   holdRoute = true;
   const held = reserve(pages[0], requests[0]);
   try {
-    await preparing.promise;
+    await preparing;
     await ok("workspace.module.turn", { module: "calendar", on: false }, hedy);
-  } finally { proceed.resolve(); }
+  } finally { release(); }
   assert.equal((await held).status, 404);
   await ok("workspace.module.turn", { module: "calendar", on: true }, hedy);
   assert.deepEqual([await meetingsMade(), await createdEvents(), (await deliveries()).length], [0, 0, 0]);

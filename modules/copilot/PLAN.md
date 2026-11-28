@@ -81,6 +81,14 @@ Needs: C1, W4, W5, W6, W16. Decisions [0032](../../docs/decisions/0032-workspace
 
 Left for WA2: the activity list, which will show what the gate refused with its rule (today the run's steps and the audit do), proposals that outlive a run, the stop, the budget and proactive runs, which read `copilot.agentProactive`.
 
+## FR3: First-hour help
+
+SET-024 / SUT-09. During the first hour after a person's agent is created, the first eligible personal Drive upload can prompt one offer to star that exact file. The person must have opted in before the upload. Their active membership, effective rules, model availability, budget and current working time allow the offer. A configured business calendar includes its holidays and exceptions. Drive supplies only the acting person's visible file metadata. The uploaded bytes never reach a model.
+
+The offer appears in Requests and its source in My agents. Approval uses the ordinary Drive operation and the original confirmation. Changes to ownership, placement or authorization can stop it. Declining makes no file and changes no star. The task remembers its published request across worker interruption and does not renew the offer after the hour ends. A person with no eligible upload, no personal opt-in or no available autonomous model receives no upload proposal. Further first-day help based on other genuine work remains open in FR3.
+
+Coverage: `server/work.test.ts` checks time, consent and recovery around request publication. `apps/api/src/agent-work.test.ts` checks the HTTP and MCP views on SQLite and PostgreSQL, concurrent uploads, approval, decline and transfer. `tests/first-hour.spec.ts` follows a real browser upload and its proposal.
+
 ## WA2: Proactive runs
 
 Needs: WA1, W14, A2, A6, K2, G4. Decisions [0032](../../docs/decisions/0032-workspace-agent.md), [0033](../../docs/decisions/0033-flows-and-the-agent.md).

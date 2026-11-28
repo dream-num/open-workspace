@@ -1,6 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+
+/** The live renderer shrinks to a mark as it changes state. Measure the opaque drawing in CSS pixels. */
+async function livePainting(canvas: Locator) {
+  return canvas.evaluate(element => {
+    const face = element as HTMLCanvasElement;
+    const pixels = face.getContext("2d")!.getImageData(0, 0, face.width, face.height).data;
+    const ratio = face.getBoundingClientRect().width / face.width;
+    let count = 0;
+    let mark = 0;
+    for (let offset = 3; offset < pixels.length; offset += 4) {
+      if (pixels[offset] < 128) continue;
+      count++;
+      mark += offset * pixels[offset];
+    }
+    return { area: Math.round(count * ratio * ratio), mark };
+  });
+}
 
 test("SUT-05: the administrator introduces, renames and confirms their agent in three exchanges", async ({ page }) => {
   test.setTimeout(120_000);
@@ -36,7 +53,9 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: greeting, delayMs: 200 },
         { toolCalls: [{ name: "give_answer", arguments: { name: "Acorn", persona: "calm" } }] },
-        { text: "Would you like Acorn with a calm character?" }, { text: "I'm Acorn. I'll take it one step at a time." }] }) });
+        { text: "Would you like Acorn with a calm character?" },
+        { toolCalls: [{ name: "organization_group_save", arguments: { name: "Onboarding" } }] },
+        { text: "Onboarding is ready." }, { text: "I'm Acorn. I'll take it one step at a time." }] }) });
     const face = page.getByRole("img", { name: /Ada.*agent/ });
     await greet.click();
     await expect(face).toHaveAttribute("data-state", "thinking");
@@ -47,6 +66,29 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     const confirm = page.getByRole("button", { name: "Use Acorn · Calm" });
     await expect(confirm).toBeEnabled();
     expect((await read("copilot.agent.get")).version).toBe(initial.version);
+    await page.getByRole("tab", { name: "Ask the agent" }).click();
+    const help = page.getByRole("tabpanel", { name: "Ask the agent" });
+    const other = help.getByRole("textbox", { name: "Ask Copilot" });
+    await other.fill("Create an Onboarding group.");
+    await other.press("Enter");
+    const ask = help.getByRole("alertdialog");
+    await expect(ask).toContainText("Onboarding");
+    await ask.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(help.getByText("Onboarding is ready.")).toBeVisible();
+    expect((await read("organization.group.list")).map((group: { name: string }) => group.name)).toContain("Onboarding");
+    await page.getByRole("tab", { name: "Steps", exact: true }).click();
+    await expect(confirm).toBeEnabled();
+    await expect(page.getByText(greeting)).toBeVisible();
+    expect((await read("copilot.agent.get")).version).toBe(initial.version);
+
+    const canvas = face.locator("canvas");
+    await expect(face).toHaveAttribute("data-state", "idle");
+    await face.scrollIntoViewIfNeeded();
+    await expect.poll(async () => (await livePainting(canvas)).area).toBeGreaterThan(600);
+    const before = await livePainting(canvas);
+    await expect.poll(async () => (await livePainting(canvas)).mark).not.toBe(before.mark);
+    const painting = await livePainting(canvas);
+    await test.info().attach("identity-live-face", { body: JSON.stringify({ before, painting }), contentType: "application/json" });
     const intro = page.getByRole("region", { name: "Meet your agent in conversation" });
     const desktopWidth = Math.round((await intro.boundingBox())!.width);
     await test.info().attach("first-run-identity-wide", { body: await page.locator(".setup-step").screenshot(), contentType: "image/png" });

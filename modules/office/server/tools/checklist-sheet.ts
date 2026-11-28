@@ -6,6 +6,7 @@ import { MOST_ROWS, type Workbook } from "./sheets.ts";
 
 const marker = "openWorkspaceFirstDayChecklist";
 const width = checklistHeaders.length;
+const maxOccupiedRowsToProbe = 16;
 
 /** Only creation enrolls a workbook, worksheet and native range. Renaming any of them preserves their ids. */
 export async function initializeChecklist(api: FUniver, workbook: Workbook, rows: string[][]) {
@@ -20,7 +21,10 @@ export async function initializeChecklist(api: FUniver, workbook: Workbook, rows
   await updateChecklist(api, workbook, rows);
 }
 
-/** Reconcile only enrolled cells. If someone's notes occupy the next row, leave them in place and use the next free row. */
+/**
+ * Reconcile only enrolled cells. False can mean the content already matched, or that a missing/ambiguous
+ * binding or a full worksheet suspended refresh. In either case there are no mutations to publish.
+ */
 export async function updateChecklist(api: FUniver, workbook: Workbook, rows: string[][]): Promise<boolean> {
   const target = workbook.getCustomMetadata()?.[marker];
   if (!target || target.book !== workbook.getId() || typeof target.sheet !== "string" || typeof target.name !== "string") return false;
@@ -48,6 +52,7 @@ export async function updateChecklist(api: FUniver, workbook: Workbook, rows: st
 
   const next = offsets.slice(0, wanted.length - 1);
   let offset = next.at(-1) ?? 0;
+  let occupied = 0;
   while (next.length < wanted.length - 1) {
     offset++;
     const row = header.getRow() + offset;
@@ -57,7 +62,22 @@ export async function updateChecklist(api: FUniver, workbook: Workbook, rows: st
       continue;
     }
     const candidate = at(offset);
-    if (!candidate.isPartOfMerge() && candidate.getCellDatas()[0].every(cell => !cell || !Object.keys(cell).length)) next.push(offset);
+    if (!candidate.isPartOfMerge() && candidate.getCellDatas()[0].every(cell => !cell || !Object.keys(cell).length)) {
+      next.push(offset);
+      continue;
+    }
+    if (++occupied < maxOccupiedRowsToProbe) continue;
+    // A merged or populated column can extend to the sheet limit. Append past actual data and overlapping merges
+    // in one step instead of probing each row. Other columns keep their contents and coordinates.
+    const bottom = sheet.getMergeData().reduce((last, merge) => {
+      const { startColumn, endColumn, endRow } = merge.getRange();
+      return startColumn <= header.getLastColumn() && endColumn >= header.getColumn() ? Math.max(last, endRow) : last;
+    }, sheet.getLastRow());
+    const remaining = wanted.length - 1 - next.length;
+    const first = Math.max(row, bottom) + 1;
+    if (first + remaining > MOST_ROWS) return false;
+    for (let index = 0; index < remaining; index++) next.push(first - header.getRow() + index);
+    break;
   }
 
   const required = header.getRow() + (next.at(-1) ?? 0) + 1;

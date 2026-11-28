@@ -20,7 +20,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await mkdir(directory, { recursive: true });
     const add = () => enrollLocalRecorder(config, directory, 3040);
     assert.equal(await localRecorderMembership(config, directory), undefined);
+    await assert.rejects(enrollLocalRecorder(config, directory, config.port), /different from the workspace API port/);
     await add();
+    await assert.rejects(localRecorderMembership({ ...config, port: 3040 }, directory), /API now uses the enrolled recorder port/);
     const original = readNodeFile(directory)!;
     assert.deepEqual(original.roles, ["recorder"]);
     assert.deepEqual(original.environment, {});

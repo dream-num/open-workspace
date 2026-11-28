@@ -136,6 +136,7 @@ async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Pr
 /** A recorder installed beside a one-machine workspace joins under a single-use, role-limited token. */
 export async function enrollLocalRecorder(config: Config, directory: string, port: number) {
   if (config.node) throw new Usage("For a cluster, join the recorder machine with open-workspace join.");
+  if (port === config.port) throw new Usage("Choose a recorder port different from the workspace API port.");
   const opened = await openCluster(config);
   const holder = randomUUID();
   const lock = "install:local-recorder";
@@ -187,6 +188,7 @@ export async function enrollLocalRecorder(config: Config, directory: string, por
 export async function localRecorderMembership(config: Config, directory: string) {
   const file = readNodeFile(directory);
   if (!file || config.node || config.worker === "only" || !config.roles.includes("api")) return undefined;
+  if (file.address === `127.0.0.1:${config.port}`) throw new Usage("The workspace API now uses the enrolled recorder port.");
   const certificate = new X509Certificate(file.certificate);
   if (!certificate.checkPrivateKey(createPrivateKey(file.privateKey))) throw new Usage("The local recorder certificate and key do not match.");
   const opened = await openCluster(config);

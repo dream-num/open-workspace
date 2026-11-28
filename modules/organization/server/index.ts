@@ -13,7 +13,7 @@ import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DIRECTORY, type AgentSource, type SharedPlaces } from "@open-workspace/server-core/directory";
-import { LOCAL_USER } from "@open-workspace/server-core/identity";
+import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { ACCOUNT_ADDRESSES, MEMBERSHIPS, type AccountAddresses, type Memberships } from "@open-workspace/server-core/memberships";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
@@ -244,6 +244,8 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
 /** The organization's capabilities: its profile, members, invitations, domains and groups. */
 export function organizationCapabilities(repository: OrganizationRepository, options: {
   verifyDomain?: (domain: string) => Promise<string[][]>; news?: MemberNews; groupRoleNews?: GroupRoleNews; organizationNews?: OrganizationNews;
+  /** Personal sign-in methods supplied by the active identity provider; accountless workspaces have one organization. */
+  hasAccounts?: () => boolean;
   /** The page's origin, for invitation links; without it no link is made. */
   page?: string;
   /** Mail the workspace sends, where it can: an invitation's link goes out by it. */
@@ -329,7 +331,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
       output: organizationSchema,
     }, async ({ name, owner }, context) => {
       check.deployment(context);
-      if (context.actor.id === LOCAL_USER) throw new WorkspaceError("unsupported", "A workspace without accounts has one organization. Turn accounts on to have more.");
+      if (!options.hasAccounts?.()) throw new WorkspaceError("unsupported", "A workspace without accounts has one organization. Turn accounts on to have more.");
       if (owner !== undefined && !EMAIL.test(owner.trim())) throw new WorkspaceError("invalid_input", "That is not an email address.");
       const now = Date.now();
       const organization = { id: randomUUID(), name: named(name), joinPolicy: "invitation" as const, createdAt: now };
@@ -604,7 +606,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
+    optional: [{ ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -691,6 +693,8 @@ export const organization: ServerModule = {
         },
       },
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail }), ...directory] };
+    // Identity can depend on memberships, so ask only after every module has started.
+    const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, hasAccounts }), ...directory] };
   },
 };

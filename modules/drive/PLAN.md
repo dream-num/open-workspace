@@ -80,7 +80,7 @@ Proves: an upload broken off at half goes on from there, in `server/uploads.test
 ## FR3: The first-day files
 
 - [x] Describe durable per-person sample ownership and the live checklist in the [Drive design](DESIGN.md#first-day-samples-fr3).
-- [ ] Settle the sample-set operations shared by the first-day page and programs, and exercise their contract.
+- [x] Specify the sample-set operations shared by the first-day page and programs, and validate caller-only requests and the possible result shapes.
 - [ ] Provision and withdraw the marked Docs guide and Sheets checklist without a model. Cover retries, ownership and removal on both databases.
 - [ ] Refresh the same sheet from the caller's current setup list. Exercise the installed browser and HTTP/MCP paths in SUT-10 with a real setup-state change.
 

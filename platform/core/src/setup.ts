@@ -72,6 +72,48 @@ export interface SetupView {
   left: number;
 }
 
+/** The first-day page and programs use the actual file ids in the caller's personal Drive. */
+export type FirstDaySamples =
+  | { state: "new" | "withdrawn"; guide?: never; checklist?: never }
+  | { state: "active"; guide?: string; checklist?: string };
+
+const sampleInput = { type: "object", properties: {}, additionalProperties: false } as const;
+const sampleFields = {
+  guide: { type: "string", minLength: 1, description: "The accessible getting-started document's id in personal Drive." },
+  checklist: { type: "string", minLength: 1, description: "The accessible setup checklist sheet's id in personal Drive." },
+};
+const withdrawnSamples = {
+  type: "object", required: ["state"], additionalProperties: false, properties: { state: { const: "withdrawn" } },
+};
+const sampleView = (states: FirstDaySamples["state"][]): JsonSchema => ({
+  type: "object", required: ["state"], additionalProperties: false, properties: { state: { enum: states }, ...sampleFields },
+  if: { properties: { state: { enum: ["new", "withdrawn"] } } },
+  then: { properties: { guide: false, checklist: false } },
+});
+const sampleOperation = {
+  version: 1, module: "drive", execution: "inline", openWorld: false, idempotent: true,
+  channels: ["http", "mcp", "cli", "automation"], input: sampleInput,
+} as const;
+
+/** FR3 (SET-023, SET-026). Drive supplies the handlers after the shared first-day contract lands. */
+export const firstDaySampleCapabilities = {
+  get: {
+    ...sampleOperation, id: "drive.samples.get", kind: "query", effect: "none", acts: [{ act: "reach", resource: "drive.file" }], requires: { scopes: ["read"] },
+    description: "Reads the caller's first-day sample set in the current organization without creating files. An active set names only its remaining accessible files in personal Drive.",
+    output: sampleView(["new", "active", "withdrawn"]),
+  },
+  ensure: {
+    ...sampleOperation, id: "drive.samples.ensure", kind: "command", effect: "write", acts: [{ act: "create", resource: "drive.file", undo: "drive.file.trash" }], requires: { scopes: ["write"] },
+    description: "Makes the caller's getting-started document and setup checklist in personal Drive once, without a model. A retry recovers the same set. Withdrawn samples stay withdrawn.",
+    output: sampleView(["active", "withdrawn"]),
+  },
+  remove: {
+    ...sampleOperation, id: "drive.samples.remove", kind: "command", effect: "destructive", acts: [{ act: "trash", resource: "drive.file" }], requires: { scopes: ["write"] },
+    description: "Withdraws the caller's first-day samples in the current organization, trashing only the registered files still in their personal Drive and eligible to trash. Repeating the call leaves the set withdrawn.",
+    output: withdrawnSamples,
+  },
+} as const satisfies Record<string, CapabilityDefinition>;
+
 /** What the server tells a page before anyone is signed in (`setupRoutes.state`). */
 export interface SetupState {
   /** Whether the first administrator exists. From then on nothing more is told without signing in. */

@@ -166,7 +166,7 @@ jobs:
 
   release:
     if: github.event_name == 'release'
-    needs: install
+    needs: [install, windows-install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

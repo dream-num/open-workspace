@@ -67,6 +67,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     // Keep the initial Inbox live, then withhold its optional notification for the user's own Delete.
     let holdMail = false;
     let sawTrash = false;
+    const labelRemoved = Promise.withResolvers<void>();
     await ada.routeWebSocket(/\/workspace-api\/live$/, socket => {
       const server = socket.connectToServer();
       server.onMessage(frame => {
@@ -76,6 +77,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
           return;
         }
         socket.send(frame);
+        if (event?.type === "mail.label.changed" && event.data.state === "deleted") labelRemoved.resolve();
       });
     });
     await visit(ada, "#/mail");
@@ -173,11 +175,19 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     expect(arrived.messages.map((message) => message.subject)).toContain("Budget plan");
 
     // A label removed from the navigation leaves its conversation in the mailbox.
+    await ada.clock.install();
+    await ada.clock.pauseAt(new Date(Date.now() + 60_000));
     ada.once("dialog", (dialog) => void dialog.accept());
     await labels.getByRole("link", { name: /Finance/ }).hover();
     await labels.getByRole("button", { name: "Remove label Finance" }).click();
     await expect(labels.getByRole("link", { name: /Finance/ })).toHaveCount(0);
+    await labelRemoved.promise;
     await folders.getByRole("link", { name: /Inbox/ }).click();
+    await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
+    // The refresh queued from Drafts must issue its eventual read against the currently visible Inbox.
+    const refreshed = ada.waitForRequest(request => request.url().endsWith("/capabilities/mail.message.search"));
+    await ada.clock.runFor(1_000);
+    expect((await refreshed).postDataJSON()).toMatchObject({ folder: "inbox" });
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
 
     // On a phone's width the navigation with its labels stays inside the page.

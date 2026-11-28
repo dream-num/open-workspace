@@ -426,15 +426,17 @@ export default function WebMail({ app, route }: AppPageProps) {
     return () => window.clearInterval(timer);
   }, [address, current?.state, current?.rights.read]);
   const reread = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(reread.current), [address]);
   useLiveEvents(LIVE_TYPES, (event) => {
     if (event.subject !== address) return;
     window.clearTimeout(reread.current);
     reread.current = window.setTimeout(() => {
-      loadFolders();
-      if (!place.message) loadList();
-      if (/\.arrived$/.test(event.type) && place.view === "inbox" && !place.message) setNotice(t("mail.web.newMail"));
+      // The reader can switch folders while this mailbox's notifications are being grouped.
+      setFolderVersion(version => version + 1);
+      const visible = placeOf(location.hash);
+      if (/\.arrived$/.test(event.type) && visible.mailbox === address && visible.view === "inbox" && !visible.message) setNotice(t("mail.web.newMail"));
     }, 300);
-  }, () => { loadFolders(); loadList(); });
+  }, () => setFolderVersion(version => version + 1));
 
   useEffect(() => {
     if (!address || !place.message || !mailboxes) { setThread(undefined); return; }

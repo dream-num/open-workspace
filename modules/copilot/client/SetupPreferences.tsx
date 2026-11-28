@@ -94,9 +94,11 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
         {rule.choices.map(choice => <option key={String(choice.value)} value={String(choice.value)} disabled={!choice.available} title={choice.reason}>{t(`copilot.rules.value.${String(choice.value)}`)}</option>)}
       </select>
       <p className="setup-note">{t("copilot.rules.inEffect", { value: t(`copilot.rules.value.${String(rule.value)}`), level: t(`copilot.rules.level.${rule.level}`, { groups: rule.groups?.join(", ") ?? "" }) })}</p>
+      {rule.overridden && <p className="setup-note">{t("copilot.rules.overridden", { value: t(`copilot.rules.value.${String(rule.own)}`) })}</p>}
       {rule.locked && <p className="setup-note">{t("copilot.rules.locked", { reason: rule.locked.reason })}</p>}
       {personal !== undefined && personal.value !== saved && <button type="button" className="secondary" disabled={busy || Boolean(rule.locked)} onClick={() => void change(async () => {
-        await callCapability("copilot.policy.update", { key: rule.key, value: chosenValue(rule.key, personal.value) ?? null, expectedVersion: personal.version }); setPersonal(undefined);
+        try { await callCapability("copilot.policy.update", { key: rule.key, value: chosenValue(rule.key, personal.value) ?? null, expectedVersion: personal.version }); }
+        finally { setPersonal(undefined); }
       })}>{t("copilot.setup.preferences.savePersonal")}</button>}
     </div>}
     <h3>{t("copilot.setup.preferences.skills")}</h3>

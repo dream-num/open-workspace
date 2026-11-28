@@ -29,6 +29,7 @@ test("SUT-05: working independently and using a skill require the person's choic
     await limit.getByRole("button", { name: "Review organization change" }).click();
     await expect(limit.getByRole("status")).toContainText("Off");
     await page.getByRole("button", { name: "Later", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
     await step.click();
     await expect(personal).toHaveValue("");
     await expect(limit).toContainText("Saved version 0");
@@ -66,7 +67,11 @@ test("SUT-05: working independently and using a skill require the person's choic
     await skill.click();
     await expect(page.getByRole("button", { name: "Turn off Quick overview" })).toBeVisible();
     expect((await made()).map(({ template, state }) => [template, state])).toEqual([["quick-overview", "on"]]);
+    const cards = page.getByRole("region", { name: "How should your agent work?" }).getByRole("list");
+    const columns = () => cards.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    expect(await columns()).toBe(2);
     await page.setViewportSize({ width: 390, height: 844 });
+    expect(await columns()).toBe(1);
     await expect(organization).toBeVisible();
     expect(await page.evaluate(() => document.scrollingElement!.scrollWidth)).toBeLessThanOrEqual(390);
     await test.info().attach("first-run-agent-preferences", { body: await organization.screenshot(), contentType: "image/png" });

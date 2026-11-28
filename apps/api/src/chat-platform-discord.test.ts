@@ -263,7 +263,10 @@ test("postgres: BAT-11: the machine holding Discord's connection stops, another 
   // Two machines of one deployment: one database, one secret key, each its own worker keeping connections.
   const shared = { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: database, WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64"), WORKSPACE_WORKER: "embedded",
     WORKSPACE_WORKER_INTERVAL: "50" };
-  const kept = { leaseMs: 2_000, intervalMs: 100 };
+  // The machine that stops gives its lease back, and the other takes it at its next round, so the lease's length does
+  // not delay the takeover. It only has to outlast the longest stall of a loaded machine: two servers share this
+  // process, and a holder that cannot renew in time closes its connection, rightly, and lets the other take it early.
+  const kept = { leaseMs: 60_000, intervalMs: 100 };
   const first = await workspace(t, shared, gateway, rest.transport, kept);
   const admin = await first.person("discord-admin", "owner");
   const { id } = await setUp(first, admin);
@@ -271,7 +274,9 @@ test("postgres: BAT-11: the machine holding Discord's connection stops, another 
   await link(first, admin, gateway, rest.sent);
   const second = await workspace(t, shared, gateway, rest.transport, kept);
   const secondAdmin = await second.person("discord-admin", "owner");
-  await wait(300);
+  // Rounds of the second machine's, each one whole, rather than a time in which a loaded machine may run none.
+  await second.keeper().round();
+  await second.keeper().round();
   assert.deepEqual(first.keeper().held("identity.chat").length, 1);
   assert.deepEqual(second.keeper().held("identity.chat"), [], "one machine holds the connection");
 

@@ -1,3 +1,4 @@
+import { slackText } from "@open-workspace/core/chat-platform-targets";
 import type { PlatformAnswer, PlatformIdentified, PlatformFailure, PlatformSpeaker, PlatformReplyTarget, PlatformRequest, PlatformResponse, PlatformSent, PlatformState } from "@open-workspace/core/chat-platform";
 
 /** Every Web API method is under this origin, and nothing else is sent to. */
@@ -19,7 +20,7 @@ function content(target: PlatformReplyTarget, text: string, links: PlatformAnswe
   }
   return {
     channel: target.conversation,
-    text: fallback.join("\n").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+    text: slackText(fallback.join("\n")),
     blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements }] }],
     parse: "none", link_names: false,
   };

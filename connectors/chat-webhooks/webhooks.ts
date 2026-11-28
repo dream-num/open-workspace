@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
-import type { ChatWebhook, TargetFailure, TargetSent } from "@open-workspace/core/chat-platform-targets";
+import { slackText, slackTextLength, slackTextLimit, type ChatWebhook, type TargetFailure, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { byStatus, checkAddress, failed, json, parsed, within, type AddressRule } from "./address.ts";
 
 /*
@@ -27,9 +27,10 @@ const slackRefusals: Record<string, TargetFailure> = {
 };
 export const slackWebhook = webhook("slack", "Slack", { hosts: ["hooks.slack.com"], path: /^\/services\/[TE][A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+$/ }, {
   secrets: [],
-  limits: { text: 40_000, windows: [{ posts: 1, seconds: 1 }] },
+  fits: text => slackTextLength(text) <= slackTextLimit,
+  limits: { text: slackTextLimit, windows: [{ posts: 1, seconds: 1 }] },
   post: (address, text) => ({ url: address, headers: json, body: JSON.stringify({
-    text: within(text, 40_000).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"), unfurl_links: false, unfurl_media: false,
+    text: slackText(within(text, slackTextLimit, slackTextLimit, slackTextLength)), unfurl_links: false, unfurl_media: false,
   }) }),
   posted(response) {
     if (response.status === 200 && response.body.trim() === "ok") return { sent: true };

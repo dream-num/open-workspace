@@ -1,3 +1,4 @@
+import { slackText } from "@open-workspace/core/chat-platform-targets";
 import type { ConversationFiles } from "@open-workspace/core/chat-platform-targets";
 import { responseData, slackOrigin } from "./requests.ts";
 
@@ -21,7 +22,7 @@ export const slackFiles: ConversationFiles = {
   complete(conversation, files, text) {
     return { kind: "request", method: "POST", url: `${slackOrigin}/api/files.completeUploadExternal`, authorization: "bearer",
       headers: { "content-type": "application/json" }, body: JSON.stringify({ channel_id: conversation, files,
-        initial_comment: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") }) };
+        initial_comment: slackText(text) }) };
   },
   completed(response) {
     const result = responseData(response);

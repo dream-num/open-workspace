@@ -86,6 +86,10 @@ test("a text is cut to what the platform takes, in UTF-8 bytes where it counts b
   const [feishu] = feishuWebhooks;
   assert.equal(feishu.fits?.("Ready"), true);
   assert.equal(feishu.fits?.("x\n".repeat(1_000)), false, "each line adds a JSON paragraph to the byte count");
+  const overSlackLimit = "&".repeat(8_192) + " https://workspace.example/files/private";
+  assert.equal(slackWebhook.fits?.(overSlackLimit), false);
+  const rendered = JSON.parse(slackWebhook.post(webhookAddresses.slack, overSlackLimit, {}, now).body).text as string;
+  assert.ok(rendered.length <= 40_000 && rendered.endsWith("&amp;…"));
   const almostFull = "<users/all>" + "x".repeat(4_096 - "<users/all>".length);
   assert.equal(googleChatWebhook.fits?.(almostFull), false, "escaping a mention must leave room for the full reviewed text");
   const body = feishu.post(webhookAddresses.feishu, wide, { signingSecret: "test-signing" }, now).body;

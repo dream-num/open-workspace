@@ -482,7 +482,11 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
   const port: ChatTargets = {
-    fits: (target, text) => target.connection !== "webhook" || (platforms.webhook(target.platform)?.fits?.(text) ?? false),
+    fits(target, text) {
+      const connector = target.connection === "webhook" ? platforms.webhook(target.platform) : platforms.get(target.platform)?.conversations;
+      // App connectors that send the complete payload and report a refusal need no truncation-specific preflight.
+      return connector?.fits?.(text) ?? (connector !== undefined && target.connection !== "webhook");
+    },
     async mine() {
       // "Me on <platform>" needs a platform whose app writes to one person and the person's linked account there; no
       // connector here declares direct messages for targets yet.

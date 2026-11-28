@@ -362,6 +362,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: bytes.length - 1, expectedVersion: 0 });
       assert.equal((await inspect()).destinations[0].refusal, "copyPolicy");
       await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: bytes.length, expectedVersion: 1 });
+      const manyEntities = "&".repeat(4_096);
+      const escaped = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: manyEntities, files: [attachment] }, grace);
+      const tooLarge = { ...selective, note: manyEntities, message: escaped.id, recipients: [
+        { recipient: { kind: "target", id: channel.id }, copies: [attachment] },
+        { recipient: { kind: "target", id: made.slack.id } },
+      ] };
+      const overSlackLimit = await ok<ForwardPreview>("chat.forward.preview", tooLarge, grace);
+      assert.deepEqual(overSlackLimit.destinations.map(place => place.refusal), ["textLimit", "textLimit"]);
+      assert.ok((await ws.capability("chat.message.forward", { ...tooLarge, preview: overSlackLimit.preview, operation: "over-slack-limit" }, grace)).status >= 400);
+      assert.deepEqual(stand.uploads, [], "no external bytes were staged for a comment that Slack would truncate");
       const ready = await inspect();
       assert.deepEqual(ready.destinations.map(view => view.files[0].mode), ["copy", "link"]);
       const sendCopy = (operation: string) => ok<ForwardReceipt>("chat.message.forward", { ...selective, preview: ready.preview, operation }, grace);

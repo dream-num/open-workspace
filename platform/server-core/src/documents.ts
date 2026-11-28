@@ -1,3 +1,4 @@
+import type { MinutesDocumentRequest } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { FirstDaySamples } from "@open-workspace/core/setup";
@@ -98,3 +99,12 @@ export interface FirstDayFiles {
 }
 
 export const FIRST_DAY_FILES = token<FirstDayFiles>("drive.first-day-files", "the signed-in person's first-day files in their organization");
+
+
+/** Drive keeps one native document per person and exported revision. It never rewrites an existing file. */
+export interface MinutesDocuments {
+  find(caller: Caller, source: MinutesDocumentRequest): Promise<string | undefined>;
+  publish(caller: Caller, source: MinutesDocumentRequest, file: SavedContent & { id: string; name: string },
+    verifySource: () => Promise<void>): Promise<string>;
+}
+export const MINUTES_DOCUMENTS = token<MinutesDocuments>("drive.minutes-documents", "a protected personal document copied from a minutes revision");

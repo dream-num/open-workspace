@@ -7,6 +7,7 @@ import type { AgentFace } from "@open-workspace/copilot-contracts";
 import { FaceControls } from "./FaceControls";
 import { changeAgent, loadAgent, useAgent } from "./agent-store";
 import { AgentFaceView } from "./face";
+import { SetupPreferences } from "./SetupPreferences";
 import "./copilot.css";
 
 export default function SetupAgent({ step, done, later }: SetupStepProps) {
@@ -50,6 +51,7 @@ export default function SetupAgent({ step, done, later }: SetupStepProps) {
     {!agent && !error && <p role="status">{t("copilot.loading")}</p>}
     {step.waitingFor.length > 0 && <p className="setup-note">{t("copilot.setup.agent.waiting")}</p>}
     {(error || failure) && <p className="setup-error" role="alert">{error || failure}</p>}
+    {agent && <SetupPreferences key={agent.id} agentId={agent.id}/>}
     <div className="setup-actions">
       {later && <button type="button" onClick={later} disabled={saving}>{t("workspace.setup.later")}</button>}
       {changed && <button type="button" onClick={() => void keep(false)} disabled={saving}>{t("copilot.setup.agent.skipChanges")}</button>}

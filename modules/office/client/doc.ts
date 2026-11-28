@@ -10,6 +10,7 @@ import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./c
 import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { editorTheme } from "./theme";
+import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
@@ -79,6 +80,10 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     return {
       api: univerAPI, document, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
+      surface: () => ({
+        providerId: providerId("office", kind),
+        contentRefs: [capability("office.doc.read", { id: file.id }, "The text of the open document")],
+      }),
       // The Facade has no reader for the cursor, so this asks the selection service and reads the runs it covers.
       selectionFormat() {
         const range = selections.getActiveTextRange();

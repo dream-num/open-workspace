@@ -181,6 +181,37 @@ test("in a sheet Copilot sees the file and the selection, and its reads and writ
   expect((await tool(request, "office_sheet_read", { id, range: "A4:B4" })).values).toEqual([["Total", 1300]]);
 });
 
+for (const kind of ["doc", "smartdoc", "slide"] as const) {
+  test(`the assistant reads the open ${kind} on demand before answering (COP-03, COP-09)`, async ({ page, request }) => {
+    const name = "Launch plan";
+    const original = "The pilot opens on October 17 in Turin.";
+    const result = "Turin pilot starts October 17.";
+    const file = await tool(request, "office_document_create", { kind, name, ...(kind === "slide" ? {} : { text: original }) });
+    if (kind === "slide") await tool(request, "office_slide_add", { id: file.id, slides: [{ title: name, body: original }] });
+    await page.goto(`/#/file/${file.id}`);
+    const side = await openPanel(page);
+    await expect(side.getByRole("status").filter({ hasText: name })).toHaveAttribute("data-sight", "content");
+    const read = kind === "slide" ? "office_slide_read" : "office_doc_read";
+    await script([
+      { toolCalls: [{ name: read, arguments: { id: file.id } }] },
+      ...(kind === "doc" ? [{ toolCalls: [{ name: "office_doc_write", arguments: { id: file.id, text: result } }] }] : []),
+      { text: result },
+    ]);
+    await composer(page).fill(kind === "doc" ? "Read the plan and append a one-sentence summary." : "Summarize the open file.");
+    await composer(page).press("Enter");
+    await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+    await expect(side.locator(".cp-text")).toHaveText(result);
+    const requests: { messages: { role: string; content: string }[] }[] =
+      await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+    const first = requests.find(entry => entry.messages?.some(message => message.role === "user"))!;
+    const context = first.messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+    expect(JSON.parse(context)).toMatchObject({ provider: `office.${kind}`, readOnDemand: [{ tool: read, input: { id: file.id } }] });
+    expect(JSON.stringify(first.messages)).not.toContain(original);
+    expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(original)))).toBe(true);
+    if (kind === "doc") expect(await ok(request)("office.doc.read", { id: file.id })).toContain(original + "\n" + result);
+  });
+}
+
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {
   const sheet = await budget(request, page);
   const side = await openPanel(page);

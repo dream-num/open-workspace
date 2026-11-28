@@ -3,7 +3,7 @@ import { chromium, expect } from "@playwright/test";
 
 /** Use a member's signed-in Web Mail and the same private native worker as the API qualification. */
 export async function personalMigrationPage(options: {
-  origin: string; cookie: string; source: string; target: string; engine: string; imapPort: number; privatePassword: string;
+  origin: string; cookie: string; source: string; target: string; engine: string; imapPort: number; privatePassword: string; screenshots?: string;
   allowImport(value: boolean): Promise<unknown>;
 }) {
   const browser = await chromium.launch({ channel: "chrome" });
@@ -33,6 +33,7 @@ export async function personalMigrationPage(options: {
     await expect(dialog.getByLabel("Target mailbox")).toHaveCount(0);
     const desktop = await dialog.boundingBox();
     assert.ok(desktop && desktop.width < 1440);
+    if (options.screenshots) await page.screenshot({ path: options.screenshots + "/personal-import-" + options.engine + "-desktop.png" });
     await page.setViewportSize({ width: 390, height: 844 });
     await dialog.getByLabel("Old email address").fill(options.source);
     await dialog.getByLabel("IMAP host").fill("127.0.0.1");
@@ -57,6 +58,10 @@ export async function personalMigrationPage(options: {
     await start.click();
     await expect(job).toContainText("Completed", { timeout: 35_000 });
     await expect(job.getByRole("table")).toBeVisible();
+    if (options.screenshots) {
+      await job.getByRole("heading").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: options.screenshots + "/personal-import-" + options.engine + "-phone.png" });
+    }
     await job.getByRole("button", { name: "End import" }).click();
     await job.getByRole("button", { name: "Erase working copy and end" }).click();
     await expect(job).toContainText("Ended", { timeout: 30_000 });

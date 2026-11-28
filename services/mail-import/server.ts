@@ -17,7 +17,7 @@ interface Run {
 }
 type Pair = Pick<Parameters<typeof copyMailbox>[0], "source" | "target"> & { retryOnly?: boolean };
 
-async function payload(request: IncomingMessage): Promise<Pair & { revision: number }> {
+async function payload(request: IncomingMessage): Promise<Pair & { revision: number; sourceVersion?: string }> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
@@ -62,13 +62,14 @@ export async function createImportWorker(options: { directory: string; token: st
   };
   const save = (id: string, run: Run) => writeJob.run(id, JSON.stringify(run), now());
   const encryption = sealer(() => secretKey(undefined, join(root, "import.key")));
-  const privateSource = (id: string) => join(root, id, "source.sealed");
-  async function login(id: string): Promise<{ revision: number; source: Pair["source"] } | undefined> {
-    const file = await readFile(privateSource(id), "utf8").catch(error => {
+  const sourceFile = (id: string, version: string) => join(root, id, "source-" + version + ".sealed");
+  const validVersion = (version: unknown): version is string => typeof version === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(version);
+  async function login(id: string, version: string): Promise<Pair["source"] | undefined> {
+    const file = await readFile(sourceFile(id, version), "utf8").catch(error => {
       if (error.code !== "ENOENT") throw error;
       return undefined;
     });
-    return file ? JSON.parse(encryption.open(file)) : undefined;
+    return file && JSON.parse(encryption.open(file));
   }
   const erase = (id: string) => rm(join(root, id), { recursive: true, force: true });
   async function expire() {
@@ -143,31 +144,35 @@ export async function createImportWorker(options: { directory: string; token: st
     })();
     active.set(id, { controller, done, renewed: now() });
   }
-  async function change(id: string, action: string | undefined, body: Pair & { revision: number }): Promise<[number, unknown]> {
+  async function change(id: string, action: string | undefined, body: Pair & { revision: number; sourceVersion?: string }): Promise<[number, unknown]> {
     const current = read(id);
     if (!Number.isSafeInteger(body.revision) || body.revision < 1) return [400, { error: "invalid_revision" }];
-    if (current && body.revision < current.revision) return [409, { error: "stale" }];
-    if (action === "source") {
-      if (current?.state === "ending" || current?.state === "ended" || current?.state === "running" || !body.source?.user || !(body.source.password || body.source.token)) {
+    if (action === "source" || action === "match" || action === "discard") {
+      if (!validVersion(body.sourceVersion)) return [400, { error: "invalid_version" }];
+      const path = sourceFile(id, body.sourceVersion);
+      if (action === "discard") {
+        await rm(path, { force: true });
+        return [200, current ?? { state: "stopped", revision: 0 }];
+      }
+      if (current?.state === "ended" || current?.state === "ending" || !body.source?.user || !(body.source.password || body.source.token)) {
         return [409, { error: "source_unavailable" }];
       }
-      const stored = await login(id);
-      if (current?.revision === body.revision && stored?.revision === body.revision) {
-        const prior = stored.source, next = body.source;
+      const prior = await login(id, body.sourceVersion);
+      if (prior) {
+        const next = body.source;
         const same = prior.user === next.user && prior.password === next.password && prior.token === next.token &&
           prior.server.host === next.server.host && prior.server.port === next.server.port && prior.server.security === next.server.security;
         return same ? [200, current] : [409, { error: "different_source" }];
       }
-      // Mark the directory for ordinary expiry before writing a secret, including across a process interruption.
-      save(id, { state: "stopped", revision: body.revision });
+      if (action === "match") return [409, { error: "source_unavailable" }];
+      // An official task only sees the immutable source version selected by the workspace CAS. Stage no generation change.
+      if (!current) save(id, { state: "stopped", revision: 0 });
       await mkdir(join(root, id), { recursive: true, mode: 0o700 });
-      const file = privateSource(id);
-      // A partial replacement cannot destroy the previous usable sign-in.
-      await writeFile(file + ".next", encryption.seal(JSON.stringify({ revision: body.revision, source: body.source })), { mode: 0o600 });
-      await rename(file + ".next", file);
-      save(id, { state: "stopped", revision: body.revision });
+      await writeFile(path + ".next", encryption.seal(JSON.stringify(body.source)), { mode: 0o600 });
+      await rename(path + ".next", path);
       return [200, read(id)];
     }
+    if (current && body.revision < current.revision) return [409, { error: "stale" }];
     if (current?.state === "ended") return action === "end" ? [200, current] : [409, { error: "ended" }];
     if (action === "renew") {
       const running = active.get(id);
@@ -197,8 +202,8 @@ export async function createImportWorker(options: { directory: string; token: st
     if (!recovering && current?.revision === body.revision) return [200, current];
     if (active.size) return [429, { error: "busy" }];
     let source = body.source;
-    if (!source && current) {
-      try { source = (await login(id))?.source as Pair["source"]; }
+    if (!source && current && validVersion(body.sourceVersion)) {
+      try { source = await login(id, body.sourceVersion) as Pair["source"]; }
       catch { return [409, { error: "source_unavailable" }]; }
     }
     if (!source?.server?.host || !source.user || !(source.password || source.token) || !body.target?.account || !body.target.password) return [400, { error: "pair_required" }];
@@ -222,7 +227,7 @@ export async function createImportWorker(options: { directory: string; token: st
     try {
       const actual = createHash("sha256").update(request.headers.authorization ?? "").digest();
       if (!timingSafeEqual(actual, token)) return send(401, { error: "unauthorized" });
-      const match = /^\/jobs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(stop|end|cancel|renew|resume|source))?$/.exec(request.url ?? "");
+      const match = /^\/jobs\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\/(stop|end|cancel|renew|resume|source|match|discard))?$/.exec(request.url ?? "");
       if (!match) return send(404, { error: "not_found" });
       const [, id, action] = match;
       if (request.method === "GET" && !action) {

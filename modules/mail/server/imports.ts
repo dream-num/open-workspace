@@ -135,17 +135,25 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       const item = await record(context.workspace, input.id);
       if (!item.sourceServer || item.pending || !["awaiting_source", "failed", "ready"].includes(item.state)) throw conflict();
       if (item.revision === input.revision + 1 && item.state === "ready") {
-        await worker.privateLogin(item, context, input);
+        if (!item.sourceVersion) throw conflict();
+        await worker.privateLogin(item, context, input, item.sourceVersion, true);
         return view(item);
       }
       if (item.revision !== input.revision) throw conflict();
-      await worker.privateLogin(item, context, input);
-      const next = { ...item, revision: item.revision + 1, state: "ready" as const, reason: undefined };
-      return repository.atomically(async store => {
-        if (!await store.putImport(next, item.revision)) throw conflict();
+      const version = randomUUID();
+      await worker.privateLogin(item, context, input, version);
+      const next = { ...item, sourceVersion: version, revision: item.revision + 1, state: "ready" as const, reason: undefined };
+      const selected = await repository.atomically(async store => {
+        if (!await store.putImport(next, item.revision)) return false;
         await announce(context, next);
-        return view(next);
+        return true;
       });
+      if (!selected) {
+        await worker.discardSource(item, version);
+        throw conflict();
+      }
+      if (item.sourceVersion) await worker.discardSource(item, item.sourceVersion);
+      return view(next);
     },
     async get(context: ExecutionContext, id: string) { authorize(context, false); return publicView(await record(context.workspace, id)); },
     async list(context: ExecutionContext) { authorize(context, false); return Promise.all((await repository.imports(context.workspace)).map(item => publicView(item))); },

@@ -118,7 +118,7 @@ test("a process restart resumes only its interrupted generation, and retention e
 test("an end racing an import-only sign-in erases it at the same generation and refuses later re-enrollment", async t => {
   const directory = await mkdtemp(join(tmpdir(), "workspace-import-sign-in-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const id = randomUUID(), token = randomUUID();
+  const id = randomUUID(), token = randomUUID(), sourceVersion = randomUUID();
   const worker = await createImportWorker({ directory, token, binary: "unused" });
   worker.server.listen(0, "127.0.0.1");
   await once(worker.server, "listening");
@@ -129,12 +129,12 @@ test("an end racing an import-only sign-in erases it at the same generation and 
   const send = (action: string, body: object) => fetch(url + action, { method: "POST",
     headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ revision: 1, ...body }) });
   const source = { server: { host: "127.0.0.1", port: 143, security: "none" }, user: "source", password: randomUUID() };
-  assert.equal((await send("/source", { source })).status, 200);
-  assert.equal((await send("/source", { source: { ...source, password: "a-different-input" } })).status, 409);
-  const path = join(directory, id, "source.sealed");
+  assert.equal((await send("/source", { source, sourceVersion })).status, 200);
+  assert.equal((await send("/source", { sourceVersion, source: { ...source, password: "a-different-input" } })).status, 409);
+  const path = join(directory, id, "source-" + sourceVersion + ".sealed");
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.equal((await readFile(path, "utf8")).includes(source.password), false);
   assert.deepEqual(await (await send("/end", {})).json(), { revision: 1, state: "ended" });
-  assert.equal((await send("/source", { source })).status, 409);
+  assert.equal((await send("/source", { source, sourceVersion })).status, 409);
   await assert.rejects(stat(path), { code: "ENOENT" });
 });

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
@@ -17,11 +19,35 @@ export async function qualifyMigration(t: TestContext, options: {
   const { engine, source, target } = options;
   const { directory, token } = options;
   const key = randomBytes(32), pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  // Relay the real worker response so source staging can pause before the public database commits its choice.
+  let held: { staged: ReturnType<typeof Promise.withResolvers<void>>; release: ReturnType<typeof Promise.withResolvers<void>> } | undefined;
+  const relay = createServer(async (req, res) => {
+    try {
+      const path = req.url!, chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const reply = await fetch(options.workerUrl + path, { method: req.method, headers: {
+        authorization: req.headers.authorization ?? "", "content-type": "application/json" },
+        ...(req.method === "POST" && { body: Buffer.concat(chunks) }) });
+      const bytes = Buffer.from(await reply.arrayBuffer());
+      if (held && path.endsWith("/source") && reply.ok) {
+        const gate = held;
+        held = undefined;
+        gate.staged.resolve();
+        await gate.release.promise;
+      }
+      res.writeHead(reply.status, { "content-type": "application/json" }).end(bytes);
+    } catch { res.writeHead(503).end(); }
+  });
+  relay.listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  t.after(() => { relay.closeAllConnections(); return new Promise<void>(resolve => relay.close(() => resolve())); });
+  const socket = relay.address();
+  assert.ok(socket && typeof socket === "object");
   const { capability, mcp, database, person, organization, server, call, app } = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,admin,mail,notifications",
     ...(options.webRoot && { WORKSPACE_WEB_ROOT: options.webRoot, WORKSPACE_URL: "http://127.0.0.1:" + options.webPort }), WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: options.base, WORKSPACE_MAIL_STALWART_SECRET: options.serverSecret,
-    WORKSPACE_MAIL_IMPORT_URL: options.workerUrl, WORKSPACE_MAIL_IMPORT_SECRET: token,
+    WORKSPACE_MAIL_IMPORT_URL: "http://127.0.0.1:" + socket.port, WORKSPACE_MAIL_IMPORT_SECRET: token,
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await person("hedy", "owner", "default", 180_000), member = await person("ada", "member");
@@ -103,14 +129,34 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
   assert.equal(accepted.body.state, "ready");
   assert.deepEqual((await call("POST", mailImportPrivateSourceRoute, login, admin)).body, accepted.body);
+  const original = await database.mail.importRecord("default", one);
+  assert.ok(original?.sourceVersion);
+  const originalFile = directory + "/" + original.archive + "/source-" + original.sourceVersion + ".sealed";
+  const rotation = { ...login, revision: accepted.body.revision };
+  const replaced = await call("POST", mailImportPrivateSourceRoute, rotation, admin);
+  assert.equal(replaced.status, 200);
+  assert.equal((await capability("mail.import.run", { id: one, revision: accepted.body.revision }, admin)).status, 409);
+  await assert.rejects(stat(originalFile), { code: "ENOENT" });
   const stored = await database.mail.importRecord("default", one);
-  assert.ok(stored);
+  assert.ok(stored?.sourceVersion && stored.sourceVersion !== original.sourceVersion);
   assert.equal(JSON.stringify(stored).includes(options.password), false);
-  const secretFile = directory + "/" + stored.archive + "/source.sealed";
+  const folder = directory + "/" + stored.archive;
+  const secretFile = folder + "/source-" + stored.sourceVersion + ".sealed";
   assert.equal((await stat(secretFile)).mode & 0o777, 0o600);
   assert.equal((await readFile(secretFile, "utf8")).includes(options.password), false);
-  const launchedOne = await tool("mail_import_run", { id: one, revision: accepted.body.revision });
-  assert.ok(!launchedOne.isError, launchedOne.content[0]?.text);
+  const gate = { staged: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  held = gate;
+  // This second, valid sign-in uses Stalwart's master login for just the chosen mailbox.
+  const competing = call("POST", mailImportPrivateSourceRoute, { ...login, revision: replaced.body.revision,
+    login: source + "%admin", credential: options.serverSecret }, admin);
+  try {
+    await Promise.race([gate.staged.promise, competing.then(response => { throw new Error("The competing source was not staged: " + response.status); })]);
+    const launchedOne = await tool("mail_import_run", { id: one, revision: replaced.body.revision });
+    assert.ok(!launchedOne.isError, launchedOne.content[0]?.text);
+  } finally { gate.release.resolve(); }
+  assert.equal((await competing).status, 409);
+  assert.equal((await database.mail.importRecord("default", one))?.sourceVersion, stored.sourceVersion);
+  assert.deepEqual((await readdir(folder)).filter(name => name.endsWith(".sealed")), ["source-" + stored.sourceVersion + ".sealed"]);
   const terminalOne = async () => {
     for (let count = 0; count < 300; count++) {
       const result = await ok<MailImportView>("mail.import.get", { id: one });

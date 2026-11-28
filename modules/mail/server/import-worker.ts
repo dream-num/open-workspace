@@ -29,7 +29,7 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
   async function pair(record: MailImportRecord, context: ExecutionContext, test: boolean) {
     if (record.sourceServer) {
       await verifyHost(record, context, record.sourceServer);
-      return { target: await targetOf(record) };
+      return { target: await targetOf(record), sourceVersion: record.sourceVersion };
     }
     await allowImap(context, "imap");
     const { binding, secret } = await credentials.imap(record.workspace, { owner: record.sourceOwner, address: record.source });
@@ -77,15 +77,18 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       if (!await settings.importWorker(record.workspace)) throw new WorkspaceError("precondition_failed", "Connect the deployment's private mail import worker first.");
       await pair(record, context, true);
     },
-    async privateLogin(record: MailImportRecord, context: ExecutionContext, input: PrivateImportLogin) {
+    async privateLogin(record: MailImportRecord, context: ExecutionContext, input: PrivateImportLogin, version: string, replay = false) {
       if (!record.sourceServer) throw new WorkspaceError("conflict", "This import uses an existing personal connection.");
       await verifyHost(record, context, record.sourceServer);
       const secret = input.authentication === "oauth" ? { token: input.credential } : input.credential;
       try { await (await imapSession(record.sourceServer, input.login, secret)).logout(); }
       catch { throw new WorkspaceError("invalid_input", "The source did not accept the private sign-in."); }
       await targetOf(record);
-      await request(record, "/source", { revision: input.revision + 1, source: { server: record.sourceServer, user: input.login,
+      await request(record, replay ? "/match" : "/source", { revision: input.revision + 1, sourceVersion: version, source: { server: record.sourceServer, user: input.login,
         ...(typeof secret === "string" ? { password: secret } : { token: secret.token }) } });
+    },
+    async discardSource(record: MailImportRecord, version: string) {
+      await request(record, "/discard", { revision: record.revision + 1, sourceVersion: version });
     },
     async cancelAttempt(record: MailImportRecord) { await request(record, "/cancel", { revision: record.revision }); },
     status: (record: MailImportRecord) => request(record, "/renew", { revision: record.revision }),

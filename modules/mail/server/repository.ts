@@ -121,6 +121,8 @@ export interface MailDeliverySearch {
 
 export interface MailImportRecord extends MailImportView {
   sourceServer?: ImportSourceServer;
+  /** The immutable native-worker source version selected by the workspace revision comparison. */
+  sourceVersion?: string;
   workspace: string;
   sourceOwner: string;
   createdBy: string;

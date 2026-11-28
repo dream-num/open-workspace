@@ -41,7 +41,7 @@ export const importOwnerPattern = "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$";
 const address: JsonSchema = { type: "string", minLength: 3, maxLength: 320, pattern: importAddressPattern };
 const count: JsonSchema = { type: "integer", minimum: 0 };
 const sourceServer: JsonSchema = { type: "object", additionalProperties: false, required: ["host", "port", "security"], properties: {
-  host: { type: "string", minLength: 1, maxLength: 253, pattern: "^[A-Za-z0-9.:[\\]_-]+$" },
+  host: { type: "string", minLength: 1, maxLength: 253, pattern: "^(?:[a-zA-Z0-9.-]+|[a-fA-F0-9:]+|\\[[a-fA-F0-9:]+\\])$" },
   port: { type: "integer", minimum: 1, maximum: 65535 }, security: { type: "string", enum: ["tls", "starttls", "none"] },
 } };
 const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
@@ -76,7 +76,7 @@ export const mailImportPrivateSourceSchema = {
   required: ["id", "revision", "login", "authentication", "credential"],
   properties: {
     id, revision: count,
-    login: { type: "string", minLength: 1, maxLength: 320 },
+    login: { type: "string", minLength: 1, maxLength: 320, pattern: "^[^\\u0000-\\u001f\\u007f]+$" },
     authentication: { type: "string", enum: ["password", "oauth"] },
     credential: { type: "string", minLength: 1, maxLength: 8192 },
   },

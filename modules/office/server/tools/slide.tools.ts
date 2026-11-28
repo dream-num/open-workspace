@@ -44,7 +44,7 @@ const presentationView = {
     },
   },
 };
-const slide = { type: ["integer", "string"], description: "The slide: its number, counted from 1, or its id." };
+const slide = { type: ["integer", "string"], description: "Use a slide ID from office.slide.read, or its position as an integer counted from 1. A string that matches an ID addresses that slide." };
 
 export function slideTools(kit: ToolKit): Capability[] {
   return [

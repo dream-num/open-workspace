@@ -110,7 +110,7 @@ function scenario(title: string, exercise: (context: TestContext, variables: Rec
 }
 
 scenario("a program makes the slides of a presentation and changes them, over HTTP and MCP (T1)", async (context, variables) => {
-  const { http, mcp, made } = await workspace(context, variables);
+  const { call, http, mcp, made } = await workspace(context, variables);
   const deck = await made("slide", "Quarterly review");
 
   // A new presentation's empty first slide is taken by the first one added.
@@ -140,6 +140,19 @@ scenario("a program makes the slides of a presentation and changes them, over HT
   assert.equal(moved.slides[0].elements[0].text, "Results by region");
   const removed = await http("office.slide.change", { id: deck, change: "delete", slide: 1 });
   assert.deepEqual(removed.slides.map((slide: { number: number }) => slide.number), [1, 2]);
+
+  // A saved presentation can have an all-digit slide ID. A number still means its filmstrip position.
+  const imported = await made("slide", "Imported presentation");
+  const slide = (id: string) => ({ id, name: id, pageType: "slide", elementOrder: [], elements: {} });
+  const initial = { id: imported, name: "Imported presentation", defaultPageSize: { width: 960, height: 540 },
+    slideOrder: ["first", "1"], slides: { first: slide("first"), "1": slide("1") } };
+  assert.equal((await call("POST", `/workspace-api/files/${imported}/unit`, { initial })).status, 200);
+  const byId = await http("office.slide.change", { id: imported, change: "set_notes", slide: "1", text: "Second slide" });
+  assert.equal(byId.slides[1].notes, "Second slide");
+  const byNumber = await mcp("office.slide.change", { id: imported, change: "set_notes", slide: 1, text: "First slide" });
+  assert.deepEqual(byNumber.output.slides.map((slide: { notes: string }) => slide.notes), ["First slide", "Second slide"]);
+  const numericText = await http("office.slide.change", { id: imported, change: "set_notes", slide: "2", text: "By position" });
+  assert.equal(numericText.slides[1].notes, "By position");
 
   // What the tools refuse is said in words the caller can act on, on both ways in.
   const wrong = await mcp("office.slide.change", { id: deck, change: "set_body", slide: 9, text: "x" });

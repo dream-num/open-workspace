@@ -1,4 +1,5 @@
 import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
+import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -685,6 +686,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts): Capabilit
       },
       run: (input: Input, context: ExecutionContext) => mail.watch(context, input as never),
     },
+    { definition: vacationCapabilities.get, run: (input, context) => mail.vacationGet(context, input.mailbox as string) },
+    { definition: vacationCapabilities.update, run: (input, context) => mail.vacationUpdate(context, input as unknown as VacationUpdate) },
     {
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.shared.list",

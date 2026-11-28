@@ -1,3 +1,4 @@
+import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
 import { mailEvents } from "@open-workspace/mail-contracts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -44,7 +45,7 @@ export const mail: ServerModule = {
   manifest: {
     id: "mail", version: "0.3.0", platform: PLATFORM_API,
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [EVENTS, AUDIT_LOG, MEMBERSHIPS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS],
-    configuration: mailSettings, events: mailEvents,
+    configuration: mailSettings, events: [...mailEvents, vacationChanged],
   },
   async start(context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.

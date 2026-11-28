@@ -4,6 +4,7 @@ import type {
   DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
   MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
 } from "@open-workspace/mail-contracts";
+import { nativeVacation } from "./vacation.ts";
 import { sentDateOfJmap } from "../dates.ts";
 import { textOfHtml } from "../text.ts";
 
@@ -47,7 +48,7 @@ interface Session {
   uploadUrl: string;
   downloadUrl: string;
   /** Every account the login sees: its own, and the groups it belongs to, by their names. */
-  accounts: Record<string, { name: string; isPersonal?: boolean }>;
+  accounts: Record<string, { name: string; isPersonal?: boolean; accountCapabilities?: Record<string, unknown> }>;
 }
 type Fetch = typeof fetch;
 
@@ -202,6 +203,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     // A refused create has no #submission for its dependent read. Keep the original refusal for the sender.
     const declined = responses.some(([method, value]) => method === "EmailSubmission/set" && (value.notCreated as Record<string, unknown> | undefined)?.submission);
     const failed = responses.find(([name, value, id]) => name === "error" && !(declined && id === "recipientReplies" && value.type === "invalidResultReference"));
+    if (failed && methodCalls.some(([method,, id]) => method === "VacationResponse/set" && id === failed[2])) {
+      if (failed[1].type === "stateMismatch") throw new WorkspaceError("conflict", "Vacation settings or mail filters changed. Read the current settings and try again.");
+      throw unavailable("The mail server refused to update the vacation reply.");
+    }
     if (failed) throw unavailable(`The mail server refused ${methodCalls.find(([, , id]) => id === failed[2])?.[0] ?? "a request"}: ${String(failed[1].type)}${failed[1].description ? ` (${String(failed[1].description)})` : ""}.`);
     return responses;
   }
@@ -412,6 +417,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const list = result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress"] }, "a"]]), "a").list as { id: string; "@type"?: string; name: string; emailAddress?: string }[];
       return list.filter((entry) => (entry["@type"] ?? "User") === "User" && entry.emailAddress)
         .map((entry) => ({ id: entry.id, address: entry.emailAddress!.toLowerCase(), name: entry.name }));
+    },
+    async vacation(address: string) {
+      const where = await reach({ address });
+      return nativeVacation(address, where.accountId, where.session.accounts[where.accountId]?.accountCapabilities, (calls, using) => jmap(where, calls, using));
     },
     async list(address: string, limit: number): Promise<MailSummary[]> {
       return (await this.search({ address }, { folder: "inbox", limit })).messages;

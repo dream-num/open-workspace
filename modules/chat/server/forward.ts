@@ -90,7 +90,7 @@ export function chatForwarding(deps: ForwardDeps) {
       if (copy) {
         if (!destination.target?.can.files) return { files, refusal: "copyUnsupported" as const };
         if (!await documents?.allowed(callerOf(context), file.id, "export")) return { files, refusal: "copyUnavailable" as const };
-        const bytes = await documents.bytes?.(callerOf(context), file.id);
+        const bytes = await documents?.bytes?.(callerOf(context), file.id);
         if (bytes?.size === undefined || !bytes.sha256 || !/^[0-9a-f]{64}$/.test(bytes.sha256)) return { files, refusal: "copyUnavailable" as const };
         if (!await deps.copyAllowed?.(context.workspace, destination.target.id, bytes.size)) return { files, refusal: "copyPolicy" as const };
         pins.push({ file: file.id, size: bytes.size, sha256: bytes.sha256 });

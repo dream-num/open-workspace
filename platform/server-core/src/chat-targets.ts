@@ -58,6 +58,8 @@ export interface ChatTargetQuery extends ChatTargetUse {
 }
 
 export interface ChatTargets {
+  /** A webhook can impose a smaller text or encoded byte limit than native Chat. */
+  fits?(target: ChatTarget, text: string): boolean;
   /** The caller's own accounts on platforms that allow a direct message to them, linked by signing in: "Me on Feishu". */
   mine(context: ExecutionContext, use: ChatTargetUse): Promise<ChatTarget[]>;
   /** Outside conversations the caller may send to whose names match. */

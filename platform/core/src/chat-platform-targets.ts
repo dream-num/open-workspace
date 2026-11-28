@@ -72,6 +72,8 @@ export interface ChatWebhook {
    * bytes of the text as the post encodes it; and the posts the platform takes per span (BRG-053).
    */
   readonly limits: { text: number; bytes?: number; windows: readonly PostWindow[] };
+  /** Whether the rendered post preserves the whole reviewed text and its protected links. */
+  fits?(text: string): boolean;
   /** Undefined when the address is this platform's webhook; otherwise why not, in English, without the address. */
   check(address: string): string | undefined;
   /**

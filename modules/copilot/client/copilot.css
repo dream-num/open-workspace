@@ -308,3 +308,6 @@
 .cp-setup-appearance { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; }
 .cp-setup-appearance .cp-face-controls { min-width: 0; }
 @media (max-width: 600px) { .cp-setup-appearance { grid-template-columns: minmax(0, 1fr); } }
+
+.cp-identity-talk { min-width: 0; overflow-wrap: anywhere; }
+.cp-identity-talk .setup-field input { min-width: 0; padding: 8px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }

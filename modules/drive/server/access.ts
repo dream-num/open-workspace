@@ -255,13 +255,14 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
       return { catalog, views: views.filter((view) => isTrashed(views, view) === isTrashed(catalog, byId.get(view.id)!)) };
     },
     /** One file as the caller may see it, or `undefined`. */
-    async view(caller: Caller, id: string) {
+    async view(caller: Caller, id: string, activeOnly = false) {
       const catalog = await repository.catalog(caller.workspace);
+      const file = catalog.find(entry => entry.id === id);
+      if (!file || (activeOnly && isTrashed(catalog, file))) return undefined;
       const situated = await placements(caller, catalog);
       const reached = await reach(caller, catalog, situated);
       const byId = new Map(catalog.map((file) => [file.id, file]));
-      const file = byId.get(id);
-      return file && reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId, await shieldedAmong(caller, situated)) : undefined;
+      return reached.has(id) ? viewOf(caller, file, reached, await repository.marks(caller.workspace, caller.user), situated, byId, await shieldedAmong(caller, situated)) : undefined;
     },
     /**
      * Who a move under `parentId` (null: the top of the caller's files) would give the file to, or a higher role on it,

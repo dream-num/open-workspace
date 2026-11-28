@@ -22,6 +22,8 @@ export const callerOf = (context: ExecutionContext): Caller => ({ workspace: con
 export interface Documents {
   /** One person's file in their organization. A file in Trash, someone else's, or another organization's is not found. */
   find(caller: Caller, id: string): Promise<WorkspaceFile | undefined>;
+  /** Current listing metadata for one file the caller may read outside Trash. Includes their personal star and effective ownership, without any content or preview. */
+  metadata?(caller: Caller, id: string): Promise<(Pick<WorkspaceFile, "id" | "kind" | "name" | "driveId" | "starred"> & { mine: boolean }) | undefined>;
   /**
    * What an editor saved for a file, and the revision that is. The snapshot is `undefined` for a file nobody
    * has opened since it was made.

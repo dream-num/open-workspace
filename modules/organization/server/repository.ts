@@ -1,6 +1,6 @@
 import type { AdministeredGroup, GroupAdministrator } from "@open-workspace/core/group-administration";
 import type {
-  Group, GroupMember, GroupMembersVisibility, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
+  Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
 import { token } from "@open-workspace/server-core/module";
 
@@ -14,7 +14,7 @@ import { token } from "@open-workspace/server-core/module";
 export interface MembershipOf { workspace: string; name: string; role: WorkspaceRole; state: MembershipState }
 
 /** An invitation with what its invited person is shown of it. */
-export interface InvitationFor extends Invitation { workspaceName: string; invitedByName: string }
+export interface InvitationFor extends Invitation { destination?: InvitationDestination; workspaceName: string; invitedByName: string }
 
 export type ActiveMemberRole = Pick<Member, "userId" | "role">;
 
@@ -40,7 +40,9 @@ export interface OrganizationRepository {
   /** Only the active roles of the requested users. Callers look them up by user ID. */
   activeRoles(workspace: string, userIds: string[]): Promise<ActiveMemberRole[]>;
   /** Makes a person a member, or changes their role and state; the date they joined stays. */
-  putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number): Promise<void>;
+  putMember(workspace: string, userId: string, role: WorkspaceRole, state: MembershipState, source: string, now: number, destination?: InvitationDestination): Promise<void>;
+  /** The accepted invitation's private reference, only on the active membership created by that invitation. */
+  arrival(workspace: string, userId: string): Promise<InvitationDestination | undefined>;
   removeMember(workspace: string, userId: string): Promise<void>;
   /** Sets or, with `undefined`, removes how a member's name is read. Answers whether they are a member. */
   setReading(workspace: string, userId: string, reading: string | undefined): Promise<boolean>;
@@ -52,7 +54,7 @@ export interface OrganizationRepository {
   /** The invitations to an address that have not expired, with what the invited person is shown. */
   invitationsFor(email: string, now: number): Promise<InvitationFor[]>;
   /** Adds an invitation, or renews the one to the same address in the same organization. */
-  putInvitation(invitation: Invitation): Promise<void>;
+  putInvitation(invitation: Invitation, destination?: InvitationDestination): Promise<void>;
   removeInvitation(id: string): Promise<void>;
   /** Gives an invitation a link, by the SHA-256 of its token. Renewing the invitation takes the link away. */
   setInvitationLink(id: string, linkHash: string): Promise<void>;

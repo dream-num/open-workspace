@@ -101,6 +101,8 @@ export interface StoredWork {
   resumedAt?: number;
   nextWake?: number;
   lastWake?: number;
+  /** The first-hour proposal already published for this agent, even after its queue task is removed. */
+  firstHourRequest?: string;
   /** The day its spending counts on, in its person's zone, and the model calls made that day. */
   day: string;
   calls: number;

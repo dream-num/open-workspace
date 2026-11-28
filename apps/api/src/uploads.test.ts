@@ -45,7 +45,7 @@ after(() => standIn?.stop());
 type Engine = "sqlite" | "postgres";
 type Store = "local" | "s3";
 
-async function on(context: TestContext, engine: Engine, store: Store) {
+async function on(context: TestContext, engine: Engine, store: Store, settings: Record<string, string> = {}) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) context.after(() => pg.stop());
   const variables: Record<string, string> = {
@@ -55,10 +55,10 @@ async function on(context: TestContext, engine: Engine, store: Store) {
       WORKSPACE_S3_PREFIX: `k4-${Date.now()}-${randomBytes(3).toString("hex")}`, WORKSPACE_S3_ACCESS_KEY_ID: "stand-in-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "stand-in-secret",
     } : {}),
   };
-  const server = await accountsServer(context, variables);
+  const server = await accountsServer(context, { ...variables, ...settings });
   const json = (who: Headers) => ({ ...who, "content-type": "application/json" });
   /** A request with bytes, answered with its headers and its body as bytes. */
-  const send = async (method: "PATCH" | "HEAD" | "GET" | "DELETE", url: string, who: Headers, headers: Headers = {}, payload?: Buffer) => {
+  const send = async (method: "PUT" | "PATCH" | "HEAD" | "GET" | "DELETE", url: string, who: Headers, headers: Headers = {}, payload?: Buffer) => {
     const response = await server.server.app.inject({ method, url, payload, headers: { host: "127.0.0.1:4999", ...who, ...headers } });
     const isJson = response.rawPayload.length > 0 && response.headers["content-type"]?.toString().split(";")[0] === "application/json";
     return { status: response.statusCode, headers: response.headers, raw: response.rawPayload, body: isJson ? response.json() : response.body };
@@ -241,4 +241,68 @@ test("K4: an upload's address asks who is calling, and is gone once given up", a
   assert.equal((await send("HEAD", `${UPLOADS}/${"A".repeat(43)}`, ada)).status, 404);
   assert.equal((await send("DELETE", made.body.url, ada)).status, 204);
   assert.equal((await send("HEAD", made.body.url, ada)).status, 404);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(`FR3 on ${engine}: only a direct personal upload can supply its source event`, async context => {
+  const { app, call, capability, mcp, part, person, send, start } = await on(context, engine, "local", { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50" });
+  const ada = await person("ada", "owner");
+  const uploader = await app("Uploader", ada);
+  const data = Buffer.from("quarterly data");
+  const input = { name: "Report.bin", size: data.length, sha256: sha256(data) };
+  const marked = async (id: string) => {
+    const answer = await capability("admin.event.list", { type: "files.file.saved", limit: 100 }, ada);
+    assert.equal(answer.status, 200);
+    return (answer.body as { subject: string; data: { personalUpload?: true } }[]).filter(event => event.subject === id).map(event => event.data.personalUpload);
+  };
+  async function create(starter: Headers, first: Headers, rest: Headers, kind = "upload") {
+    const initiated = await start(starter, { ...input, kind });
+    assert.equal(initiated.status, 201, JSON.stringify(initiated.body));
+    const { url, fileId } = initiated.body;
+    assert.deepEqual(await marked(fileId), []);
+    assert.equal((await part(url, first, 0, data.subarray(0, 3))).status, 204);
+    assert.deepEqual(await marked(fileId), []);
+    assert.equal((await part(url, rest, 3, data.subarray(3))).status, 200);
+    assert.equal((await part(url, rest, 3, data.subarray(3))).status, 200);
+    return marked(fileId);
+  }
+  assert.deepEqual(await create(ada, ada, ada), [true]);
+  assert.deepEqual(await create(ada, uploader.headers, ada), [undefined]);
+  assert.deepEqual(await create(ada, ada, uploader.headers), [undefined]);
+  assert.deepEqual(await create(ada, ada, ada, "doc"), [undefined]);
+  const delegated = await mcp("tools/call", { name: "drive_upload_start", arguments: input }, uploader.headers);
+  assert.ok(delegated.body.result && !delegated.body.result.isError, JSON.stringify(delegated.body));
+  const byApp = JSON.parse(delegated.body.result.content[0].text);
+  assert.equal((await part(byApp.url, ada, 0, data)).status, 200);
+  assert.deepEqual(await marked(byApp.fileId), [undefined], "finishing a session started by a program cannot establish personal origin");
+
+  for (const [who, expected] of [[ada, true], [uploader.headers, undefined]] as const) {
+    const made = await call("POST", routes.files, { kind: "upload", name: "Report.bin", parentId: null }, ada);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id = made.body.id as string;
+    assert.deepEqual(await marked(id), []);
+    const headers = { "content-type": "application/octet-stream" };
+    assert.equal((await send("PUT", routes.fileBytes(id), who, headers, data)).status, 200);
+    assert.deepEqual(await marked(id), [expected]);
+    assert.equal((await send("PUT", routes.fileBytes(id), ada, headers, data)).status, 200);
+    assert.deepEqual((await marked(id)).filter(Boolean), expected ? [true] : [], "replacing bytes does not become a second first upload");
+  }
+
+  const sheet = await capability("office.document.create", { kind: "sheet", name: "Report" }, ada);
+  assert.equal(sheet.status, 200, JSON.stringify(sheet.body));
+  const exported = await capability("office.document.export", { id: sheet.body.id, format: "csv" }, ada);
+  assert.equal(exported.status, 200, JSON.stringify(exported.body));
+  const deadline = Date.now() + 30_000;
+  let task = exported.body;
+  while (!["done", "failed", "cancelled"].includes(task.state)) {
+    assert.ok(Date.now() < deadline, `The export stayed ${task.state}.`);
+    await wait(40);
+    task = (await capability("workspace.task.get", { id: exported.body.id }, ada)).body;
+  }
+  assert.equal(task.state, "done", JSON.stringify(task.error));
+  const artifact = task.output.id as string;
+  const metadata = await call("GET", routes.file(artifact), undefined, ada);
+  assert.equal(metadata.status, 200);
+  assert.equal(metadata.body.savedAt, undefined);
+  assert.equal((await send("PUT", routes.fileBytes(artifact), ada, { "content-type": "application/octet-stream" }, data)).status, 200);
+  assert.deepEqual(await marked(artifact), [undefined], "replacing the bytes of a native export cannot make it a personal upload");
 });

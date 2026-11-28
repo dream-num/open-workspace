@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import type { ClusterView } from "@open-workspace/core/cluster";
 import type { SetupView } from "@open-workspace/core/setup";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { readConfig } from "@open-workspace/server-core/config";
 import { compose } from "./server.ts";
 
@@ -50,12 +52,17 @@ async function freePort() {
   return port;
 }
 
-test("SUT-11 a script installs with a file and does every step as a capability from the command line, with no page", { timeout: 180_000 }, async (context) => {
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: SUT-11 a script installs with a file and does every step as a capability from the command line, with no page`, { timeout: 180_000 }, async (context) => {
+  let server: Awaited<ReturnType<typeof compose>> | undefined;
+  context.after(() => server?.close());
+  const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+  if (pg) context.after(() => pg.stop());
   const place = mkdtempSync(join(tmpdir(), "workspace-script-"));
-  const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url))], { stdio: ["ignore", "pipe", "inherit"] });
+  context.after(() => removeTestDirectory(place));
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../../../tests/support/model-stub.mjs", import.meta.url))], { env: { ...process.env, PORT: "0" }, stdio: ["ignore", "pipe", "inherit"] });
+  context.after(() => { child.kill(); });
   const [line] = await new Promise<string[]>((resolve) => createInterface({ input: child.stdout! }).once("line", (text) => resolve([text])));
   const stub = `http://127.0.0.1:${(JSON.parse(line) as { port: number }).port}/v1`;
-  context.after(() => { child.kill(); removeTestDirectory(place); });
   await fetch(`${new URL(stub).origin}/stub/script`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: "Hello from the stand-in." }] }) });
 
   // The installer, from a file: the features, and a setting for the deployment.
@@ -67,8 +74,10 @@ test("SUT-11 a script installs with a file and does every step as a capability f
   const prepared = JSON.parse(installed.out) as { data: string; features: string[]; variables: Record<string, string> };
   assert.deepEqual(prepared.features, ["admin", "authorization", "copilot", "drive", "identity", "localization", "mail", "models", "office", "organization", "region"]);
   assert.equal(prepared.variables.WORKSPACE_AUTH, "accounts");
-  const server = await compose(readConfig({ ...prepared.variables, WORKSPACE_DATA: prepared.data, PORT: port, HOST: "127.0.0.1", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off" }));
-  context.after(() => server.close());
+  server = await compose(readConfig({
+    ...prepared.variables, WORKSPACE_DATA: prepared.data, PORT: port, HOST: "127.0.0.1", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process", WORKSPACE_WORKER: "off",
+    ...(pg && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() }),
+  }));
   await server.app.listen({ port: Number(port), host: "127.0.0.1" });
   const link = (await server.notes()).find((entry) => entry.startsWith("Set up the workspace: "))!.slice("Set up the workspace: ".length);
   assert.match(link, new RegExp(`^http://localhost:${port}/#/setup/`));
@@ -95,6 +104,8 @@ test("SUT-11 a script installs with a file and does every step as a capability f
   assert.match(await cli(["setup"]), /later\s+models\.speech/);
   const organization = JSON.parse(await cli(["organization", "organization", "get"])) as { name: string };
   assert.equal(organization.name, "Analytical Engines");
+  const cluster = JSON.parse(await cli(["workspace", "cluster", "get"])) as ClusterView;
+  assert.equal(cluster.stores.database, engine);
   // The deployment file's setting holds: administration is open to programs over MCP.
   const settings = JSON.parse(await cli(["admin", "setting", "list", "--scope", "organization"])) as { key: string; effective: { value: unknown } }[];
   assert.equal(settings.find((entry) => entry.key === "workspace.mcpAdministration")?.effective.value, true);

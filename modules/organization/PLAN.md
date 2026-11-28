@@ -50,3 +50,9 @@ Proves: PAT-11 (`apps/api/src/group-card.test.ts` over HTTP and MCP on SQLite an
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.
 - Sets its state in the README's plan table and corrects the "Today" line.
 - Records a choice that had alternatives as a decision; writes an unsettled one under "Open" in the design instead of deciding it silently.
+
+## FR3 partner invitation destinations
+
+1. Accept the shared destination contract on the existing invitation command. Validate the inviter's access to the document or Chat space. Never share the resource as part of the invitation.
+2. Retain the chosen destination on the membership across verified sign-in, explicit acceptance and one-use links. Keep pending previews, mail and public member lists free of the reference. Recheck an active recipient's access before returning it.
+3. The account panel and the page for a person without an organization open the authorized destination from the acceptance response in the freshly loaded membership. The signed-in browser case opens the inviter’s shared native document and falls back to the organization home for a private document. The short first run for a new partner and inviter presence remain.

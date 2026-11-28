@@ -316,10 +316,10 @@ function withCallback(definition: CapabilityDefinition): CapabilityDefinition {
 /**
  * A call its module asks its person about whatever the rules say, as a proposal of a person's own agent is (AP3): it
  * is confirmed by a request like an act a rule asks first about, and runs once that is approved. A rule that forbids
- * still forbids. `because` is what the person is told of why it is asked.
+ * still forbids. A module resuming one published request can bind the call to its id so it cannot ask again.
  */
-export function askFirst(context: ExecutionContext, because: string, rule?: { key: string; level: string }, title?: string): ExecutionContext {
-  return Object.assign({ ...context }, { [forcedAsk]: { because, ...(rule ? { rule } : {}), ...(title ? { title } : {}) } });
+export function askFirst(context: ExecutionContext, because: string, rule?: { key: string; level: string }, title?: string, request?: string): ExecutionContext {
+  return Object.assign({ ...context }, { [forcedAsk]: { because, ...(rule ? { rule } : {}), ...(title ? { title } : {}), ...(request ? { request } : {}) } });
 }
 /**
  * A call of an administrator's own agent made as the act at `index` of the plan `request` (section 13.1): the act the
@@ -843,7 +843,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       if (first) operation.resource = first;
     }
     checkServiceTaskTargets(id, given, acts, targets, uses);
-    await checkAccess(context, definition, uses, !checking && !context.preview);
+    const pinned = (context as GrantContext)[forcedAsk]?.request;
+    if (pinned && !asks) throw new WorkspaceError("forbidden", "This call requires the original confirmation.");
+    await checkAccess(context, definition, uses, !checking && !context.preview && !pinned);
     if (context.delegation?.task) {
       const task = await options.mentionTask?.(context.workspace, context.delegation.task);
       if (!task || task.id !== context.delegation.task || task.workspace !== context.workspace || task.author !== context.actor.id
@@ -913,7 +915,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     // without being asked again, once, under the plan's key for its place. Any other act is asked about on its own,
     // and a plan holds administration alone.
     const plan = (context as GrantContext)[planOf];
-    if (plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && administratorsOwnAgent(context)) {
+    if (!pinned && plan && asks?.decision === "ask" && options.requests && agentCall(context) && definition.administrative && administratorsOwnAgent(context)) {
       await foresee();
       const step = unresolved === undefined ? await options.requests.planStep(context, plan.request, fingerprintOfAct(foreseen ? { ...called, resolved: foreseen } : called), plan.index) : undefined;
       if (step) {
@@ -929,7 +931,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       // not a new act to ask about (issue 483).
       // The same key and input after the act ran is answered what it answered, without asking about it again.
       // It is a look, not a claim: a claim released at once would show a repeat that comes meanwhile a key still running.
-      if (callerKey && options.idempotency && definition.kind === "command" && capability.retainResult !== false && !context.preview) {
+      if (!pinned && callerKey && options.idempotency && definition.kind === "command" && capability.retainResult !== false && !context.preview) {
         const there = await options.idempotency.get(context.workspace, context.actor.id, receiptKeyOf(context, callerKey), now());
         if (there) {
           const answered = await keptAnswer(there, id, given, capability, context);
@@ -943,7 +945,9 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const refused = (found: RequestRecord | undefined) => found ? refusalWith(found, resolution, asks.because)
         : new WorkspaceError("forbidden", asks.because, { detail: asks.decision === "forbidden" ? { resolution: "forbidden_by_policy", rule: asks.rule.key, level: asks.rule.level } : { resolution } });
       const forced = (caller as GrantContext)[forcedAsk];
-      const found = await requests.confirmation(caller, definition, act, asks, { make: !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}), ...(forced ? { message: forced.because, ...(forced.title ? { title: forced.title } : {}) } : {}) });
+      const found = await requests.confirmation(caller, definition, act, asks, { make: !pinned && !checking && !caller.preview, ...(unresolved !== undefined ? { unresolved: true } : {}), ...(forced ? { message: forced.because, ...(forced.title ? { title: forced.title } : {}) } : {}) });
+      const stale = () => new WorkspaceError("conflict", "This act no longer matches its original confirmation.", { retryable: false, detail: { resolution: "original_confirmation_changed" } });
+      if (pinned && found?.id !== pinned) throw stale();
       // What cannot be resolved now, a draft gone, is refused for its reason, unless its act ran already.
       if (found?.state !== "approved" && unresolved !== undefined) throw unresolved;
       if (found?.state !== "approved") throw refused(found);
@@ -951,6 +955,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       operation.confirmedBy = found.id;
       confirmedInput = fingerprintOf(id, given);
       askAgain = async (again?: ConfirmedAct) => {
+        if (pinned) return stale();
         if (!again && unresolved !== undefined) return unresolved instanceof WorkspaceError ? unresolved : new WorkspaceError("conflict", "What this act would do can no longer be told, so it is not done again.");
         return refused(await requests.confirmation(caller, definition, again ? { ...called, resolved: again } : act, asks, { make: true, renew: true }));
       };

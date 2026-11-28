@@ -546,6 +546,8 @@ In first setup, the organization’s enabled conversation model introduces the a
 
 After setup, the installed Drive client offers a getting-started Doc and a setup checklist Sheet when Office is available. The Office worker prepares their contents. Drive publishes both files and their personal enrollment in one transaction. A setup change refreshes the enrolled sheet while it is private and the owner can read the setup list. Ordinary saves on both databases and native collaboration on SQLite recheck those conditions at the write. PostgreSQL with native collaboration keeps the initial snapshot and directs the user to current Setup. The pair can be withdrawn through Drive’s existing trash lifecycle ([first-day files](../modules/drive/DESIGN.md#first-day-samples-fr3)).
 
+A signed-in partner can accept an invitation into an already shared document. The organization keeps the chosen reference privately through admission, and the owning module checks the new member’s access before the browser opens it. If a person opts into proactive work and uploads a file in their first hour, their agent can offer to star it. A decline leaves the file untouched ([first-hour design](../modules/copilot/DESIGN.md#the-first-hour-proposal-fr3-set-024)).
+
 ## 23. Globalization
 
 *Answers GLB-001 to GLB-060 of the globalization requirements.*

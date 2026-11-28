@@ -13,6 +13,7 @@ import { contextFor, createRegistry, type ExecutionRecord } from "@open-workspac
 import { readConfig } from "@open-workspace/server-core/config";
 import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
 import { CONFIGURATION, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import { callerOf, DOCUMENTS } from "@open-workspace/server-core/documents";
 import { Bindings, startModules } from "@open-workspace/server-core/host";
 import { BLOB_STORAGE, type BlobStores } from "@open-workspace/server-core/storage";
 import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
@@ -40,7 +41,7 @@ async function drive(context: TestContext, options: MemoryOptions = {}, records:
   });
   const registry = createRegistry({ checkOutputs: true, onExecuted: (record) => records.push(record) });
   registry.register(host.started.flatMap(({ running }) => running.capabilities ?? []));
-  return Object.assign(registry, { app, repository: host.find(FILES_REPOSITORY)! });
+  return Object.assign(registry, { app, repository: host.find(FILES_REPOSITORY)!, documents: host.find(DOCUMENTS)! });
 }
 const as = (id: string, workspace = "default", channel: "mcp" | "http" = "mcp") =>
   contextFor({ user: { id, name: id }, kind: "person", scopes: ["read", "write"], workspace: { id: workspace, name: workspace, role: "member" } }, channel);
@@ -57,6 +58,25 @@ test("with another store bound, Drive keeps its contract", async (context) => {
   assert.deepEqual((await registry.execute("drive.file.list", {}, as("ada")) as { id: string }[]).map((file) => file.id), [made.id]);
   assert.deepEqual(await registry.execute("drive.file.list", {}, as("grace")), []);
   assert.equal((await refusal(registry.execute("drive.file.read", { id: "nothing" }, as("ada")))).code, "not_found");
+});
+
+test("file metadata is current, scoped to its reader and excludes content and trashed ancestors", async context => {
+  const { documents, repository, execute } = await drive(context);
+  const ada = callerOf(as("ada"));
+  const folder = await execute("drive.folder.create", { name: "Projects" }, as("ada")) as { id: string };
+  const id = "weekly-report";
+  await documents.create(ada, { id, kind: "sheet", name: "Report", parentId: folder.id }, { snapshot: { private: true }, preview: "Private text" });
+  assert.deepEqual(await documents.metadata!(ada, id), { id, name: "Report", kind: "sheet", mine: true });
+  assert.equal(await documents.metadata!(callerOf(as("grace")), id), undefined);
+  assert.equal(await documents.metadata!(callerOf(as("ada", "other")), id), undefined);
+  await execute("drive.file.update", { id, starred: true }, as("ada"));
+  assert.equal((await documents.metadata!(ada, id))?.starred, true);
+  await execute("drive.file.trash", { id: folder.id }, as("ada"));
+  assert.equal(await documents.metadata!(ada, id), undefined);
+  await execute("drive.file.restore", { id: folder.id }, as("ada"));
+  await repository.setOwner("default", id, "grace");
+  const transferred = await documents.metadata!(callerOf(as("grace")), id);
+  assert.deepEqual(transferred, { id, name: "Report", kind: "sheet", mine: true });
 });
 
 test("moving a file to a folder and creating a shared drive select additional acts", async (context) => {

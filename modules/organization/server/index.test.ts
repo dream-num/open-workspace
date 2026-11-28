@@ -24,7 +24,7 @@ function setup(dns: Record<string, string[][]> = {}) {
   const repository = memoryOrganization(people, 1);
   const memberships = membershipsOf(repository);
   const registry = createRegistry({ checkOutputs: true });
-  registry.register(organizationCapabilities(repository, { verifyDomain: async (domain) => dns[domain] ?? [] }));
+  registry.register(organizationCapabilities(repository, { hasAccounts: () => true, verifyDomain: async (domain) => dns[domain] ?? [] }));
   const as = (userId: string, workspace: string, role: WorkspaceRole, admin = false): ExecutionContext =>
     ({ workspace, role, actor: { id: userId, name: userId, kind: "person" }, scopes: admin ? ["read", "write", "admin"] : ["read", "write"], channel: "page", requestId: "r" });
   return { repository, memberships, registry, as };
@@ -35,6 +35,14 @@ const refusal = async (promise: Promise<unknown>) => {
 };
 const admitted = (memberships: ReturnType<typeof membershipsOf>, id: string, emailVerified = true) =>
   memberships.admit({ user: person(id), emailVerified, administrator: id === "u-ada" }, 10);
+
+test("creating an organization requires an identity provider with accounts", async () => {
+  const { repository, as } = setup();
+  const registry = createRegistry({ checkOutputs: true });
+  registry.register(organizationCapabilities(repository));
+  const admin = as("u-ada", "default", "owner", true);
+  assert.equal(await refusal(registry.execute("organization.organization.create", { name: "Studio" }, admin)), "unsupported");
+});
 
 test("the deployment's administrator owns the first organization, which lets in everyone the deployment lets sign in", async () => {
   const { memberships } = setup();

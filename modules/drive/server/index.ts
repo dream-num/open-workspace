@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { API, CONTENT_KIND, CONTENT_REVISION, routes, type ModuleStatus } from "@open-workspace/core/api";
 import type { Action } from "@open-workspace/core/access";
 import {
-  CatalogError, contentRevision, fileEntrySchema, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
+  CatalogError, contentRevision, fileEntrySchema, fileSavedEvent, isTrashed, planConversion, planCopy, planCreate, planRemoval, planSave,
   type FilePatch, type NewFile, type WorkspaceFile,
 } from "@open-workspace/core/files";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -16,7 +16,7 @@ import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
-import { callOf, ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
+import { callOf, ConfirmedActChanged, confirmedActOf, contextFor, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -44,7 +44,7 @@ import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
-import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
+import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 
@@ -84,8 +84,7 @@ const fileEvents = [
     { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, parentId: { type: ["string", "null"] } }),
   fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
-  fileEvent("files.file.saved", "A file's content was saved, by an editor, an upload or a program. `revision` is the content's new revision.",
-    { id: { type: "string" }, kind: { type: "string" }, revision: { type: "number" } }),
+  fileSavedEvent,
   fileEvent("files.file.deleted", "Files in Trash were deleted for good.", { ids: { type: "array", items: { type: "string" } } }),
   fileEvent("files.file.transferred", "An administrator handed a file to another owner from Admin. `from` and `to` are the previous and the new owner.",
     { id: { type: "string" }, kind: { type: "string" }, from: { type: "string" }, to: { type: "string" } }),
@@ -216,7 +215,7 @@ export const files: ServerModule = {
      * Changes one entry by the catalog's rules and stores the outcome, after asking what each field needs: a star
      * and an opening are the caller's own marks, a name is editing, a new folder is moving there, Trash is trashing.
      */
-    async function change(caller: Caller, id: string, patch: FilePatch, hold?: Parameters<typeof prepareMove>[5]) {
+    async function change(caller: Caller, id: string, patch: FilePatch, hold?: Parameters<typeof prepareMove>[5], checkMark?: (store: FilesRepository) => Promise<void>) {
       const { workspace, user } = caller;
       const { starred, openedAt, ...fields } = patch;
       const marking = "starred" in patch || "openedAt" in patch;
@@ -230,6 +229,7 @@ export const files: ServerModule = {
         required.push("edit");
       }
       await repository.atomically(async (store) => {
+        if (checkMark) await checkMark(store);
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
         await changeEntry(store, caller, id, fields, required, move);
@@ -397,9 +397,11 @@ export const files: ServerModule = {
             }
             const savedAt = Math.max(Date.now(), contentRevision(current) + 1);
             const entry = current.kind === "upload" ? { ...current, size: facts.size, modifiedAt: savedAt, savedAt } : current;
+            // An export can already have bytes without a savedAt. Check the content row while the catalog is locked.
+            const personalUpload = entry.kind === "upload" && current.savedAt === undefined && directUpload(caller) && !await store.content(workspace, id);
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
-            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry), ...(personalUpload ? { personalUpload: true } : {}) }, id);
           });
           state = "named";
           return reply.send(await access.view(caller, id));
@@ -669,8 +671,21 @@ export const files: ServerModule = {
         },
       };
     };
+    const starOnly = (input: Record<string, unknown>) => input.starred !== undefined && input.name === undefined && input.folder === undefined && input.content === undefined;
+    const starAct = async (input: Record<string, unknown>, caller: Caller, store: FilesRepository) => {
+      const id = String(input.id);
+      const catalog = await store.catalog(caller.workspace, [id]);
+      const file = catalog.find(entry => entry.id === id);
+      if (!file) throw new WorkspaceError("not_found", "There is no such file.");
+      const act = await updateAct(input, caller.workspace, file, undefined, []);
+      return { ...act, bound: { ...act.bound, owner: file.owner, drive: driveIdOf(catalog, id) ?? null, trashed: isTrashed(catalog, file) } };
+    };
     const resolvedUpdate = async (input: Record<string, unknown>, context: ExecutionContext): Promise<ConfirmedAct> => {
       const caller = callerOf(context);
+      if (starOnly(input)) {
+        await access.check(caller, String(input.id), "read");
+        return starAct(input, caller, repository);
+      }
       const file = await allowed(caller, String(input.id), "read");
       const folder = input.folder === undefined ? undefined : input.folder === null ? null : await allowed(caller, String(input.folder), "read");
       const gains = folder === undefined ? [] : await gained(context, file.id, folder?.id ?? null);
@@ -829,7 +844,8 @@ export const files: ServerModule = {
             if (JSON.stringify(boundGains(now)) !== JSON.stringify(decided)) throw new MoveGivesOtherwise(now);
           } : undefined;
         try {
-          return described(await change(caller, id, patch, hold));
+          const checkMark = confirmed && starOnly(input) ? async (store: FilesRepository) => holdToConfirmed(context, await starAct(input, caller, store)) : undefined;
+          return described(await change(caller, id, patch, hold, checkMark));
         } catch (error) {
           if (!(error instanceof MoveGivesOtherwise)) throw error;
           // Decided as a move that shares with nobody, it is now another act: the call made again is decided as that.

@@ -11,7 +11,7 @@ import { softwareAuthenticator, type SoftwareAuthenticator } from "@open-workspa
 import { codeAt, stepAt } from "@open-workspace/identity-server/totp";
 import { nameFirstAdministrator } from "./first-administrator.ts";
 import { recoverAccount, Refused } from "./recover-account.ts";
-import { accountsServer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, PAGE, type Headers } from "./testing.ts";
 
 /*
  * Accounts of the workspace's own (K7, decision 0059): the acceptance scenarios ACT-01 to ACT-05 of
@@ -447,3 +447,144 @@ for (const engine of engines) {
       assert.equal((await step.passkey(device)).status, 200);
     });
 }
+
+for (const engine of engines) test(`${engine}: partner invitation destinations follow verified sign-in, answers and one-use links (SET-022)`,
+  { skip: needsPostgres(engine), timeout: 120_000 }, async t => {
+    const issuer = await provider(t);
+    const server = await workspace(t, engine, { WORKSPACE_OIDC_ISSUER: issuer, WORKSPACE_OIDC_CLIENT_ID: "workspace", WORKSPACE_OIDC_CLIENT_SECRET: "only-for-tests" });
+    const { ada } = await firstAdministrator(server);
+    const { call, capability, database } = server;
+    const step = steps(server);
+    const ok = async (id: string, input: object, who = ada) => {
+      const response = await capability(id, input, who);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body;
+    };
+    const doc = { type: "drive.file", id: (await ok("office.document.create", { kind: "doc", name: "Partner brief" })).id };
+    const privateDoc = { type: "drive.file", id: (await ok("office.document.create", { kind: "smartdoc", name: "Private notes" })).id };
+    const folder = { type: "drive.file", id: (await ok("drive.folder.create", { name: "Plans" })).id };
+    await ok("drive.access.grant", { id: doc.id, subject: { kind: "members" }, role: "viewer" });
+    await server.organization("home", "Another organization");
+    const bob = await server.person("bob", "member", "home");
+    const leo = await server.person("leo", "member", "home");
+    const pat = await server.person("pat", "member", "home");
+    const inviteTo = (email: string, destination?: typeof doc) => ok("organization.invitation.create", { email, destination, link: true });
+    const answer = (id: string, who: Headers, method: "POST" | "DELETE" = "POST") => call(method, `/workspace-api/invitations/${id}`, undefined, who);
+    const without = (body: unknown, id: string) => assert.equal(JSON.stringify(body).includes(id), false);
+    const bobInvite = await inviteTo("bob@example.com", doc);
+    without(bobInvite, doc.id);
+    without(await ok("organization.invitation.list", {}), doc.id);
+    without(await step.whoIs(bob), doc.id);
+    without((await step.link(tokenIn(bobInvite.link, "join"))).body, doc.id);
+    assert.equal((await answer(bobInvite.id, leo)).status, 404);
+    assert.equal(await database.organization.arrival("default", "bob"), undefined);
+    const accepted = await answer(bobInvite.id, bob);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    assert.deepEqual(accepted.body.destination, doc);
+    assert.equal(accepted.body.workspace.id, "default");
+    assert.equal(await database.organization.invitation(bobInvite.id), undefined);
+    assert.deepEqual(await database.organization.arrival("default", "bob"), doc);
+    assert.equal(await database.organization.arrival("home", "bob"), undefined);
+
+    const ordinary = await inviteTo("bob@example.com");
+    without((await answer(ordinary.id, bob)).body, doc.id);
+    assert.deepEqual(await database.organization.arrival("default", "bob"), doc, "an existing membership keeps its original arrival");
+
+    const expiredLink = await inviteTo("leo@example.com", doc);
+    const leoInvite = await inviteTo("leo@example.com", privateDoc);
+    assert.equal((await step.link(tokenIn(expiredLink.link, "join"))).status, 404);
+    const noAccess = await answer(leoInvite.id, leo);
+    assert.equal(noAccess.status, 200);
+    assert.equal(noAccess.body.workspace.id, "default");
+    without(noAccess.body, privateDoc.id);
+    assert.deepEqual(await database.organization.arrival("default", "leo"), privateDoc);
+    assert.equal((await capability("office.doc.read", { id: privateDoc.id }, leo)).status, 404);
+    const no = await inviteTo("pat@example.com", doc);
+    assert.deepEqual((await answer(no.id, pat, "DELETE")).body, { workspace: null });
+    assert.equal(await database.organization.arrival("default", "pat"), undefined);
+
+    for (const destination of [folder, { type: "drive.file", id: "missing" }]) {
+      const refused = await capability("organization.invitation.create", { email: "pat@example.com", destination }, ada);
+      assert.equal(refused.status, 404, JSON.stringify(refused.body));
+    }
+    const withdrawn = await server.person("kim", "member", "home");
+    const onceShared = { type: "drive.file", id: (await ok("office.document.create", { kind: "doc", name: "Partner agenda" })).id };
+    await ok("drive.access.grant", { id: onceShared.id, subject: { kind: "members" }, role: "viewer" });
+    const pending = await inviteTo("kim@example.com", onceShared);
+    await ok("drive.access.revoke", { id: onceShared.id, subject: { kind: "members" } });
+    const revoked = await answer(pending.id, withdrawn);
+    assert.equal(revoked.status, 200);
+    assert.equal(revoked.body.workspace.id, "default");
+    without(revoked.body, onceShared.id);
+    assert.equal((await capability("office.doc.read", { id: onceShared.id }, withdrawn)).status, 404);
+
+    const linked = await inviteTo("pat@example.com", privateDoc);
+    const token = tokenIn(linked.link, "join");
+    without((await step.link(token)).body, privateDoc.id);
+    assert.equal((await call("POST", accountRoutes.join, { token }, pat)).status, 200);
+    assert.equal((await call("POST", accountRoutes.join, { token }, pat)).status, 404);
+    assert.deepEqual(await database.organization.arrival("default", "pat"), privateDoc);
+    assert.equal((await capability("office.doc.read", { id: privateDoc.id }, pat)).status, 404);
+
+    await ok("admin.setting.change", { key: "workspace.mcpAdministration", expectedVersion: 0, value: true });
+    const narrow = await server.app("Partner invitations", ada, { scope: "read write administer", items: [
+      { ...kindGrant("organization.invitation", "send_invitation"), audience: ["unrelated@example.com"] },
+    ] });
+    const restricted = await server.mcp("tools/call", { name: "organization_invitation_create",
+      arguments: { email: "unrelated@example.com", destination: doc } }, narrow.headers);
+    assert.equal(restricted.body.result.structuredContent.code, "forbidden");
+    assert.equal((await database.organization.invitationsFor("unrelated@example.com", Date.now())).length, 0);
+    const assistant = await server.app("Invitations assistant", ada, "read write administer");
+    const delegated = async (email: string, destination: typeof doc) => {
+      const attempt = () => server.mcp("tools/call", { name: "organization_invitation_create", arguments: { email, destination } }, assistant.headers);
+      let result = (await attempt()).body.result;
+      if (result.structuredContent?.detail?.request?.id) {
+        await ok("workspace.request.decide", { id: result.structuredContent.detail.request.id, decision: "approve" });
+        result = (await attempt()).body.result;
+      }
+      return result;
+    };
+    const bobs = { type: "drive.file", id: (await ok("office.document.create", { kind: "doc", name: "Bob’s private notes" }, bob)).id };
+    const denied = await delegated("unrelated@example.com", bobs);
+    assert.equal(denied.structuredContent?.code, "not_found", JSON.stringify(denied));
+    const tool = await delegated("grace@example.com", doc);
+    assert.equal(tool.isError ?? false, false, JSON.stringify(tool));
+    without(tool, doc.id);
+    const grace = await step.whoIs(sessionOf(await throughProvider(server, "Grace Hopper")));
+    assert.deepEqual(await database.organization.arrival("default", grace.principal.user.id), doc);
+    assert.deepEqual(await database.organization.invitations("default"), []);
+  });
+
+for (const engine of engines) test(`${engine}: the first signed-in deployment administrator can create another organization (#577)`,
+  { skip: needsPostgres(engine), timeout: 120_000 }, async context => {
+    const server = await workspace(context, engine);
+    const step = steps(server);
+    const printed = await nameFirstAdministrator(server.config, "ada@example.com");
+    const password = madePassword();
+    const made = await step.createWithPassword(tokenIn(printed, "join"), "Ada Lovelace", password);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    await step.signOut(sessionOf(made));
+    const who = sessionOf(await step.password("ada@example.com", password));
+    const session = await step.whoIs(who);
+    assert.equal(session.principal.user.id, "local-user");
+    assert.ok(session.principal.scopes.includes("admin"));
+    const create = (actor: Headers) => server.capability("organization.organization.create", { name: "Studio" }, actor);
+    const result = await create(who);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal((await server.database.organization.member(result.body.id, session.principal.user.id))?.role, "owner");
+    assert.equal((await step.whoIs(who)).workspaces.length, 2);
+    const member = await server.person("bob", "owner");
+    assert.equal((await create(member)).status, 403, "an organization's owner cannot administer the deployment");
+    const assistant = await server.app("Ordinary app", who, "read write");
+    assert.equal((await create(assistant.headers)).status, 403, "the caller's deployment authority is not inherited by an ordinary app");
+  });
+
+test("an accountless workspace still has exactly one organization (#577)", async context => {
+  const server = await workspace(context, "sqlite", { WORKSPACE_AUTH: "local" });
+  const session = await steps(server).whoIs(page);
+  assert.deepEqual(session.methods.map((method: { kind: string }) => method.kind), ["local"]);
+  assert.equal(session.principal.user.id, "local-user");
+  const response = await server.capability("organization.organization.create", { name: "Studio" }, page);
+  assert.equal(response.body.code, "unsupported", JSON.stringify(response.body));
+  assert.equal((await server.database.organization.organizations()).length, 1);
+});

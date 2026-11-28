@@ -418,6 +418,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(portable.name, "Orders");
       assert.equal(portable.data.sheets[portable.data.sheetOrder[0]].cellData[0][0].v, "New item");
       assert.equal(stand.sharedFiles.at(-1)?.files[0].title, "Orders.univer.json");
+      await ok("drive.access.grant", { id: workbook.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, grace);
+      const bobRoom = await ok<{ id: string }>("chat.conversation.self", {}, bob);
+      const fromBob = await ok<{ id: string }>("chat.message.send", { conversation: bobRoom.id, text: "Member copy", files: [workbook.id] }, bob);
+      const viewerInput = { ...nativeInput, conversation: bobRoom.id, message: fromBob.id };
+      const viewerPreview = await ok<ForwardPreview>("chat.forward.preview", viewerInput, bob);
+      assert.equal(viewerPreview.destinations[0].files[0].name, "Orders.univer.json");
+      const viewer = await ok<ForwardReceipt>("chat.message.forward", { ...viewerInput, preview: viewerPreview.preview, operation: "viewer-office-copy" }, bob);
+      await ok("drive.access.settings.update", { id: workbook.id, key: "take_out", value: "editor", expectedVersion: 0 }, grace);
+      const beforeWithdrawal = stand.uploads.length;
+      await flush();
+      assert.equal(((await tasks.get(viewer.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
+      assert.equal(stand.uploads.length, beforeWithdrawal, "the queued viewer copy sends no bytes once export is restricted to editors");
+      assert.equal((await ok<ForwardPreview>("chat.forward.preview", viewerInput, bob)).destinations[0].refusal, "copyUnavailable");
       // An installation turned off takes its targets out of the picker.
       await ok(installations.update.id, { id: installation, state: "off" });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales"));

@@ -280,7 +280,7 @@ test("BAT-01 to BAT-03: preview resolves aliases, shows link access and offers n
   assert.ok(outside.destinations[0].refusal);
   let contents = Buffer.from("old");
   const permitsCopies = chatForwarding({ chat, settings, registry, targets: () => targets, copyAllowed: async () => true,
-    documents: { ...drive.documents, bytes: async () => ({ key: "private-storage-key", size: contents.length, sha256: createHash("sha256").update(contents).digest("hex") }) } });
+    documents: { ...drive.documents, bytes: async () => ({ key: "private-storage-key", type: "application/octet-stream", size: contents.length, sha256: createHash("sha256").update(contents).digest("hex") }) } });
   const copy = { ...picks, recipients: [{ recipient: { kind: "target" as const, id: target.id }, copies: ["budget"] }] };
   const shownCopy = await permitsCopies.preview(as("ada"), copy);
   assert.equal(shownCopy.destinations[0].files[0].mode, "copy");

@@ -5,7 +5,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  administers, createInvitationInput, DOMAIN, domainOf, groupMembersVisibilities, invitationArrival, joinPolicies, verificationRecord, workspaceRoles,
+  administers, createInvitationInput, DOMAIN, domainOf, groupMembersVisibilities, invitationArrival, memberWelcome, joinPolicies, verificationRecord, workspaceRoles,
   type CreateInvitationInput, type GroupMembersVisibility, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -13,6 +13,9 @@ import { groupAdminCapabilities, groupAdminEvents, type GroupAdministratorChange
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { SKILLS } from "@open-workspace/server-core/skills";
+import { memberIntroduction, welcomeSettings } from "./welcome.ts";
 import { invitationDestinations } from "./destinations.ts";
 import { DIRECTORY, type AgentSource, type SharedPlaces } from "@open-workspace/server-core/directory";
 import { IDENTITY } from "@open-workspace/server-core/identity";
@@ -264,6 +267,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
   /** Mail the workspace sends, where it can: an invitation's link goes out by it. */
   mail?: OutboundMail;
   mayOpen?: ReturnType<typeof invitationDestinations>;
+  welcome?: ReturnType<typeof memberIntroduction>;
 } = {}): Capability[] {
   const news = options.news ?? (async () => undefined);
   const check = rules(repository);
@@ -291,6 +295,13 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
     ({ definition, run: run as Capability["run"] });
 
   return [
+    capability({
+      ...query, ...directory, ...memberWelcome, acts: [{ act: "read", resource: "organization.organization" }],
+    }, async (_input, context) => {
+      const member = await repository.member(context.workspace, context.actor.id);
+      if (member?.state !== "active") throw new WorkspaceError("forbidden", "An active membership is needed to read this welcome.");
+      return options.welcome?.(context) ?? { workspace: context.workspace, skills: [] };
+    }),
     capability({
       ...query, ...directory, ...invitationArrival, acts: [{ act: "read", resource: "organization.invitation" }],
     }, async (_input, context) => {
@@ -626,7 +637,8 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, DIRECTORY],
-    optional: [CAPABILITIES, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
+    configuration: welcomeSettings,
+    optional: [CAPABILITIES, CONFIGURATION, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS],
     events: [
       ...Object.values(groupAdminEvents),
       {
@@ -716,6 +728,7 @@ export const organization: ServerModule = {
     });
     // Identity can depend on memberships, so ask only after every module has started.
     const hasAccounts = () => services.find(IDENTITY)?.methods().some(method => method.kind !== "local") ?? false;
-    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts }), ...directory] };
+    const welcome = memberIntroduction(services.find(CONFIGURATION), services.find(CAPABILITIES), () => services.find(SKILLS));
+    return { capabilities: [...organizationCapabilities(repository, { news, groupRoleNews, organizationNews, page, mail, mayOpen, hasAccounts, welcome }), ...directory] };
   },
 };

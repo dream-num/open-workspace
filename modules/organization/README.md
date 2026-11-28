@@ -49,4 +49,4 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - No department tree: groups are what the standards carry
 
 
-The new account created through an invitation reaches a short welcome. `organization.invitation.arrival` reads only that caller's current membership, and checks document or Chat access when they enter the workspace. A missing destination leads home. The invitation and the welcome confer no resource access.
+The new account created through an invitation reaches a short welcome. Administrators can add a plain-text line and choose published skills. The member sees only current organization skills that they can use. `organization.invitation.arrival` reads only that caller's current membership, and checks document or Chat access when they enter the workspace. A missing destination leads home. The invitation and the welcome confer no resource access.

@@ -85,6 +85,8 @@ const SESSION_LIFE = 30 * 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 /** What a session that ended for its organization's maximum, or by the provider's word, is recorded as (ENT-011, ENT-015). */
 export const SESSION_ENDED_AUDIT = "identity.session.end";
+/** The address apps/api/src/installation.ts keeps for N0's console administrator, who has no account of the workspace's own. */
+const INSTALLATION_ADMINISTRATOR = "local installation administrator";
 
 /**
  * How long a session may last in an organization (ENT-011). 14 days by default, the default length of a Google
@@ -352,7 +354,9 @@ export function accounts(config: Config, repository: AccountsRepository, members
       const known = await store.userOf(who.issuer, who.subject);
       // The first account takes over the local person's id, and with it the files of the workspace as it
       // was before it had accounts.
-      const id = known?.id ?? binding?.userId ?? (await store.countSignedIn() ? randomUUID() : LOCAL_USER);
+      // With accounts of the workspace's own the local person is the set-up link's holder once a link was printed (FR1):
+      // a person of the provider never becomes that account.
+      const id = known?.id ?? binding?.userId ?? (await store.countSignedIn() || (selfKept && await store.hasUser(LOCAL_USER)) ? randomUUID() : LOCAL_USER);
       const user: User = { id, name: who.name, email: who.email, picture: who.picture };
       await store.putUser(user, now, who.emailVerified);
       if (!known) await store.link(who.issuer, who.subject, id);
@@ -443,7 +447,7 @@ export function accounts(config: Config, repository: AccountsRepository, members
   // Accounts of the workspace's own (K7): passkeys, passwords with a second step, links, recovery (own-accounts.ts).
   const selfKept = own ? ownAccounts({
     page, repository, apps: extra.apps!, memberships, configuration: extra.configuration, secrets: extra.secrets, mail: extra.mail, events: extra.events, audit: extra.audit,
-    providerName: providers[0]?.name, catalog: extra.catalog, holderOf, principalOf, startSession, sessionId,
+    providerName: providers[0]?.name, catalog: extra.catalog, issuesSetupLinks: config.worker !== "only", holderOf, principalOf, startSession, sessionId,
     setSessionWorkspace: (id, workspace) => repository.setSessionWorkspace(id, workspace),
   }) : undefined;
 
@@ -630,8 +634,11 @@ export function accounts(config: Config, repository: AccountsRepository, members
           if (installation) return [];
           // While nobody administers the deployment, the set-up pages open from a link only this machine is told (FR1).
           const link = await selfKept?.installLink();
+          // A database N0's installation console set up has its local administrator, who has no account here.
+          const fromConsole = (await repository.administrators()).some((entry) => entry.email === INSTALLATION_ADMINISTRATOR);
           return [
-          ...(link ? [`Set up the workspace: ${link}`, "The link works once, within 24 hours. Starting the server again prints a new one until the administrator is made."]
+          ...(fromConsole ? ["This workspace was set up with the installation console and has no accounts of its own. Start it as it was: WORKSPACE_AUTH=local open-workspace start --login-link."] : []),
+          ...(link ? [`Set up the workspace: ${link}`, "The link works once, within 24 hours. Starting the server again prints a new one until the administrator can sign in."]
             : own && !(await repository.administrators()).length ? ["People sign in with accounts of the workspace's own, made from invitation links. Name the first administrator with `pnpm admin:first <address>` on this machine: it prints the link that makes their account."] : []),
           ...(providers.length ? [`People sign in with ${providers.map((entry) => entry.name).join(", ")}. The provider must allow the redirect address ${page.origin}${routes.signInReturn(providers[0].id)}`] : []),
           ...(providers.some((entry) => entry.logout) ? [`To sign people out when they are disabled at the provider, give it the back-channel logout address ${page.origin}${backChannelLogout(providers[0].id)}`] : []),

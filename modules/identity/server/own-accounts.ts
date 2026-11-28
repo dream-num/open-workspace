@@ -89,6 +89,8 @@ export interface OwnAccountsOptions {
   providerName?: string;
   /** The capabilities, through which the first administrator's step names the organization and sets its language (FR1). */
   catalog?: CapabilityRegistry;
+  /** Whether this process prints the set-up link: not a process that is the worker alone, whose link would end the API's (FR1). */
+  issuesSetupLinks?: boolean;
   holderOf(request: FastifyRequest["raw"]): Promise<(SessionHolder & { token: string }) | undefined>;
   principalOf(holder: SessionHolder): Promise<{ principal: Principal }>;
   /** Starts a session: answers its cookie and the session's id. */
@@ -244,6 +246,29 @@ export function ownAccounts(options: OwnAccountsOptions) {
       secondStep: second?.confirmedAt ? { since: second.confirmedAt, recoveryCodesLeft: await repository.recoveryCodesLeft(userId) } : null,
       ...(identities.length ? { boundTo: options.providerName ?? identities[0].issuer } : {}),
     };
+  }
+
+  /**
+   * Whether the deployment has an administrator who can sign in (FR1): with an account of the workspace's own that has
+   * a way in, or through the company's provider. Until then the set-up link may be printed and the step done again.
+   */
+  async function administratorReady(): Promise<boolean> {
+    for (const { userId } of await repository.administrators()) {
+      if (!userId) continue;
+      if (!(await repository.ownAccountOf(userId))) return true;
+      if ((await repository.password(userId)) || (await repository.passkeys(userId)).length) return true;
+    }
+    return false;
+  }
+  /**
+   * A session the set-up link started adds the administrator's first way in, and no other: once the account has one,
+   * it changes them only after signing in again, so that a session of an earlier link cannot take the account over.
+   */
+  async function setupSessionDone(holder: SessionHolder & { token: string }) {
+    if (holder.user.id !== LOCAL_USER || !(await repository.accountLink(setupSessionMark(options.sessionId(holder.token)), clock()))) return;
+    if ((await repository.password(LOCAL_USER)) || (await repository.passkeys(LOCAL_USER)).length) {
+      throw new Refusal(403, { message: "The set-up's session has added your way in. Sign in again to change it.", reason: "used" });
+    }
   }
 
   /* ---- routes ---- */
@@ -414,12 +439,15 @@ export function ownAccounts(options: OwnAccountsOptions) {
       });
 
     route<{ token?: unknown }>("POST", setupRoutes.begin, "Open the set-up link",
-      "Takes the link the server printed while the deployment has no administrator, once, and starts the session of the person who makes the administrator with identity.setup.administrator (FR1).",
+      "Takes the link the server printed while the deployment has no administrator who can sign in, once, and starts the session of the person who makes the administrator with identity.setup.administrator (FR1). Every other session of that person ends.",
       async (request, reply, now) => {
         const named = `link:${addressKey(request.ip)}`;
         await admit([named, addressKey(request.ip)], now);
         const link = await linkOf(request.body?.token, now);
-        if (link?.own?.kind !== "install" || !link.own.userId || (await repository.administrators()).length) {
+        // A set-up session's own mark is no link, and a company's provider's person is never the link's holder.
+        const refused = link?.own?.kind !== "install" || link.own.issuedBy !== "machine" || link.own.userId !== LOCAL_USER
+          || await administratorReady() || (await repository.identitiesOf(LOCAL_USER)).length > 0;
+        if (refused) {
           await limits.fail(named, request.ip, now);
           throw USED();
         }
@@ -429,6 +457,9 @@ export function ownAccounts(options: OwnAccountsOptions) {
         const user: User = { id: taken.userId, name: SETUP_NAME };
         await memberships.admit({ user, emailVerified: false, administrator: true }, now);
         const session = await options.startSession(user.id, now);
+        // One set-up session at a time: whoever opened an earlier link is out (FR1).
+        await repository.removeSessionsOf(user.id, session.id);
+        await repository.putAccountLink({ id: setupSessionMark(session.id), kind: "install", userId: user.id, issuedBy: "session", createdAt: now, expiresAt: now + SETUP_LINK_LIFE });
         const workspace = (await memberships.of(user.id))[0]?.id;
         if (workspace) await options.setSessionWorkspace(session.id, workspace);
         reply.header("Set-Cookie", session.cookie);
@@ -582,6 +613,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       "Adds a passkey to the account signed in, after its creation options.",
       async (request, _reply, now) => {
         const holder = await signedInHolder(request);
+        await setupSessionDone(holder);
         const { passkey, memo } = await registered(request.body?.credential, "add", now);
         if (memo.user !== holder.user.id) throw new Refusal(400, { message: "The passkey was made for another account.", reason: "wrong" });
         await repository.putPasskey({ ...passkey, userId: holder.user.id, name: passkeyName(request.body?.name), createdAt: now });
@@ -593,6 +625,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       "Chooses or changes the password of the account signed in. A password it has must be given as `current`, unless `reset`, the ticket a recovery link gave, stands in for it. Every other session ends.",
       async (request, _reply, now) => {
         const holder = await signedInHolder(request);
+        await setupSessionDone(holder);
         const email = (await repository.ownAccountOf(holder.user.id))!;
         const next = typeof request.body?.password === "string" ? request.body.password : "";
         const problem = passwordProblem(next, { email, name: holder.user.name });
@@ -698,11 +731,15 @@ export function ownAccounts(options: OwnAccountsOptions) {
    */
   async function installLink(): Promise<string | undefined> {
     const now = clock();
-    if ((await repository.administrators()).length || await repository.ownAccountOf(LOCAL_USER)) return undefined;
+    if (!options.issuesSetupLinks || await administratorReady() || (await repository.identitiesOf(LOCAL_USER)).length) return undefined;
+    // Only an administrator who is the link's own holder, made and not yet able to sign in, is resumed by a new link.
+    if ((await repository.administrators()).some((entry) => entry.userId !== LOCAL_USER)) return undefined;
     const token = random();
     await repository.atomically(async (store) => {
       if (!(await store.hasUser(LOCAL_USER))) await store.putUser({ id: LOCAL_USER, name: SETUP_NAME }, now);
+      // A new link replaces every one before it, and ends the sessions they started.
       for (const before of await store.openAccountLinks("install", { userId: LOCAL_USER }, now)) await store.takeAccountLink(before.id, now);
+      await store.removeSessionsOf(LOCAL_USER);
       await store.putAccountLink({ id: sha256(token), kind: "install", userId: LOCAL_USER, issuedBy: "machine", createdAt: now, expiresAt: now + SETUP_LINK_LIFE });
     });
     return setupAddress(page.origin, token);
@@ -742,32 +779,39 @@ export function ownAccounts(options: OwnAccountsOptions) {
     }),
     capability<AdministratorInput>(setupCapabilities.administrator, async (input, context) => {
       if (context.delegation || context.actor.kind !== "person") throw new WorkspaceError("forbidden", "The administrator is made on the set-up page, or with its link from a terminal.");
-      if ((await repository.administrators()).length) throw new WorkspaceError("conflict", "This workspace has its administrator already. Others are added in Admin.");
-      if (context.actor.id !== LOCAL_USER || await repository.ownAccountOf(LOCAL_USER)) {
+      if (await administratorReady()) throw new WorkspaceError("conflict", "This workspace has its administrator already. Others are added in Admin.");
+      if (context.actor.id !== LOCAL_USER || (await repository.identitiesOf(LOCAL_USER)).length) {
         throw new WorkspaceError("forbidden", "Only the session the set-up link started makes the first administrator. Open the link the server printed.");
       }
       const name = input.name.trim().slice(0, 100);
       const email = input.email.trim().toLowerCase();
       if (!name) throw new WorkspaceError("invalid_input", "Enter your name.");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new WorkspaceError("invalid_input", `"${input.email}" is not an address to sign in with.`);
-      if (await repository.ownAccount(email)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
-      // The organization's name and language go first, through the capabilities Admin's pages call, as the caller,
-      // who owns the first organization: a value either refuses stops the step before any account is made.
-      const organization = await organized(input, context);
+      // Made once already, without a way in yet: the step is done again with the same address (FR1, SET-053).
+      const made = await repository.ownAccountOf(LOCAL_USER);
+      if (made && made !== email) throw new WorkspaceError("conflict", `The administrator's account was made for ${made}. Go on with that address, and add its password or passkey.`);
+      if (!made && await repository.ownAccount(email)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
+      const others = (await repository.administrators()).filter((entry) => entry.userId !== LOCAL_USER);
+      if (others.length) throw new WorkspaceError("conflict", "This workspace's administrator was named on the server's machine. Make that account with the link it printed.");
       const now = clock();
       const user: User = { id: LOCAL_USER, name, email };
       await repository.atomically(async (store) => {
         // The server's machine printed the link, and its holder gives the address: it is taken as theirs.
         await store.putUser(user, now, true);
-        if (!await store.createOwnAccount(email, LOCAL_USER, now)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
+        if (!made && !await store.createOwnAccount(email, LOCAL_USER, now)) throw new WorkspaceError("conflict", `There is an account for ${email} already.`);
         await store.addAdministrator(email, now);
         await store.claimAdministrator(email, LOCAL_USER);
-        // Every set-up link left stops working: the workspace has its administrator.
-        for (const left of await store.openAccountLinks("install", { userId: LOCAL_USER }, now)) await store.takeAccountLink(left.id, now);
+        // Every set-up link left stops working; the session that took one goes on to add the way in.
+        for (const left of await store.openAccountLinks("install", { userId: LOCAL_USER }, now)) {
+          if (left.issuedBy === "machine") await store.takeAccountLink(left.id, now);
+        }
       });
       await memberships.admit({ user, emailVerified: true, administrator: true }, now);
+      // The organization's name and language, through the capabilities Admin's pages call, as the caller, who owns the
+      // first organization now. After the account, so that a refused account changes nothing of the organization.
+      const organization = await organized(input, context);
       // Its way in follows on the same session, by the routes a signed-in person adds one with, which tell of it.
-      await events?.publish(context, accountEvents.created.type, { account: LOCAL_USER }, { subject: LOCAL_USER });
+      if (!made) await events?.publish(context, accountEvents.created.type, { account: LOCAL_USER }, { subject: LOCAL_USER });
       return { account: LOCAL_USER, email, organization };
     }),
     capability<{ userId: string }>(accountCapabilities.recoveryLink, async ({ userId }, context) => {
@@ -821,6 +865,8 @@ export function ownAccounts(options: OwnAccountsOptions) {
 
 /** Who opened the set-up link, until they give their name. */
 const SETUP_NAME = "Set-up";
+/** The mark that a session was started by the set-up link, kept with the links: the session's own id is already a digest. */
+const setupSessionMark = (sessionId: string) => sha256(`setup-session:${sessionId}`);
 
 interface AdministratorInput { name: string; email: string; organization: string; uiLocale?: string; formatLocale?: string; timeZone?: string }
 

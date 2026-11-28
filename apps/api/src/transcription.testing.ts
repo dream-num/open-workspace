@@ -34,4 +34,5 @@ export async function configureSpeech(call: Parameters<typeof turnOnWithDefaults
   if (chosen.status !== 200) throw new Error(chosen.body.message);
   const enabled = await turnOnWithDefaults(call, ["transcription.meetings"]);
   if (!enabled.length) throw new Error("The administrator could not enable meeting transcription.");
+  return made.body.id as string;
 }

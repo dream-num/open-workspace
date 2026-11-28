@@ -5,7 +5,7 @@ import { describeSurface } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, type MailAction, type PromptInput, type RunAsk, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
 import { answered, stopReading } from "./speech";
 
 /*
@@ -135,7 +135,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text") {
+  async function say(prompt: string, input: PromptInput = "text", mailAction?: MailAction) {
     const text = prompt.trim();
     if (!text) return;
     // A new prompt ends whatever answer is being read aloud, at once.
@@ -144,13 +144,14 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
     const how = input === "voice" ? { input } : {};
     try {
       if (current) {
+        if (mailAction) return;
         await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
         return;
       }
       const setup = setupContext(state.turns[0]?.run.context?.providerId)
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const context = await captureContext(setup);
-      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...(state.session ? { session: state.session } : {}), context });
+      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...(mailAction && { mailAction }), ...(state.session ? { session: state.session } : {}), context });
       set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0 }] });
       follow(run.id);
     } catch (error) {

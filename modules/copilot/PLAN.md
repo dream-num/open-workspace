@@ -17,6 +17,8 @@ Needs: W5, W9.
 1. The envelope, its checking on the server, a provider for sheets. Done: the envelope in `platform/core/src/surface.ts`, `server/context.ts`, the sheets editor's `surface`.
 2. Runs, their states and records. Done: `server/runs.ts`, migration 40.
 
+Mail supplies one readable thread reference. A summary run can read that thread; a reply run can also save a new draft against its selected message. Both use current Mail permissions and the normal confirmation policy. [The browser case](../../tests/mail-conversation.spec.ts) covers the two modes, an attempted read of another thread, and membership withdrawal.
+
 Proves: SAT-02, SAT-04 (`apps/api/src/copilot.test.ts`, `tests/copilot.spec.ts`).
 
 ## C1.3: An agent and the panel

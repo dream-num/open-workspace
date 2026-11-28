@@ -4,12 +4,12 @@ import remarkGfm from "remark-gfm";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
-import { describeSurface, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
+import { describeSurface, providerId, surfaceGeneration, watchSurface } from "@open-workspace/client-core/surface";
 import { Build, CircleAlert, CircleCheck, Clock3, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability } from "./availability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, SETUP_CONTEXT, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, type MailAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
@@ -65,6 +65,7 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const main = resolved?.resources[0];
   const name = main?.name ?? main?.ref.id ?? "";
   const text = !resolved ? t("copilot.sight.none")
+    : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
     : resolved.sight === "content" ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name }))
       : resolved.sight === "file" ? t("copilot.sight.file", { name }) : t("copilot.sight.page");
   return <p className={`cp-context cp-context-${resolved?.sight ?? "none"}`} role="status" data-sight={resolved?.sight ?? "none"}>{text}</p>;
@@ -149,6 +150,10 @@ function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store:
 
 /** What to ask first, by what is open. */
 function suggestionsFor(resolved: ResolvedContext | null | undefined) {
+  if (resolved?.providerId === providerId("mail", "thread") && resolved.contentRefs.some(ref => ref.capability === capability("mail.thread.get"))) {
+    const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
+    return view?.canDraftReply ? ["summarizeConversation", "draftReply"] : ["summarizeConversation"];
+  }
   if (resolved?.sight === "content" && resolved.providerId.endsWith(".sheet")) return ["summarizeSheet", "totalRow", "explainSelection"];
   if (resolved?.sight === "content" || resolved?.sight === "file") return ["summarizeFile", "whatCanYouDo"];
   return ["whatCanYouDo", "recentFiles", "newSheet"];
@@ -182,7 +187,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const blocked = typeof available === "string";
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
-  const deliver = (text: string, input: PromptInput) => {
+  const deliver = (text: string, input: PromptInput, mailAction?: MailAction) => {
     if (!text.trim() || blocked) return false;
     // Sending settles a proposal: what stands in the composer goes, and the words as said are let go.
     settled.current += 1;
@@ -190,14 +195,14 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     setTidying(false);
     setDraft("");
     setDictated(false);
-    void say(text, input);
+    void say(text, input, mailAction);
     field.current?.focus();
     return true;
   };
-  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text") => {
+  const send = (text = draft, input: PromptInput = dictated ? "voice" : "text", mailAction?: MailAction) => {
     // The voice input keeps its last word, "Transcript ready to review", until it is used again. Once the composer
     // has sent that text the word is no longer true, and the component has no way to be told: it starts afresh.
-    if (deliver(text, input)) setSends((count) => count + 1);
+    if (deliver(text, input, mailAction)) setSends((count) => count + 1);
   };
   const write = (text: string) => {
     setDraft(text);
@@ -266,7 +271,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
-          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text")}>
+          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", key === "summarizeConversation" || key === "draftReply" ? key : undefined)}>
             {t(`copilot.suggest.${key}`)}</button>)}
         </div>}
       </div>}

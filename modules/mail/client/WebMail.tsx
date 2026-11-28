@@ -5,6 +5,10 @@ import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
+import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
+import { MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
@@ -446,6 +450,25 @@ export default function WebMail({ app, route }: AppPageProps) {
     }, (failure) => setListProblem(errorText(failure)));
   }, [address, place.message, mailboxes, threadVersion]);
 
+  // Only the conversation the provider returned for this route may describe what is open.
+  // Its body and attachments stay in Mail until a reader invokes the authorized thread query.
+  const organization = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const visibleThread = !listProblem && current?.rights.read && thread?.mailbox === address &&
+    thread?.messages.some(message => message.id === place.message) ? thread : undefined;
+  const selectedMessage = visibleThread && !draft ? place.message : undefined;
+  const canDraftReply = current?.rights.sendAs === true && current.abilities?.some(ability => ability.ability === "drafts" && ability.available) === true;
+  useEffect(() => {
+    if (!address || !selectedMessage) {
+      // The general shell otherwise includes the whole route, including the user's mailbox or search terms.
+      return provideSurface(() => ({ moduleId: "mail", surfaceId: "mail", providerId: GENERAL_CONTEXT, resources: [] }), "editor");
+    }
+    const resource = { workspace: organization, type: MAILBOX_RESOURCE, id: address };
+    return provideSurface(() => ({
+      moduleId: "mail", surfaceId: "mail:conversation", providerId: providerId("mail", "thread"), resources: [resource], viewState: { canDraftReply },
+      contentRefs: [{ resource, ...capability("mail.thread.get", { mailbox: address, message: selectedMessage }, "the open email conversation") }],
+    }), "editor");
+  }, [organization, address, selectedMessage, canDraftReply]);
+
   /** Switching mailboxes keeps what was being written as that mailbox's draft, and opens the other's inbox. */
   const added = (address: string) => { setAdding(undefined); loadMailboxes(); go({ mailbox: address, view: "inbox", query: "" }); };
   const removeCurrent = () => {
@@ -649,8 +672,8 @@ export default function WebMail({ app, route }: AppPageProps) {
         </div>}
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
-        {!listProblem && place.message && !thread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
-        {!listProblem && thread && current && <Conversation thread={thread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}
+        {!listProblem && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
+        {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} back={back} onReply={reply} onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread}
           labels={counted?.labels} onMove={move} onLabel={labelThread} onCreateLabel={() => setNaming({ then: (label) => labelThread(label.id, true) })}/>}
         {!listProblem && !place.message && <>
           <div className="ml-toolbar">

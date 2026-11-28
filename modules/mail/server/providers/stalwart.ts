@@ -424,7 +424,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     },
     /** The instance's people: user accounts with their addresses. */
     async accounts(): Promise<{ id: string; address: string; name: string }[]> {
-      const list = result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress"] }, "a"]]), "a").list as { id: string; "@type"?: string; name: string; emailAddress?: string }[];
+      const list = result(await admin([["x:Account/get", { ids: null, properties: ["@type", "name", "domainId", "emailAddress"] }, "a"]]), "a").list as { id: string; "@type"?: string; name: string; emailAddress?: string }[];
       return list.filter((entry) => (entry["@type"] ?? "User") === "User" && entry.emailAddress)
         .map((entry) => ({ id: entry.id, address: entry.emailAddress!.toLowerCase(), name: entry.name }));
     },

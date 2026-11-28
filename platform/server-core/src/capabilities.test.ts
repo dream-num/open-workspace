@@ -575,6 +575,37 @@ test("a confirmed act is handed what was approved, and one that changes after th
   holdToConfirmed(app(), reach("d1"));
 });
 
+test("a resumed proposal can use only its original confirmation, including a change during the write", async () => {
+  const { registry, requests, app, signedIn, refused } = confirming();
+  let version = 1;
+  let duringWrite = false;
+  let writes = 0;
+  const act = () => ({ shown: { targetVersion: String(version) } });
+  const capability = "notes.draft.send";
+  registry.register([note({ definition: definition({ id: capability, effect: "external", acts: [{ act: "read", resource: "office.input" }] }),
+    confirmation: act, run: (_input, context) => {
+      if (duringWrite) version++;
+      holdToConfirmed(context, act());
+      return { writes: ++writes };
+    },
+  })]);
+  const first = askFirst({ ...app(), idempotencyKey: "one-proposal" }, "Send this draft");
+  const input = { text: "draft" };
+  const request = (await registry.ask(capability, input, first))!;
+  const original = askFirst(first, "Send this draft", undefined, undefined, request.id);
+  assert.equal((await refused(registry.execute(capability, input, original))).detail.request?.id, request.id);
+  await requests.decide(signedIn(), request.id, "approve");
+  version++;
+  assert.equal((await refused(registry.execute(capability, input, original))).code, "conflict");
+  version--;
+  const wrong = askFirst(first, "Send this draft", undefined, undefined, "another-request");
+  assert.equal((await refused(registry.execute(capability, input, wrong))).code, "conflict");
+  duringWrite = true;
+  assert.equal((await refused(registry.execute(capability, input, original))).code, "conflict");
+  assert.equal(writes, 0);
+  assert.deepEqual(await requests.list(signedIn(), { role: "decider", state: "waiting" }), []);
+});
+
 test("a key whose confirmed act ran answers what it answered, without asking again, and only for the app that gave it (issue 483)", async () => {
   const { registry, requests, sent, app, signedIn, refused } = confirming();
   // What the act resolves to can change after it ran, as a draft's recipients can: the same key is still that act.

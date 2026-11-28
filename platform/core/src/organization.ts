@@ -102,6 +102,18 @@ export const invitationArrival = {
   output: { type: "object", required: ["workspace"], additionalProperties: false, properties: { workspace: { type: "string" }, destination: invitationDestinationSchema } },
 } as const;
 
+/** Enter the caller's own accepted invitation; retries report the same arrival, without revealing its private provenance. */
+export const enterInvitation = {
+  id: "organization.invitation.enter",
+  description: "Enter your accepted invitation destination after its owning app confirms you can still open it. Reports your arrival once for this invitation. A missing or inaccessible destination returns just this organization's ID.",
+  input: invitationArrival.input, output: invitationArrival.output,
+} as const;
+export const invitationEntered = {
+  type: "organization.invitation.entered", version: 1, resource: "organization.member",
+  description: "A member entered their accepted invitation destination. The subject is that member. Target and inviter are private.",
+  data: { type: "object", additionalProperties: false, properties: {} },
+} as const;
+
 /** Input for a partner invitation. The ordinary invitation needs only the email address. */
 export interface CreateInvitationInput {
   email: string;

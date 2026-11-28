@@ -56,6 +56,8 @@ test("SUT-08: first-day mail links open the personal guide, the invitation direc
     const phone = await open("home");
     await phone.setViewportSize({ width: 390, height: 844 });
     await expect(phone).toHaveURL(server.origin + "/#/");
+    await expect(phone.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible();
+    await expect(phone.getByRole("button", { name: "New", exact: true })).toBeVisible();
     await info.attach("phone-home-from-welcome-mail", { body: await phone.screenshot(), contentType: "image/png" });
     await page.goto(server.origin + "/#/first-day/unavailable/guide");
     await expect(page.getByRole("heading", { name: "This link is unavailable in your workspace." })).toBeVisible();

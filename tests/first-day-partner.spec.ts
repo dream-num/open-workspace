@@ -71,8 +71,8 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     await partner.evaluate(() => { window.location.hash = "#/files"; });
     const delivered = partner.waitForResponse(response => response.url().endsWith("/organization.invitation.arrival"));
     release();
-    await delivered;
-    await expect(partner.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+    await (await delivered).finished();
+    await expect(enter).toHaveCount(0);
     await expect(partner).toHaveURL(`${server.origin}/#/files`);
     await partner.goto(`${server.origin}/#/welcome/default`);
     await partner.getByRole("button", { name: "Enter workspace" }).click();

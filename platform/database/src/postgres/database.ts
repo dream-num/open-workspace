@@ -391,10 +391,6 @@ export function checklistPool(database: PostgresDatabase) {
         !["access", "organization", "identity", "models", "setup", "config"].every(name => transaction.held.has(name))) {
       throw new Error("The checklist commit requires the active private Drive and setup transaction.");
     }
-    // Apply the pool's existing primary-connection deadline to a blocked SDK statement and a stalled client.
-    // A shorter timeout chosen by the database administrator always wins, and SET LOCAL ends with this transaction.
-    await transaction.client.query(`SELECT set_config(name, LEAST(COALESCE(NULLIF(setting::integer, 0), $1), $1)::text, true)
-      FROM pg_settings WHERE name IN ('statement_timeout', 'idle_in_transaction_session_timeout')`, [database.pool.options.connectionTimeoutMillis]);
     const scope = { transaction, active: true };
     try {
       return await bound.run(scope, work);
@@ -457,13 +453,19 @@ function plan({ store, reads, parted, parts, readParts }: Plan) {
  * else: waits through a failover for a primary that may write, since nothing has been done yet. The lock statement
  * may wait, so the reads after it see what the transaction before committed.
  */
-async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }): Promise<pg.PoolClient> {
+async function begin(database: PostgresDatabase, locks: { text: string; values: unknown[] }, bounded = false): Promise<pg.PoolClient> {
   const deadline = Date.now() + database.failoverWait;
   for (let pause = 100; ; pause = Math.min(pause * 2, 2_000)) {
     const client = await connectBy(database.pool, deadline);
     try {
       const [, check] = await client.query("BEGIN ISOLATION LEVEL READ COMMITTED; SELECT current_setting('transaction_read_only') AS ro") as unknown as pg.QueryResult<{ ro: string }>[];
       if (check.rows[0].ro === "on") throw Object.assign(new Error("A standby answered: the primary is failing over."), { code: "25006" });
+      if (bounded) {
+        // Bound the lock wait and stalled clients before taking the first lock. Preserve any shorter deployment timeout.
+        // transaction_timeout is also available from PostgreSQL 17; older releases bound each statement and idle gap.
+        await client.query(`SELECT set_config(name, LEAST(COALESCE(NULLIF(setting::integer, 0), $1), $1)::text, true)
+          FROM pg_settings WHERE name IN ('transaction_timeout', 'statement_timeout', 'idle_in_transaction_session_timeout')`, [database.pool.options.connectionTimeoutMillis]);
+      }
       // A target list is evaluated in its order: the locks are taken one after the other, as listed.
       await client.query(locks.text, locks.values);
       return client;
@@ -531,6 +533,8 @@ interface Atomic { atomically(...input: never[]): Promise<unknown> }
 export function repositoryOf<R extends Atomic>(database: PostgresDatabase, statements: Statements<R>, options: {
   /** The store this repository's transactions lock: one name per module's data. Without it, the one shared by all. */
   lock?: string;
+  /** Limit lock waits, statement time and idle gaps to the pool deadline for short conditional writes. */
+  bounded?: boolean;
   joins?: boolean;
   /** Whether this store's statements inside another store's transaction take its lock shared (the default) or none. */
   joined?: "shared" | "none";
@@ -590,7 +594,7 @@ export function repositoryOf<R extends Atomic>(database: PostgresDatabase, state
 
   async function runTransaction<T>(parts: readonly string[], change: (store: R) => Promise<T>): Promise<T> {
     const locks = plan({ store, reads: options.reads ?? [], parted: Boolean(partOf), parts, readParts: options.readParts ?? [] });
-    const client = await begin(database, locks);
+    const client = await begin(database, locks, options.bounded);
     const state: Transaction = { database, store, open: true, client, held: locks.held, naming: locks.naming };
     const during = () => { if (!state.open) throw ended(); };
     const inside: R = {

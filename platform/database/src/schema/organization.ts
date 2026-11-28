@@ -1,4 +1,4 @@
-import type { Group, Invitation, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
+import type { Group, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -89,6 +89,9 @@ const groupAdministrators = `
 
 const groupMembersColumn = "ALTER TABLE workspaces ADD COLUMN group_members TEXT NOT NULL DEFAULT 'organization';";
 
+const partnerDestination = `ALTER TABLE invitations ADD COLUMN destination TEXT;
+  ALTER TABLE memberships ADD COLUMN invitation_destination TEXT;`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -100,7 +103,8 @@ export const organizationMigrations: Migration[] = [{
 // organization finds it is the organization's.
 { id: 177, name: "the reading of a member's name", sqlite: "ALTER TABLE memberships ADD COLUMN reading TEXT;", postgres: "ALTER TABLE memberships ADD COLUMN reading TEXT;" },
 // Who sees a group's members (PE2, PEO-009): everyone in the organization, as before, or only the group's members.
-{ id: 191, name: "who sees a group's members", sqlite: groupMembersColumn, postgres: groupMembersColumn }];
+{ id: 191, name: "who sees a group's members", sqlite: groupMembersColumn, postgres: groupMembersColumn },
+{ id: 284, name: "private partner invitation destinations", sqlite: partnerDestination, postgres: partnerDestination }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
 export interface OrganizationRow { id: string; name: string; join_policy: string; created_at: number; created_by: string; group_members?: string }
@@ -117,7 +121,10 @@ export const memberRow = (row: MemberRow): Member => ({
   ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
 });
 
-export interface InvitationRow { id: string; workspace_id: string; email: string; role: string; invited_by: string; created_at: number; expires_at: number }
+/** Only the two private references are kept. Public invitation and member views use explicit field lists. */
+export const destinationOf = (value: string | null): InvitationDestination | undefined => value ? JSON.parse(value) : undefined;
+
+export interface InvitationRow { destination: string | null; id: string; workspace_id: string; email: string; role: string; invited_by: string; created_at: number; expires_at: number }
 export const invitationRow = (row: InvitationRow): Invitation => ({
   id: row.id, workspace: row.workspace_id, email: row.email, role: row.role as WorkspaceRole, invitedBy: row.invited_by,
   createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),

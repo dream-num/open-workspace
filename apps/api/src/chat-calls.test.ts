@@ -130,3 +130,29 @@ test("without calls installed a conversation says so and offers no call (RAT-01)
   assert.deepEqual(direct.body.may.call, { allowed: false, why: "noCalls", reason: "Calls are not installed here." });
   assert.equal((await capability("chat.call.start", { conversation: direct.body.id }, ada)).status, 404);
 });
+
+for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a partner may be directed only to a Chat space that the inviter can open (SET-022)`,
+  { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+    const pg = engine === "postgres" ? await startTestPostgres() : undefined;
+    if (pg) t.after(() => pg.stop());
+    const { person, capability, database } = await accountsServer(t, {
+      WORKSPACE_MODULES: "organization,authorization,files,drive,chat", WORKSPACE_CHAT_MATRIX_URL: await homeserver(t), WORKSPACE_CHAT_MATRIX_JWT_KEY: KEY,
+      ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+    const ada = await person("ada", "owner");
+    const bob = await person("bob", "admin");
+    const open = async (kind: string, input: object) => {
+      const answer = await capability("chat.conversation.create", { kind, ...input }, ada);
+      assert.equal(answer.status, 200, JSON.stringify(answer.body));
+      return { type: "chat.conversation", id: answer.body.id };
+    };
+    const space = await open("space", { name: "Release", people: [] });
+    const direct = await open("direct", { people: ["bob"] });
+    const invite = (destination: typeof space, who: Headers) => capability("organization.invitation.create", { email: "partner@example.com", destination }, who);
+    assert.equal((await invite(direct, ada)).status, 404);
+    assert.equal((await invite(space, bob)).status, 404);
+    assert.equal((await invite(space, ada)).status, 200);
+    const [pending] = await database.organization.invitationsFor("partner@example.com", Date.now());
+    assert.deepEqual(pending.destination, space);
+    assert.equal((await capability("chat.conversation.get", { conversation: space.id }, bob)).status, 404);
+  });

@@ -53,6 +53,7 @@ import type { Agents } from "./workspace-agent.ts";
 const FIRST_HOUR = "copilot.upload.propose"; // Persisted task kind, including uploads queued before the note option.
 const FIRST_HOUR_NOTE = "copilot.first-hour.check";
 type FirstDayNote = { note: "copilot.policy.changed" | "copilot.agent.created"; event: string; happened: number; locale?: keyof typeof firstDayNoteTexts };
+type FirstHourInput = FirstDayNote | { id: string; event: string; happened: number };
 const CREATE_DOC = "office.document.create";
 export const WAKE = "copilot.agent.wake";
 /** The task a proposal is: it waits for its request, and runs the act once on approval. */
@@ -543,6 +544,20 @@ export function createWork(options: WorkOptions) {
     }, { run, issued });
   }
 
+  async function queueFirstHour(agent: string, input: FirstHourInput, context: ExecutionContext) {
+    if (!tasks) return;
+    let key = `first-hour:${agent}`;
+    for (;;) {
+      const slot = await tasks.enqueue(FIRST_HOUR, input, context, { priority: "batch", idempotencyKey: key });
+      if (slot.state !== "done") return;
+      const outcome = slot.output as { skipped?: string; request?: string } | undefined;
+      if (outcome?.request || outcome?.skipped === input.event) return;
+      // Old workers returned no output when they did nothing. A later event may claim a successor, never replace a published request.
+      if (outcome ? !outcome.skipped : input.happened <= (slot.endedAt ?? slot.createdAt)) return;
+      key = `first-hour-after:${slot.id}`;
+    }
+  }
+
   function offersNotes() {
     return !!options.requests && registry.definitions().some(each => each.id === CREATE_DOC);
   }
@@ -753,7 +768,10 @@ export function createWork(options: WorkOptions) {
       tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
-      tasks.define({ kind: FIRST_HOUR, queue: QUEUE, maxAttempts: 3, description: "Offers one action in the first hour after personal opt-in.", run: (input: FirstDayNote | Parameters<typeof firstUpload>[0], run) => "note" in input ? firstNote(input, run) : firstUpload(input, run) });
+      tasks.define({ kind: FIRST_HOUR, queue: QUEUE, maxAttempts: 3, description: "Offers one action in the first hour after personal opt-in.", async run(input: FirstHourInput, run) {
+        const proposal = "note" in input ? await firstNote(input, run) : await firstUpload(input, run);
+        return proposal ?? { skipped: input.event };
+      } });
       if (options.requests && options.documents?.metadata) events?.subscribe({
         name: "copilot.first-hour-upload", types: [fileSavedEvent.type],
         wants: personalUpload,
@@ -763,7 +781,7 @@ export function createWork(options: WorkOptions) {
           const agent = await eligibleFirstHour(context, happened);
           if (!agent || !event.subject || !await eligibleFile(context, event.subject)) return;
           // The queue chooses one eligible source per agent, including simultaneous uploads and outbox replay on another worker.
-          await tasks.enqueue(FIRST_HOUR, { id: event.subject, event: event.id, happened }, context, { priority: "batch", idempotencyKey: `first-hour:${agent.id}` });
+          await queueFirstHour(agent.id, { id: event.subject, event: event.id, happened }, context);
         },
       });
       events?.subscribe({
@@ -793,7 +811,7 @@ export function createWork(options: WorkOptions) {
         await options.agents.prepare(acting);
         if (!await mayPropose(acting, CREATE_DOC)) return;
         // Use the upload's reservation, so simultaneous sources and replay cannot publish a second proposal.
-        await tasks.enqueue(FIRST_HOUR, { ...input, locale: run.context.localization?.uiLocale === "zh-CN" ? "zh-CN" : "en-US" }, run.context, { priority: "batch", idempotencyKey: `first-hour:${agent.id}` });
+        await queueFirstHour(agent.id, { ...input, locale: run.context.localization?.uiLocale === "zh-CN" ? "zh-CN" : "en-US" }, run.context);
       } });
       if (options.requests) events?.subscribe({
         name: "copilot.first-hour-note", types: ["copilot.policy.changed", "copilot.agent.created"],

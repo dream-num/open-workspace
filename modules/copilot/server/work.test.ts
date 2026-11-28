@@ -637,3 +637,25 @@ test("a model withdrawn during the grace period leaves the first-hour offer uncl
   await w.kinds.get("copilot.first-hour.check")!.run({ note: "copilot.policy.changed", event: "consent", happened: w.now }, wakeOf(ada));
   assert.deepEqual(await w.waiting(), []);
 });
+
+test("revocation between reservation and execution leaves a later opted-in upload eligible exactly once", async () => {
+  const w = await world({ ...uploadOptions, definitions: [...uploadOptions.definitions!, definitionOf("office.document.create", "write")] });
+  const place = { organization: "acme", user: "ada" };
+  await w.choose("copilot.agentProactive", true);
+  const note = { note: "copilot.policy.changed", event: "first-consent", happened: w.now };
+  await w.kinds.get("copilot.first-hour.check")!.run(note, wakeOf(ada));
+  await w.configuration.change("copilot.agentProactive", "user", place, { value: false, expectedVersion: 1, actor: "ada" });
+  await w.turn();
+  assert.equal((await w.requests.list(ada, { role: "decider" })).length, 0);
+
+  w.at(w.now + 2_000);
+  await w.configuration.change("copilot.agentProactive", "user", place, { value: true, expectedVersion: 2, actor: "ada" });
+  const source = uploaded("later", w.now);
+  const uploads = w.subscribers.find(each => each.name === "copilot.first-hour-upload")!;
+  await Promise.all([uploads.handle(source), uploads.handle(source)]);
+  const reserved = (await w.waiting()).filter(task => task.kind === "copilot.upload.propose");
+  assert.equal(reserved.length, 1);
+  await w.turn();
+  const requests = await w.requests.list(ada, { role: "decider" });
+  assert.deepEqual(requests.map(each => each.input), [{ id: "later", starred: true }]);
+});

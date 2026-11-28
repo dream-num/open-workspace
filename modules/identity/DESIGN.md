@@ -168,7 +168,7 @@ The capability is identity's in name and contract (`platform/core/src/embedding.
 SET-002, SET-004, SET-010 and SET-051 of [the first run](../../docs/requirements-first-run.md); ACC-002 for the ways in. A deployment with accounts of its own and nobody named its administrator yet (no `pnpm admin:first`, no provider's administrator) is set up from a link the server prints when it listens:
 
 ```text
-Set up the workspace: http://127.0.0.1:3010/#/setup/<link>
+Set up the workspace: http://localhost:3010/#/setup/<link>
 ```
 
 - **The link.** 32 random bytes in the fragment, kept as their SHA-256 (`account_links`, kind `install`, no address), working once within 24 hours like the set-up link of `pnpm admin:first`. Each start prints a new one while the administrator has no account, and the ones before it stop working, so a link lost with a browser is replaced by starting again on the server's machine. Making the administrator's account withdraws every one that is left.

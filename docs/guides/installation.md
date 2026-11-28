@@ -27,6 +27,8 @@ Open `https://192.168.1.20:3443` in an enrolled browser. The server uses workspa
 
 Before the 90-day server certificate expires, run `open-workspace https renew --data ./workspace-data` and restart the workspace. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Device-wide enrollment, phone profiles and DNS certificate issuance are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
 
+For an installed system service, initialize HTTPS for its data directory **as the service account**, then set `WORKSPACE_SERVICE_LAN_HTTPS=true` in the service's private environment file. The deployment JSON file also accepts `workspace.service.lanHttps` as a boolean. The environment takes precedence. Restart the service. It advertises the enrolled origin and keeps its plain backend on loopback. A staged service upgrade keeps the same environment file. To rotate its certificate, run `open-workspace https renew --data DIRECTORY` as the service account and restart. To turn the LAN listener off, set the value to `false` and restart. Browser enrollment uses only the public root above.
+
 ## Choosing the database
 
 **SQLite**, the default, needs nothing installed: the workspace's data is `workspace.sqlite` in the data directory, and the SDK's is `collaboration.sqlite` beside it. It suits one server on one machine, a NAS or a small team. Writes take turns, so a large organization writing all day is better served by PostgreSQL.

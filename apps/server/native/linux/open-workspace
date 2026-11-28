@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if { [ "${1:-}" = upgrade ] && [ "${2:-}" != check ]; } || { [ "${1:-}" = service ] && [ "${2:-}" = install ]; }; then
+  echo "Install the desired version with the system package manager." >&2
+  exit 1
+fi
+release=/opt/open-workspace-native/current
+exec "$release/bin/node" "$release/node_modules/@open-workspace/server/bin/open-workspace.mjs" "$@"

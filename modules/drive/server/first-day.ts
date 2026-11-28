@@ -2,7 +2,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, isTrashed } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import { firstDaySampleCapabilities, type FirstDaySamples } from "@open-workspace/core/setup";
-import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { callOf, type Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller, type Documents, type FirstDayFiles } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import { driveIdOf, type FilesAccess } from "./access.ts";
@@ -45,59 +45,74 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
 }
 
 /** Only the two enrolled native files can be withdrawn. Renaming and filing them elsewhere in personal Drive preserve enrollment. */
-export function withdrawSamples(repository: FilesRepository, registry: CapabilityRegistry, access: FilesAccess,
+export function withdrawSamples(repository: FilesRepository, access: FilesAccess,
   trash: (store: FilesRepository, caller: Caller, id: string) => Promise<void>): Capability {
   async function originals(store: FilesRepository, caller: Caller) {
-    if (!caller.context || caller.context.actor.kind !== "person" || caller.context.setup) throw new WorkspaceError("forbidden", "Sign in to withdraw personal samples.");
-    if (await store.firstDayWithdrawn(caller.workspace, caller.user)) return [];
     const pair = await store.firstDayPair(caller.workspace, caller.user);
     if (!pair) return [];
     const catalog = await store.catalog(caller.workspace, [pair.guide, pair.checklist]);
     return catalog.filter(file => (file.id === pair.guide && file.kind === "doc" || file.id === pair.checklist && file.kind === "sheet")
-      && file.owner === caller.user && !isTrashed(catalog, file) && !driveIdOf(catalog, file.id)).map(file => file.id);
+      && file.owner === caller.user && !isTrashed(catalog, file) && !driveIdOf(catalog, file.id)).sort((a, b) => a.id.localeCompare(b.id));
   }
-  async function eligible(caller: Caller, ids: string[]) {
-    const allowed: string[] = [];
-    for (const id of ids) {
+
+  async function select(caller: Caller) {
+    if (!caller.context || caller.context.actor.kind !== "person" || caller.context.setup) throw new WorkspaceError("forbidden", "Sign in to withdraw personal samples.");
+    const withdrawn = await repository.firstDayWithdrawn(caller.workspace, caller.user);
+    const files = withdrawn ? [] : await originals(repository, caller);
+    const allowed: { id: string; name: string }[] = [];
+    for (const file of files) {
       try {
-        await access.check(caller, id, "trash");
-        allowed.push(id);
+        await access.check(caller, file.id, "read");
+        await access.check(caller, file.id, "trash");
+        allowed.push({ id: file.id, name: file.name });
       } catch (error) {
         if (!isWorkspaceError(error) || (error.code !== "not_found" && error.code !== "forbidden")) throw error;
       }
     }
-    return allowed;
+    return { withdrawn, seen: files.map(file => file.id), allowed };
+  }
+  const admitted = new WeakMap<object, ReturnType<typeof select>>();
+  function selection(caller: Caller) {
+    const call = caller.context && callOf(caller.context);
+    const known = call && admitted.get(call);
+    if (known) return known;
+    const selected = select(caller);
+    if (call) admitted.set(call, selected);
+    return selected;
   }
 
   return {
     definition: firstDaySampleCapabilities.remove,
+    async acts(_input, context) {
+      // Only an existing marker makes this a no-op. Writing the first one still needs the declared grant.
+      return (await selection(callerOf(context))).withdrawn ? [] : [...firstDaySampleCapabilities.remove.acts];
+    },
     async resources(_input, context) {
-      const caller = callerOf(context);
-      const ids = await eligible(caller, await originals(repository, caller));
-      return ids.map(id => ({ resource: fileRef(context.workspace, id), action: "trash" }));
+      const { allowed } = await selection(callerOf(context));
+      return allowed.map(({ id }) => ({ resource: fileRef(context.workspace, id), action: "trash" }));
+    },
+    async confirmation(_input, context) {
+      return { shown: { attachments: (await selection(callerOf(context))).allowed } };
+    },
+    async authorizeResult(_input, context) {
+      if (!await repository.firstDayWithdrawn(context.workspace, context.actor.id)) throw new WorkspaceError("conflict", "Read the current sample set.");
     },
     async run(_input, context) {
       const caller = callerOf(context);
-      for (;;) {
-        const seen = await originals(repository, caller);
-        const permitted = await eligible(caller, seen);
-        for (const id of permitted) {
-          const { refusal } = await registry.check("drive.file.trash", { id }, context);
-          if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
+      const { seen, allowed } = await selection(caller);
+      await repository.atomically(async store => {
+        if (await store.firstDayWithdrawn(caller.workspace, caller.user)) return;
+        const current = await originals(store, caller);
+        // A newly appeared target was never covered by this call's grants or confirmation. A retry resolves it afresh.
+        if (current.some(file => !seen.includes(file.id))) throw new WorkspaceError("conflict", "The sample files changed. Try the withdrawal again.");
+        for (const { id } of allowed) {
+          if (!current.some(file => file.id === id)) continue;
+          await access.checkMove(store, caller, id, null, ["read", "trash"]);
+          await trash(store, caller, id);
         }
-        const done = await repository.atomically(async store => {
-          const current = await originals(store, caller);
-          // A concurrent ensure or restore may have just exposed a target the program has not authorized yet.
-          if (current.some(id => !seen.includes(id))) return false;
-          for (const id of current.filter(id => permitted.includes(id))) {
-            await access.checkMove(store, caller, id, null, ["read", "trash"]);
-            await trash(store, caller, id);
-          }
-          await store.withdrawFirstDay(caller.workspace, caller.user);
-          return true;
-        });
-        if (done) return { state: "withdrawn" };
-      }
+        await store.withdrawFirstDay(caller.workspace, caller.user);
+      });
+      return { state: "withdrawn" };
     },
   };
 }

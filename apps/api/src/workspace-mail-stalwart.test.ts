@@ -91,7 +91,7 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
   return { ...server, ok, tool, hedy, set };
 }
 
-const MODULES = "files,drive,admin,authorization,organization,localization,notifications,outbound,mail";
+const MODULES = "files,drive,office,admin,authorization,organization,localization,notifications,outbound,mail";
 
 for (const database of ["sqlite", "postgres"] as const) {
   test(`${database}: the workspace's own mail leaves through the organization's Stalwart once it is configured, over HTTP and MCP`, { skip: database === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (context) => {
@@ -126,9 +126,12 @@ for (const database of ["sqlite", "postgres"] as const) {
     await until(() => ok<MailSenderView>("outbound.sender.get", {}, hedy), (answer) => answer.lastSent !== undefined);
 
     // An invitation leaves the same way, with its single-use link.
-    await ok("organization.invitation.create", { email: "bob@openworkspace.test" }, hedy);
+    const doc = await ok<{ id: string }>("office.document.create", { kind: "doc", name: "Private partner notes" }, hedy);
+    await ok("organization.invitation.create", { email: "bob@openworkspace.test", destination: { type: "drive.file", id: doc.id } }, hedy);
     const [invited] = await until(() => inbox(url, "bob@openworkspace.test"), (list) => list.length >= 1);
-    assert.match(Object.values(invited.bodyValues ?? {}).map((part) => part.value).join("\n"), /\/#\/join\/[A-Za-z0-9_-]{20,}/);
+    const message = Object.values(invited.bodyValues ?? {}).map((part) => part.value).join("\n");
+    assert.match(message, /\/#\/join\/[A-Za-z0-9_-]{20,}/);
+    assert.ok(!message.includes(doc.id) && !message.includes("Private partner notes"));
 
     const invitationTask = await until(async () => (await store.work.tasks.list({ workspace: "default", states: ["done"], limit: 100 }))
       .find((task) => task.kind === "outbound.message.send" && (task.input as { to: string }).to === "bob@openworkspace.test"), Boolean);

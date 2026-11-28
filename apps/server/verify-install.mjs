@@ -58,10 +58,15 @@ async function start(fresh = false) {
   let log = "";
   for (const pipe of [child.stdout, child.stderr]) pipe.on("data", part => { log = (log + part).slice(-16000); serverLog = log; });
   // npm can exit before its server. The server inherits these pipes, so their closure also observes its exit.
-  const closed = new Promise(resolve => child.once("close", resolve));
+  let finished = false;
+  const closed = new Promise(resolve => child.once("close", () => { finished = true; resolve(); }));
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      if (process.platform === "win32") child.kill(); else process.kill(-child.pid, "SIGTERM");
+    if (finished) return;
+    if (process.platform === "win32") {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    } else if (child.pid) {
+      try { process.kill(-child.pid, "SIGTERM"); }
+      catch (err) { if (err.code !== "ESRCH") throw err; }
     }
     let timer;
     try {

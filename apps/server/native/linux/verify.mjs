@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { enrollServiceHttps } from "../verify-https.mjs";
 import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, readlink, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -73,8 +74,7 @@ export async function verifyLinuxPackage(packages) {
     await install(archive);
     await running();
     await access(envFile);
-    const config = "PORT=" + port + "\n";
-    await writeFile(envFile, config);
+    const config = "PORT=" + port + "\nWORKSPACE_SERVICE_LAN_HTTPS=true\n";
     await rm(override);
     control("daemon-reload");
     const first = await release();
@@ -85,8 +85,11 @@ export async function verifyLinuxPackage(packages) {
     cli(["setup", link, "--name", "Native Tester", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "installed lantern orchard river\n");
     const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Native installation", text: "Kept through upgrade" })));
     const key = await readFile(join(data, "secret.key"));
+    const verifyHttps = await enrollServiceHttps(data, port, args => run("runuser", ["-u", "open-workspace", "--", "/usr/bin/open-workspace", ...args]));
+    await writeFile(envFile, config);
     const retained = async (enabled = "enabled") => {
       await running(enabled);
+      await verifyHttps();
       assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
       assert.deepEqual(await readFile(join(data, "secret.key")), key);
       assert.equal(await readFile(envFile, "utf8"), config);

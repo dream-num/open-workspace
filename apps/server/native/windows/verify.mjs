@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { enrollServiceHttps } from "../verify-https.mjs";
 import { spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { archiveWindows, packWindows, stageWindows } from "./build.mjs";
 
-const [mode, source] = process.argv.slice(2);
+const [mode, source, outputOption, keepDirectory] = process.argv.slice(2);
+if (outputOption && (outputOption !== "--output" || !keepDirectory)) throw new Error("Use --output DIRECTORY to keep the qualified MSI.");
 if (mode !== "--disposable" || !source || process.platform !== "win32") throw new Error("Run on a disposable Windows x64 machine with an elevated shell and an application tarball.");
 const app = join(process.env.ProgramFiles, "Open Workspace Server"), root = join(process.env.ProgramData, "Open Workspace Server");
 const work = await mkdtemp(join(tmpdir(), "ow-msi-drill-"));
@@ -86,9 +88,11 @@ try {
   cli(["setup", link, "--name", "Native Test", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "native lantern orchard river\n");
   const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Windows installation", text: "Retain my document" })));
   const key = await readFile(join(data, "secret.key"));
-  const settings = "# Native installer qualification\n";
+  const verifyHttps = await enrollServiceHttps(data, 3010, args => cli(args));
+  const settings = "WORKSPACE_SERVICE_LAN_HTTPS=true\n";
   await writeFile(setting, settings);
   const retained = async () => {
+    await verifyHttps();
     assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Retain my document/u);
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
     assert.equal(await readFile(setting, "utf8"), settings);
@@ -140,5 +144,9 @@ try {
   await retained();
   await msi("/x", good);
   assert.equal(probe(), "");
+  if (keepDirectory) {
+    await mkdir(keepDirectory, { recursive: true });
+    await copyFile(first, join(keepDirectory, basename(first)));
+  }
   console.log("The genuine Windows service passed setup, stop/start, upgrade, failed activation, repair, removal and reinstall.");
 } finally { await rm(work, { recursive: true, force: true }); }

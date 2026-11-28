@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { enrollServiceHttps } from "../verify-https.mjs";
 import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -26,7 +27,8 @@ await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
 const port = probe.address().port;
 await new Promise(resolve => probe.close(resolve));
 const origin = "http://localhost:" + port;
-const config = "PORT=" + port + "\n";
+const plainConfig = "PORT=" + port + "\n";
+const config = plainConfig + "WORKSPACE_SERVICE_LAN_HTTPS=true\n";
 const env = { ...process.env, WORKSPACE_SERVER: origin, XDG_CONFIG_HOME: join(work, "client") };
 const cli = (args, input) => run(command, args, { env, input });
 const install = file => run("/usr/sbin/installer", ["-pkg", file, "-target", "/"]);
@@ -54,7 +56,7 @@ try {
   await assert.rejects(access(join(support, "Package")), { code: "ENOENT" });
   await rm(unit);
   await mkdir(support);
-  await writeFile(settings, config, { mode: 0o600 });
+  await writeFile(settings, plainConfig, { mode: 0o600 });
   install(archive);
   await running();
   const installed = run("/usr/sbin/pkgutil", ["--pkg-info", identifier]);
@@ -68,8 +70,11 @@ try {
   cli(["setup", link, "--name", "Native Tester", "--email", "native@example.com", "--organization", "Native acceptance", "--password-stdin"], "native lantern orchard river\n");
   const doc = JSON.parse(cli(["office", "document", "create", "--input", "-"], JSON.stringify({ kind: "smartdoc", name: "Native package", text: "Kept through upgrade" })));
   const key = await readFile(join(data, "secret.key"));
+  const verifyHttps = await enrollServiceHttps(data, port, args => run("/usr/bin/sudo", ["-u", "_openworkspace", command, ...args]));
+  await writeFile(settings, config);
   const retained = async () => {
     await running();
+    await verifyHttps();
     assert.match(cli(["office", "doc", "read", "--input", "-"], JSON.stringify({ id: doc.id })), /Kept through upgrade/u);
     assert.deepEqual(await readFile(join(data, "secret.key")), key);
     assert.equal(await readFile(settings, "utf8"), config);

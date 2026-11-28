@@ -104,6 +104,9 @@ Proves: CL-01 and CL-06 in `apps/api/src/collaboration-nodes.test.ts`, `server/c
 
 - [x] Prepare both native files outside Drive's transaction. At publication, check the original channel, the caller's current right to read setup and create files, and the exact rows that the sheet will contain (SET-023).
 
+- [x] Refresh only the enrolled native cells after a setup event or reopening. Exercise concurrent sharing and source loss in real Drive saves on both adapters and in native SQLite collaboration. The installed Chrome case verifies that dismissing a step changes the painted cells in the already-open sheet.
+- [ ] Provide the same atomic authorization and revision guarantee for native PostgreSQL collaboration. Current clients disclose a snapshot. See [#569](https://github.com/dream-num/open-workspace/issues/569).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

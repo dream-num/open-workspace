@@ -17,7 +17,7 @@ import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
 import { accountsServer, type Headers } from "./testing.ts";
 
-interface ForwardPreview { preview: string; destinations: { refusal?: string; text: string; files: { id: string; url?: string; mode: string; allCanOpen: boolean }[] }[] }
+interface ForwardPreview { preview: string; destinations: { refusal?: string; text: string; files: { id: string; name: string; url?: string; mode: string; allCanOpen: boolean }[] }[] }
 interface ForwardReceipt { deliveries: { state: string; task?: string; message?: string }[] }
 
 /*
@@ -82,7 +82,7 @@ function platforms() {
       const method = address.pathname.slice("/api/".length);
       if (method === "files.getUploadURLExternal") {
         const data = new URLSearchParams(body);
-        assert.equal(data.get("filename"), "Figures.bin");
+        assert.ok(["Figures.bin", "Orders.univer.json"].includes(data.get("filename") ?? ""));
         const id = `FTEST${uploads.length}`;
         return answer(200, { ok: true, file_id: id, upload_url: `https://files.slack.com/upload/v1/${id}` });
       }
@@ -135,9 +135,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       };
       const ws = await accountsServer(t, {
         WORKSPACE_URL: "https://workspace.example.test",
-        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
+        WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,exchange,chat,slack,feishu,chatwebhooks,targetsfixture", WORKSPACE_TESTING: "1",
         // Queued sends run when the test says, so that what changes between queueing and running is seen.
-        WORKSPACE_WORKER: "off",
+        WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
         WORKSPACE_CHAT_MATRIX_URL: matrix, WORKSPACE_CHAT_MATRIX_JWT_KEY: MATRIX_KEY,
         ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
       }, [...installed, asker], { log, outsideTransport: stand.transport }).finally(() => { if (pg) t.after(() => pg.stop()); });
@@ -371,7 +371,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const overSlackLimit = await ok<ForwardPreview>("chat.forward.preview", tooLarge, grace);
       assert.deepEqual(overSlackLimit.destinations.map(place => place.refusal), ["textLimit", "textLimit"]);
       assert.ok((await ws.capability("chat.message.forward", { ...tooLarge, preview: overSlackLimit.preview, operation: "over-slack-limit" }, grace)).status >= 400);
-      assert.deepEqual(stand.uploads, [], "no external bytes were staged for a comment that Slack would truncate");
+      assert.equal(stand.uploads.length, 0, "no external bytes were staged for a comment that Slack would truncate");
       const ready = await inspect();
       assert.deepEqual(ready.destinations.map(view => view.files[0].mode), ["copy", "link"]);
       const sendCopy = (operation: string) => ok<ForwardReceipt>("chat.message.forward", { ...selective, preview: ready.preview, operation }, grace);
@@ -387,6 +387,37 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await flush();
       assert.equal(((await tasks.get(heldCopy.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
       assert.equal(stand.sharedFiles.length, 1, "revoking copy access during private upload prevents sharing it with the channel");
+      // Native copies use the editor's real committed workbook, including changes not yet mirrored to Drive.
+      await ok("admin.setting.change", { key: "chat.forward.copyTargets", value: [channel.id], expectedVersion: 2 });
+      await ok("admin.setting.change", { key: "chat.forward.maxCopyBytes", value: 1_000_000, expectedVersion: 2 });
+      async function office<T>(capability: string, input: object): Promise<T> {
+        const job = await ok<{ id: string }>("office.tool.submit", { capability, input }, grace);
+        await flush();
+        return (await ok<{ value: T }>("office.tool.result", { id: job.id }, grace)).value;
+      }
+      const workbook = await office<{ id: string }>("office.document.create", { kind: "sheet", name: "Orders", rows: [["Old item"]] });
+      const native = await ok<{ id: string }>("chat.message.send", { conversation: graceRoom.id, text: "Draft order", files: [workbook.id] }, grace);
+      const nativeInput = { conversation: graceRoom.id, message: native.id, recipients: [{ recipient: { kind: "target", id: channel.id }, copies: [workbook.id] }] };
+      const showNative = () => ok<ForwardPreview>("chat.forward.preview", nativeInput, grace);
+      const old = await showNative();
+      assert.deepEqual(old.destinations[0].files, [{ id: workbook.id, name: "Orders.univer.json", mode: "copy", allCanOpen: true }]);
+      await office("office.sheet.write", { id: workbook.id, cell: "A1", rows: [["New item"]] });
+      const current = await showNative();
+      assert.notEqual(current.preview, old.preview);
+      const uploadCount = stand.uploads.length;
+      const obsolete = await ws.capability("chat.message.forward", { ...nativeInput, preview: old.preview, operation: "stale-office-copy" }, grace);
+      assert.equal(obsolete.status, 409);
+      await flush();
+      assert.equal(stand.uploads.length, uploadCount, "a changed workbook sent no bytes for its old approval");
+      const resent = await ok<ForwardReceipt>("chat.message.forward", { ...nativeInput, preview: current.preview, operation: "current-office-copy" }, grace);
+      await flush();
+      assert.deepEqual((await tasks.get(resent.deliveries[0].task!))?.output, { sent: true });
+      const portable = JSON.parse(stand.uploads[uploadCount].toString("utf8"));
+      assert.equal(portable.sdk, "1.6.0");
+      assert.equal(portable.kind, "sheet");
+      assert.equal(portable.name, "Orders");
+      assert.equal(portable.data.sheets[portable.data.sheetOrder[0]].cellData[0][0].v, "New item");
+      assert.equal(stand.sharedFiles.at(-1)?.files[0].title, "Orders.univer.json");
       // An installation turned off takes its targets out of the picker.
       await ok(installations.update.id, { id: installation, state: "off" });
       assert.ok(!names(await outside(bob)).includes("Univer Slack · #sales"));

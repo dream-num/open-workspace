@@ -11,7 +11,7 @@ import type { ChatForwardFile, ChatForwardReview, ChatTargets, ChatTargetUse } f
 import type { Events } from "@open-workspace/server-core/events";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { ForwardDelivery, ForwardOrigin } from "./repository.ts";
-import { callerOf, type Documents } from "@open-workspace/server-core/documents";
+import { callerOf, type Documents, type EditorSnapshots } from "@open-workspace/server-core/documents";
 import { directKey, selfKey } from "./rules.ts";
 import type { Chat } from "./service.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -32,6 +32,7 @@ export interface ForwardDeps {
   registry?: CapabilityRegistry;
   documents?: Documents;
   targets(): ChatTargets | undefined;
+  editorSnapshots?(): EditorSnapshots | undefined;
   origin?: string;
   openFile?(key: string): Promise<AsyncIterable<Uint8Array>>;
   audit?: AuditRepository;
@@ -39,6 +40,12 @@ export interface ForwardDeps {
   copyAllowed?(workspace: string, target: string, size: number): Promise<boolean>;
 }
 export interface ForwardCopy { file: string; sha256: string; size: number }
+interface CopySource {
+  pin: ForwardCopy;
+  name: string;
+  available: boolean;
+  open?: ChatForwardFile["open"];
+}
 type PreviewRecipient = ForwardPreview["destinations"][number];
 
 export function chatForwarding(deps: ForwardDeps) {
@@ -88,7 +95,26 @@ export function chatForwarding(deps: ForwardDeps) {
       ...(encrypted ? { refusal: "encrypted" } : {}) };
   }
 
-  async function attachments(context: ExecutionContext, message: ChatMessage, destination: Destination, copies: string[], pins: ForwardCopy[]) {
+  async function copySource(context: ExecutionContext, id: string, name: string, includeContent: boolean): Promise<CopySource | undefined> {
+    const caller = callerOf(context);
+    if (!documents || !await documents.allowed(caller, id, "export")) return undefined;
+    const bytes = await documents.bytes?.(caller, id);
+    if (bytes) {
+      if (bytes.size === undefined || !bytes.sha256 || !/^[0-9a-f]{64}$/.test(bytes.sha256)) return undefined;
+      const read = deps.openFile;
+      return { pin: { file: id, size: bytes.size, sha256: bytes.sha256 }, name, available: Boolean(read),
+        ...(includeContent && read && { open: () => read(bytes.key) }) };
+    }
+    const download = await deps.editorSnapshots?.()?.download?.(caller, id);
+    if (!download) return undefined;
+    const pin = { file: id, size: download.content.byteLength, sha256: createHash("sha256").update(download.content).digest("hex") };
+    // Retain the bytes only for an active dispatch. The durable task holds the reviewed fingerprint alone.
+    return { pin, name: download.name, available: true,
+      ...(includeContent && { open: async () => (async function* () { yield download.content; })() }) };
+  }
+
+  async function attachments(context: ExecutionContext, message: ChatMessage, destination: Destination, copies: string[], pins: ForwardCopy[],
+    prepare: (id: string, name: string) => Promise<CopySource | undefined>) {
     const files: ForwardFile[] = [];
     if (copies.some(id => !message.files.some(file => file.id === id))) return { files, refusal: "copyUnavailable" as const };
     const roles = await chat.rolesOf(context.workspace, destination.members);
@@ -97,12 +123,13 @@ export function chatForwarding(deps: ForwardDeps) {
       const copy = copies.includes(file.id);
       if (copy) {
         if (!destination.target?.can.files) return { files, refusal: "copyUnsupported" as const };
-        if (!await documents?.allowed(callerOf(context), file.id, "export")) return { files, refusal: "copyUnavailable" as const };
-        const bytes = await documents?.bytes?.(callerOf(context), file.id);
-        if (bytes?.size === undefined || !bytes.sha256 || !/^[0-9a-f]{64}$/.test(bytes.sha256)) return { files, refusal: "copyUnavailable" as const };
-        if (!await deps.copyAllowed?.(context.workspace, destination.target.id, bytes.size)) return { files, refusal: "copyPolicy" as const };
-        pins.push({ file: file.id, size: bytes.size, sha256: bytes.sha256 });
-        files.push({ id: file.id, name: file.name, mode: "copy", allCanOpen: true });
+        const target = destination.target.id;
+        if (!await deps.copyAllowed?.(context.workspace, target, 0)) return { files, refusal: "copyPolicy" as const };
+        const source = await prepare(file.id, file.name);
+        if (!source) return { files, refusal: "copyUnavailable" as const };
+        if (!await deps.copyAllowed?.(context.workspace, target, source.pin.size)) return { files, refusal: "copyPolicy" as const };
+        pins.push(source.pin);
+        files.push({ id: file.id, name: source.name, mode: "copy", allCanOpen: true });
         continue;
       }
       if (destination.target && !deps.origin) return { files, refusal: "unavailable" as const };
@@ -121,7 +148,12 @@ export function chatForwarding(deps: ForwardDeps) {
     return { files };
   }
 
-  async function plan(context: ExecutionContext, input: ForwardInput) {
+  async function plan(context: ExecutionContext, input: ForwardInput, includeContent = false) {
+    const sources = new Map<string, CopySource | undefined>();
+    async function prepare(id: string, name: string) {
+      if (!sources.has(id)) sources.set(id, await copySource(context, id, name, includeContent));
+      return sources.get(id);
+    }
     const { conversation } = await chat.within(context, input.conversation);
     const source = await chat.message(context, { conversation: conversation.id, message: input.message });
     if (source.removed || source.unavailable || source.notice) throw new WorkspaceError("not_found", "That message is no longer available for forwarding.");
@@ -142,7 +174,7 @@ export function chatForwarding(deps: ForwardDeps) {
         continue;
       }
       const pins: ForwardCopy[] = [];
-      const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins);
+      const { files, refusal } = place.refusal ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
       const text = refusal ? "" : [input.note, source.text, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
       const fits = place.target ? (deps.targets()?.fits?.(place.target, text) ?? true) : text.length <= MESSAGE_LIMIT;
       const blocked = refusal ?? (fits ? undefined : "textLimit");
@@ -155,16 +187,16 @@ export function chatForwarding(deps: ForwardDeps) {
       return createHash("sha256").update(JSON.stringify([context.workspace, context.actor.id, conversation.id, source.id, source.edited, input.note, canonical])).digest("hex");
     }
     const preview = fingerprint(destinations);
-    return { source, use, destinations, preview, conversation, fingerprint };
+    return { source, use, destinations, preview, conversation, fingerprint, sources };
   }
 
   async function send(context: ExecutionContext, input: ForwardSend): Promise<ForwardReceipt> {
-    const { source, use, destinations, preview, conversation, fingerprint } = await plan(context, input);
+    const { source, use, destinations, preview, conversation, fingerprint, sources } = await plan(context, input);
     if (preview !== input.preview) throw new WorkspaceError("conflict", "The message, files or recipients changed. Preview this forward again.");
     if (destinations.some(entry => entry.shown.refusal)) {
       throw new WorkspaceError("forbidden", "A selected recipient or file is unavailable. Review the preview before forwarding.");
     }
-    if (!deps.openFile && destinations.some(entry => entry.pins.length)) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
+    if (Array.from(sources.values()).some(source => !source?.available)) throw new WorkspaceError("unsupported", "This connection cannot deliver a file copy.");
     const user = context.actor.id, workspace = context.workspace;
     const bound = await chat.repository.atomically(workspace, store => store.bindForward(workspace, user, input.operation, preview));
     if (bound !== preview) throw new WorkspaceError("conflict", "That operation was already used for a different forward.");
@@ -222,16 +254,14 @@ export function chatForwarding(deps: ForwardDeps) {
 
   async function resolveDispatch(context: ExecutionContext, target: string, review: ChatForwardReview) {
     try {
-      const current = await plan(context, { conversation: review.conversation, message: review.message, note: review.note, recipients: [{ recipient: review.recipient, copies: review.copies }] });
+      const current = await plan(context, { conversation: review.conversation, message: review.message, note: review.note, recipients: [{ recipient: review.recipient, copies: review.copies }] }, true);
       const [entry] = current.destinations;
       if (current.preview !== review.fingerprint || entry.place.target?.id !== target || entry.shown.refusal) return undefined;
       const files: ChatForwardFile[] = [];
       for (const pin of entry.pins) {
-        const open = deps.openFile;
-        const file = entry.shown.files.find(item => item.id === pin.file);
-        const bytes = await documents?.bytes?.(callerOf(context), pin.file);
-        if (!open || !file || !bytes || bytes.size !== pin.size || bytes.sha256 !== pin.sha256) return undefined;
-        files.push({ name: file.name, size: pin.size, sha256: pin.sha256, open: () => open(bytes.key) });
+        const source = current.sources.get(pin.file);
+        if (!source?.open) return undefined;
+        files.push({ name: source.name, size: pin.size, sha256: pin.sha256, open: source.open });
       }
       return { text: entry.shown.text, files };
     } catch (error) {

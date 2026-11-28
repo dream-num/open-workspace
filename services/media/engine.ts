@@ -45,7 +45,9 @@ export interface EngineExit {
 export interface EngineRoom {
   readonly rtpCapabilities: MediaRtpCapabilities;
   /** `closed` is called when the transport ends without the service asking: the peer's DTLS closed. */
-  createTransport(closed: (reason: string) => void): Promise<EngineTransport>;
+  createTransport(closed: (reason: string) => void, receiveWorker?: number): Promise<EngineTransport>;
+  /** Only engines with an internal cross-worker forwarding path accept another receive worker. */
+  readonly multipleWorkers?: boolean;
   /** Whether a receiver with these capabilities can use what the producer sends. Nothing transcodes (RTC-031). */
   canConsume(producer: EngineProducer, rtpCapabilities: MediaRtpCapabilities): boolean;
   /**
@@ -62,7 +64,7 @@ export interface MediaEngine {
   /** Where browsers reach its media ports, for the deployment's checks (RTC-033, RTC-050). */
   readonly network?: MediaNodeNetwork;
   /** Makes a room on the worker of that index. `lost` is called when it ends without the service asking: its worker died. */
-  createRoom(worker: number, lost: (reason: string) => void): Promise<EngineRoom>;
+  createRoom(worker: number, lost: (reason: string) => void, reservePipe?: (worker: number) => () => void): Promise<EngineRoom>;
   close(): Promise<void>;
 }
 

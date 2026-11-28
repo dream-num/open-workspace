@@ -47,7 +47,7 @@ const engine = await createMediasoupEngine({
 });
 const service = createMediaService({
   engine, nodeId: env.WORKSPACE_RTC_NODE?.trim() || hostname(),
-  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), exitAddresses: exitAddresses(),
+  consumersPerWorker: whole("WORKSPACE_RTC_CONSUMERS_PER_WORKER", 500), singleRouterReceivers: whole("WORKSPACE_RTC_SINGLE_ROUTER_RECEIVERS", 16), exitAddresses: exitAddresses(),
 });
 const app = serveMedia({ service, secret, log });
 const port = await app.listen(whole("PORT", 3030, 0), env.HOST ?? "127.0.0.1");

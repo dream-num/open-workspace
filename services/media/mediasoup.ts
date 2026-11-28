@@ -4,8 +4,7 @@ import { EngineRefusal, type EngineConsumer, type EngineExit, type EngineProduce
 
 /*
  * The engine on mediasoup (RTC-003, RTC-030 to RTC-033), written against the pinned version's own declarations. A
- * room is one Router on one Worker, which is one CPU core; the packets are forwarded by mediasoup's C++ worker
- * subprocesses, which `pnpm install` fetches prebuilt, and never by this process.
+ * room receives tracks on one Router and can forward them to local receiver Routers. The native workers handle RTP.
  *
  * - The Router speaks the codecs of the published matrix (platform/core/src/call-signaling.ts, `CALL_CODECS`) and no
  *   other. mediasoup does not transcode: `canConsume` is what says whether a receiver can use a producer.
@@ -80,7 +79,7 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
     id: made.id, kind: made.kind, rtpParameters: made.rtpParameters as EngineConsumer["rtpParameters"],
     resume: () => made.resume(), close: () => made.close(),
   });
-  function transportOf(made: types.WebRtcTransport): EngineTransport {
+  function transportOf(made: types.WebRtcTransport, mirror?: (id: string) => Promise<() => void>): EngineTransport {
     return {
       id: made.id,
       iceParameters: made.iceParameters as unknown as EngineTransport["iceParameters"],
@@ -89,9 +88,14 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
       connect: (dtlsParameters) => asked(() => made.connect({ dtlsParameters: dtlsParameters as unknown as types.DtlsParameters })),
       restartIce: async () => await made.restartIce() as unknown as EngineTransport["iceParameters"],
       produce: async ({ kind, rtpParameters, paused }) => producerOf(await asked(() => made.produce({ kind, rtpParameters: rtpParameters as unknown as types.RtpParameters, paused }))),
-      consume: async ({ producer, rtpCapabilities }) => consumerOf(await asked(() => made.consume({
-        producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities, paused: true,
-      }))),
+      async consume({ producer, rtpCapabilities }) {
+        const release = await mirror?.(producer.id);
+        try {
+          const consumer = await asked(() => made.consume({ producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities, paused: true }));
+          if (release) consumer.observer.once("close", release);
+          return consumerOf(consumer);
+        } catch (error) { release?.(); throw error; }
+      },
       close: () => made.close(),
     };
   }
@@ -102,20 +106,58 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
   return {
     name: "mediasoup", version: mediasoup.version, workers: pool.length,
     network: { addresses, protocols: ["udp", "tcp"], ports, webRtcServer: !Array.isArray(options.ports) },
-    async createRoom(index, lost) {
+    async createRoom(index, lost, reservePipe = () => () => {}) {
       const entry = pool[index];
       if (!entry || entry.worker.closed) throw new Error("That media worker is gone.");
       const router = await entry.worker.createRouter({ mediaCodecs: routerCodecs });
       entry.lost.add(lost);
+      let closed = false;
+      const additional = new Map<number, Promise<types.Router>>();
+      const mirrors = new Map<types.Router, Map<string, { pipe: Promise<types.Consumer>; subscribers: number }>>();
+      function receiverRouter(worker: number) {
+        if (worker === index) return Promise.resolve(router);
+        const existing = additional.get(worker);
+        if (existing) return existing;
+        const target = pool[worker];
+        const pending = target.worker.createRouter({ mediaCodecs: routerCodecs }).then(made => {
+          if (closed || target.worker.closed) { made.close(); throw new Error("This room has ended."); }
+          target.lost.add(lost);
+          return made;
+        }).catch(error => { additional.delete(worker); throw error; });
+        additional.set(worker, pending);
+        return pending;
+      }
+      async function mirror(id: string, destination: types.Router) {
+        let sources = mirrors.get(destination);
+        if (!sources) { sources = new Map(); mirrors.set(destination, sources); }
+        let shared = sources.get(id);
+        if (!shared) {
+          const releaseCapacity = reservePipe(index);
+          const forget = () => { releaseCapacity(); sources.delete(id); };
+          // The SDK mirrors pause, resume and close. Only a loopback PipeTransport receives these packets.
+          const pipe = router.pipeToRouter({ producerId: id, router: destination, keepId: true, listenInfo: { protocol: "udp", ip: "127.0.0.1" }, enableSctp: false })
+            .then(({ pipeConsumer }) => {
+              if (!pipeConsumer || pipeConsumer.closed) throw new Error("The source track closed while it was forwarded.");
+              pipeConsumer.observer.once("close", forget);
+              return pipeConsumer;
+            }).catch(error => { forget(); throw error; });
+          shared = { pipe, subscribers: 0 };
+          sources.set(id, shared);
+        }
+        shared.subscribers++;
+        const pipe = await shared.pipe;
+        return () => { if (--shared.subscribers === 0) pipe.close(); };
+      }
       const room: EngineRoom = {
+        multipleWorkers: pool.length > 1,
         rtpCapabilities: router.rtpCapabilities as unknown as EngineRoom["rtpCapabilities"],
-        async createTransport(closed) {
-          const made = await router.createWebRtcTransport(entry.server
-            ? { webRtcServer: entry.server, enableUdp: true, enableTcp: true, preferUdp: true }
+        async createTransport(onClose, worker = index) {
+          const destination = await receiverRouter(worker), server = pool[worker].server;
+          const made = await destination.createWebRtcTransport(server
+            ? { webRtcServer: server, enableUdp: true, enableTcp: true, preferUdp: true }
             : { listenInfos: listen(), enableUdp: true, enableTcp: true, preferUdp: true });
-          // The peer ended its DTLS: the transport is of no use, and the workspace is told (RTC-015).
-          made.on("dtlsstatechange", (state) => { if (state === "closed" || state === "failed") closed("dtls_" + state); });
-          return transportOf(made);
+          made.on("dtlsstatechange", state => { if (state === "closed" || state === "failed") onClose("dtls_" + state); });
+          return transportOf(made, worker === index ? undefined : id => mirror(id, destination));
         },
         async createExit({ producer, target, srtp }) {
           const plain = await router.createPlainTransport({
@@ -141,7 +183,16 @@ export async function createMediasoupEngine(options: MediasoupOptions): Promise<
         canConsume(producer, rtpCapabilities) {
           try { return router.canConsume({ producerId: producer.id, rtpCapabilities: rtpCapabilities as unknown as types.RtpCapabilities }); } catch { return false; }
         },
-        close() { entry.lost.delete(lost); router.close(); },
+        close() {
+          closed = true;
+          entry.lost.delete(lost);
+          router.close();
+          for (const [worker, pending] of additional) {
+            pool[worker].lost.delete(lost);
+            void pending.then(made => made.close(), () => {});
+          }
+          additional.clear();
+        },
       };
       return room;
     },

@@ -174,6 +174,24 @@ test("what the service does on its own is reported in order, read again without 
   assert.equal((await call("node.describe", {})).rooms, 0);
 });
 
+test("two simultaneous subscriptions compete for the last worker slot without exceeding it", async t => {
+  const { call, room, endpoint } = service(t, { consumersPerWorker: 1 });
+  await room("full");
+  const sender = await endpoint("full", "host");
+  const listeners = await Promise.all(["a", "b"].map(id => endpoint("full", id)));
+  const { producerHandle } = await call("producer.create", { ...sender.at, transportHandle: sender.send, kind: "audio", source: "microphone", rtpParameters: audio, operationId: randomUUID() });
+  const subscribe = (i: number) => call("consumer.create", { ...listeners[i].at, transportHandle: listeners[i].recv, producerHandle, rtpCapabilities: audio, operationId: randomUUID() });
+  const results = await Promise.allSettled([subscribe(0), subscribe(1)]);
+  const winners = results.flatMap((result, i) => result.status === "fulfilled" ? [i] : []);
+  assert.equal(winners.length, 1);
+  const loser = 1 - winners[0], failure = results[loser];
+  assert.ok(failure.status === "rejected" && refused("capacity")(failure.reason));
+  assert.equal((await call("node.describe", {})).consumers, 1);
+  await call("endpoint.close", listeners[winners[0]].at);
+  await subscribe(loser);
+  assert.equal((await call("node.describe", {})).consumers, 1);
+});
+
 test("only the holder of the secret is answered, once per request, and the answer is signed (RTC-021, RTC-023)", async (context) => {
   const secret = randomBytes(32).toString("hex");
   let clock = Date.now();

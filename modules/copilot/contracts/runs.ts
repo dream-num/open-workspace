@@ -3,6 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { UsedSkill } from "@open-workspace/core/skills";
 import type { ContentRef, ContextEnvelope } from "@open-workspace/core/surface";
+import type { AgentPersona } from "./agent.ts";
 import type { RunTime, TimeAsk, TimeFrame } from "./time.ts";
 
 /*
@@ -35,6 +36,14 @@ export interface ContextResource {
 
 /** Copilot’s restricted setup surface, available only in an administrator’s own conversation. */
 export const SETUP_CONTEXT = "admin.setup";
+export const IDENTITY_CONTEXT = "copilot.setup.identity";
+
+export function setupContext(provider?: string) {
+  return provider === SETUP_CONTEXT || provider === IDENTITY_CONTEXT ? provider : undefined;
+}
+
+/** A suggestion made in the introduction. Only the person may apply it, at the version the agent read. */
+export interface IdentityProposal { name: string; persona: AgentPersona; expectedVersion: number }
 /** The organization feature whose confirmed model handles interactive conversations. */
 export const COPILOT_FEATURE = "copilot.assistant";
 
@@ -118,7 +127,7 @@ export interface RunView {
   answer: string;
   target?: RunTarget;
   /** What Copilot saw when the run started. */
-  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[] };
+  context?: Pick<ResolvedContext, "moduleId" | "surfaceId" | "providerId" | "sight" | "note"> & { resources: ResourceRef[]; identityProposal?: IdentityProposal };
   /** The version of the profile in effect the run used. */
   profileVersion: string;
   /** The agent provider that ran it, and the use of a model it asked for. */
@@ -153,7 +162,7 @@ export type RunEvent =
   | RunEventOf<"answered", { ask: string; allowed: boolean }>
   | RunEventOf<"steered", { text: string; input?: "voice" }>
   | RunEventOf<"state", { state: RunState }>
-  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string }>;
+  | RunEventOf<"run.finished", { state: "done" | "failed" | "cancelled"; error?: string; identityProposal?: IdentityProposal }>;
 export type RunEventType = RunEvent["type"];
 
 /**

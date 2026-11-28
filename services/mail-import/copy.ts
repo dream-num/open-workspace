@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { isIP } from "node:net";
 import { createInterface } from "node:readline";
 import { withImportIdentities } from "@open-workspace/mail-server/import-identities";
 import { withExportArchive } from "./export-archive.ts";
@@ -47,7 +48,15 @@ export async function copyMailbox(options: {
 }) {
   const { binary, archive, source, target, signal } = options;
   const { host, port, security } = source.server;
-  const targetUrl = new URL(target.url);
+  let targetUrl: URL;
+  try { targetUrl = new URL(target.url); } catch { throw new Error("Use a valid JMAP session URL."); }
+  if (targetUrl.username || targetUrl.password || targetUrl.search || targetUrl.hash) {
+    throw new Error("Supply the JMAP credential separately from its URL.");
+  }
+  const hostname = host.replace(/^\[([^\]]+)\]$/, "$1");
+  if ((!isIP(hostname) && !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host)) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("Supply the IMAP host, port and credential separately.");
+  }
   if (targetUrl.protocol !== "https:" && !(targetUrl.protocol === "http:" && loopback(targetUrl.hostname))) {
     throw new Error("The JMAP target requires HTTPS outside the loopback interface.");
   }

@@ -105,7 +105,7 @@ Built on 2026-11-25 without a capture of Gmail: the screens the work package nam
 
 ## Bring mail in
 
-Admin › Apps › Mail lets an administrator test a connected IMAP source and its existing Stalwart destination, review both full addresses, and then choose **Start import**. The migration keeps its folder counts and failure coordinates after a refresh. Ending a job opens a separate confirmation to erase its private working copy. The source and target mailboxes remain available.
+Admin › Apps › Mail lets an administrator test a connected IMAP source and its existing Stalwart destination, review both full addresses, and then choose **Start import**. For an old mailbox with a separate login, **Use a sign-in for this import only** asks for the member and server, then opens the private password or OAuth token field. A successful check removes the credential field from the page. The migration keeps its folder counts and failure coordinates after a refresh. Ending a job opens a separate confirmation to erase its private working copy. The source and target mailboxes remain available.
 
 The published [Google Admin guide to importing IMAP email](https://knowledge.workspace.google.com/admin/migrate/import-email-from-an-imap-account) describes mapping a source account to a destination, starting the import, and running a later delta. A signed-in Google Admin screen was unavailable for a visual comparison. The figures below are measurements of Open Workspace in production Chrome on 2026-11-28 with real Stalwart, Vandelay, SQLite and PostgreSQL.
 

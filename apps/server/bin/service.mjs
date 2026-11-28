@@ -69,6 +69,7 @@ export async function announceReady(data, release, host, port) {
 }
 
 async function managerPid(host) {
+  if (host.managerPid) return host.managerPid();
   if (host.platform === "linux") {
     return Number((await host.run("systemctl", ["show", "--property=MainPID", "--value", "open-workspace.service"])).stdout.trim());
   }

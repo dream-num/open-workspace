@@ -7,12 +7,14 @@ export async function stageRuntime(bundle, tarball, platform) {
   if (process.platform !== platform || !["arm64", "x64"].includes(process.arch) || process.versions.node.split(".")[0] !== "24") {
     throw new Error("Use the official Node 24 x64 or arm64 distribution on the target operating system and architecture.");
   }
-  const nodeRoot = dirname(dirname(process.execPath));
+  const windows = platform === "win32";
+  const nodeRoot = windows ? dirname(process.execPath) : dirname(dirname(process.execPath));
+  const executable = join(bundle, windows ? "bin/node.exe" : "bin/node");
   await mkdir(join(bundle, "bin"), { recursive: true });
-  await copyFile(process.execPath, join(bundle, "bin/node"));
-  await chmod(join(bundle, "bin/node"), 0o755);
+  await copyFile(process.execPath, executable);
+  if (!windows) await chmod(executable, 0o755);
   await copyFile(join(nodeRoot, "LICENSE"), join(bundle, "NODE-LICENSE"));
-  execFileSync(process.execPath, [join(nodeRoot, "lib/node_modules/npm/bin/npm-cli.js"), "install",
+  execFileSync(process.execPath, [join(nodeRoot, windows ? "node_modules/npm/bin/npm-cli.js" : "lib/node_modules/npm/bin/npm-cli.js"), "install",
     "--prefix", bundle, "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", "--package-lock=false", "--", resolve(tarball)], { stdio: "inherit" });
   // npm's temporary root manifest records the builder's path to the tarball.
   await rm(join(bundle, "package.json"), { force: true });

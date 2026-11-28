@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Open Workspace Server" Manufacturer="Open Workspace" Language="1033" Version="$(var.ProductVersion)" UpgradeCode="{74433228-9DBA-431C-BC12-8489F523D73D}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Open Workspace Server package is installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="APP" Name="Open Workspace Server">
+          <Component Id="Bootstrap" Guid="70BE542F-2D91-4689-8EB7-2CD38FF3BE55" Win64="yes">
+            <File Id="Node" Name="node.exe" Source="node.exe" KeyPath="yes" />
+            <File Id="Service" Name="service.mjs" Source="$(var.Scripts)\service.mjs" />
+            <File Id="Command" Name="open-workspace.cmd" Source="$(var.Scripts)\open-workspace.cmd" />
+            <File Id="Payload" Name="application.tar" Source="application.tar" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Server" Title="Open Workspace Server" Level="1"><ComponentRef Id="Bootstrap" /></Feature>
+    <CustomAction Id="ConfigureService" FileKey="Node" ExeCommand="&quot;[#Service]&quot; install" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RemoveService" FileKey="Node" ExeCommand="&quot;[#Service]&quot; remove" Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="ConfigureService" After="InstallFiles">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="RemoveService" Before="RemoveFiles">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

@@ -403,7 +403,8 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, messages: [], total: 0, position: 0 }); return; }
     void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
-  useEffect(loadList, [loadList]);
+  // Returning from a conversation reads the current folder even when its live update was missed.
+  useEffect(() => { if (!place.message) loadList(); }, [loadList, place.message]);
 
   // E2: each folder's and label's counts, where the provider counts; kept to the mailbox that asked.
   const loadFolders = useCallback(() => {

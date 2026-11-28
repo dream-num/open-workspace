@@ -31,12 +31,10 @@ async function setting(page: Page, key: string, value: unknown) {
 }
 
 test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox, and a draft kept in Drafts (MAIL-023)", async ({ browser }) => {
-  // On CI a conversation deleted from All Mail stays in its list for 20 seconds and more; against the development
-  // server it leaves at once. Until the cause is found the scenario is not run.
-  test.fixme(true, "a conversation deleted from All Mail stays listed on CI; passes against the development server");
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;
+  const createdBindings: { user: string; address: string }[] = [];
   try {
     const address = await startStandIn();
     await setting(hedy, "mail.stalwart.mode", "test");
@@ -44,10 +42,28 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await setting(hedy, "mail.stalwart.secret", SECRET);
     const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
     const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    const { bindings } = await call<{ bindings: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get");
+    for (const binding of [{ user: idOf("Ada Lovelace"), address: ALICE }, { user: idOf("Grace Hopper"), address: BOB }]) {
+      if (bindings.some(existing => existing.user === binding.user && existing.address === binding.address)) continue;
+      await call(hedy, "mail.admin.binding.set", { ...binding, bound: true });
+      createdBindings.push(binding);
+    }
 
     // Ada's inbox is open and empty; Grace writes to her, and the message appears without a reload.
+    // Keep the initial Inbox live, then withhold its optional notification for the user's own Delete.
+    let holdMail = false;
+    let sawTrash = false;
+    await ada.routeWebSocket(/\/workspace-api\/live$/, socket => {
+      const server = socket.connectToServer();
+      server.onMessage(frame => {
+        const { event } = JSON.parse(String(frame));
+        if (holdMail && event?.type.startsWith("mail.")) {
+          if (event.type === "mail.message.moved" && event.data.to === "trash") sawTrash = true;
+          return;
+        }
+        socket.send(frame);
+      });
+    });
     await visit(ada, "#/mail");
     await expect(ada.getByRole("button", { name: `Mailbox: ${ALICE}` })).toBeVisible();
     const folders = ada.getByRole("navigation", { name: "Mail folders" });
@@ -86,9 +102,12 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
 
     // Delete puts it in the Trash, from which Move to Inbox brings it back.
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
+    holdMail = true;
     await ada.getByRole("button", { name: "Delete" }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Conversation moved to Trash." })).toBeVisible();
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toHaveCount(0, { timeout: 20_000 });
+    await expect.poll(() => sawTrash).toBe(true);
+    holdMail = false;
     await folders.getByRole("link", { name: "Trash" }).click();
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
     await ada.getByRole("button", { name: "Move to Inbox" }).click();
@@ -129,7 +148,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await ada.setViewportSize({ width: 1440, height: 900 });
   } finally {
-    for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
+    for (const binding of createdBindings) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);
     }
     await setting(hedy, "mail.stalwart.mode", "off").catch(() => undefined);

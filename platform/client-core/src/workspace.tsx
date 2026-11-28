@@ -25,6 +25,7 @@ const Consent = lazy(() => import("./Consent"));
 const EndSession = lazy(() => import("./EndSession"));
 // The pages a link opens (K7): making an account from an invitation, getting back in with a recovery link.
 const Join = lazy(() => import("./Join"));
+const MemberWelcome = lazy(() => import("./MemberWelcome"));
 const Recover = lazy(() => import("./Join").then((module) => ({ default: module.Recover })));
 // The first set-up's pages (FR1), opened from the terminal's link and from Admin's list: a chunk of their own.
 const Setup = lazy(() => import("./setup/Setup"));
@@ -160,6 +161,12 @@ export function Workspace() {
     </Suspense>;
   }
 
+  const joined = who?.principal?.workspace;
+  if (joined && route === `/welcome/${encodeURIComponent(joined.id)}`) {
+    return <Suspense fallback={<main className="message" role="status"/>}>
+      <MemberWelcome workspace={joined} name={who!.principal!.user.name} servicesOff={who?.servicesOff}/>
+    </Suspense>;
+  }
   // An app or a device asking for access to the account is answered before anything of the workspace is shown.
   if (/^\/(authorize|device)(\?|$)/.test(route) && who?.principal) {
     return <Suspense fallback={<main className="message" role="status"/>}><Consent route={route} user={who.principal.user}/></Suspense>;

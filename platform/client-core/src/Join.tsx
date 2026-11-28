@@ -64,7 +64,13 @@ export default function Join({ token, user }: { token: string; user?: User }) {
     </SignInCard>;
   }
 
-  const created = (answer: AccountStep) => { if (answer.step === "done") home(); };
+  const created = (answer: AccountStep) => {
+    if (answer.step !== "done") return;
+    if (!answer.joinedWorkspace) return home();
+    // Reload in the joined organization without leaving the consumed one-use link in history.
+    window.history.replaceState(null, "", window.location.pathname + "#/welcome/" + encodeURIComponent(answer.joinedWorkspace));
+    window.location.reload();
+  };
   const withPasskey = () => attempt(async () => {
     if (!name.trim()) { setError("workspace.account.enterName"); return; }
     const options = await accountStep<PasskeyCreation>(accountRoutes.passkeyCreation, { token, name: name.trim() });

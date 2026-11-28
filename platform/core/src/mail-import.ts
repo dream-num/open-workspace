@@ -60,3 +60,20 @@ export const mailImportIdInput: JsonSchema & { type: "object" } = {
 export const mailImportChangeInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["id", "revision"], properties: { id, revision: count },
 };
+
+/** A direct signed-in form supplies an import-only credential. Program-visible task inputs only name the enrollment. */
+export const mailImportPrivateSourceRoute = "/workspace-api/mail/import/private-source";
+export const mailImportPrivateSourceSchema = {
+  type: "object", additionalProperties: false,
+  required: ["id", "sourceOwner", "source", "target", "server", "login", "authentication", "credential"],
+  properties: {
+    ...mailImportCreateInput.properties,
+    server: { type: "object", additionalProperties: false, required: ["host", "port", "security"], properties: {
+      host: { type: "string", minLength: 1, maxLength: 253 },
+      port: { type: "integer", minimum: 1, maximum: 65535 }, security: { type: "string", enum: ["tls", "starttls", "none"] },
+    } },
+    login: { type: "string", minLength: 1, maxLength: 320 },
+    authentication: { type: "string", enum: ["password", "oauth"] },
+    credential: { type: "string", minLength: 1, maxLength: 8192 },
+  },
+} as const;

@@ -37,3 +37,7 @@ With Chrome's fourfold CPU slowdown enabled, the administrator opened the speech
 | 390×844 | 84 | 16.7ms | 16.8ms | 16.8ms |
 
 The [browser case](../../tests/setup.spec.ts) switches steps through the rail with reduced motion, checks that the incoming step has no animation, then switches back with normal motion and waits for the incoming step to reach its visible resting position. Timing samples are kept out of the pass condition so shared runner load cannot fail the functional check.
+
+## Joining an invited workspace (SUT-08)
+
+At 1440×900, Chrome measured the existing account-panel Join button at 59.5×40px. Accepting a shared document takes the signed-in partner straight into the native editor after the workspace reloads. The inviter kept that document open in a separate browser session. A person without an organization who accepted an invitation to a private document landed on the new organization's home page. These cases use the existing invitation controls. [The organization browser test](../../tests/organizations.spec.ts) captures the account panel before acceptance and the partner's editor afterwards.

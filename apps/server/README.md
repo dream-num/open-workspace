@@ -29,6 +29,8 @@ A machine runs the roles it joined for in one process, or each in its own: `open
 
 ## Service installation and updates
 
+The package installation check runs `open-workspace start` on Windows Server 2025 x64 with Node 24. It claims the first administrator, reads an Office document and retains the Drive folder, sign-in and secret key across restarts. Windows service registration and upgrades are tracked in [the native installer requirements](../../docs/requirements-native-installation.md).
+
 Use an account with permission to install a boot service. The Linux command writes a systemd system unit. The macOS command writes a system LaunchDaemon. Both run the server as the selected operating-system account. With sudo, the default account is the invoking user. A staged copy survives eviction of the npx cache.
 
 ```sh

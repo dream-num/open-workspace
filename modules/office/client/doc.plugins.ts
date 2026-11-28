@@ -120,4 +120,17 @@ export const docLocales = {
     import("@univerjs-pro/docs-sdt-ui/locale/zh-CN"), import("@univerjs-pro/docs-shape-ui/locale/zh-CN"),
     import("@univerjs-pro/docs-table-ui/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/preset-docs-core/locales/ja-JP"), import("@univerjs/preset-docs-drawing/locales/ja-JP"),
+    import("@univerjs/preset-docs-hyper-link/locales/ja-JP"), import("@univerjs/preset-docs-advanced/locales/ja-JP"),
+    import("@univerjs/preset-docs-thread-comment/locales/ja-JP"), import("@univerjs/find-replace/locale/ja-JP"),
+    import("@univerjs/docs-toc-ui/locale/ja-JP"), import("@univerjs/engine-formula/locale/ja-JP"),
+    import("@univerjs-pro/chart-ui/locale/ja-JP"), import("@univerjs-pro/engine-chart/locale/ja-JP"),
+    import("@univerjs-pro/shape-editor-ui/locale/ja-JP"), import("@univerjs-pro/docs-callout-ui/locale/ja-JP"),
+    import("@univerjs-pro/docs-chart-ui/locale/ja-JP"), import("@univerjs-pro/docs-code-ui/locale/ja-JP"),
+    import("@univerjs-pro/docs-column-ui/locale/ja-JP"), import("@univerjs-pro/docs-latex-ui/locale/ja-JP"),
+    import("@univerjs-pro/docs-list-ui/locale/ja-JP"), import("@univerjs-pro/docs-quote-ui/locale/ja-JP"),
+    import("@univerjs-pro/docs-sdt-ui/locale/ja-JP"), import("@univerjs-pro/docs-shape-ui/locale/ja-JP"),
+    import("@univerjs-pro/docs-table-ui/locale/ja-JP"),
+  ]),
 };

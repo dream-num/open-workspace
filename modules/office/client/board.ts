@@ -66,6 +66,16 @@ const localePacks = {
     import("@univerjs/thread-comment-ui/locale/zh-CN"), import("@univerjs-pro/boards-thread-comment-ui/locale/zh-CN"),
     import("@univerjs-pro/boards-print/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/design/locale/ja-JP"), import("@univerjs/ui/locale/ja-JP"), import("@univerjs/docs-ui/locale/ja-JP"),
+    import("@univerjs/drawing-ui/locale/ja-JP"), import("@univerjs-pro/shape-editor-ui/locale/ja-JP"),
+    import("@univerjs-pro/boards-ui/locale/ja-JP"), import("@univerjs-pro/boards-chart-ui/locale/ja-JP"),
+    import("@univerjs-pro/boards-mind-ui/locale/ja-JP"), import("@univerjs-pro/boards-table-ui/locale/ja-JP"),
+    import("@univerjs-pro/chart-ui/locale/ja-JP"), import("@univerjs-pro/docs-latex-ui/locale/ja-JP"),
+    import("@univerjs-pro/engine-chart/locale/ja-JP"), import("@univerjs-pro/ink-ui/locale/ja-JP"),
+    import("@univerjs/thread-comment-ui/locale/ja-JP"), import("@univerjs-pro/boards-thread-comment-ui/locale/ja-JP"),
+    import("@univerjs-pro/boards-print/locale/ja-JP"),
+  ]),
 };
 
 export interface BoardSession extends EditorSession {

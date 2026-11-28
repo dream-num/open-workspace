@@ -76,4 +76,13 @@ export const sheetLocales = {
     import("@univerjs/preset-sheets-advanced/locales/zh-CN"), import("@univerjs/preset-sheets-thread-comment/locales/zh-CN"),
     import("@univerjs/sheets-crosshair-highlight/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/preset-sheets-core/locales/ja-JP"), import("@univerjs/preset-sheets-drawing/locales/ja-JP"),
+    import("@univerjs/preset-sheets-conditional-formatting/locales/ja-JP"), import("@univerjs/preset-sheets-filter/locales/ja-JP"),
+    import("@univerjs/preset-sheets-hyper-link/locales/ja-JP"), import("@univerjs/preset-sheets-data-validation/locales/ja-JP"),
+    import("@univerjs/preset-sheets-find-replace/locales/ja-JP"), import("@univerjs/preset-sheets-note/locales/ja-JP"),
+    import("@univerjs/preset-sheets-sort/locales/ja-JP"), import("@univerjs/preset-sheets-table/locales/ja-JP"),
+    import("@univerjs/preset-sheets-advanced/locales/ja-JP"), import("@univerjs/preset-sheets-thread-comment/locales/ja-JP"),
+    import("@univerjs/sheets-crosshair-highlight/locale/ja-JP"),
+  ]),
 };

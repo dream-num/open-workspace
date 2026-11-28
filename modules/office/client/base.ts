@@ -36,6 +36,11 @@ const localePacks = {
     import("@univerjs-pro/bases/locale/zh-CN"), import("@univerjs-pro/bases-ui/locale/zh-CN"), import("@univerjs-pro/bases-dashboard-ui/locale/zh-CN"),
     import("@univerjs/thread-comment-ui/locale/zh-CN"), import("@univerjs-pro/bases-thread-comment-ui/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/design/locale/ja-JP"), import("@univerjs/ui/locale/ja-JP"), import("@univerjs/engine-formula/locale/ja-JP"),
+    import("@univerjs-pro/bases/locale/ja-JP"), import("@univerjs-pro/bases-ui/locale/ja-JP"), import("@univerjs-pro/bases-dashboard-ui/locale/ja-JP"),
+    import("@univerjs/thread-comment-ui/locale/ja-JP"), import("@univerjs-pro/bases-thread-comment-ui/locale/ja-JP"),
+  ]),
 };
 
 export type BaseSession = EditorSession;

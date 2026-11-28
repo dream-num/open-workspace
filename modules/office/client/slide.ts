@@ -73,6 +73,15 @@ const localePacks = {
     import("@univerjs-pro/slides-table-ui/locale/zh-CN"), import("@univerjs-pro/slides-thread-comment-ui/locale/zh-CN"),
     import("@univerjs-pro/slides-print/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/design/locale/ja-JP"), import("@univerjs/ui/locale/ja-JP"), import("@univerjs/docs-ui/locale/ja-JP"),
+    import("@univerjs/drawing-ui/locale/ja-JP"), import("@univerjs/thread-comment-ui/locale/ja-JP"),
+    import("@univerjs-pro/slides/locale/ja-JP"), import("@univerjs-pro/slides-ui/locale/ja-JP"),
+    import("@univerjs-pro/chart-ui/locale/ja-JP"), import("@univerjs-pro/engine-chart/locale/ja-JP"),
+    import("@univerjs-pro/shape-editor-ui/locale/ja-JP"), import("@univerjs-pro/slides-chart-ui/locale/ja-JP"),
+    import("@univerjs-pro/slides-table-ui/locale/ja-JP"), import("@univerjs-pro/slides-thread-comment-ui/locale/ja-JP"),
+    import("@univerjs-pro/slides-print/locale/ja-JP"),
+  ]),
 };
 
 export { SlidePageLayoutTypeEnum };

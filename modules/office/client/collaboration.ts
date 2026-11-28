@@ -16,7 +16,7 @@ import type { OfficeKind } from "./kinds";
 import type { OfficeMountOptions } from "./session";
 import { agentApp, onAgentPage, setAgentApp, takeHeldToken } from "./agent-page";
 import { translateText } from "@open-workspace/client-core/i18n";
-import { packLanguage, univerLocale } from "./commands";
+import { type PackLanguage, packLanguage, univerLocale } from "./commands";
 
 /*
  * The editors on the workspace server's collaboration (W8; modules/office/server/collaboration.ts). Every product
@@ -44,15 +44,15 @@ const historyStyles: Record<string, () => Promise<unknown>> = {
 };
 
 type Pack = () => Promise<{ default: object }>;
-const historyTexts: Record<string, Record<"en-US" | "zh-CN", Pack>> = {
-  sheet: { "en-US": () => import("@univerjs-pro/sheets-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/sheets-history-ui/locale/zh-CN") },
-  doc: { "en-US": () => import("@univerjs-pro/docs-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/docs-history-ui/locale/zh-CN") },
-  slide: { "en-US": () => import("@univerjs-pro/slides-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/slides-history-ui/locale/zh-CN") },
-  base: { "en-US": () => import("@univerjs-pro/bases-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/bases-history-ui/locale/zh-CN") },
-  board: { "en-US": () => import("@univerjs-pro/boards-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/boards-history-ui/locale/zh-CN") },
+const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
+  sheet: { "en-US": () => import("@univerjs-pro/sheets-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/sheets-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/sheets-history-ui/locale/ja-JP") },
+  doc: { "en-US": () => import("@univerjs-pro/docs-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/docs-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/docs-history-ui/locale/ja-JP") },
+  slide: { "en-US": () => import("@univerjs-pro/slides-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/slides-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/slides-history-ui/locale/ja-JP") },
+  base: { "en-US": () => import("@univerjs-pro/bases-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/bases-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/bases-history-ui/locale/ja-JP") },
+  board: { "en-US": () => import("@univerjs-pro/boards-history-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/boards-history-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/boards-history-ui/locale/ja-JP") },
 };
-const clientTexts: Record<"en-US" | "zh-CN", Pack> = {
-  "en-US": () => import("@univerjs-pro/collaboration-client-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-CN"),
+const clientTexts: Record<PackLanguage, Pack> = {
+  "en-US": () => import("@univerjs-pro/collaboration-client-ui/locale/en-US"), "zh-CN": () => import("@univerjs-pro/collaboration-client-ui/locale/zh-CN"), "ja-JP": () => import("@univerjs-pro/collaboration-client-ui/locale/ja-JP"),
 };
 
 /** The texts of the collaboration client and of the product's history, in the editor's language. */

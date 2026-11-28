@@ -35,6 +35,10 @@ const localePacks = {
     import("@univerjs/design/locale/zh-CN"), import("@univerjs/ui/locale/zh-CN"), import("@univerjs/docs-ui/locale/zh-CN"),
     import("@univerjs-pro/pdfs-ui/locale/zh-CN"), import("@univerjs-pro/pdfs-print/locale/zh-CN"),
   ]),
+  "ja-JP": () => Promise.all([
+    import("@univerjs/design/locale/ja-JP"), import("@univerjs/ui/locale/ja-JP"), import("@univerjs/docs-ui/locale/ja-JP"),
+    import("@univerjs-pro/pdfs-ui/locale/ja-JP"), import("@univerjs-pro/pdfs-print/locale/ja-JP"),
+  ]),
 };
 
 export interface PdfSession extends EditorSession {

@@ -23,6 +23,24 @@ On top of that baseline, a client mounting Office in Japanese now requests the i
 
 A private 1440 × 900 Chrome session mounted the real production Sheets entry point. Its native SDK reported Japanese, rendered a worksheet and returned its Japanese Bold label. No other language's dedicated locale chunks were requested. See the [editor measurements and reproduction](../ui/editor.md#native-editor-language-downloads).
 
+## Other nine languages in the current release decision
+
+The same qualification at `2c55e745` covers all nineteen declared languages. Each of the nine below falls back to English for all 5,274 registered workspace IDs, and its Office mount selects English. The three first-cohort SDK exceptions above and the four listed below lack the same structured-document-tag translation. The other native exports are present in the installed SDK.
+
+| Requested language | Installed native locale exports | Missing upstream locale entry |
+| --- | ---: | --- |
+| zh-HK | 63/64 | `@univerjs-pro/docs-sdt-ui/locale/zh-HK` |
+| ca-ES | 64/64 | None |
+| it-IT | 63/64 | `@univerjs-pro/docs-sdt-ui/locale/it-IT` |
+| ru-RU | 64/64 | None |
+| pl-PL | 63/64 | `@univerjs-pro/docs-sdt-ui/locale/pl-PL` |
+| sk-SK | 64/64 | None |
+| id-ID | 63/64 | `@univerjs-pro/docs-sdt-ui/locale/id-ID` |
+| vi-VN | 64/64 | None |
+| fa-IR | 64/64 | None |
+
+Both Arabic and Persian declare a right-to-left interface. The inventory asserts those declarations; native shaping, layout, font and reader review require separate qualification.
+
 ## Reproduce the inventory
 
 Run `pnpm exec playwright test tests/release-languages.spec.ts` in the checked-out release. The test attaches a JSON breakdown by language and module, including ICU argument errors, direction, and missing upstream SDK exports. It compares the application's own language declaration with the exact local catalogs, the pinned package exports, and Office's normal choice of locale. It runs without a signed-in account, organization overrides, or external service credentials.

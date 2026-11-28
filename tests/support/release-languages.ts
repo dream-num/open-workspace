@@ -7,7 +7,7 @@ import { packLanguage } from "../../modules/office/client/commands.ts";
 import { interfaceLanguages } from "../../platform/core/src/localization.ts";
 import { compareCatalogs } from "../../platform/intl/src/messages.ts";
 
-/** GLB-004 names the first release cohort; other supported format regions are outside this qualification. */
+/** Keep the original GLB-004 cohort identifiable inside the current decision 0009 product inventory. */
 export const firstTen = ["en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "de-DE", "fr-FR", "es-ES", "pt-BR", "ar-SA"] as const;
 type Catalog = Record<string, string>;
 type Sources = Map<string, Map<string, string>>;
@@ -59,9 +59,8 @@ export async function releaseLanguageReport() {
   const require = createRequire(resolve("modules/office/client/package.json"));
   const inline = [...catalogs].filter(([, translations]) => !translations.has("en-US")).map(([name]) => name);
   const languages = [];
-  for (const locale of firstTen) {
-    const declared = interfaceLanguages.find(language => language.tag === locale);
-    if (!declared) throw Error("The release does not declare " + locale);
+  for (const declared of interfaceLanguages) {
+    const locale = declared.tag;
     const modules = [];
     for (const [name, translations] of catalogs) {
       const english = translations.get("en-US");

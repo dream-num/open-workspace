@@ -84,7 +84,7 @@
   .setup { padding: 16px; }
   .setup-frame { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .setup-rail { position: static; }
-  .setup-rail ol { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow-x: auto; }
+  .setup-rail ol { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); overflow-wrap: anywhere; }
   .setup-rail li { border-inline-start: 0; border-block-end: 3px solid transparent; padding: 4px 8px; }
   .setup-rail li[aria-current="step"] { border-block-end-color: var(--ow-color-primary); }
   .setup-step { padding: 24px 16px; border-radius: var(--ow-radius-16); }

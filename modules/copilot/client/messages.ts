@@ -1,5 +1,10 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.setup.agent.title": "Meet your Workspace Agent",
+  "copilot.setup.agent.description": "This name, character and face belong to your agent. Each team member has their own.",
+  "copilot.setup.agent.character": "Character: {persona}",
+  "copilot.setup.agent.waiting": "Choose a main model to talk to your agent.",
+  "copilot.setup.agent.keep": "Keep this identity and continue",
   "copilot.panelTitle": "Copilot",
   "copilot.pageTitle": "Ask Copilot",
   "copilot.newConversation": "New conversation",

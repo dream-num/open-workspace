@@ -148,13 +148,13 @@ async function connected(server: Workspace, who: Headers) {
 }
 
 for (const engine of engines) {
-  test(`${engine}: SUT-01 Drive, Office, Copilot and Mail installed: the pages show the administrator, models and features, and the link works once`,
+  test(`${engine}: SUT-01 Drive, Office, Copilot and Mail installed: the pages show the administrator, models, agent and features, and the link works once`,
     { skip: needsPostgres(engine), timeout: 180_000 }, async (context) => {
       const server = await workspace(context, await place(context, engine), WITH_AI);
       // Before anyone signed in: the steps of what was installed, and no state of any.
       const before = await server.call("GET", setupRoutes.state);
       assert.equal(before.body.administrator, false);
-      assert.deepEqual((before.body.steps as { id: string }[]).map((entry) => entry.id), ["identity.administrator", "models.connection", "models.speech", "models.features"]);
+      assert.deepEqual((before.body.steps as { id: string }[]).map((entry) => entry.id), ["identity.administrator", "models.connection", "models.speech", "copilot.agent", "models.features"]);
       assert.equal((before.body.steps as { required?: boolean }[])[0].required, true);
 
       const { who, token, made } = await administrator(server);
@@ -179,13 +179,13 @@ for (const engine of engines) {
 
       // Admin lists the steps with their states, the administrator's done; over MCP once administration is open to apps.
       const view = await server.steps(who);
-      assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "todo"], ["models.speech", "todo"], ["models.features", "todo"]]);
+      assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "todo"], ["models.speech", "todo"], ["copilot.agent", "todo"], ["models.features", "todo"]]);
       assert.deepEqual(view.steps.find((entry) => entry.id === "models.features")!.waitingFor, ["models.connection"]);
-      assert.equal(view.left, 3);
+      assert.equal(view.left, 4);
       await server.openAdministration(ada);
       const listed = await server.tool("admin_setup_get", {}, ada);
       assert.equal(listed.error, false);
-      assert.equal((listed.body as SetupView).left, 3);
+      assert.equal((listed.body as SetupView).left, 4);
       // A second administrator cannot be made this way.
       const second = await server.capability("identity.setup.administrator", { name: "Eve", email: "eve@example.com", organization: "Other" }, ada);
       assert.equal(second.status, 409);
@@ -246,7 +246,7 @@ for (const engine of engines) {
       // The next day: another start of the server on the same data, and the same browser's session.
       const server = await workspace(context, at, WITH_AI);
       const view = await server.steps(who);
-      assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "todo"], ["models.speech", "todo"], ["models.features", "todo"]]);
+      assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "todo"], ["models.speech", "todo"], ["copilot.agent", "todo"], ["models.features", "todo"]]);
       assert.deepEqual(((await server.ok("models.connection.list", {}, who)) as { id: string }[]).map((entry) => entry.id), [answered.connection.id]);
       await server.ok("models.setup.main", { main: answered.proposal.main }, who);
       // "Later" on speech: it stays listed as left for later, saying what is absent meanwhile.
@@ -254,7 +254,7 @@ for (const engine of engines) {
       assert.equal(later.state, "later");
       assert.equal(later.changedBy?.id, "local-user");
       assert.match(later.meanwhile ?? "", /Voice input/);
-      assert.equal((await server.steps(who)).left, 2);
+      assert.equal((await server.steps(who)).left, 3);
       const voice = (await server.ok("models.voice.get", { use: "copilot.voice" }, who)) as { availability?: { state: string; reason?: string }; state?: string; reason?: string };
       const availability = voice.availability ?? voice;
       assert.notEqual(availability.state, "ready");
@@ -262,10 +262,43 @@ for (const engine of engines) {
       // Put back over MCP, and dismissed: the list is shorter, and reopening undoes it.
       assert.equal((await server.tool("admin_setup_step_reopen", { step: "models.speech" }, who)).body.state, "todo");
       assert.equal(((await server.ok("admin.setup.step.dismiss", { step: "models.speech" }, who)) as SetupStepView).state, "dismissed");
-      assert.equal((await server.steps(who)).left, 1);
+      assert.equal((await server.steps(who)).left, 2);
       const events = (await server.ok("admin.event.list", { type: "admin.setup.step.changed" }, who)) as { data: { step: string; state: string } }[] | { events: { data: { step: string; state: string } }[] };
       const told = (Array.isArray(events) ? events : events.events).map((event) => `${event.data.step} ${event.data.state}`);
       assert.ok(told.includes("models.speech later") && told.includes("models.speech dismissed"), JSON.stringify(told));
+    });
+
+  test(`${engine}: SUT-05 keeping the agent's identity finishes only the introduction, under the administrator's name`,
+    { skip: needsPostgres(engine), timeout: 120_000 }, async (context) => {
+      const server = await workspace(context, await place(context, engine), WITH_AI);
+      const { who } = await administrator(server);
+      const before = await server.ok("copilot.agent.get", {}, who);
+      const rules = await server.ok("copilot.policy.get", {}, who);
+      const start = await server.step(who, "copilot.agent");
+      assert.deepEqual(start.waitingFor, ["models.connection"]);
+      const member = await server.person("bob", "member");
+      assert.equal((await server.capability("copilot.setup.finish", {}, member)).status, 403);
+      assert.equal((await server.step(who, "copilot.agent")).state, "todo");
+      await server.openAdministration(who);
+      await server.ok("admin.setup.step.defer", { step: "copilot.agent" }, who);
+      const [finished, same] = await Promise.all([
+        server.tool("copilot_setup_finish", {}, who), server.ok("copilot.setup.finish", {}, who),
+      ]);
+      assert.equal(finished.error, false);
+      const step = finished.body as SetupStepView;
+      assert.equal(step.state, "done");
+      assert.deepEqual(same, step);
+      const events = await server.ok("admin.event.list", { type: "admin.setup.step.changed" }, who);
+      const changes: { data: { step: string; state: string } }[] = Array.isArray(events) ? events : events.events;
+      assert.equal(changes.filter(({ data }) => data.step === "copilot.agent" && data.state === "done").length, 1);
+      assert.equal(step.changedBy?.id, before.person);
+      assert.deepEqual(await server.ok("copilot.setup.finish", {}, who), step);
+      assert.deepEqual(await server.ok("copilot.agent.get", {}, who), before);
+      assert.deepEqual(await server.ok("copilot.policy.get", {}, who), rules);
+      const features = (await server.ok("models.feature.list", {}, who)) as { features: { enabled: boolean }[] };
+      assert.ok(features.features.every((feature) => !feature.enabled));
+      await server.ok("admin.setup.step.dismiss", { step: "copilot.agent" }, who);
+      assert.equal((await server.ok("copilot.setup.finish", {}, who)).state, "dismissed");
     });
 
   test(`${engine}: SUT-06 the features as proposed are confirmed: only the ticked ones work with the model shown, those that run by themselves stay off, each in the audit`,
@@ -399,7 +432,7 @@ for (const engine of engines) {
       await administrator(server);
       const owner = await server.person("olga", "owner");
       const seen = (await server.ok("admin.setup.get", {}, owner) as SetupView).steps.map((entry) => entry.id);
-      assert.deepEqual(seen, ["identity.administrator", "models.features"]);
+      assert.deepEqual(seen, ["identity.administrator", "copilot.agent", "models.features"]);
       assert.equal((await server.capability("admin.setup.step.defer", { step: "models.connection" }, owner)).status, 404);
     });
   test(`${engine}: a session of an earlier link reaches nothing but the administrator's step, and leaves nothing behind (FR1)`,

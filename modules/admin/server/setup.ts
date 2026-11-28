@@ -63,6 +63,10 @@ export function setupService(options: { repository: SetupRepository; modules: re
 
   async function change(context: ExecutionContext, step: string, state: StoredSetupStep["state"] | undefined) {
     await repository.atomically(async (store) => {
+      if (state === "done") {
+        const current = (await store.steps(context.workspace)).find((entry) => entry.step === step);
+        if (current?.state === "dismissed" || current?.state === "done") return;
+      }
       if (state) await store.put({ workspace: context.workspace, step, state, changedAt: now(), changedBy: { id: context.actor.id, name: context.actor.name } });
       else await store.remove(context.workspace, step);
       await events?.publish(context, setupStepChanged.type, { step, state: state ?? "todo" }, { subject: step });
@@ -101,8 +105,6 @@ export function setupService(options: { repository: SetupRepository; modules: re
   const setup: Setup = {
     async done(context, step) {
       if (!ids.has(step)) return;
-      const there = (await repository.steps(context.workspace)).find((entry) => entry.step === step);
-      if (there?.state === "dismissed" || there?.state === "done") return;
       await change(context, step, "done");
     },
     view: (context) => view(context.workspace, context.scopes.includes("admin")),

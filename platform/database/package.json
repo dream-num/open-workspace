@@ -52,6 +52,7 @@
     "@open-workspace/knowledge-server": "workspace:*",
     "@open-workspace/mail-server": "workspace:*",
     "@open-workspace/meet-server": "workspace:*",
+    "@open-workspace/minutes-server": "workspace:*",
     "@open-workspace/models-server": "workspace:*",
     "@open-workspace/notifications-server": "workspace:*",
     "@open-workspace/office-server": "workspace:*",

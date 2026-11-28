@@ -1545,6 +1545,9 @@ importers:
       '@open-workspace/meet-server':
         specifier: workspace:*
         version: link:../../modules/meet/server
+      '@open-workspace/minutes-server':
+        specifier: workspace:*
+        version: link:../../modules/minutes/server
       '@open-workspace/models-server':
         specifier: workspace:*
         version: link:../../modules/models/server

@@ -453,17 +453,24 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         }
       },
     });
-    const counts = new Map<string, number>();
-    // At equal priority, a large app must leave room for the other apps. Preserve the catalog order when all tools fit.
-    const ranked = offered.map(entry => {
-      const priority = first(entry);
-      const group = `${priority}:${entry.module}`;
-      const position = counts.get(group) ?? 0;
-      counts.set(group, position + 1);
-      return { entry, priority, position, drive: Number(entry.module === "drive") };
-    });
-    ranked.sort((left, right) => left.priority - right.priority ||
-      (crowded ? left.position - right.position || right.drive - left.drive : 0));
+    const ranked = offered.map(entry => ({ entry, priority: first(entry), family: entry.id.slice(0, entry.id.lastIndexOf(".")), turn: 0 }));
+    if (crowded) {
+      // Start each round with Drive on a tie. Nested rounds leave space for different apps, item types, and reads and changes.
+      ranked.sort((left, right) => Number(right.entry.module === "drive") - Number(left.entry.module === "drive"));
+      const takeTurns = (group: (item: typeof ranked[number]) => string) => {
+        const counts = new Map<string, number>();
+        for (const item of ranked) {
+          const key = `${item.priority}:${group(item)}`;
+          item.turn = counts.get(key) ?? 0;
+          counts.set(key, item.turn + 1);
+        }
+        ranked.sort((left, right) => left.turn - right.turn);
+      };
+      takeTurns(item => `${item.family}:${item.entry.kind}`);
+      takeTurns(item => item.family);
+      takeTurns(item => item.entry.module);
+    }
+    ranked.sort((left, right) => left.priority - right.priority);
     const own = ranked.slice(0, room).map(({ entry }) => tool(entry));
     return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
   }

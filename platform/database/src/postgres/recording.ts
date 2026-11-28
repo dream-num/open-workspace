@@ -41,9 +41,11 @@ export function postgresRecordings(database: PostgresDatabase): RecordingReposit
       return many(on, `SELECT * FROM recording_recordings WHERE workspace_id=$1 AND call_id = ANY($2::text[]) AND deleted_at IS NULL
         ORDER BY requested_at DESC, id DESC LIMIT $3`, [workspace, calls, limit]);
     },
-    async inStates(on, states, limit) {
+    async inStates(on, states, limit, after) {
       if (!states.length) return [];
-      return many(on, "SELECT * FROM recording_recordings WHERE state = ANY($1::text[]) AND deleted_at IS NULL ORDER BY updated_at LIMIT $2", [[...states], limit]);
+      const cursor = after ? "AND (updated_at, workspace_id, id) > ($3, $4, $5)" : "";
+      return many(on, `SELECT * FROM recording_recordings WHERE state = ANY($1::text[]) AND deleted_at IS NULL
+        ${cursor} ORDER BY updated_at, workspace_id, id LIMIT $2`, [[...states], limit, ...(after ? [after.updatedAt, after.workspace, after.id] : [])]);
     },
     endedBefore(on, workspace, before, limit) {
       return many(on, "SELECT * FROM recording_recordings WHERE workspace_id=$1 AND ended_at < $2 AND deleted_at IS NULL ORDER BY ended_at LIMIT $3", [workspace, before, limit]);

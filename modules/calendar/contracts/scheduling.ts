@@ -13,7 +13,7 @@ export interface SchedulingInput {
 
 export type SchedulingAnswer = { state: "suggested"; start: Instant; end: Instant } | { state: "unavailable" | "noCommonTime" };
 
-export const schedulingInput: JsonSchema = {
+export const schedulingInput: JsonSchema & { type: "object" } = {
   type: "object", additionalProperties: false, required: ["guest", "date", "timeZone", "preferredStart", "durationMinutes"],
   properties: {
     guest: { type: "string", minLength: 1, description: "The other workspace member's person ID." }, date: plainDateSchema, timeZone: timeZoneSchema,

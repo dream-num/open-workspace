@@ -83,6 +83,7 @@ Proves: an upload broken off at half goes on from there, in `server/uploads.test
 - [x] Specify the sample-set operations shared by the first-day page and programs, and validate caller-only requests and the possible result shapes.
 - [x] Provision the marked native Docs guide and Sheets checklist without a model. Both databases cover atomic retries, transfers and caller isolation.
 - [x] Withdraw the marked set through ordinary Drive Trash on both databases. A restored file stays in Drive without re-enrolling the pair.
+- [x] Guard the enrolled private sheet and reread its authorized setup source at commit, including inherited sharing and lost administrator authority on both databases.
 - [ ] Refresh the same sheet from the caller's current setup list. Exercise the installed browser and HTTP/MCP paths in SUT-10 with a real setup-state change.
 
 ## Every step

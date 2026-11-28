@@ -184,7 +184,7 @@ export const files: ServerModule = {
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
     services.provide(DOCUMENTS, documentStore(repository));
-    services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships));
+    services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships, authorization));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.

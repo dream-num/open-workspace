@@ -148,6 +148,8 @@ export interface FilesRepository {
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes
    * through the repository it is handed, which works inside the transaction. The one outside does not.
    */
+  /** Holds the catalog and also the source stores used by an authorized setup checklist. Only supported by transactional adapters. */
+  checklistTransaction?<T>(change: (store: FilesRepository) => Promise<T>): Promise<T>;
   atomically<T>(change: (store: FilesRepository) => Promise<T>): Promise<T>;
 }
 

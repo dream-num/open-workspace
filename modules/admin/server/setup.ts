@@ -7,6 +7,8 @@ import {
   type SetupState, type SetupStepDeclaration, type SetupStepState, type SetupStepView, type SetupView,
 } from "@open-workspace/core/setup";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Identity } from "@open-workspace/server-core/identity";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
 import type { Setup, SetupProbes, SetupRepository, StoredSetupStep } from "@open-workspace/server-core/setup";
@@ -23,7 +25,7 @@ export const ADMINISTRATOR_STEP = platformSteps.administrator;
 
 interface Declared { declaration: SetupStepDeclaration; module: string }
 
-export function setupService(options: { repository: SetupRepository; modules: readonly ModuleManifest[]; probes?: SetupProbes; events?: Events; now?: () => number }) {
+export function setupService(options: { repository: SetupRepository; modules: readonly ModuleManifest[]; probes?: SetupProbes; events?: Events; memberships?: Memberships; identity?(): Identity | undefined; now?: () => number }) {
   const { repository, events } = options;
   const now = options.now ?? Date.now;
   // The kinds of model use the loaded modules declare: a step shown only for some kinds needs one of them.
@@ -38,14 +40,17 @@ export function setupService(options: { repository: SetupRepository; modules: re
     if (!found) throw new WorkspaceError("not_found", `There is no set-up step ${step} here. admin.setup.get lists the steps of the installed modules.`);
     return found;
   };
-  const isDone = async (step: string, workspace: string) => (await options.probes?.of(step)?.(workspace).catch(() => false)) ?? false;
+  async function isDone(step: string, workspace: string, strict = false) {
+    const result = options.probes?.of(step)?.(workspace);
+    return (await (strict ? result : result?.catch(() => false))) ?? false;
+  }
 
-  async function view(workspace: string, deployment = true): Promise<SetupView> {
+  async function view(workspace: string, deployment = true, strict = false): Promise<SetupView> {
     const stored = new Map((await repository.steps(workspace)).map((entry) => [entry.step, entry]));
     const states = new Map<string, { state: SetupStepState; entry?: StoredSetupStep }>();
     for (const { declaration } of declared) {
       const entry = stored.get(declaration.id);
-      const state: SetupStepState = entry?.state === "dismissed" ? "dismissed" : await isDone(declaration.id, workspace) ? "done" : entry?.state ?? "todo";
+      const state: SetupStepState = entry?.state === "dismissed" ? "dismissed" : await isDone(declaration.id, workspace, strict) ? "done" : entry?.state ?? "todo";
       states.set(declaration.id, { state, ...(entry ? { entry } : {}) });
     }
     // A step that is the deployment's to decide is its administrators' alone: an organization's owner does not see it.
@@ -108,6 +113,15 @@ export function setupService(options: { repository: SetupRepository; modules: re
       await change(context, step, "done");
     },
     view: (context) => view(context.workspace, context.scopes.includes("admin")),
+    async checklist(context) {
+      if (context.actor.kind !== "person" || context.actor.agent || context.delegation || context.setup || !context.scopes.includes("read")) {
+        throw new WorkspaceError("forbidden", "Only the signed-in administrator's own checklist may receive setup steps.");
+      }
+      const role = (await options.memberships?.of(context.actor.id))?.find(org => org.id === context.workspace)?.role;
+      const deployment = context.scopes.includes("admin") && await options.identity?.()?.isDeploymentAdministrator?.(context.actor.id) === true;
+      if (!role || (!administers(role) && !deployment)) throw new WorkspaceError("forbidden", "Only the organization's administrators set it up.");
+      return view(context.workspace, deployment, true);
+    },
   };
 
   /** What a page is told before anyone signed in: whether the administrator exists, and until then the steps. */

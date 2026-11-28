@@ -13,6 +13,8 @@ export interface Setup {
   done(context: ExecutionContext, step: string): Promise<void>;
   /** The steps of the loaded modules with their states for the context's organization. */
   view(context: ExecutionContext): Promise<SetupView>;
+  /** Rechecks the person's current organization and deployment standing and reads the same installed steps as Admin. */
+  checklist(context: ExecutionContext): Promise<SetupView>;
 }
 
 /** Provided by the admin module; looked up when used, so that a module starting before it can name it. */

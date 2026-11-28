@@ -42,7 +42,7 @@ const firstDayWithdrawals = `CREATE TABLE drive_first_day_withdrawals (
 );`;
 
 const minutesDocuments = `CREATE TABLE drive_minutes_documents (
-  workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, summary_id TEXT NOT NULL, revision INTEGER NOT NULL,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user_id TEXT NOT NULL, summary_id TEXT NOT NULL, revision INTEGER NOT NULL,
   file_id TEXT NOT NULL UNIQUE, PRIMARY KEY (workspace_id, user_id, summary_id, revision)
 );`;
 

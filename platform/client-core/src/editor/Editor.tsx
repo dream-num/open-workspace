@@ -1,3 +1,4 @@
+import { openedPartnerPlace } from "../account";
 import { ArrowLeft, CircleAlert, CloudCheck, CloudUpload, EllipsisVertical, Eye, FolderInput, History, Link, Lock, MessageSquareText, Star, UserPlus, StarFilled } from "../ui/icons";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
@@ -428,6 +429,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         return;
       }
       engine = session;
+      if (entry.kind === "doc" || entry.kind === "smartdoc") void openedPartnerPlace({ type: FILE_RESOURCE, id: entry.id });
       session.watermark?.(entry.watermark);
       if (!writable && !session.collaboration) void session.readOnly?.(true);
       // A collaborated document is kept by the server: the shell shows how far it is and saves nothing itself.

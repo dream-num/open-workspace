@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { invitationArrival, type InvitationArrival, type WorkspaceSummary } from "@open-workspace/core/organization";
-import { invitationRoute, sessionEnded, sessionScope } from "./account";
+import { expectPartnerArrival, invitationRoute, sessionEnded, sessionScope } from "./account";
 import { apps, turnedOff } from "./apps";
 import { callCapability } from "./capabilities";
 import { useT } from "./i18n";
@@ -28,6 +28,7 @@ export default function MemberWelcome({ workspace, name, scope, servicesOff }: {
     if (!here()) return;
     if (sessionScope(fresh) !== scope || arrival && arrival.workspace !== workspace.id) { setOpening(false); return; }
     const route = invitationRoute(arrival ? { workspace, destination: arrival.destination } : null, workspace.id);
+    if (arrival?.destination) expectPartnerArrival();
     window.history.replaceState(null, "", window.location.pathname + "#" + route);
     window.location.reload();
   }

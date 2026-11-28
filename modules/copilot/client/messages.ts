@@ -1,5 +1,14 @@
 // Copilot's messages in English, their source (ICU MessageFormat).
 export default {
+  "copilot.admin.copilot.setup.name": "Setup help",
+  "copilot.setup.help.intro": "What would you like to set up? You approve each change.",
+  "copilot.setup.help.enableAbout": "Turn on Copilot for this organization using {model}. When someone asks, the model receives their question and the workspace information their tools return. Setup help also shares visible organization settings.",
+  "copilot.setup.help.enable": "Turn on Copilot for this organization",
+  "copilot.setup.help.missing": "Setup help needs a working chat model.",
+  "copilot.setup.help.models": "Open AI models",
+  "copilot.suggest.setupSite": "Help me create our company home as a Site.",
+  "copilot.suggest.setupGroups": "Help me create groups and invite people from my list.",
+  "copilot.suggest.setupPolicy": "Help me choose settings for our company size and country.",
   "copilot.setup.agent.title": "Meet your Workspace Agent",
   "copilot.setup.agent.description": "This name, character and face belong to your agent. Each team member has their own.",
   "copilot.setup.agent.character": "Character: {persona}",
@@ -75,6 +84,8 @@ export default {
   "copilot.step.conflict": "Changed meanwhile, not written",
   "copilot.ask.title": "Copilot wants to go ahead with this",
   "copilot.ask.destructive": "This can't be undone.",
+  "copilot.ask.invitation": "This invites the address shown to your organization.",
+  "copilot.ask.write": "This changes the workspace.",
   "copilot.ask.external": "This sends information outside the workspace.",
   "copilot.ask.allow": "Allow",
   "copilot.ask.deny": "Don't allow",

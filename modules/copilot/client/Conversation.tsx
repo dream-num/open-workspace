@@ -10,10 +10,10 @@ import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { COPILOT_VOICE_USE, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { COPILOT_VOICE_USE, SETUP_CONTEXT, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
-import { answer, captureContext, dismissError, running, say, stop, useConversation, type Turn } from "./store";
+import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
@@ -55,24 +55,26 @@ function useAvailability() {
 }
 
 /** What Copilot sees of the open app, checked by the server, and the selection as it is now. */
-function useActiveContext() {
+function useActiveContext(enabled: boolean) {
   const [generation, setGeneration] = useState(surfaceGeneration);
   const [resolved, setResolved] = useState<ResolvedContext | null>();
   const [selection, setSelection] = useState<string>();
-  useEffect(() => watchSurface(() => setGeneration(surfaceGeneration())), []);
+  useEffect(() => enabled ? watchSurface(() => setGeneration(surfaceGeneration())) : undefined, [enabled]);
   useEffect(() => {
     let live = true;
+    if (!enabled) return;
     void captureContext().then((context) => callCapability<ResolvedContext>("copilot.context.resolve", { context }))
       .then((answer) => { if (live) setResolved(answer); }, () => { if (live) setResolved(null); });
     return () => { live = false; };
-  }, [generation]);
+  }, [generation, enabled]);
   // The selection moves without the surface changing: it is read again now and then while the panel is open.
   useEffect(() => {
+    if (!enabled) return;
     const read = () => setSelection((describeSurface().selection as { range?: string } | undefined)?.range);
     read();
     const timer = window.setInterval(read, 1000);
     return () => window.clearInterval(timer);
-  }, [generation]);
+  }, [generation, enabled]);
   return { resolved, selection };
 }
 
@@ -126,7 +128,8 @@ function ReadAloud({ run }: { run: RunView }) {
   </p>;
 }
 
-function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
+function TurnView({ turn, target, store }: { turn: Turn; target: boolean; store: typeof conversationStore }) {
+  const { say, answer } = store;
   const t = useT();
   const { run } = turn;
   const working = run.state === "running" || run.state === "waiting";
@@ -148,7 +151,8 @@ function TurnView({ turn, target }: { turn: Turn; target: boolean }) {
     {turn.ask && <div className="cp-ask" role="alertdialog" aria-label={t("copilot.ask.title")}>
       <p className="cp-ask-title">{t("copilot.ask.title")}</p>
       <p className="cp-ask-what"><code>{turn.ask.capability}</code></p>
-      <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : "copilot.ask.external")}</p>
+      <p className="cp-ask-effect">{t(turn.ask.effect === "destructive" ? "copilot.ask.destructive" : turn.ask.capability === "organization.invitation.create" ? "copilot.ask.invitation" : turn.ask.effect === "write" ? "copilot.ask.write" : "copilot.ask.external")}</p>
+      {turn.run.context?.providerId === SETUP_CONTEXT && turn.ask.input !== undefined && <pre className="cp-ask-input">{JSON.stringify(turn.ask.input, null, 2)}</pre>}
       <div className="cp-ask-actions">
         <button type="button" className="secondary" onClick={() => void answer(turn, false)}>{t("copilot.ask.deny")}</button>
         <button type="button" className="primary" onClick={() => void answer(turn, true)}>{t("copilot.ask.allow")}</button>
@@ -169,12 +173,14 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
   return ["whatCanYouDo", "recentFiles", "newSheet"];
 }
 
-export function Conversation({ wide = false, onAgent }: { wide?: boolean; onAgent?: () => void }) {
+export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore }) {
+  const store = setupStore ?? conversationStore;
+  const { say, stop, dismissError, useConversation } = store;
   const t = useT();
   const who = useSession();
   const conversation = useConversation();
   const available = useAvailability();
-  const active = useActiveContext();
+  const active = useActiveContext(!setupStore);
   const [draft, setDraft] = useState("");
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);
@@ -275,15 +281,15 @@ export function Conversation({ wide = false, onAgent }: { wide?: boolean; onAgen
     <ContextChip {...active}/>
     <div className="cp-scroll">
       {!conversation.turns.length && <div className="cp-empty">
-        <AgentIntro {...(onAgent ? { onSettings: onAgent } : {})}/>
-        <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>
-        <p className="cp-help">{t("copilot.howCanIHelp")}</p>
-        {!blocked && <div className="cp-suggestions" role="list">
-          {suggestionsFor(active.resolved).map((key) => <button key={key} type="button" role="listitem" className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text")}>
+        {!setupStore && <AgentIntro {...(onAgent ? { onSettings: onAgent } : {})}/>}
+        {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
+        <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
+        {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
+          {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text")}>
             {t(`copilot.suggest.${key}`)}</button>)}
         </div>}
       </div>}
-      {conversation.turns.map((turn) => <TurnView key={turn.run.id} turn={turn} target={Boolean(turn.run.target && !open.has(turn.run.target.resource.id))}/>)}
+      {conversation.turns.map((turn) => <TurnView key={turn.run.id} turn={turn} store={store} target={Boolean(turn.run.target && !open.has(turn.run.target.resource.id))}/>)}
       <div ref={end}/>
     </div>
     {blocked && <p className="cp-unavailable" role="alert"><strong>{t("copilot.unavailable")}</strong> {available}</p>}

@@ -39,6 +39,10 @@
 .setup-rail small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-variant); }
 .setup-rail .setup-done small { color: var(--ow-color-primary); }
 
+.setup-content { min-width: 0; }
+.setup-tabs { display: flex; gap: 16px; margin-bottom: 12px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.setup-tabs button { border: 0; border-bottom: 3px solid transparent; background: transparent; color: inherit; font: inherit; padding: 10px 8px; cursor: pointer; }
+.setup-tabs button[aria-selected="true"] { border-color: var(--ow-color-primary); color: var(--ow-color-primary); }
 .setup-page { animation: setup-turn 240ms var(--ow-motion-easing, cubic-bezier(0.2, 0, 0, 1)) both; }
 @keyframes setup-turn { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
 

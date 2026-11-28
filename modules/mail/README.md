@@ -30,7 +30,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | E1 | The contract; Stalwart over JMAP; Admin › Apps › Mail; the local test (MAT-01) | in progress |
-| E2 | Web Mail, sending once, the menu of mailboxes, shared mailboxes on Stalwart and [personal vacation replies](../../docs/ui/mail.md#vacation-responder-mail-028) | MAT-02, MAT-04 in part and MAT-16. Setting, scheduling and ending a vacation reply passed through HTTP, MCP and the browser on SQLite and PostgreSQL, including the sender’s actual Stalwart Inbox. |
+| E2 | Web Mail, sending once, the menu of mailboxes, shared mailboxes on Stalwart, [sender signatures](../../docs/ui/mail.md#sender-signature-mail-029) and [personal vacation replies](../../docs/ui/mail.md#vacation-responder-mail-028) | MAT-02, MAT-04 in part, MAT-16 and MAT-17. Setting, scheduling and ending a vacation reply passed through HTTP, MCP and the browser on SQLite and PostgreSQL, including the sender’s actual Stalwart Inbox. An owner can set or clear an editable per-mailbox signature and send it in a personal message. |
 | E3 | Gmail, Microsoft 365, IMAP with SMTP (MAT-06 to MAT-08) | done |
 | E4 | Delivery tracking, messages as attachments, sheet cards, privacy (MAT-03, MAT-04, MAT-09, MAT-10) | done |
 | E5 | A company's deployment: PostgreSQL, the container, mail on the internet, operations, backup and restore (MAT-05) | planned |

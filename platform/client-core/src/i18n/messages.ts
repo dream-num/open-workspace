@@ -3,6 +3,9 @@
 export default {
   "workspace.editor.peopleHere": "People in this file ({count})",
   "workspace.editor.otherPeople": "Other people in this file",
+  "workspace.firstDay.guide": "Getting started with Open Workspace",
+  "workspace.firstDay.guideText": "Your files live in Drive. Open a file to work on it, or use Share to invite someone to that file. Open Agent to review its proposals. You decide which ones it carries out.",
+  "workspace.firstDay.unavailable": "This link is unavailable in your workspace.",
   "workspace.editorActions": "More actions",
   "workspace.embedConflict": "The file has changed. Reload to open the latest version.",
   "workspace.embedFiles": "Files",

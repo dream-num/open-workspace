@@ -24,6 +24,7 @@ const NoOrganization = lazy(() => import("./NoOrganization"));
 const Consent = lazy(() => import("./Consent"));
 const EndSession = lazy(() => import("./EndSession"));
 // The pages a link opens (K7): making an account from an invitation, getting back in with a recovery link.
+const FirstDayLink = lazy(() => import("./FirstDayLink"));
 const Join = lazy(() => import("./Join"));
 const MemberWelcome = lazy(() => import("./MemberWelcome"));
 const Recover = lazy(() => import("./Join").then((module) => ({ default: module.Recover })));
@@ -176,6 +177,9 @@ export function Workspace() {
     return <Suspense fallback={<main className="message" role="status"/>}><EndSession route={route} user={who.principal.user}/></Suspense>;
   }
   // A service the organization turned off says so where its app would be (EXT-11); the server refuses it anyway.
+  if (route.startsWith("/first-day/") && who?.principal?.workspace) {
+    return <Suspense fallback={<main className="message" role="status"/>}><FirstDayLink key={scope + route} session={who} route={route}/></Suspense>;
+  }
   const off = (shown: AppManifest | undefined) => shown && turnedOff(shown, who?.servicesOff)
     ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
     : undefined;

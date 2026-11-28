@@ -3,6 +3,9 @@
 export default {
   "workspace.editor.peopleHere": "此文件中的协作者（{count}）",
   "workspace.editor.otherPeople": "此文件中的其他协作者",
+  "workspace.firstDay.guide": "Open Workspace 入门指南",
+  "workspace.firstDay.guideText": "你可以在云端硬盘中找到文件。打开文件即可编辑，点击“共享”即可邀请同事协作。打开智能体可查看建议，并决定让它执行哪些操作。",
+  "workspace.firstDay.unavailable": "当前工作区无法打开此链接。",
   "workspace.editorActions": "更多操作",
   "workspace.embedConflict": "文件已更改。请重新加载以打开最新版本。",
   "workspace.embedFiles": "文件",

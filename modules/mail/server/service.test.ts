@@ -58,10 +58,16 @@ test("the provider signs in as each person with the administrator's master login
   // Alice's copy went to Sent, not to her inbox.
   assert.equal((await client.list("alice@openworkspace.test", 10)).length, 0);
 
-  const outside = await client.send("alice@openworkspace.test", { send: "s2", messageId: "m2@openworkspace.test", from: "alice@openworkspace.test", to: [OUTSIDE_ADDRESS, "bob@openworkspace.test"], subject: "Mixed", text: "" });
+  const mixed = { send: "s2", messageId: "m2@openworkspace.test", from: "alice@openworkspace.test", to: [OUTSIDE_ADDRESS, "bob@openworkspace.test"], subject: "Mixed", text: "" };
+  const outside = await client.send("alice@openworkspace.test", mixed);
   assert.equal(outside.state, "partial");
   assert.deepEqual(outside.recipients.map((recipient) => recipient.state), ["refused", "accepted"]);
   assert.match(outside.recipients[0].reply ?? "", /^5/);
+  const replay = await client.send("alice@openworkspace.test", mixed, { retry: true });
+  assert.equal(replay.found, true);
+  assert.equal(replay.state, "partial");
+  assert.deepEqual(replay.recipients, outside.recipients);
+  assert.equal((await client.list("bob@openworkspace.test", 10)).filter((message) => message.messageId === mixed.messageId).length, 1);
 
   // Sending as someone else is refused by the instance's identities.
   await assert.rejects(client.send("alice@openworkspace.test", { send: "s3", messageId: "m3@openworkspace.test", from: "bob@openworkspace.test", to: ["alice@openworkspace.test"], subject: "", text: "" }), { code: "forbidden" });

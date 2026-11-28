@@ -13,7 +13,9 @@ Needs: W4, W5, W6, W14; N0 for `open-workspace add`.
 5. Admin › Apps › Mail: not configured, start the test, connect an instance, its state and domains, test the connection
 6. How a workspace account signs in to Stalwart (the design's open question), settled and written down
 
-Proves: MAT-01.
+The pinned Stalwart 1.2.0 release passed the macOS ARM64 installation, internal delivery, external refusal and restart cases in [the installer acceptance](../../apps/server/mail.test.ts). Set `WORKSPACE_TEST_STALWART=1` to repeat them. A local copy of the official archive can be supplied with `WORKSPACE_TEST_STALWART_ARCHIVE` and is verified against the same pinned SHA-256. The JMAP creation response contains a submission ID even for a refused recipient. The provider reads the per-recipient SMTP replies from that ID in the same JMAP request.
+
+Proves: MAT-01's local installation and mail exchange.
 
 ## E2: Web Mail and shared mailboxes
 

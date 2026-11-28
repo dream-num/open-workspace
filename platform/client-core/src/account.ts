@@ -97,12 +97,12 @@ export function linkRoute(route: string): { kind: "join" | "recover"; token: str
 export const signInAddress = (method: SignInMethod) => `${at(method.start ?? "")}?return=${encodeURIComponent(window.location.hash)}`;
 
 /** Works in another of one's organizations: the page starts over in it, as its files and settings are its own. */
-export async function switchWorkspace(workspace: string) {
+export async function switchWorkspace(workspace: string, keepAddress = false) {
   const response = await fetch(at(routes.sessionWorkspace), {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace }),
   });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message ?? response.statusText);
-  window.location.assign(window.location.pathname + "#/");
+  if (!keepAddress) window.location.assign(window.location.pathname + "#/");
   window.location.reload();
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,6 +11,24 @@ import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts"
 
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test";
 const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
+
+async function webFixture(root: string) {
+  const socket = createServer();
+  socket.listen(0, "127.0.0.1"); await once(socket, "listening");
+  const address = socket.address();
+  assert.ok(address && typeof address === "object");
+  await new Promise<void>((resolve, reject) => socket.close(error => error ? reject(error) : resolve()));
+  return { root, port: address.port, async qualify(origin: string, cookie: string) {
+    const { chromium } = await import("@playwright/test"), { vacationPage } = await import("./vacation-page.ts");
+    const browser = await chromium.launch({ channel: "chrome" });
+    try {
+      const page = await browser.newPage();
+      const [name, value] = cookie.split("=");
+      await page.context().addCookies([{ name, value, url: origin, httpOnly: true }]);
+      await vacationPage(page, origin, bob, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
+    } finally { await browser.close(); }
+  } };
+}
 
 // The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a bound mailbox's automatic reply reaches its sender and preserves a concurrent native filter (MAT-16)", {
@@ -27,7 +46,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a bound m
     const url = "http://127.0.0.1:" + local.port;
     const client = stalwartClient({ url, user: "admin", secret: local.secret });
     await t.waitFor(async () => { assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test")); }, { timeout: 15_000 });
-    await qualifyVacation(t, engine, { url, secret: local.secret, async observe(subject) {
+    await qualifyVacation(t, engine, { url, secret: local.secret,
+      ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT) }), async observe(subject) {
       const message = "vacation-" + engine + "@openworkspace.test";
       const sent = await client.send(alice, { send: message, messageId: message, from: alice, to: [bob], subject: "A question for Bob", text: "When will you return?" });
       assert.equal(sent.state, "submitted");

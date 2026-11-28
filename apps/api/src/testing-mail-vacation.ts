@@ -4,13 +4,14 @@ import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 interface Reply { state: string; enabled: boolean; subject?: string; text?: string; restriction?: string }
-export async function qualifyVacation(t: TestContext, engine: "sqlite" | "postgres", mail: { url: string; secret: string; observe?(subject: string): Promise<void> }) {
+export async function qualifyVacation(t: TestContext, engine: "sqlite" | "postgres", mail: { url: string; secret: string; web?: { root: string; port: number; qualify(origin: string, cookie: string): Promise<void> }; observe?(subject: string): Promise<void> }) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const { person, app, confirm, mcp, capability } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,authorization,admin,mail",
+  const { server, person, app, confirm, mcp, capability } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,localization,mail",
+    ...(mail.web && { WORKSPACE_WEB_ROOT: mail.web.root, WORKSPACE_URL: "http://127.0.0.1:" + mail.web.port }),
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
-  const bob = await person("bob", "member"), alice = await person("alice", "member"), admin = await person("owner", "owner");
+  const bob = await person("bob", "member", "default", 180_000), alice = await person("alice", "member"), admin = await person("owner", "owner");
   const call = async <T = unknown>(id: string, input: object, headers: Headers) => {
     const res = await capability(id, input, headers);
     assert.equal(res.status, 200, id + ": " + JSON.stringify(res.body));
@@ -54,6 +55,11 @@ export async function qualifyVacation(t: TestContext, engine: "sqlite" | "postgr
   const ended = await call<Reply>("mail.vacation.update", { mailbox: box, expectedState: current.state, enabled: false }, bob);
   assert.equal(ended.enabled, false);
   assert.equal(ended.subject, subject);
+  if (mail.web) {
+    const origin = await server.app.listen({ port: mail.web.port, host: "127.0.0.1" });
+    await call("localization.preferences.update", { changes: { timeZone: { value: "America/New_York", expectedVersion: 0 }, followDevice: { value: false, expectedVersion: 0 } } }, bob);
+    await mail.web.qualify(origin, bob.cookie);
+  }
   await call("mail.admin.binding.set", { user: "bob", address: box, bound: false }, admin);
   assert.equal((await get(allowed.headers)).status, 403);
 }

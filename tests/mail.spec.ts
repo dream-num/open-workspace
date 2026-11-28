@@ -4,8 +4,9 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
+import { vacationPage } from "./support/vacation-page";
 import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * Mail in Admin (E1; MAIL-010, MAT-01): with no mail server connected, the deployment's administrator finds Mail under
@@ -706,4 +707,21 @@ test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a 
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
     await closeAccounts(accounts);
   }
+});
+
+test("MAT-16: a member schedules, reloads and ends their personal vacation reply", async ({ browser }) => {
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [owner, ada] = accounts;
+  try {
+    await setting(owner, "mail.stalwart.mode", "test");
+    await setting(owner, "mail.stalwart.url", await startStandIn());
+    await setting(owner, "mail.stalwart.secret", SECRET);
+    const members = await call<{ userId: string; name: string }[]>(owner, "organization.member.list");
+    const user = members.find(member => member.name === "Ada Lovelace")!.userId;
+    await call(owner, "mail.admin.binding.set", { user, address: ALICE, bound: true });
+    const preferences = await call<{ preferences: { timeZone: { own?: { version: number } }; followDevice: { own?: { version: number } } } }>(ada, "localization.preferences.get");
+    await call(ada, "localization.preferences.update", { changes: { timeZone: { value: "America/New_York", expectedVersion: preferences.preferences.timeZone.own?.version ?? 0 },
+      followDevice: { value: false, expectedVersion: preferences.preferences.followDevice.own?.version ?? 0 } } });
+    await vacationPage(ada, PAGE, ALICE);
+  } finally { await setting(owner, "mail.stalwart.mode", "off"); await closeAccounts(accounts); }
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { addMailTest, releaseUrl, startMailTest, STALWART } from "../../apps/server/bin/mail.mjs";
+import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
+import { createImportWorker } from "./server.ts";
 import { copyMailbox } from "./copy.ts";
 
 const execute = promisify(execFile);
@@ -43,7 +45,7 @@ function message(id: string) {
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
   skip: !archivePath || !vandelayPath ? "set both official macOS ARM64 archive paths" : false, timeout: 120_000,
-}, async () => {
+}, async (t) => {
   assert.equal(`${process.platform}-${process.arch}`, "darwin-arm64");
   const directory = await mkdtemp(join(tmpdir(), "workspace-vandelay-"));
   const workspace = join(directory, "workspace");
@@ -108,9 +110,9 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     } }, "boxes"]]);
     const first = boxes.created.first.id, second = boxes.created.second.id;
     const arrival = "2021-03-08T12:34:56Z";
-    async function seed(id: string, folders: string[], seen: boolean) {
+    async function seed(id: string, folders: string[], seen: boolean, bytes = message(id)) {
       const uploadUrl = source.uploadUrl.replace("{accountId}", sourceId);
-      const uploaded = await fetch(uploadUrl, { method: "POST", headers: { ...headers(alice), "content-type": "message/rfc822" }, body: message(id) });
+      const uploaded = await fetch(uploadUrl, { method: "POST", headers: { ...headers(alice), "content-type": "message/rfc822" }, body: bytes });
       assert.ok(uploaded.ok);
       const { blobId } = await uploaded.json();
       await jmap(alice, [["Email/import", { accountId: sourceId, emails: { item: {
@@ -215,6 +217,40 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     const independents = (await snapshot(bob, targetId)).filter((email) => email.message === `independent@${domain}`);
     assert.equal(new Set(independents.map((email) => email.id)).size, 2);
     assert.deepEqual(independents.map((email) => email.folders).sort(), [["Archive"], ["Receipts"]]);
+    // A late, independent message can reuse a Message-ID, timestamp, flags and folders. Its MIME bytes still differ.
+    const verified = { ...options, verified: {} };
+    const old = await copyMailbox(verified);
+    assert.equal(old.progress!.failures.length, 0);
+    const countBefore = (await snapshot(bob, targetId)).length;
+    const late = Buffer.from(message("read").toString().replace("An unchanged body.", "An alternate body."));
+    await seed("read", [first], true, late);
+    const incremental = await copyMailbox(verified);
+    assert.equal(incremental.progress!.failures.length, 0);
+    const selected = incremental.progress!.folders.find(row => row.folder.endsWith("Archive"))!;
+    assert.equal(selected.copied, 1);
+    const afterCopy = await snapshot(bob, targetId);
+    assert.equal(afterCopy.length, countBefore + 1);
+    assert.ok(afterCopy.some(row => row.hash === hash(late)));
+    const repeated = await copyMailbox(verified);
+    assert.equal(repeated.progress!.folders.reduce((sum, row) => sum + row.copied, 0), 0);
+    assert.deepEqual(await snapshot(bob, targetId), afterCopy);
+    for (const engine of ["sqlite", "postgres"] as const) {
+      await t.test(engine + ": the public HTTP and MCP task copies into real Stalwart and erases only its private archive", {
+        skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
+      }, async sub => {
+        const marker = "api-" + engine;
+        const workerDirectory = join(directory, "native-worker-" + engine), token = randomUUID();
+        const worker = await createImportWorker({ directory: workerDirectory, token, binary });
+        worker.server.listen(0, "127.0.0.1");
+        await once(worker.server, "listening");
+        sub.after(() => worker.close());
+        const socket = worker.server.address();
+        assert.ok(socket && typeof socket === "object");
+        await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl: "http://127.0.0.1:" + socket.port, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
+          serverSecret: connection.secret, beforeCopy: () => seed(marker, [second], true),
+          async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker))).length, 1); } });
+      });
+    }
     assert.ok(!(await readdir(directory)).some((name) => name.startsWith(".mail-export-")));
   } finally {
     await stop();

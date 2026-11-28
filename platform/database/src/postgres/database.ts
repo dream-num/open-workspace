@@ -361,6 +361,46 @@ export async function withTransactionReads<T>(database: PostgresDatabase, work: 
   }
 }
 
+/** Give the native editor its application's pool, routing only a guarded final statement to the existing Drive transaction. */
+export function checklistPool(database: PostgresDatabase) {
+  const bound = new AsyncLocalStorage<{ active: boolean; transaction: Transaction }>();
+  const pool = new Proxy(database.pool, {
+    get(target, key) {
+      const scope = bound.getStore();
+      if (!scope) {
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      // The released adapters take an application-owned Pool. Their final CAS needs only query, never another connection.
+      if (key !== "query") throw new Error("A checklist statement must use its authorizing transaction.");
+      return (query: pg.QueryConfig) => {
+        if (!scope.active || !scope.transaction.open || scope.transaction !== transacting.getStore()) throw ended();
+        // Bound parameters use the extended protocol, which permits one statement. A future adapter cannot independently
+        // begin or commit a transaction while Drive holds these locks. No vendor table or prepared statement name is used.
+        if (!query || typeof query.text !== "string" || !/^\s*(?:WITH|SELECT)\b/i.test(query.text) || !query.values?.length) {
+          throw new Error("The checklist adapter must issue a single parameterized compare-and-swap or read.");
+        }
+        return scope.transaction.client.query(query);
+      };
+    },
+  });
+  async function inside<T>(work: () => Promise<T>): Promise<T> {
+    const transaction = transacting.getStore();
+    const reads = reading.getStore();
+    if (!transaction?.open || transaction.database !== database || transaction.store !== "drive" || reads?.transaction !== transaction || !reads.open ||
+        !["access", "organization", "identity", "models", "setup", "config"].every(name => transaction.held.has(name))) {
+      throw new Error("The checklist commit requires the active private Drive and setup transaction.");
+    }
+    const scope = { transaction, active: true };
+    try {
+      return await bound.run(scope, work);
+    } finally {
+      scope.active = false;
+    }
+  }
+  return { pool, inside };
+}
+
 /** What a transaction locks when it begins (decision 0068). */
 interface Plan {
   store: string;

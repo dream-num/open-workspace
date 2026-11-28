@@ -15,10 +15,10 @@ export function commandBridge(univer: Univer): CommandBridge {
 }
 
 /**
- * Native editor text follows the mounting client's requested language where the complete pinned packs are available.
+ * Native editor text follows the mounting client's language. An unavailable plugin translation uses its English text.
  * The workspace language picker independently checks its own reviewed application messages (decision 0009).
  */
-const nativePacks = ["en-US", "zh-CN", "ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES"] as const;
+const nativePacks = ["en-US", "zh-CN", "ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES", "de-DE", "pt-BR", "ar-SA"] as const;
 export type PackLanguage = typeof nativePacks[number];
 export const packLanguage = (locale: Locale): PackLanguage => nativePacks.find(tag => tag === locale) ?? "en-US";
 

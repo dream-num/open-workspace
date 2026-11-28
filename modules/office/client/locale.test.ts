@@ -23,8 +23,10 @@ test("Univer's interface turns with the interface language", () => {
 });
 
 test("Office requests a mounted editor language only when its native packs are wired", () => {
-  for (const tag of ["ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES"]) assert.equal(packLanguage(tag), tag);
+  for (const tag of ["ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES", "de-DE", "pt-BR", "ar-SA"]) assert.equal(packLanguage(tag), tag);
   assert.equal(univerLocale("ja-JP"), LocaleType.JA_JP);
   assert.equal(univerLocale("zh-CN"), LocaleType.ZH_CN);
-  assert.equal(univerLocale("de-DE"), LocaleType.EN_US);
+  assert.equal(univerLocale("de-DE"), LocaleType.DE_DE);
+  assert.equal(univerLocale("ar-SA"), LocaleType.AR_SA);
+  assert.equal(univerLocale("it-IT"), LocaleType.EN_US);
 });

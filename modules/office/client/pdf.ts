@@ -55,6 +55,18 @@ const localePacks = {
     import("@univerjs/design/locale/es-ES"), import("@univerjs/ui/locale/es-ES"), import("@univerjs/docs-ui/locale/es-ES"),
     import("@univerjs-pro/pdfs-ui/locale/es-ES"), import("@univerjs-pro/pdfs-print/locale/es-ES"),
   ]),
+  "de-DE": () => Promise.all([
+    import("@univerjs/design/locale/de-DE"), import("@univerjs/ui/locale/de-DE"), import("@univerjs/docs-ui/locale/de-DE"),
+    import("@univerjs-pro/pdfs-ui/locale/de-DE"), import("@univerjs-pro/pdfs-print/locale/de-DE"),
+  ]),
+  "pt-BR": () => Promise.all([
+    import("@univerjs/design/locale/pt-BR"), import("@univerjs/ui/locale/pt-BR"), import("@univerjs/docs-ui/locale/pt-BR"),
+    import("@univerjs-pro/pdfs-ui/locale/pt-BR"), import("@univerjs-pro/pdfs-print/locale/pt-BR"),
+  ]),
+  "ar-SA": () => Promise.all([
+    import("@univerjs/design/locale/ar-SA"), import("@univerjs/ui/locale/ar-SA"), import("@univerjs/docs-ui/locale/ar-SA"),
+    import("@univerjs-pro/pdfs-ui/locale/ar-SA"), import("@univerjs-pro/pdfs-print/locale/ar-SA"),
+  ]),
 };
 
 export interface PdfSession extends EditorSession {

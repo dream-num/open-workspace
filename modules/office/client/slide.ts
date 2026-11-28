@@ -118,6 +118,33 @@ const localePacks = {
     import("@univerjs-pro/slides-table-ui/locale/es-ES"), import("@univerjs-pro/slides-thread-comment-ui/locale/es-ES"),
     import("@univerjs-pro/slides-print/locale/es-ES"),
   ]),
+  "de-DE": () => Promise.all([
+    import("@univerjs/design/locale/de-DE"), import("@univerjs/ui/locale/de-DE"), import("@univerjs/docs-ui/locale/de-DE"),
+    import("@univerjs/drawing-ui/locale/de-DE"), import("@univerjs/thread-comment-ui/locale/de-DE"),
+    import("@univerjs-pro/slides/locale/de-DE"), import("@univerjs-pro/slides-ui/locale/de-DE"),
+    import("@univerjs-pro/chart-ui/locale/de-DE"), import("@univerjs-pro/engine-chart/locale/de-DE"),
+    import("@univerjs-pro/shape-editor-ui/locale/de-DE"), import("@univerjs-pro/slides-chart-ui/locale/de-DE"),
+    import("@univerjs-pro/slides-table-ui/locale/de-DE"), import("@univerjs-pro/slides-thread-comment-ui/locale/de-DE"),
+    import("@univerjs-pro/slides-print/locale/de-DE"),
+  ]),
+  "pt-BR": () => Promise.all([
+    import("@univerjs/design/locale/pt-BR"), import("@univerjs/ui/locale/pt-BR"), import("@univerjs/docs-ui/locale/pt-BR"),
+    import("@univerjs/drawing-ui/locale/pt-BR"), import("@univerjs/thread-comment-ui/locale/pt-BR"),
+    import("@univerjs-pro/slides/locale/pt-BR"), import("@univerjs-pro/slides-ui/locale/pt-BR"),
+    import("@univerjs-pro/chart-ui/locale/pt-BR"), import("@univerjs-pro/engine-chart/locale/pt-BR"),
+    import("@univerjs-pro/shape-editor-ui/locale/pt-BR"), import("@univerjs-pro/slides-chart-ui/locale/pt-BR"),
+    import("@univerjs-pro/slides-table-ui/locale/pt-BR"), import("@univerjs-pro/slides-thread-comment-ui/locale/pt-BR"),
+    import("@univerjs-pro/slides-print/locale/pt-BR"),
+  ]),
+  "ar-SA": () => Promise.all([
+    import("@univerjs/design/locale/ar-SA"), import("@univerjs/ui/locale/ar-SA"), import("@univerjs/docs-ui/locale/ar-SA"),
+    import("@univerjs/drawing-ui/locale/ar-SA"), import("@univerjs/thread-comment-ui/locale/ar-SA"),
+    import("@univerjs-pro/slides/locale/ar-SA"), import("@univerjs-pro/slides-ui/locale/ar-SA"),
+    import("@univerjs-pro/chart-ui/locale/ar-SA"), import("@univerjs-pro/engine-chart/locale/ar-SA"),
+    import("@univerjs-pro/shape-editor-ui/locale/ar-SA"), import("@univerjs-pro/slides-chart-ui/locale/ar-SA"),
+    import("@univerjs-pro/slides-table-ui/locale/ar-SA"), import("@univerjs-pro/slides-thread-comment-ui/locale/ar-SA"),
+    import("@univerjs-pro/slides-print/locale/ar-SA"),
+  ]),
 };
 
 export { SlidePageLayoutTypeEnum };

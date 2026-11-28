@@ -61,6 +61,21 @@ const localePacks = {
     import("@univerjs-pro/bases/locale/es-ES"), import("@univerjs-pro/bases-ui/locale/es-ES"), import("@univerjs-pro/bases-dashboard-ui/locale/es-ES"),
     import("@univerjs/thread-comment-ui/locale/es-ES"), import("@univerjs-pro/bases-thread-comment-ui/locale/es-ES"),
   ]),
+  "de-DE": () => Promise.all([
+    import("@univerjs/design/locale/de-DE"), import("@univerjs/ui/locale/de-DE"), import("@univerjs/engine-formula/locale/de-DE"),
+    import("@univerjs-pro/bases/locale/de-DE"), import("@univerjs-pro/bases-ui/locale/de-DE"), import("@univerjs-pro/bases-dashboard-ui/locale/de-DE"),
+    import("@univerjs/thread-comment-ui/locale/de-DE"), import("@univerjs-pro/bases-thread-comment-ui/locale/de-DE"),
+  ]),
+  "pt-BR": () => Promise.all([
+    import("@univerjs/design/locale/pt-BR"), import("@univerjs/ui/locale/pt-BR"), import("@univerjs/engine-formula/locale/pt-BR"),
+    import("@univerjs-pro/bases/locale/pt-BR"), import("@univerjs-pro/bases-ui/locale/pt-BR"), import("@univerjs-pro/bases-dashboard-ui/locale/pt-BR"),
+    import("@univerjs/thread-comment-ui/locale/pt-BR"), import("@univerjs-pro/bases-thread-comment-ui/locale/pt-BR"),
+  ]),
+  "ar-SA": () => Promise.all([
+    import("@univerjs/design/locale/ar-SA"), import("@univerjs/ui/locale/ar-SA"), import("@univerjs/engine-formula/locale/ar-SA"),
+    import("@univerjs-pro/bases/locale/ar-SA"), import("@univerjs-pro/bases-ui/locale/ar-SA"), import("@univerjs-pro/bases-dashboard-ui/locale/ar-SA"),
+    import("@univerjs/thread-comment-ui/locale/ar-SA"), import("@univerjs-pro/bases-thread-comment-ui/locale/ar-SA"),
+  ]),
 };
 
 export type BaseSession = EditorSession;

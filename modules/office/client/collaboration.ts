@@ -53,6 +53,9 @@ const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
     "ko-KR": () => import("@univerjs-pro/sheets-history-ui/locale/ko-KR"),
     "fr-FR": () => import("@univerjs-pro/sheets-history-ui/locale/fr-FR"),
     "es-ES": () => import("@univerjs-pro/sheets-history-ui/locale/es-ES"),
+    "de-DE": () => import("@univerjs-pro/sheets-history-ui/locale/de-DE"),
+    "pt-BR": () => import("@univerjs-pro/sheets-history-ui/locale/pt-BR"),
+    "ar-SA": () => import("@univerjs-pro/sheets-history-ui/locale/ar-SA"),
   },
   doc: {
     "en-US": () => import("@univerjs-pro/docs-history-ui/locale/en-US"),
@@ -62,6 +65,9 @@ const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
     "ko-KR": () => import("@univerjs-pro/docs-history-ui/locale/ko-KR"),
     "fr-FR": () => import("@univerjs-pro/docs-history-ui/locale/fr-FR"),
     "es-ES": () => import("@univerjs-pro/docs-history-ui/locale/es-ES"),
+    "de-DE": () => import("@univerjs-pro/docs-history-ui/locale/de-DE"),
+    "pt-BR": () => import("@univerjs-pro/docs-history-ui/locale/pt-BR"),
+    "ar-SA": () => import("@univerjs-pro/docs-history-ui/locale/ar-SA"),
   },
   slide: {
     "en-US": () => import("@univerjs-pro/slides-history-ui/locale/en-US"),
@@ -71,6 +77,9 @@ const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
     "ko-KR": () => import("@univerjs-pro/slides-history-ui/locale/ko-KR"),
     "fr-FR": () => import("@univerjs-pro/slides-history-ui/locale/fr-FR"),
     "es-ES": () => import("@univerjs-pro/slides-history-ui/locale/es-ES"),
+    "de-DE": () => import("@univerjs-pro/slides-history-ui/locale/de-DE"),
+    "pt-BR": () => import("@univerjs-pro/slides-history-ui/locale/pt-BR"),
+    "ar-SA": () => import("@univerjs-pro/slides-history-ui/locale/ar-SA"),
   },
   base: {
     "en-US": () => import("@univerjs-pro/bases-history-ui/locale/en-US"),
@@ -80,6 +89,9 @@ const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
     "ko-KR": () => import("@univerjs-pro/bases-history-ui/locale/ko-KR"),
     "fr-FR": () => import("@univerjs-pro/bases-history-ui/locale/fr-FR"),
     "es-ES": () => import("@univerjs-pro/bases-history-ui/locale/es-ES"),
+    "de-DE": () => import("@univerjs-pro/bases-history-ui/locale/de-DE"),
+    "pt-BR": () => import("@univerjs-pro/bases-history-ui/locale/pt-BR"),
+    "ar-SA": () => import("@univerjs-pro/bases-history-ui/locale/ar-SA"),
   },
   board: {
     "en-US": () => import("@univerjs-pro/boards-history-ui/locale/en-US"),
@@ -89,6 +101,9 @@ const historyTexts: Record<string, Record<PackLanguage, Pack>> = {
     "ko-KR": () => import("@univerjs-pro/boards-history-ui/locale/ko-KR"),
     "fr-FR": () => import("@univerjs-pro/boards-history-ui/locale/fr-FR"),
     "es-ES": () => import("@univerjs-pro/boards-history-ui/locale/es-ES"),
+    "de-DE": () => import("@univerjs-pro/boards-history-ui/locale/de-DE"),
+    "pt-BR": () => import("@univerjs-pro/boards-history-ui/locale/pt-BR"),
+    "ar-SA": () => import("@univerjs-pro/boards-history-ui/locale/ar-SA"),
   },
 };
 const clientTexts: Record<PackLanguage, Pack> = {
@@ -99,6 +114,9 @@ const clientTexts: Record<PackLanguage, Pack> = {
   "ko-KR": () => import("@univerjs-pro/collaboration-client-ui/locale/ko-KR"),
   "fr-FR": () => import("@univerjs-pro/collaboration-client-ui/locale/fr-FR"),
   "es-ES": () => import("@univerjs-pro/collaboration-client-ui/locale/es-ES"),
+  "de-DE": () => import("@univerjs-pro/collaboration-client-ui/locale/de-DE"),
+  "pt-BR": () => import("@univerjs-pro/collaboration-client-ui/locale/pt-BR"),
+  "ar-SA": () => import("@univerjs-pro/collaboration-client-ui/locale/ar-SA"),
 };
 
 /** The texts of the collaboration client and of the product's history, in the editor's language. */

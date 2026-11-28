@@ -116,6 +116,36 @@ const localePacks = {
     import("@univerjs/thread-comment-ui/locale/es-ES"), import("@univerjs-pro/boards-thread-comment-ui/locale/es-ES"),
     import("@univerjs-pro/boards-print/locale/es-ES"),
   ]),
+  "de-DE": () => Promise.all([
+    import("@univerjs/design/locale/de-DE"), import("@univerjs/ui/locale/de-DE"), import("@univerjs/docs-ui/locale/de-DE"),
+    import("@univerjs/drawing-ui/locale/de-DE"), import("@univerjs-pro/shape-editor-ui/locale/de-DE"),
+    import("@univerjs-pro/boards-ui/locale/de-DE"), import("@univerjs-pro/boards-chart-ui/locale/de-DE"),
+    import("@univerjs-pro/boards-mind-ui/locale/de-DE"), import("@univerjs-pro/boards-table-ui/locale/de-DE"),
+    import("@univerjs-pro/chart-ui/locale/de-DE"), import("@univerjs-pro/docs-latex-ui/locale/de-DE"),
+    import("@univerjs-pro/engine-chart/locale/de-DE"), import("@univerjs-pro/ink-ui/locale/de-DE"),
+    import("@univerjs/thread-comment-ui/locale/de-DE"), import("@univerjs-pro/boards-thread-comment-ui/locale/de-DE"),
+    import("@univerjs-pro/boards-print/locale/de-DE"),
+  ]),
+  "pt-BR": () => Promise.all([
+    import("@univerjs/design/locale/pt-BR"), import("@univerjs/ui/locale/pt-BR"), import("@univerjs/docs-ui/locale/pt-BR"),
+    import("@univerjs/drawing-ui/locale/pt-BR"), import("@univerjs-pro/shape-editor-ui/locale/pt-BR"),
+    import("@univerjs-pro/boards-ui/locale/pt-BR"), import("@univerjs-pro/boards-chart-ui/locale/pt-BR"),
+    import("@univerjs-pro/boards-mind-ui/locale/pt-BR"), import("@univerjs-pro/boards-table-ui/locale/pt-BR"),
+    import("@univerjs-pro/chart-ui/locale/pt-BR"), import("@univerjs-pro/docs-latex-ui/locale/pt-BR"),
+    import("@univerjs-pro/engine-chart/locale/pt-BR"), import("@univerjs-pro/ink-ui/locale/pt-BR"),
+    import("@univerjs/thread-comment-ui/locale/pt-BR"), import("@univerjs-pro/boards-thread-comment-ui/locale/pt-BR"),
+    import("@univerjs-pro/boards-print/locale/pt-BR"),
+  ]),
+  "ar-SA": () => Promise.all([
+    import("@univerjs/design/locale/ar-SA"), import("@univerjs/ui/locale/ar-SA"), import("@univerjs/docs-ui/locale/ar-SA"),
+    import("@univerjs/drawing-ui/locale/ar-SA"), import("@univerjs-pro/shape-editor-ui/locale/ar-SA"),
+    import("@univerjs-pro/boards-ui/locale/ar-SA"), import("@univerjs-pro/boards-chart-ui/locale/ar-SA"),
+    import("@univerjs-pro/boards-mind-ui/locale/ar-SA"), import("@univerjs-pro/boards-table-ui/locale/ar-SA"),
+    import("@univerjs-pro/chart-ui/locale/ar-SA"), import("@univerjs-pro/docs-latex-ui/locale/ar-SA"),
+    import("@univerjs-pro/engine-chart/locale/ar-SA"), import("@univerjs-pro/ink-ui/locale/ar-SA"),
+    import("@univerjs/thread-comment-ui/locale/ar-SA"), import("@univerjs-pro/boards-thread-comment-ui/locale/ar-SA"),
+    import("@univerjs-pro/boards-print/locale/ar-SA"),
+  ]),
 };
 
 export interface BoardSession extends EditorSession {

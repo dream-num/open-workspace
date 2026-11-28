@@ -15,7 +15,11 @@ test("GAT-03: shipped interface languages distinguish module fallback and bundle
     expect(row.sdk.absent).toHaveLength(row.sdk.total - row.sdk.installed);
     expect(row.sdk.total).toBeGreaterThan(0);
     expect(row.sdk.bundled).toBeLessThanOrEqual(row.sdk.installed);
-    if (row.sdk.selected === row.locale) expect(row.sdk.bundled, row.locale + " selected editor packs").toBe(row.sdk.total);
+    if (row.sdk.selected === row.locale) {
+      expect(row.sdk.bundled, row.locale + " selected editor packs").toBe(row.sdk.installed);
+      const missing = ["de-DE", "pt-BR", "ar-SA"].includes(row.locale) ? ["@univerjs-pro/docs-sdt-ui/locale"] : [];
+      expect(row.sdk.absent).toEqual(missing);
+    }
     for (const module of row.modules) expect(module.invalid, row.locale + " " + module.name).toEqual([]);
     if (row.declared === "complete") {
       expect(row.sdk.selected).toBe(row.locale);

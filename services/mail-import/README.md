@@ -33,6 +33,8 @@ The workspace task refreshes a running copy's lease. A stopped worker resumes it
 
 `mail.import.create` tests a selected personal IMAP connection and an existing Stalwart target. `mail.import.list` and `mail.import.get` return the addresses, state, pending action, task ID and folder counts. `mail.import.run`, `mail.import.retry`, `mail.import.stop` and `mail.import.end` require the current revision. Only the organization's administrators may use them. The standard administration setting must also allow MCP before programs can use them there.
 
+The native qualification also verifies MAT-15. The same member searches the imported personal mailbox and a different native shared group by sender, date range and attachment together. Each mailbox returns just its own matching message. Removal from the shared group takes away those results while the personal match stays accessible. Set `WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT` to a production web build to exercise both searches, mailbox switching and revoked access in Chrome.
+
 The native qualification uses a temporary workspace to call HTTP and MCP, tests the same task on SQLite and PostgreSQL, reads the delivered bytes at the target, repeats with zero copies, and erases the working directory. Set `WORKSPACE_TEST_DATABASE_URL` to an expendable PostgreSQL host to run its adapter case. The target-quota case refuses one Email/import between real reads and uploads. Retrying its failed position leaves mail received in the meantime for the next full run.
 
 ## Remaining acceptance

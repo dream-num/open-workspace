@@ -34,9 +34,9 @@ async function unusedPort() {
   return address.port;
 }
 
-function message(id: string) {
+function message(id: string, sender = alice) {
   return Buffer.from([
-    `From: Alice <${alice}>`, `To: Bob <${bob}>`, `Subject: Migration ${id}`, `Message-ID: <${id}@${domain}>`,
+    `From: Alice <${sender}>`, `To: Bob <${bob}>`, `Subject: Migration ${id}`, `Message-ID: <${id}@${domain}>`,
     "Date: Mon, 8 Mar 2021 12:00:00 +0000", "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="test"',
     "", "--test", "Content-Type: text/plain; charset=utf-8", "", "An unchanged body.", "--test",
     "Content-Type: image/png", "Content-ID: <inline>", "Content-Disposition: inline", "Content-Transfer-Encoding: base64", "", "AQID",
@@ -122,8 +122,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     } }, "boxes"]]);
     const first = boxes.created.first.id, second = boxes.created.second.id;
     const arrival = "2021-03-08T12:34:56Z";
-    async function seed(id: string, folders: string[], seen: boolean, bytes = message(id), recipient = alice) {
-      const account = recipient === alice ? sourceId : targetId;
+    async function seed(id: string, folders: string[], seen: boolean, bytes = message(id), recipient = alice, account = recipient === alice ? sourceId : targetId) {
       const uploadUrl = source.uploadUrl.replace("{accountId}", account);
       const uploaded = await fetch(uploadUrl, { method: "POST", headers: { ...headers(recipient), "content-type": "message/rfc822" }, body: bytes });
       assert.ok(uploaded.ok);
@@ -358,7 +357,9 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
       await t.test(engine + ": the public HTTP and MCP task copies into real Stalwart and erases only its private archive", {
         skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
       }, async sub => {
-        const marker = "api-" + engine;
+        const marker = "api-" + engine, sharedMarker = "shared-only-" + engine;
+        const sender = `archive-${engine}@${domain}`, shared = `support-${engine}@${domain}`;
+        const privateBytes = message(marker, sender);
         const workerDirectory = join(directory, "native-worker-" + engine), token = randomUUID();
         const worker = await createImportWorker({ directory: workerDirectory, token, binary });
         worker.server.listen(0, "127.0.0.1");
@@ -372,8 +373,24 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
             browser: async (options: { origin: string; cookie: string }) => (await import("../../tests/support/mail-import-browser.ts")).migrationPage({
               ...options, source: alice, target: bob, engine, imapPort: port, privatePassword: connection.passwords.alice, screenshots: process.env.WORKSPACE_TEST_MAIL_IMPORT_SCREENSHOTS,
             }) }),
-          beforeCopy: () => seed(marker, [second], true),
-          async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(message(marker))).length, 1); } });
+          search: { sender, shared, privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker, arrival,
+            ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && {
+              browser: async (options: { origin: string; cookie: string; revoke(): Promise<void> }) =>
+                (await import("../../tests/support/imported-mail-search.ts")).importedMailSearch({ ...options, mailbox: bob, shared, sender,
+                  privateSubject: "Migration " + marker, sharedSubject: "Migration " + sharedMarker }),
+            }),
+            async seedShared() {
+              const { accounts } = await session(bob);
+              const entry = Object.entries(accounts as Record<string, { isPersonal: boolean; name: string }>).find(([, account]) =>
+                !account.isPersonal && [shared, shared.split("@")[0]].includes(account.name.toLowerCase()));
+              assert.ok(entry, "The native server must expose the shared account to its member");
+              const { boxes } = await jmap(bob, [["Mailbox/get", { accountId: entry[0], ids: null, properties: ["role", "id"] }, "boxes"]]);
+              const inbox = boxes.list.find((box: { role?: string }) => box.role === "inbox");
+              assert.ok(inbox);
+              await seed(sharedMarker, [inbox.id], false, message(sharedMarker, sender), bob, entry[0]);
+            } },
+          beforeCopy: () => seed(marker, [second], true, privateBytes),
+          async checkTarget() { assert.equal((await snapshot(bob, targetId)).filter(row => row.hash === hash(privateBytes)).length, 1); } });
       });
     }
     assert.ok(!(await readdir(directory)).some((name) => name.startsWith(".mail-export-")));

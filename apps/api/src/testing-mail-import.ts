@@ -20,6 +20,8 @@ function latch() {
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
+  search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>;
+    browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>;
 }) {
   const { engine, source, target } = options;
@@ -56,6 +58,7 @@ export async function qualifyMigration(t: TestContext, options: {
     WORKSPACE_MAIL_IMPORT_URL: "http://127.0.0.1:" + socket.port, WORKSPACE_MAIL_IMPORT_SECRET: token,
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  const origin = options.webRoot && await server.app.listen({ port: options.webPort, host: "127.0.0.1" });
   const admin = await person("hedy", "owner", "default", 180_000), member = await person("ada", "member");
   await organization("other", "Other");
   const other = await person("other-owner", "owner", "other");
@@ -108,6 +111,43 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.ok(complete.folders.some(folder => folder.copied > 0));
   assert.equal(complete.failures.length, 0);
   await options.checkTarget();
+  await t.test("MAT-15: the member finds imported mail by sender, date range and attachment only in the selected mailbox", async () => {
+    const { sender, shared, privateSubject, sharedSubject, arrival } = options.search;
+    const recipient = await person("grace", "member");
+    await ok("mail.admin.binding.set", { user: "grace", address: target, bound: true });
+    await ok("mail.shared.create", { address: shared, name: "Migration support" });
+    await ok("mail.shared.member.set", { mailbox: shared, user: "grace", read: true, sendAs: false, manage: false });
+    await options.search.seedShared();
+    const at = Date.parse(arrival);
+    const query = { folder: "all", from: sender, after: at - 60_000, before: at + 60_000, hasAttachment: true };
+    type Page = { messages: { subject: string; from: string; hasAttachment: boolean; receivedAt: number }[] };
+    async function indexed(mailbox: string, wanted: string) {
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const answer = await ok<Page>("mail.message.search", { mailbox, ...query }, recipient);
+        if (answer.messages.length) {
+          assert.deepEqual(answer.messages.map(row => [row.subject, row.from, row.receivedAt, row.hasAttachment]), [[wanted, sender, at, true]]);
+          break;
+        }
+        assert.ok(Date.now() < deadline, "Stalwart did not index " + wanted);
+        await wait(100);
+      }
+    }
+    await indexed(target, privateSubject);
+    await indexed(shared, sharedSubject);
+    for (const condition of [{ from: "missing@example.test" }, { after: at + 30_000 }, { before: at - 30_000 }, { hasAttachment: false }]) {
+      assert.deepEqual((await ok<Page>("mail.message.search", { mailbox: target, ...query, ...condition }, recipient)).messages, []);
+    }
+    const found = await tool("mail_message_search", { mailbox: shared, ...query }, recipient);
+    assert.ok(!found.isError, found.content[0]?.text);
+    assert.deepEqual((JSON.parse(found.content[0].text) as Page).messages.map(row => row.subject), [sharedSubject]);
+    async function revoke() { await ok("mail.shared.member.set", { mailbox: shared, user: "grace", read: false, sendAs: false, manage: false }); }
+    if (options.search.browser && origin) await options.search.browser({ origin, cookie: recipient.cookie, revoke });
+    else await revoke();
+    assert.equal((await capability("mail.message.search", { mailbox: shared, ...query }, recipient)).status, 403);
+    assert.ok((await tool("mail_message_search", { mailbox: shared, ...query }, recipient)).isError);
+    await indexed(target, privateSubject);
+  });
   const repeat = await ok<MailImportView>("mail.import.run", { id, revision: complete.revision });
   assert.ok(repeat.task && repeat.task !== queued.task);
   const unchanged = await terminal();
@@ -177,8 +217,7 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.equal((await terminalOne()).state, "ended");
   await assert.rejects(stat(secretFile), { code: "ENOENT" });
   await options.checkTarget();
-  if (options.browser) {
-    const origin = await server.app.listen({ port: options.webPort, host: "127.0.0.1" });
+  if (options.browser && origin) {
     await options.browser({ origin, cookie: admin.cookie });
     await options.checkTarget();
   }

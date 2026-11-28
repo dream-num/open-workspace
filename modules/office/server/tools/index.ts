@@ -21,7 +21,7 @@ import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
 import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
-import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, textOf } from "./docs.ts";
+import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
 import { ofUnit, onLatest, recorded, unitSessions, type UnitKind } from "./session.ts";
@@ -190,15 +190,23 @@ export const office: ServerModule = {
         output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
       }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, "office.sheet.reshape",
         (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
-      capability<{ id: string }>({
+      capability<{ id: string; range?: DocumentRange }>({
         ...query, id: "office.doc.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
-        description: "Reads the text of a doc or a smart doc, a paragraph per line. Headings start with #. Lists and tables come as plain lines, a line per item or cell.",
-        input: { type: "object", required: ["id"], properties: { id } },
+        description: "Reads a doc or smart doc. With an editor selection, returns only its plain text at the given revision. Without one, returns the whole document, a paragraph per line, headings starting with #, and lists and tables as lines.",
+        input: { type: "object", required: ["id"], properties: { id, range: {
+          type: "object", required: ["start", "end", "revision"], additionalProperties: false,
+          description: "The editor's selection in UTF-16 offsets, start inclusive and end exclusive, in its saved revision.",
+          properties: { start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 }, revision: { type: "integer", minimum: 0 }, segment: { type: "string", description: "A header or footer id. Omit for the main body." } },
+        } } },
         output: { type: "string" },
-      }, async ({ id: given }, context) => {
+      }, async ({ id: given, range }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
-        const { snapshot } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        if (range) {
+          if (range.revision !== revision) throw new WorkspaceError("precondition_failed", "The document changed. Select the passage again.");
+          return selectedText(snapshot, range);
+        }
         const text = snapshot === undefined ? "" : textOf(snapshot);
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         return text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);

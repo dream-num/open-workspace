@@ -109,6 +109,29 @@ function scenario(title: string, exercise: (context: TestContext, variables: Rec
   }
 }
 
+scenario("a document passage is read at its saved revision over HTTP and MCP", async (context, variables) => {
+  const { call, http, mcp } = await workspace(context, variables);
+  const text = "Private opening\nLaunch 🚀\nFriday\nPrivate closing";
+  const { id } = await http("office.document.create", { kind: "doc", name: "Launch notes", text });
+  const unit = await call("POST", `/workspace-api/files/${id}/unit`, {});
+  assert.equal(unit.status, 200);
+  const start = text.indexOf("Launch");
+  const end = text.indexOf("\nPrivate closing");
+  const range = { start, end, revision: unit.body.revision };
+  const expected = "Launch 🚀\nFriday";
+  assert.equal(await http("office.doc.read", { id, range }), expected);
+  assert.deepEqual(await mcp("office.doc.read", { id, range }), { refused: false, output: expected });
+  for (const invalid of [{ end: text.length + 8 }, { start: end }, { start: text.indexOf("🚀") + 1 }, { segment: "unknown" }]) {
+    const result = await mcp("office.doc.read", { id, range: { ...range, ...invalid } });
+    assert.equal(result.refused, true, JSON.stringify(invalid));
+  }
+  await http("office.doc.write", { id, text: "New opening", mode: "replace" });
+  const stale = await call("POST", "/workspace-api/capabilities/office.doc.read", { id, range });
+  assert.deepEqual([stale.status, stale.body.code], [412, "precondition_failed"]);
+  assert.equal((await mcp("office.doc.read", { id, range })).refused, true);
+  assert.equal(await http("office.doc.read", { id }), "New opening");
+});
+
 scenario("a program makes the slides of a presentation and changes them, over HTTP and MCP (T1)", async (context, variables) => {
   const { http, mcp, made } = await workspace(context, variables);
   const deck = await made("slide", "Quarterly review");

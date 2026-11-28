@@ -517,6 +517,7 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
     assert.equal(revoked.body.workspace.id, "default");
     without(revoked.body, onceShared.id);
     assert.equal((await capability("office.doc.read", { id: onceShared.id }, withdrawn)).status, 404);
+    assert.equal((await capability("office.doc.read", { id: onceShared.id, range: { start: 0, end: 1, revision: 1 } }, withdrawn)).status, 404);
 
     const linked = await inviteTo("pat@example.com", privateDoc);
     const token = tokenIn(linked.link, "join");

@@ -123,6 +123,22 @@ export function textOf(snapshot: unknown) {
   return lines.join("\n");
 }
 
+export interface DocumentRange { start: number; end: number; revision: number; segment?: string }
+
+/** SDK selections address the original UTF-16 stream, before paragraph and formatting markers are removed. */
+export function selectedText(snapshot: unknown, range: DocumentRange) {
+  const doc = snapshot as IDocumentData | undefined;
+  const { start, end, segment } = range;
+  const body = segment ? doc?.headers?.[segment]?.body ?? doc?.footers?.[segment]?.body : doc?.body;
+  const text = body?.dataStream;
+  if (text === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end > text.length) {
+    throw new DocError("The selected range is outside the document segment.");
+  }
+  const splitsPair = (offset: number) => /[\uD800-\uDBFF]/u.test(text.charAt(offset - 1)) && /[\uDC00-\uDFFF]/u.test(text.charAt(offset));
+  if (splitsPair(start) || splitsPair(end)) throw new DocError("A document range cannot split a Unicode character.");
+  return text.slice(start, end).replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "");
+}
+
 /** The few lines a file list shows of a document, as the editor gives them. */
 export const previewOf = (snapshot: unknown) => ((snapshot as IDocumentData | undefined)?.body?.dataStream ?? "").slice(0, 500)
   .replace(/\r/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 6).join("\n");

@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readlinkSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { availableParallelism, cpus, totalmem } from "node:os";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join as pathJoin } from "node:path";
+import { availableParallelism, cpus, tmpdir, totalmem } from "node:os";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "@playwright/test";
@@ -36,14 +37,35 @@ function workers() {
   });
 }
 
+/** A one-second mono 16-bit PCM microphone fixture, looped by Chrome on the native capture thread. */
+function microphoneWav() {
+  const rate = 48000, dataBytes = rate * 2;
+  const file = Buffer.alloc(44 + dataBytes);
+  file.write("RIFF", 0); file.writeUInt32LE(file.length - 8, 4); file.write("WAVEfmt ", 8);
+  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22); file.writeUInt32LE(rate, 24);
+  file.writeUInt32LE(dataBytes, 28); file.writeUInt16LE(2, 32); file.writeUInt16LE(16, 34); file.write("data", 36); file.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < rate; i++) {
+    const phase = 2 * Math.PI * i / rate;
+    file.writeInt16LE(Math.round(5000 * (Math.sin(440 * phase) + Math.sin(990 * phase))), 44 + i * 2);
+  }
+  return file;
+}
+
 test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8"), workersCount = 2;
   assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
-  const progress = { requested: people, phase: "starting", join: 0, leave: 0, closedBeforeMeasure: 0 };
+  const progress = { requested: people, phase: "starting", join: 0, leave: 0, closedBeforeMeasure: 0, checkpoints: [] };
   if (process.env.MEET_REPORT) t.after(() => writeFile(process.env.MEET_REPORT + ".progress.json", JSON.stringify(progress) + "\n"));
   const clients = new Map();
-  let browser;
-  t.after(async () => { for (const client of clients.values()) client.close(); await browser?.close(); });
+  let browser, sourceBrowser;
+  const directory = await mkdtemp(pathJoin(tmpdir(), "meet-pattern-"));
+  const microphone = pathJoin(directory, "microphone.wav");
+  await writeFile(microphone, microphoneWav());
+  t.after(async () => {
+    for (const client of clients.values()) client.close();
+    try { await Promise.all([browser?.close(), sourceBrowser?.close()]); }
+    finally { await rm(directory, { recursive: true, force: true }); }
+  });
   const secret = randomBytes(32).toString("hex");
   const media = createMediaService({ engine: await createMediasoupEngine({ workers: workersCount, listenIp: "127.0.0.1", ports: 44000 + Math.floor(Math.random() * 2000) }),
     nodeId: "capacity", singleRouterReceivers: Math.min(16, people - 2) });
@@ -69,14 +91,16 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const { meeting } = await capability(0, "meet.meeting.create", { access: "trusted" });
   const compiled = await build({ configFile: false, logLevel: "error", build: { write: false, lib: { entry: "tests/perf/meet-room-device.ts", name: "meetingFixture", formats: ["iife"] } } });
   const script = compiled[0].output.find(item => item.type === "chunk").code;
-  browser = await chromium.launch({ channel: "chrome", args: ["--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"] });
+  const flags = ["--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
+  sourceBrowser = await chromium.launch({ channel: "chrome", args: [...flags, "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-audio-capture=" + microphone] });
+  browser = await chromium.launch({ channel: "chrome", args: flags });
   const endpoints = new Set(), pages = [], entered = [];
-  const grouped = 32;
-  for (let i = 0; i < Math.ceil(people / grouped); i++) {
-    const page = await browser.newPage();
+  const groupOf = person => person === 0 ? 0 : 1 + Math.floor((person - 1) / 32);
+  for (let i = 0; i <= groupOf(people - 1); i++) {
+    const page = await (i === 0 ? sourceBrowser : browser).newPage();
     const group = i;
     await page.exposeFunction("signal", (person, method, input) => {
-      assert.equal(Math.floor(person / grouped), group);
+      assert.equal(groupOf(person), group);
       return clients.get(person).request(method, input);
     });
     await page.route("http://127.0.0.1/fixture", route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Private media fixture</title>" }));
@@ -98,7 +122,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
       socket: (route, protocol) => new WebSocket(address.replace(/^http/, "ws") + route, { protocols: [protocol], headers: members[person] }) });
     clients.set(person, channel);
     const { routerRtpCapabilities } = await channel.request("session.open", { grant: join.grant });
-    const page = pages[Math.floor(person / grouped)];
+    const page = pages[groupOf(person)];
     if (person === 0) producer = await page.evaluate(caps => meetingFixture.publish(caps), routerRtpCapabilities);
     else ports.add(await page.evaluate(([id, caps, track]) => meetingFixture.listen(id, caps, track), [person, routerRtpCapabilities, producer]));
     entered.push(Math.round(performance.now() - begin));
@@ -107,7 +131,11 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   await join(0);
   for (let i = 1; i < people; i += 4) {
     await Promise.all(Array.from({ length: Math.min(4, people - i) }, (_, offset) => join(i + offset)));
-    if ((i - 1) % 64 === 0) t.diagnostic(`Admitted through ${endpoints.size}/${people}`);
+    if ((i - 1) % 64 === 0) {
+      const publisher = await pages[0].evaluate(() => meetingFixture.publisherSample());
+      const firstListener = (await pages[1].evaluate(() => meetingFixture.sample(1)))[0];
+      progress.checkpoints.push({ joined: endpoints.size, ms: Math.round(performance.now() - starting), publisher, firstListener });
+    }
   }
   assert.equal(ports.size, 2, "real ICE candidates came from both native workers");
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
@@ -118,10 +146,12 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   progress.phase = "measuring";
   const sample = async () => (await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.sample())))).flat();
   const before = new Map((await sample()).map(row => [row.person, row]));
+  const sourceBefore = await pages[0].evaluate(() => meetingFixture.publisherSample());
   const firstWorkers = workers(), measured = performance.now();
   assert.equal(firstWorkers.length, workersCount);
   await pause(5000);
   const after = await sample(), elapsed = performance.now() - measured, endWorkers = workers();
+  const sourceAfter = await pages[0].evaluate(() => meetingFixture.publisherSample());
   const receipts = after.map(row => ({ person: row.person, packets: row.packets - before.get(row.person).packets, bytes: row.bytes - before.get(row.person).bytes, twoTones: row.twoTones }));
   assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
   progress.phase = "leaving";
@@ -133,6 +163,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   }
   progress.phase = "finished";
   const report = { people, extraJoinStatus: full.status, senders: 1, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
+    publisher: { before: sourceBefore, after: sourceAfter },
     profile: "One two-tone Opus publisher, one selected audio track per receiver, loopback UDP", node: process.version, browser: browser.version(),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.size,
     sampleMs: Math.round(elapsed), rtpBitsPerSecond: Math.round(receipts.reduce((sum, r) => sum + r.bytes, 0) * 8000 / elapsed),
@@ -141,6 +172,7 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   if (process.env.MEET_REPORT) await writeFile(process.env.MEET_REPORT, JSON.stringify(report, null, 2) + "\n");
   const { receipts: _, ...summary } = report;
   t.diagnostic(JSON.stringify(summary));
+  assert.ok(sourceAfter.bytes > sourceBefore.bytes && sourceAfter.packets > sourceBefore.packets, "the publishing browser sent new RTP during the final window");
   assert.equal(receipts.length, people - 1);
   assert.ok(receipts.every(row => row.packets > 0 && row.bytes > 0 && row.twoTones), "each person decoded both source frequencies and received fresh RTP during the same final window");
 });

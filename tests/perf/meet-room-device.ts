@@ -4,8 +4,9 @@ import type { SignalingMethod, SignalingPayloads } from "@open-workspace/core/ca
 declare function signal<M extends SignalingMethod>(person: number, method: M, input: SignalingPayloads[M]["request"]): Promise<SignalingPayloads[M]["result"]>;
 
 const audio = new AudioContext();
-const listeners = new Map<number, { consumer: types.Consumer; analyser: AnalyserNode; element: HTMLAudioElement }>();
+const listeners = new Map<number, { consumer: types.Consumer; transport: types.Transport; analyser: AnalyserNode; element: HTMLAudioElement }>();
 const owned: types.Transport[] = [];
+let sender: { transport: types.Transport; producer: types.Producer } | undefined;
 
 async function connect(person: number, capabilities: types.RtpCapabilities, direction: "send" | "recv") {
   const device = await Device.factory();
@@ -23,22 +24,25 @@ async function connect(person: number, capabilities: types.RtpCapabilities, dire
 }
 
 export async function publish(capabilities: types.RtpCapabilities) {
-  await audio.resume();
-  const destination = audio.createMediaStreamDestination();
-  const gain = audio.createGain();
-  gain.gain.value = 0.15;
-  gain.connect(destination);
-  for (const frequency of [440, 990]) {
-    const oscillator = audio.createOscillator();
-    oscillator.frequency.value = frequency;
-    oscillator.connect(gain);
-    oscillator.start();
-  }
+  // The injected WAV loops on Chrome's native capture device independently of renderer/Web Audio scheduling.
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   const { transport } = await connect(0, capabilities, "send");
   transport.on("produce", ({ rtpParameters }, done, failed) => {
     signal(0, "producer.create", { transport: transport.id, source: "microphone", rtpParameters }).then(({ producer }) => done({ id: producer }), failed);
   });
-  return (await transport.produce({ track: destination.stream.getAudioTracks()[0] })).id;
+  const producer = await transport.produce({ track: stream.getAudioTracks()[0] });
+  sender = { transport, producer };
+  return producer.id;
+}
+
+/** Source telemetry distinguishes an interrupted capture/transport from a subscriber forwarding failure. */
+export async function publisherSample() {
+  if (!sender) throw new Error("The publishing microphone is not connected.");
+  const report = await sender.producer.getStats();
+  const outbound = [...report.values()].find(row => row.type === "outbound-rtp" && row.kind === "audio");
+  const source = [...report.values()].find(row => row.type === "media-source" && row.kind === "audio");
+  return { packets: Number(outbound?.packetsSent ?? 0), bytes: Number(outbound?.bytesSent ?? 0), energy: Number(source?.totalAudioEnergy ?? 0),
+    trackState: sender.producer.track?.readyState, connection: sender.transport.connectionState };
 }
 
 export async function listen(person: number, capabilities: types.RtpCapabilities, producer: string) {
@@ -54,13 +58,14 @@ export async function listen(person: number, capabilities: types.RtpCapabilities
   const analyser = audio.createAnalyser();
   analyser.fftSize = 2048;
   audio.createMediaStreamSource(stream).connect(analyser);
-  listeners.set(person, { consumer, analyser, element });
+  listeners.set(person, { consumer, transport, analyser, element });
   await signal(person, "consumer.resume", { consumer: view.id });
   return port;
 }
 
-export async function sample() {
-  return Promise.all([...listeners].map(async ([person, { consumer, analyser }]) => {
+export async function sample(only?: number) {
+  const group = [...listeners].filter(([person]) => only === undefined || person === only);
+  return Promise.all(group.map(async ([person, { consumer, transport, analyser }]) => {
     const report = await consumer.getStats();
     const inbound = [...report.values()].find(row => row.type === "inbound-rtp" && row.kind === "audio");
     const levels = new Float32Array(analyser.frequencyBinCount);
@@ -70,7 +75,7 @@ export async function sample() {
       return Math.max(-120, ...levels.slice(bin - 1, bin + 2));
     };
     const background = db(730);
-    return { person, packets: Number(inbound?.packetsReceived ?? 0), bytes: Number(inbound?.bytesReceived ?? 0),
+    return { person, connection: transport.connectionState, packets: Number(inbound?.packetsReceived ?? 0), bytes: Number(inbound?.bytesReceived ?? 0),
       twoTones: db(440) > -60 && db(990) > -60 && Math.min(db(440), db(990)) > background + 10 };
   }));
 }

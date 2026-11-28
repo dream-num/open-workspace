@@ -118,3 +118,5 @@ A signed-in person opens a recording, generates its transcript and then chooses 
 An editor can revise one point and download the current draft as Markdown. In production desktop Chrome on both databases, the downloaded file retained the cited recording interval and showed typed markup as literal text. Reopening the recording showed the saved edit.
 
 Google Meet saves the notes in a Google document and can share it according to the organizer's settings. The workspace currently displays a private structured draft on the recording page. A visual measurement of Google's post-meeting notes document remains open. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)
+
+In the 1440 × 900 recording reader, the authorized reader can choose **Download subtitles (.vtt)** below the transcript segments. The 960 px transcript panel retains its original width. The installed desktop browser loaded the downloaded file as a native text track on SQLite and PostgreSQL: its one microphone cue began at 1.010 seconds and ended at 1.080 seconds. Downloading and reopening the reader made no additional speech-model call.

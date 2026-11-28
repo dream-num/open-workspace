@@ -110,7 +110,7 @@ interface Candidate { connection: ModelConnection; model: ModelEntry }
 type Answered = GenerateResult | Embeddings | TranscriptResult | SpokenAudio | string[];
 type Attempted = { ok: true; result: Answered } | { ok: false; outcome: UsageOutcome; detail: string; retryAfterMs?: number; denied?: WorkspaceError };
 /** A recording on its way to an engine: PCM at the engines' rate, or a file as it was recorded. */
-interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; language?: string; hints?: string[] }
+interface Recording { pcm?: Uint8Array; file?: Uint8Array; recordedSeconds?: number; authorize?: () => Promise<void>; language?: string; hints?: string[] }
 interface Call {
   operation: "generate" | "embed" | "transcribe" | "translate" | "speak";
   use: DeclaredUse;
@@ -394,13 +394,6 @@ export function createCalls(options: CallsOptions): Calls {
       await record(call, candidate, attempt, started, "rate_limited", detail);
       return { ok: false, outcome: "rate_limited", detail, retryAfterMs: until - started };
     }
-    if (call.translate?.authorize) {
-      try { await call.translate.authorize(); }
-      catch (error) {
-        const denied = error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
-        return { ok: false, outcome: "cancelled", detail: "The translation was stopped before contacting the provider.", denied };
-      }
-    }
     const preset = presetOf(connection.preset);
     const address = connection.address ?? preset?.address;
     if (!preset || !address) {
@@ -412,6 +405,14 @@ export function createCalls(options: CallsOptions): Calls {
     const endpoint: Endpoint = { family: preset.family, address, ...(key ? { key } : {}) };
     const provider = providerFor(endpoint);
     const signal = call.signal ? AbortSignal.any([slot, call.signal]) : slot;
+    const authorizeSource = call.translate?.authorize ?? call.transcribe?.authorize;
+    if (authorizeSource) {
+      try { await authorizeSource(); }
+      catch (error) {
+        const denied = error instanceof WorkspaceError ? error : new WorkspaceError("forbidden", "Source access could not be confirmed.");
+        return { ok: false, outcome: "cancelled", detail: "The operation stopped before contacting the provider.", denied };
+      }
+    }
     try {
       if (call.operation === "translate") {
         const answer = await translateWith(endpoint, provider, model.model, call.translate!, signal);
@@ -603,11 +604,11 @@ export function createCalls(options: CallsOptions): Calls {
     if (input.audio.mediaType === "audio/ogg" && "durationMs" in input.audio && context.taskId && maxSeconds === Infinity) {
       const { bytes, durationMs } = input.audio;
       const header = 27 + (bytes[26] ?? 0);
-      if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || Buffer.from(bytes.subarray(0, 4)).toString("ascii") !== "OggS" ||
+      if (typeof input.audio.authorize !== "function" || !Number.isSafeInteger(durationMs) || durationMs <= 0 || Buffer.from(bytes.subarray(0, 4)).toString("ascii") !== "OggS" ||
           Buffer.from(bytes.subarray(header, header + 8)).toString("ascii") !== "OpusHead") {
         throw new WorkspaceError("invalid_input", "A recorded track needs a measured duration and Ogg Opus audio.");
       }
-      return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000,
+      return await call("transcribe", input.use, context, { file: bytes, recordedSeconds: durationMs / 1000, authorize: input.audio.authorize,
         language: input.language, hints: input.hints, priority: "batch", signal: input.signal }, selected) as TranscriptResult;
     }
     const found = recordingPcm(input.audio.bytes, input.audio.mediaType);

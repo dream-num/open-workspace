@@ -376,11 +376,24 @@ test("a recording job sends its Opus file to the selected speech queue and retai
   await repository.putUse({ workspace: "default", use, model: { connection: "c1", model }, enabled: true, fallbacks: [], version: 1, changedBy: "ada", changedAt: 1 });
   // 120 ms of mono silence encoded with the same Ogg/Opus muxer used by the recorder.
   const bytes = Buffer.from("T2dnUwACAAAAAAAAAADoUpjmAAAAADbUWz8BE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAOhSmOYBAAAArdm46gE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAwAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABLgXAAAAAAAA6FKY5gIAAADNDswsBwMDAwMDAwP4//74//74//74//74//74//74//4=", "base64");
-  const audio = { bytes, mediaType: "audio/ogg" as const, durationMs: 120 };
+  const audio = { bytes, mediaType: "audio/ogg" as const, durationMs: 120, authorize: async () => {} };
   const job = { ...context, taskId: "recording-speech" };
   await assert.rejects(service.transcribe({ use, audio }, context), /PCM/);
   await assert.rejects(calls.recording({ use, audio }, job, 10, () => {}), /PCM/);
   await assert.rejects(service.transcribe({ use, audio: { ...audio, bytes: bytes.subarray(8) } }, job), /Opus/);
+  assert.deepEqual(await asked(model), []);
+  let entered!: () => void, release!: () => void;
+  const reviewing = new Promise<void>(resolve => { entered = resolve; });
+  const changed = new Promise<void>(resolve => { release = resolve; });
+  const revoked = service.transcribe({ use, audio: { ...audio, authorize: async () => {
+    entered();
+    await changed;
+    throw new WorkspaceError("forbidden", "Recording access was removed.");
+  } } }, job);
+  await reviewing;
+  assert.deepEqual(await asked(model), []);
+  release();
+  await assert.rejects(revoked, /Recording access was removed/);
   assert.deepEqual(await asked(model), []);
   const answer = await service.transcribe({ use, audio }, job);
   assert.deepEqual(answer, { text: "A short meeting.", language: "en", seconds: 0.12, segments: [{ start: 0.01, end: 0.08, text: "A short meeting." }] });

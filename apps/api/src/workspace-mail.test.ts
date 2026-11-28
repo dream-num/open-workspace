@@ -147,7 +147,7 @@ test(database + ": racing anonymous booking pages commit one real meeting, priva
     return (await ok<{ publicId: string }>("calendar.appointment.publish", { calendar, id, expectedVersion: 1 }, hedy)).publicId;
   };
   const pages = [await makePage(540, "Office hours"), await makePage(555, "Conversation")];
-  const requests = ["09:00", "09:15"].map((at, i) => ({ requestId: randomUUID(), start: `${date}T${at}:00Z`, name: `Guest ${i}`, email: `guest${i}@example.test` }));
+  const requests = ["09:00", "09:15"].map((at, i) => ({ requestId: randomUUID(), expectedVersion: 2, start: `${date}T${at}:00Z`, name: `Guest ${i}`, email: `guest${i}@example.test` }));
   const reserve = (page: string, input: object) => call("POST", `/workspace-api/bookings/${page}`, input);
   assert.equal((await reserve(pages[0], requests[0])).status, 503);
   await verify("acme.test", 1000);

@@ -81,7 +81,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
   const receipt = (b: GuestAppointmentRecord): GuestBookingReceipt => ({ title: b.title, timeZone: b.timeZone, start: b.start, end: b.end });
   const digest = (token: string) => createHash("sha256").update(token).digest("hex");
   function replay(b: GuestAppointmentRecord, input: GuestBookingInput) {
-    if (b.start !== input.start || b.email !== input.email || b.name !== input.name || b.cancelled) {
+    if (b.scheduleVersion !== input.expectedVersion || b.start !== input.start || b.email !== input.email || b.name !== input.name || b.cancelled) {
       throw new WorkspaceError("conflict", "This request already belongs to a different or cancelled appointment.");
     }
     return receipt(b);
@@ -104,6 +104,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
         const previous = await store.guestRequest(publicId, input.requestId);
         if (previous) return replay(previous, input);
         const { schedule, role } = await active(store, publicId);
+        if (schedule.version !== input.expectedVersion) throw new WorkspaceError("conflict", "This booking page changed. Review the current appointment before booking.");
         const date = dateOf(time.toLocal(input.start, schedule.timeZone));
         const slots = await available(store, schedule, date, schedule.timeZone, requestId);
         const slot = slots.find(candidate => candidate.start === input.start);
@@ -114,7 +115,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
         const meeting = await meet.reserve(context, { title: schedule.title, start: firstAt, end: lastAt, timeZone: schedule.timeZone });
         const event = randomUUID(), secret = randomBytes(32).toString("base64url");
         const booking: GuestAppointmentRecord = { ...slot, publicId, id: randomUUID(), event, meeting: meeting.id, meetingCode: meeting.code, cancelled: false,
-          manageHash: digest(secret), workspace: schedule.workspace, calendar: schedule.calendar, schedule: schedule.id, timeZone: schedule.timeZone,
+          manageHash: digest(secret), workspace: schedule.workspace, calendar: schedule.calendar, schedule: schedule.id, scheduleVersion: schedule.version, timeZone: schedule.timeZone,
           bufferMinutes: schedule.bufferMinutes, title: schedule.title, requestId: input.requestId, name: input.name, email: input.email };
         const join = new URL(`/#/meet/${meeting.code}`, origin).href;
         await store.putEvent({ id: event, workspace: schedule.workspace, calendar: schedule.calendar, series: { uid: event, time: { kind: "instant", ...slot } },
@@ -158,7 +159,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
       const { schedule } = await active(repository, publicId);
       if (!await isOn(schedule.workspace)) throw missing();
       const slots = await available(repository, schedule, date, viewerZone, requestId);
-      return { title: schedule.title, ...(schedule.description && { description: schedule.description }), timeZone: schedule.timeZone,
+      return { version: schedule.version, title: schedule.title, ...(schedule.description && { description: schedule.description }), timeZone: schedule.timeZone,
         durationMinutes: schedule.durationMinutes, viewerTimeZone: viewerZone, date, slots };
     },
   };

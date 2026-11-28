@@ -37,7 +37,7 @@ export function calendarRepositoryContract(name: string, make: () => CalendarRep
     assert.deepEqual(await store.publishedSchedule("public-one"), published);
     assert.equal(await store.appointmentSchedule("other", page.id), undefined);
     assert.deepEqual(await store.appointmentSchedules(page.workspace, page.calendar), [published]);
-    const booking: GuestAppointmentRecord = { workspace: "default", calendar: calendar.id, schedule: page.id, id: "booking-one", requestId: "request-one",
+    const booking: GuestAppointmentRecord = { workspace: "default", calendar: calendar.id, schedule: page.id, scheduleVersion: published.version, id: "booking-one", requestId: "request-one",
       publicId: published.publicId, manageHash: "digest-one", start: "2026-12-01T09:00:00Z", end: "2026-12-01T09:30:00Z",
       title: page.title, timeZone: "UTC", name: "Example guest", email: "guest@example.test", bufferMinutes: 5,
       event: "calendar-event", meeting: "held-meeting", meetingCode: "abc-defg-hij", cancelled: false };

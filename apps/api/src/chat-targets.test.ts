@@ -4,7 +4,6 @@ import { createHmac } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { toolName } from "@open-workspace/core/capability";
-import type { ForwardPreview, ForwardReceipt } from "@open-workspace/chat-contracts";
 import { chatTargetCapabilities as ops, chatTargetEvents, type AdministeredTarget, type TargetSent } from "@open-workspace/core/chat-platform-targets";
 import { chatPlatformCapabilities as installations } from "@open-workspace/core/chat-platform-installations";
 import { webhookAbilities, type Recipient } from "@open-workspace/core/recipient";
@@ -17,6 +16,9 @@ import type { GuardedOutsideTransport } from "@open-workspace/server-core/outsid
 import { installed } from "./modules.ts";
 import { createLogger } from "./logs.ts";
 import { accountsServer, type Headers } from "./testing.ts";
+
+interface ForwardPreview { preview: string; destinations: { refusal?: string; text: string; files: { id: string; url?: string; mode: string; allCanOpen: boolean }[] }[] }
+interface ForwardReceipt { deliveries: { state: string; task?: string; message?: string }[] }
 
 /*
  * BAT-04 and BRG-001 to BRG-006 through HTTP and MCP on both databases, with a stand-in for each platform's webhook

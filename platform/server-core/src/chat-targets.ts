@@ -98,4 +98,4 @@ export interface ChatForwardDispatch {
   /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
   resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string } | undefined>;
 }
-export const CHAT_FORWARD_DISPATCH = token<ChatForwardDispatch>("workspace.chat-forward-dispatch");
+export const CHAT_FORWARD_DISPATCH = token<ChatForwardDispatch>("workspace.chat-forward-dispatch", "revalidate a reviewed outside forward before delivering it");

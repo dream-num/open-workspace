@@ -29,7 +29,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Localization starts first: the organization module reads people's time zones from it (PE1).
   // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
   // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
-  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "sites", "copilot", "agui", "a2a"]);
+  expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "transcription", "sites", "copilot", "agui", "a2a"]);
   // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
   // only where pages can be drawn.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
@@ -158,7 +158,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Recordings (R5): what a call's people see of one, and each recording's own reading, export, sharing and deleting.
     // Starting one is listed once a recorder is configured, which this workspace has not.
     "recording_call_get", "recording_recording_stop", "recording_recording_get", "recording_recording_list", "recording_recording_export",
-    "recording_recording_share", "recording_recording_delete", "models_voice_get", "models_voice_set", "models_speech_get",
+    "recording_recording_share", "recording_recording_delete", "transcription_transcript_get", "transcription_transcript_find", "models_voice_get", "models_voice_set", "models_speech_get",
     // A person's own model (A2); the fixture's document summaries ask the model inside the call, with no availability of their own.
     "models_personal_get", "models_personal_set", "modelsfixture_document_summarize",
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
@@ -196,12 +196,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
+      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
   // The modules whose place is made and which are not built yet are listed as such.
   expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["contacts", "transcription", "minutes"]));
+    .toEqual(expect.arrayContaining(["contacts", "minutes"]));
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: [] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

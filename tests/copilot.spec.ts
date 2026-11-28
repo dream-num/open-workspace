@@ -4,7 +4,7 @@ import { synthesizedMicrophone } from "./support/microphone";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
 import { SPEECH_KEY, startSpeechStub } from "./support/speech-stub.mjs";
 import { turnOff, turnOnWithDefaults } from "./support/features";
-import { SERVER, startEmpty, tool } from "./support/workspace";
+import { SERVER, saved, startEmpty, tool } from "./support/workspace";
 
 /*
  * Copilot in the page (C1): the button in every header opens the panel on the right, as Gemini's side panel does; the
@@ -163,6 +163,82 @@ test("from an app without a context provider the panel says Copilot does not see
   await expect(panel(page)).toHaveCount(0);
 });
 
+for (const [action, label] of [["explainSelection", "Explain the selected cells"], ["summarizeSheet", "Summarize this sheet"]] as const) {
+  test(`the Sheets shortcut ${action} reads only the chosen cells or tab and cannot edit`, async ({ page, request }) => {
+    const selected = "Selected sales";
+    const neighbor = "Unselected city";
+    const otherTab = "Private forecasts";
+    const file = await tool(request, "office_document_create", { kind: "sheet", name: "Quarterly sales", rows: [[selected, neighbor]] });
+    await tool(request, "office_sheet_write", { id: file.id, sheet: otherTab, cell: "A1", rows: [["Other worksheet value"]] });
+    const sheets = (await tool(request, "office_sheet_read", { id: file.id })).sheets;
+    const sheet = sheets[0].name;
+    expect(sheets.map((item: { name: string }) => item.name)).toContain(otherTab);
+    await page.goto(`/#/file/${file.id}`);
+    const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+    await expect(grid).toBeVisible();
+    await grid.click({ position: { x: 76, y: 35 } });
+    const resolved = page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok());
+    const side = await openPanel(page);
+    const { selection } = await (await resolved).json();
+    expect(selection.sheet).toBe(sheet);
+    expect(selection.range).toMatch(/^A1(:A1)?$/);
+    const read = { id: file.id, sheet, ...(action === "explainSelection" && { range: selection.range }) };
+    const answer = "The selected sales figure is explained.";
+    await script([
+      { toolCalls: [{ name: "office_sheet_read", arguments: { ...read, sheet: "Another" } }] },
+      { toolCalls: [{ name: "office_sheet_read", arguments: { ...read, includeSheets: true } }] },
+      { toolCalls: [{ name: "office_sheet_read", arguments: { ...read, range: "A1:Z20" } }] },
+      { toolCalls: [{ name: "office_sheet_write", arguments: { id: file.id, cell: "A1", rows: [["Changed"]] } }] },
+      { toolCalls: [{ name: "office_sheet_read", arguments: read }] },
+      { text: answer },
+    ]);
+    await side.getByRole("listitem").filter({ hasText: label }).click();
+    await expect(side.locator(".cp-text")).toHaveText(answer);
+    const exchanges: { tools: string[]; messages: { role: string; content: string }[] }[] =
+      (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()).filter((entry: { messages?: unknown[] }) => entry.messages);
+    expect(exchanges[0].tools).toEqual(["office_sheet_read"]);
+    const replies = exchanges.at(-1)!.messages.filter(message => message.role === "tool");
+    expect(replies.filter(reply => reply.content.includes("only its selected worksheet"))).toHaveLength(3);
+    const model = JSON.stringify(exchanges);
+    expect(model).toContain(selected);
+    expect(model).not.toContain(otherTab);
+    expect(model).not.toContain("Other worksheet value");
+    if (action === "explainSelection") expect(model).not.toContain(neighbor);
+    else expect(model).toContain(neighbor);
+    expect((await ok(request)("office.sheet.read", { id: file.id, sheet, range: "A1", includeSheets: false }))).toMatchObject({ sheets: [], values: [[selected]] });
+    const missing = await capability(request, "office.sheet.read", { id: file.id, sheet: "Removed worksheet", includeSheets: false });
+    expect(missing.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(missing.body)).not.toContain(otherTab);
+  });
+}
+
+test("a Sheets shortcut cannot follow a worksheet name to another tab", async ({ page, request }) => {
+  const id = await budget(request, page);
+  const grid = page.locator('.univer-host canvas[id^="univer-sheet-main-canvas_"]');
+  await grid.click({ position: { x: 76, y: 35 } });
+  const captured = page.waitForResponse(response => response.url().endsWith("/capabilities/copilot.context.resolve") && response.ok());
+  const side = await openPanel(page);
+  const { selection } = await (await captured).json();
+  expect(selection.sheetId).toBeTruthy();
+  const replacement = "Never send the replacement tab";
+  await script([
+    { toolCalls: [{ name: "office_sheet_read", arguments: { id, sheet: selection.sheet, range: selection.range } }] },
+    { text: "The original selection is no longer available." },
+  ]);
+  // The native surface has already been captured. Rename its worksheet and create a different one with that name.
+  await page.route("**/capabilities/copilot.run.start", async route => {
+    await ok(request)("office.sheet.reshape", { id, change: "rename_sheet", sheet: selection.sheet, name: "Original worksheet" });
+    await ok(request)("office.sheet.write", { id, sheet: selection.sheet, cell: "A1", rows: [[replacement]] });
+    await route.continue();
+  }, { times: 1 });
+  await side.getByRole("listitem").filter({ hasText: "Explain the selected cells" }).click();
+  await expect(side.locator(".cp-text")).toHaveText("The original selection is no longer available.");
+  const exchanges = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+  expect(JSON.stringify(exchanges)).toContain("selected worksheet changed");
+  expect(JSON.stringify(exchanges)).not.toContain(replacement);
+  expect((await tool(request, "office_sheet_read", { id, sheet: selection.sheet, range: "A1" })).values).toEqual([[replacement]]);
+});
+
 test("in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09)", async ({ page, request }) => {
   const id = await budget(request, page);
   const side = await openPanel(page);
@@ -179,6 +255,166 @@ test("in a sheet Copilot sees the file and the selection, and its reads and writ
   await expect(side.locator(".cp-text strong")).toHaveText("total");
   await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
   expect((await tool(request, "office_sheet_read", { id, range: "A4:B4" })).values).toEqual([["Total", 1300]]);
+});
+
+for (const kind of ["doc", "smartdoc", "slide"] as const) {
+  test(`the assistant reads the open ${kind} on demand before answering (COP-03, COP-09)`, async ({ page, request }) => {
+    const name = "Launch plan";
+    const original = "The pilot opens on October 17 in Turin.";
+    const result = "Turin pilot starts October 17.";
+    const file = await tool(request, "office_document_create", { kind, name, ...(kind === "slide" ? {} : { text: original }) });
+    if (kind === "slide") await tool(request, "office_slide_add", { id: file.id, slides: [{ title: name, body: original }] });
+    await page.goto(`/#/file/${file.id}`);
+    const side = await openPanel(page);
+    await expect(side.getByRole("status").filter({ hasText: name })).toHaveAttribute("data-sight", "content");
+    const read = kind === "slide" ? "office_slide_read" : "office_doc_read";
+    await script([
+      { toolCalls: [{ name: read, arguments: { id: file.id } }] },
+      ...(kind === "doc" ? [{ toolCalls: [{ name: "office_doc_write", arguments: { id: file.id, text: result } }] }] : []),
+      { text: result },
+    ]);
+    await composer(page).fill(kind === "doc" ? "Read the plan and append a one-sentence summary." : "Summarize the open file.");
+    await composer(page).press("Enter");
+    await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+    await expect(side.locator(".cp-text")).toHaveText(result);
+    const requests: { messages: { role: string; content: string }[] }[] =
+      await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+    const first = requests.find(entry => entry.messages?.some(message => message.role === "user"))!;
+    const context = first.messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+    expect(JSON.parse(context)).toMatchObject({ provider: `office.${kind}`, readOnDemand: [{ tool: read, input: { id: file.id } }] });
+    expect(JSON.stringify(first.messages)).not.toContain(original);
+    expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(original)))).toBe(true);
+    if (kind === "doc") expect(await ok(request)("office.doc.read", { id: file.id })).toContain(original + "\n" + result);
+  });
+}
+
+async function selectOpeningPassage(page: Page, request: APIRequestContext, selected: string, privateLine: string) {
+  const original = selected + "\n" + privateLine;
+  const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Pilot plan", text: original });
+  await page.goto(`/#/file/${id}`);
+  await saved(page);
+  await page.locator(".univer-host canvas:visible").last().click({ position: { x: 550, y: 100 } });
+  for (let i = 0; i < original.length; i++) await page.keyboard.press("ArrowLeft");
+  for (let i = 0; i < selected.length; i++) await page.keyboard.press("Shift+ArrowRight");
+  const unit = await request.post(`${SERVER}/workspace-api/files/${id}/unit`, { data: {} });
+  expect(unit.status()).toBe(200);
+  const range = { start: 0, end: selected.length, revision: (await unit.json()).revision };
+  return { id, range, original };
+}
+
+test("the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09)", async ({ page, request }) => {
+  const selected = "The pilot opens Friday.";
+  const privateLine = "Internal budget is 9317.";
+  const { id, range, original } = await selectOpeningPassage(page, request, selected, privateLine);
+  const side = await openPanel(page);
+  await script([{ toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] }, { text: "Friday launch." }]);
+  await composer(page).fill("Summarize my selected passage.");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-turn")).toHaveAttribute("data-state", "done");
+  await expect(side.locator(".cp-text")).toHaveText("Friday launch.");
+  const requests: { messages: { role: string; content: string }[] }[] =
+    await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json();
+  const messages = requests.find(entry => entry.messages?.some(message => message.role === "user"))!.messages;
+  const context = messages.find(message => message.content?.includes("<context>"))!.content.split("<context>")[1].split("</context>")[0];
+  expect(JSON.parse(context)).toMatchObject({ provider: "office.doc", readOnDemand: [{ tool: "office_doc_read", input: { id, range } }] });
+  expect(JSON.stringify(messages)).not.toContain(selected);
+  expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(selected)))).toBe(true);
+  expect(JSON.stringify(requests)).not.toContain(privateLine);
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+});
+
+test("a Docs author drafts new prose in the panel and chooses to insert it into a blank document (COP-03, COP-09)", async ({ page, request }) => {
+  const { id } = await tool(request, "office_document_create", { kind: "doc", name: "Invitation" });
+  await page.goto(`/#/file/${id}`);
+  await saved(page);
+  const side = await openPanel(page);
+  const draft = "Join us Friday for the studio opening.";
+  await script([{ text: draft }]);
+  await composer(page).fill("Draft a one-sentence invitation for our Friday studio opening.");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-text")).toHaveText(draft);
+  expect(await ok(request)("office.doc.read", { id })).toContain("is empty");
+  await script([{ toolCalls: [{ name: "office_doc_write", arguments: { id, text: draft } }] }, { text: "Inserted." }]);
+  await composer(page).fill("Insert the invitation I just reviewed.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.doc.write")).toContainText("Done");
+  await expect(side.locator(".cp-text").last()).toHaveText("Inserted.");
+  await page.reload();
+  await saved(page);
+  expect(await ok(request)("office.doc.read", { id })).toBe(draft);
+});
+
+test("a Docs author reviews a suggested rewrite and asks to apply only that passage (COP-03, COP-09)", async ({ page, request }) => {
+  const selected = "We would like to invite all staff.";
+  const revised = "All staff are invited.";
+  const privateLine = "Private venue budget is 9393.";
+  const { id, range, original } = await selectOpeningPassage(page, request, selected, privateLine);
+  const side = await openPanel(page);
+  await script([{ toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] }, { text: revised }]);
+  await composer(page).fill("Suggest a shorter version of the selected passage.");
+  await composer(page).press("Enter");
+  await expect(side.locator(".cp-text")).toHaveText(revised);
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+  await script([{ toolCalls: [{ name: "office_doc_write", arguments: { id, range, text: revised, mode: "selection" } }] }, { text: "Applied." }]);
+  await composer(page).fill("Apply this wording to the selected passage.");
+  await composer(page).press("Enter");
+  await expect(step(page, "office.doc.write")).toContainText("Done");
+  await expect(side.locator(".cp-text").last()).toHaveText("Applied.");
+  expect(await ok(request)("office.doc.read", { id })).toBe(revised + "\n" + privateLine);
+  const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).text();
+  expect(requests).not.toContain(privateLine);
+});
+
+test("the Docs rewrite shortcut refuses broader model requests and applies the reviewed words only on a click", async ({ page, request }) => {
+  const selected = "The team will meet on Friday.";
+  const revised = "We meet Friday.";
+  const privateLine = "Personal budget: 47823.";
+  const { id, range, original } = await selectOpeningPassage(page, request, selected, privateLine);
+  const side = await openPanel(page);
+  const shortcut = side.getByRole("listitem").filter({ hasText: "Suggest a clearer version" });
+  await expect(shortcut).toBeVisible();
+  await script([
+    { toolCalls: [{ name: "office_doc_read", arguments: { id } }] },
+    { toolCalls: [{ name: "office_doc_read", arguments: { id, range: { ...range, start: 1 } } }] },
+    { toolCalls: [{ name: "office_doc_write", arguments: { id, mode: "replace", text: "Discard the rest" } }] },
+    { toolCalls: [{ name: "office_doc_read", arguments: { id, range } }] },
+    { text: revised },
+  ]);
+  await shortcut.click();
+  await expect(side.locator(".cp-text")).toHaveText(revised);
+  expect(await ok(request)("office.doc.read", { id })).toBe(original);
+  const turns: { tools: string[]; messages: { role: string; content: string }[] }[] =
+    (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()).filter((entry: { messages?: unknown[] }) => entry.messages);
+  expect(turns[0].tools).toEqual(["office_doc_read"]);
+  expect(turns[0].messages.some(message => message.content?.includes(selected))).toBe(false);
+  const replies = turns.at(-1)!.messages.filter(message => message.role === "tool");
+  expect(replies.filter(reply => reply.content.includes("Only the selected document passage"))).toHaveLength(2);
+  expect(replies.some(reply => reply.content.includes(selected))).toBe(true);
+  expect(JSON.stringify(turns)).not.toContain(privateLine);
+  const write = page.waitForRequest(req => req.url().endsWith("/workspace-api/capabilities/office.doc.write") && req.method() === "POST");
+  await side.getByRole("button", { name: "Replace selected passage" }).click();
+  expect((await write).postDataJSON()).toEqual({ id, range, mode: "selection", text: revised });
+  await expect(side.getByRole("status").filter({ hasText: "Selected passage replaced." })).toBeVisible();
+  expect(await ok(request)("office.doc.read", { id })).toBe(revised + "\n" + privateLine);
+});
+
+test("an older Docs suggestion cannot replace the newer document and the selection shortcut needs a saved passage", async ({ page, request }) => {
+  const { id } = await selectOpeningPassage(page, request, "Original opening.", "Private note.");
+  const side = await openPanel(page);
+  await script([{ text: "Proposed opening." }]);
+  await side.getByRole("listitem").filter({ hasText: "Suggest a clearer version" }).click();
+  await expect(side.locator(".cp-text")).toHaveText("Proposed opening.");
+  await ok(request)("office.doc.write", { id, text: "Another editor's sentence.", mode: "replace" });
+  await side.getByRole("button", { name: "Replace selected passage" }).click();
+  await expect(side.getByRole("status").filter({ hasText: /selection changed|passage could not be changed/i })).toBeVisible();
+  expect(await ok(request)("office.doc.read", { id })).toBe("Another editor's sentence.");
+  const invalid = { prompt: "Summarize", docAction: "summarizePassage" };
+  expect((await capability(request, "copilot.run.start", invalid)).status).toBe(403);
+  const answer = await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
+    headers: { accept: "application/json, text/event-stream" },
+    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "copilot_run_start", arguments: invalid } },
+  });
+  expect((await answer.json()).result.isError).toBe(true);
 });
 
 test("a call that leaves the workspace waits for Allow; moving to another app keeps the task on its sheet; Stop ends a run (SAT-02)", async ({ page, request }) => {

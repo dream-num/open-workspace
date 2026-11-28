@@ -1,5 +1,8 @@
 # Copilot: implementation plan
 
+Docs and Smart Docs offer a read-only summary or rewrite proposal for an acknowledged selection. The server gives the chosen model only that passage read. The author can replace the matching saved selection with the reviewed plain text; a changed selection or revision requires a fresh proposal.
+
+
 How the steps of [README.md](README.md) are carried out, by the design in [DESIGN.md](DESIGN.md). A step is taken on as the [repository guide](../../AGENTS.md#several-agents-at-once) says: claim it, one branch, one working tree, and leave this plan true.
 
 ## C1.1: Contracts and profiles
@@ -204,3 +207,5 @@ The policy provider supplies the deciding rule and level for the registry. Runs 
 For an outside app reading or changing its person's existing agent, Copilot looks up the stored agent id before admission. The same lookup covers status and stopping or resuming that agent. An item for one agent cannot authorize stopping every agent in the organization.
 
 - [x] Check a delegated profile change on the stored agent and verify the rename without an audience grant (WAT-26).
+
+The two Sheets reading shortcuts limit the configured model to the active tab or selected A1 range. Workbook inventory and write tools stay outside these calls.

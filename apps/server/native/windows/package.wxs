@@ -22,9 +22,11 @@
     </Directory>
     <Feature Id="Server" Title="Open Workspace Server" Level="1"><ComponentRef Id="Bootstrap" /></Feature>
     <CustomAction Id="ConfigureService" FileKey="Node" ExeCommand="&quot;[#Service]&quot; install" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="PruneReleases" FileKey="Node" ExeCommand="&quot;[#Service]&quot; commit" Execute="commit" Impersonate="no" Return="ignore" />
     <CustomAction Id="RemoveService" FileKey="Node" ExeCommand="&quot;[#Service]&quot; remove" Execute="deferred" Impersonate="no" Return="check" />
     <InstallExecuteSequence>
       <Custom Action="ConfigureService" After="InstallFiles">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="PruneReleases" After="ConfigureService">NOT REMOVE~="ALL"</Custom>
       <Custom Action="RemoveService" Before="RemoveFiles">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
   </Product>

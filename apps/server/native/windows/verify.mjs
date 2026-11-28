@@ -22,7 +22,7 @@ function run(binary, args, options = {}) {
   return answer.stdout.trim();
 }
 const powershell = script => run(ps, ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop';" + script]);
-const probe = () => powershell("Get-CimInstance Win32_Service -Filter \"Name='OpenWorkspace'\" | Select-Object StartName,PathName,ProcessId,State | ConvertTo-Json -Compress");
+const probe = () => powershell("Get-CimInstance Win32_Service -Filter \"Name='OpenWorkspace'\" | Select-Object StartName,PathName,ProcessId,State,StartMode | ConvertTo-Json -Compress");
 const query = () => JSON.parse(probe());
 const cli = (args, input) => run(join(app, "node.exe"), [join(app, "service.mjs"), "run", ...args], {
   env: { ...process.env, WORKSPACE_SERVER: "http://localhost:3010", XDG_CONFIG_HOME: join(work, "profile") }, input,
@@ -93,17 +93,37 @@ try {
     try { assert.equal(await running(), original); break; } catch (error) { if (attempt === 30) throw error; await wait(500); }
   }
   await retained();
+  const offline = mode => {
+    const state = query();
+    assert.equal(state.State, "Stopped");
+    assert.equal(state.StartMode, mode);
+    return state.PathName;
+  };
+  const restart = async () => {
+    powershell("Set-Service OpenWorkspace -StartupType Manual; Start-Service OpenWorkspace");
+    for (let attempt = 0; ; attempt++) {
+      try { return await running(); } catch (error) { if (attempt === 30) throw error; await wait(500); }
+    }
+  };
+  powershell("Stop-Service OpenWorkspace; Set-Service OpenWorkspace -StartupType Disabled");
   const good = await packWindows(stage, output, version, "2");
   await msi("/i", good);
-  const upgraded = await running();
-  assert.notEqual(upgraded, original);
-  await retained();
+  const approvedPath = offline("Disabled");
   await writeFile(join(stage, "runtime/node_modules/@open-workspace/server/bin/open-workspace.mjs"), "process.exit(19);\n");
   const broken = await packWindows(stage, output, version, "3");
   await msi("/i", broken, false);
+  assert.equal(offline("Disabled"), approvedPath);
+  const upgraded = await restart();
+  assert.notEqual(upgraded, original);
+  await retained();
+  await msi("/i", broken, false);
   assert.equal(await running(), upgraded);
   await retained();
+  powershell("Stop-Service OpenWorkspace");
   await msi("/fa", good);
+  offline("Manual");
+  await restart();
+  assert.equal((await readdir(join(app, "Releases"))).filter(name => name.startsWith("release-")).length, 2);
   await retained();
   await msi("/x", good);
   assert.equal(probe(), "");

@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -29,12 +29,27 @@ function definition(dir) {
     "<workingdirectory>" + xmlText(data) + "</workingdirectory><logpath>" + xmlText(logs) +
     "</logpath><log mode=\"roll\"/><stoptimeout>20sec</stoptimeout></service>\n";
 }
+const releaseName = /^release-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+async function ownedRelease(dir) {
+  if (!samePath(dirname(dir), releases) || !releaseName.test(dir.slice(dirname(dir).length + 1))) return false;
+  try {
+    return samePath(await realpath(dir), dir) && await readFile(join(dir, "OpenWorkspaceService.xml"), "utf8") === definition(dir);
+  } catch (error) { if (error.code === "ENOENT") return false; throw error; }
+}
+async function prune(keep) {
+  const folder = await lstat(releases).catch(error => { if (error.code !== "ENOENT") throw error; });
+  if (!folder) return;
+  if (!folder.isDirectory() || !samePath(await realpath(releases), releases)) throw new Error("The release directory is redirected.");
+  for (const entry of await readdir(releases, { withFileTypes: true })) {
+    const dir = join(releases, entry.name);
+    if (entry.isDirectory() && !keep.some(value => samePath(value, dir)) && await ownedRelease(dir)) await rm(dir, { recursive: true });
+  }
+  if (!keep.length) await rmdir(releases).catch(error => { if (error.code !== "ENOTEMPTY") throw error; });
+}
 async function owned(state) {
   if (!state) return undefined;
   const path = state.PathName.replace(/^"([^"]+)"$/u, "$1"), dir = dirname(path);
-  if (!samePath(dirname(dir), releases) || !/^release-[0-9a-f-]{36}$/iu.test(dir.slice(dirname(dir).length + 1)) ||
-      !samePath(path, executable(dir)) || state.StartName.toLowerCase() !== account.toLowerCase() ||
-      !samePath(await realpath(dir), dir) || await readFile(join(dir, "OpenWorkspaceService.xml"), "utf8") !== definition(dir)) {
+  if (!samePath(path, executable(dir)) || state.StartName.toLowerCase() !== account.toLowerCase() || !await ownedRelease(dir)) {
     throw new Error("A different service or a changed definition owns the OpenWorkspace name.");
   }
   return dir;
@@ -98,6 +113,7 @@ function protectData() {
 
 async function install() {
   const before = service(), old = await owned(before);
+  if (before && !["Stopped", "Running"].includes(before.State)) throw new Error("Wait for the current service transition before installing.");
   await mkdir(releases, { recursive: true });
   if (!samePath(await realpath(releases), releases)) throw new Error("The package release directory is redirected.");
   const dir = join(releases, "release-" + randomUUID());
@@ -107,6 +123,7 @@ async function install() {
     run("tar.exe", ["-xf", join(app, "application.tar"), "-C", dir]);
     await copyFile(process.execPath, join(dir, "bin/node.exe"));
     await writeFile(join(dir, "OpenWorkspaceService.xml"), definition(dir), { flag: "wx" });
+    await writeFile(join(dir, "previous.json"), JSON.stringify(old ?? null), { flag: "wx" });
     if (old) {
       stop(); oldStopped = true;
       sc("config", name, "binPath=", '"' + executable(dir) + '"');
@@ -118,6 +135,7 @@ async function install() {
     protectData();
     if (before?.StartMode === "Disabled") sc("config", name, "start=", "demand");
     await start(dir);
+    if (before?.State === "Stopped") stop();
   } catch (error) {
     if (switched) {
       stop();
@@ -137,11 +155,13 @@ if (action === "install") await install();
 else if (action === "remove") {
   const current = await owned(service());
   if (current) { stop(); sc("delete", name); }
-  const folder = await lstat(releases).catch(error => { if (error.code !== "ENOENT") throw error; });
-  if (folder) {
-    if (!folder.isDirectory() || !samePath(await realpath(releases), releases)) throw new Error("The release directory is redirected.");
-    await rm(releases, { recursive: true });
-  }
+  await prune([]);
+} else if (action === "commit") {
+  // MSI schedules this cleanup only once its installation transaction is being committed.
+  const current = await owned(service());
+  if (!current) throw new Error("The package has no registered release.");
+  const previous = JSON.parse(await readFile(join(current, "previous.json"), "utf8"));
+  await prune(previous ? [current, previous] : [current]);
 } else if (action === "run") {
   const dir = await owned(service());
   if (!dir) throw new Error("The Windows service is not installed.");
@@ -149,4 +169,4 @@ else if (action === "remove") {
   const result = spawnSync(join(dir, "bin/node.exe"), [cli(dir), ...args], { stdio: "inherit" });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
-} else throw new Error("Expected install, remove or run.");
+} else throw new Error("Expected install, commit, remove or run.");

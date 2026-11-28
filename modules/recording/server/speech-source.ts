@@ -1,0 +1,71 @@
+import { createHash } from "node:crypto";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ArtifactPermissions, RecordedMicrophone, RecordingSpeechSource } from "@open-workspace/server-core/call-permissions";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
+import type { RecordingRecord, RecordingRepository } from "./repository.ts";
+
+const missing = () => new WorkspaceError("not_found", "This recording is not available.");
+// The whole-file transcription endpoint accepts at most 25 MB. Larger inputs require chunking before admission.
+const FILE_LIMIT = 25_000_000;
+
+function microphones(recording: RecordingRecord): RecordedMicrophone[] {
+  if (recording.state !== "ready") throw new WorkspaceError("conflict", "Finish recording before transcribing its complete microphone tracks.");
+  const microphones: RecordedMicrophone[] = [];
+  for (const track of recording.tracks) {
+    if (track.source !== "microphone" || track.kind !== "audio") continue;
+    const object = recording.objects.find(item => item.name === track.object && item.track === track.id);
+    // Silence before this track starts or after it stops is outside its object. A gap inside concatenated audio is not.
+    const [first] = track.segments;
+    const continuous = track.segments.every((segment, index, all) => segment.state === "valid" && segment.endMs > segment.startMs &&
+      (index === 0 || segment.startMs === all[index - 1].endMs));
+    if (!object || object.mediaType !== "audio/ogg" || !track.endpoint || !first || !continuous ||
+        object.durationMs <= 0 || !Number.isSafeInteger(object.durationMs) || object.size <= 0 || object.size > FILE_LIMIT) {
+      throw new WorkspaceError("unsupported", "This microphone needs a complete, continuous Ogg track of at most 25 MB to bind words to the recording timeline.");
+    }
+    microphones.push({ track: track.id, endpoint: track.endpoint, object: object.name, offsetMs: first.startMs, durationMs: object.durationMs });
+  }
+  if (!microphones.length) throw new WorkspaceError("unsupported", "This recording contains no microphone audio.");
+  return microphones;
+}
+
+export function recordingSpeechSource(repository: RecordingRepository, permissions: ArtifactPermissions, blobs?: BlobStorage): RecordingSpeechSource {
+  async function load(context: ExecutionContext, id: string, revision?: number) {
+    const resource = { workspace: context.workspace, type: "recording.recording", id };
+    if (revision === undefined) await permissions.artifact(context, resource, "transcript.create");
+    else await permissions.job(context, resource, "transcript.create");
+    const record = await repository.get(context.workspace, id);
+    if (!record || record.deletedAt !== undefined) throw missing();
+    if (revision !== undefined && record.revision !== revision) throw new WorkspaceError("conflict", "The source recording changed. Request its current revision.");
+    return record;
+  }
+  return {
+    async describe(context, id) {
+      const record = await load(context, id);
+      return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record) };
+    },
+    async authorize(context, id, revision) { await load(context, id, revision); },
+    async read(context, id, revision, track, signal) {
+      const record = await load(context, id, revision);
+      const microphone = microphones(record).find(item => item.track === track);
+      const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
+      if (!object || !blobs) throw missing();
+      const source = await blobs.read(object.key);
+      const hash = createHash("sha256");
+      const parts: Buffer[] = [];
+      let length = 0;
+      try {
+        for await (const part of source) {
+          signal.throwIfAborted();
+          const bytes = Buffer.isBuffer(part) ? part : Buffer.from(part);
+          length += bytes.length;
+          if (length > object.size) break;
+          parts.push(bytes);
+          hash.update(bytes);
+        }
+      } finally { source.destroy(); }
+      if (length !== object.size || hash.digest("hex") !== object.sha256) throw new WorkspaceError("conflict", "The stored recording no longer matches its verified audio.");
+      return Buffer.concat(parts, length);
+    },
+  };
+}

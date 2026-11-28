@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
+import { test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { ArtifactPermissions } from "@open-workspace/server-core/call-permissions";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
+import { memoryRecordings, type RecordingRecord, type TrackRecord } from "./repository.ts";
+import { recordingSpeechSource } from "./speech-source.ts";
+
+const context: ExecutionContext = { workspace: "test", actor: { id: "member", kind: "person", name: "Member" }, scopes: ["read", "write"], channel: "http", requestId: "r" };
+async function fixture() {
+  const repository = memoryRecordings();
+  let permitted = true, opens = 0;
+  const stored = Buffer.from("verified audio");
+  let served = stored;
+  const protect = async () => { if (!permitted) throw new WorkspaceError("forbidden", "Source access was withdrawn."); };
+  const permissions = { artifact: protect, job: protect } as ArtifactPermissions;
+  const blobs = { async read() { opens++; return Readable.from([served]); } } as unknown as BlobStorage;
+  const source = recordingSpeechSource(repository, permissions, blobs);
+  const track: TrackRecord = { id: "mic", sourceTrack: "source", source: "microphone", kind: "audio", participant: "p", endpoint: "endpoint1",
+    user: { id: "member", name: "Member" }, mediaEpoch: 1, state: "ended", exitOperation: "x", offsetMs: 150, object: "mic.ogg",
+    segments: [{ index: 0, startMs: 180, endMs: 1180, state: "valid" }], gaps: [{ startMs: 150, endMs: 180 }] };
+  const record: RecordingRecord = { workspace: context.workspace, id: "rec", call: "call", origin: { type: "meet.meeting", id: "mt" }, mode: "tracks", state: "ready",
+    startedBy: { id: "member", name: "Member" }, operationId: "op", requestedAt: 1, revision: 5, updatedAt: 7, marks: [], gaps: [],
+    tracks: [track, { ...track, id: "screen", source: "screen-audio", endpoint: "other" }], objects: [{ track: track.id, name: "mic.ogg",
+      key: "private/audio", mediaType: "audio/ogg", size: stored.length, sha256: createHash("sha256").update(stored).digest("hex"), durationMs: 1000 }] };
+  await repository.add(record);
+  return { source, repository, track, record, stored, deny: () => { permitted = false; }, serve: (bytes: Buffer) => { served = bytes; }, opens: () => opens };
+}
+
+test("the speech source ties bytes and the first valid packet to one authorized microphone", async () => {
+  const f = await fixture();
+  const signal = AbortSignal.timeout(1000);
+  assert.deepEqual(await f.source.describe(context, "rec"), { recording: "rec", call: "call", revision: 5, microphones: [
+    { track: "mic", endpoint: "endpoint1", object: "mic.ogg", offsetMs: 180, durationMs: 1000 }] });
+  await assert.rejects(f.source.read(context, "rec", 4, "mic", signal), /source recording changed/i);
+  await assert.rejects(f.source.read(context, "rec", 5, "screen", signal), /not available/);
+  assert.equal(f.opens(), 0);
+  assert.deepEqual(await f.source.read(context, "rec", 5, "mic", signal), f.stored);
+  f.serve(Buffer.alloc(f.stored.length));
+  await assert.rejects(f.source.read(context, "rec", 5, "mic", signal), /verified audio/);
+  f.serve(Buffer.alloc(f.stored.length + 1));
+  await assert.rejects(f.source.read(context, "rec", 5, "mic", signal), /verified audio/);
+  f.deny();
+  await assert.rejects(f.source.authorize(context, "rec", 5), /withdrawn/);
+  await assert.rejects(f.source.read(context, "rec", 5, "mic", signal), /withdrawn/);
+  assert.equal(f.opens(), 3);
+});

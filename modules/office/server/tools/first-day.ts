@@ -7,6 +7,7 @@ import type { Capability, CapabilityRegistry } from "@open-workspace/server-core
 import { callerOf, type FirstDayFiles } from "@open-workspace/server-core/documents";
 import type { Setup } from "@open-workspace/server-core/setup";
 import type { Tasks } from "@open-workspace/server-core/tasks";
+import { checklistRows } from "./checklist-rows.ts";
 import { initialContent } from "./initial-content.ts";
 import { waitForTask } from "./queue.ts";
 
@@ -14,14 +15,6 @@ const guideText = [
   "# Getting started", "Your files are in My Drive. Open a document to edit it, or choose New to make another file.",
   "Open your Setup checklist sample in Sheets to see which setup steps were left for later. You can return to Setup in Admin to complete a step.",
 ].join("\n");
-
-function checklistRows({ steps }: SetupView) {
-  const titles = new Map(steps.map(step => [step.id, step.title]));
-  // A module title is text, even when it begins with the spreadsheet formula marker.
-  const literal = (value: string) => value.startsWith("=") ? `'${value}` : value;
-  return [["Setup step", "State", "Waiting for"], ...steps.filter(step => step.state === "todo" || step.state === "later").map(step =>
-    [literal(step.title), step.state, literal(step.waitingFor.flatMap(id => titles.has(id) ? [titles.get(id)!] : []).join(", "))])];
-}
 
 export function firstDayTools({ files, registry, tasks, license, setup }: { files: FirstDayFiles; registry: CapabilityRegistry; tasks: Tasks; license: string; setup(): Setup | undefined }): Capability[] {
   const { get, ensure } = firstDaySampleCapabilities;
@@ -50,7 +43,7 @@ export function firstDayTools({ files, registry, tasks, license, setup }: { file
       const guide = { id: randomUUID(), kind: "doc" as const, name: "Getting started (sample)" };
       const checklist = { id: randomUUID(), kind: "sheet" as const, name: "Setup checklist (sample)" };
       const guideContent = await initialContent(license, guide, { text: guideText });
-      const sheetContent = await initialContent(license, checklist, { rows });
+      const sheetContent = await initialContent(license, checklist, { firstDayChecklist: true, rows });
       const source = setup();
       if (!source) throw new WorkspaceError("unavailable", "The setup checklist is unavailable.");
       await files.publish(callerOf(context), { guide: { ...guide, ...guideContent }, checklist: { ...checklist, ...sheetContent } }, async () => {

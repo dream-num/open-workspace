@@ -173,7 +173,10 @@ jobs:
           # The project's own machines keep pnpm's store on disk between jobs; fetching and saving GitHub's copy took them
           # minutes. An empty string is false in an expression, so the test is written the other way round.
           cache: ${{ !(vars.OW_CI_LOCAL == 'true' || inputs.local) && 'pnpm' || '' }}
-      - run: pnpm install --frozen-lockfile
+      - name: Keep the local pnpm store between trusted runs
+        if: runner.environment == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
       - name: The machine the tests share
@@ -193,6 +196,8 @@ jobs:
         run: >-
           node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
+          # Unit files run in separate Node processes but load the same workspace and SDK modules.
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-node-compile-cache
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
           WORKSPACE_TEST_S3_BUCKET: workspace-contract
@@ -216,12 +221,16 @@ jobs:
           if [ "$CODE" != "true" ]; then exit 0; fi
           test "$STATIC" = success && test "$UNIT" = success
 
-  # Build the workspace and its cover render page once for every browser shard.
+  # Build the workspace and its cover render page in parallel. Each browser shard receives both outputs.
   e2e-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [dist, dist-render]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -230,19 +239,20 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm build:render
+      - if: matrix.directory == 'dist'
+        run: pnpm build
+      - if: matrix.directory == 'dist-render'
+        run: pnpm build:render
       - name: The optional service draws a spreadsheet with its own dependencies
+        if: matrix.directory == 'dist-render'
         run: |
           cd services/covers
           pnpm install --ignore-workspace --frozen-lockfile
           WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts
       - uses: actions/upload-artifact@v4
         with:
-          name: e2e-build
-          path: |
-            dist
-            dist-render
+          name: e2e-${{ matrix.directory }}
+          path: ${{ matrix.directory }}
           if-no-files-found: error
           retention-days: 1
 
@@ -282,7 +292,12 @@ jobs:
       - run: pnpm install --frozen-lockfile --prefer-offline
       - uses: actions/download-artifact@v4
         with:
-          name: e2e-build
+          name: e2e-dist
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-dist-render
+          path: dist-render
       - if: matrix.storage == 'local'
         # The PR matrix has only local storage. Nightly and manual runs have three shards per storage type.
         run: pnpm test:e2e --shard=${{ matrix.shard }}/${{ github.event_name == 'pull_request' && strategy.job-total || 3 }}

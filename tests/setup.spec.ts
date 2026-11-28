@@ -1,3 +1,4 @@
+import { row, side } from "./support/workspace";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -181,6 +182,30 @@ test("SUT-10: the first administrator creates the two samples without a model an
     await checklist.click();
     await expect(page).toHaveTitle(/Setup checklist \(sample\)/);
     await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    await page.goBack();
+    const remove = samples.getByRole("button", { name: "Move samples to Trash" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(remove).toBeInViewport();
+    await testInfo.attach("withdrawal-button-measurement", { body: JSON.stringify(await remove.boundingBox()), contentType: "application/json" });
+    await testInfo.attach("first-day-before-withdrawal", { body: await page.screenshot(), contentType: "image/png" });
+    await remove.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "Samples removed from setup" })).toBeVisible();
+    await expect(samples).toHaveCount(0);
+    await testInfo.attach("first-day-after-withdrawal", { body: await page.screenshot(), contentType: "image/png" });
+    const loaded = page.waitForResponse(response => response.url().endsWith("/drive.samples.get") && response.ok());
+    await page.reload();
+    await loaded;
+    await expect(samples).toHaveCount(0);
+    if (screen) await page.setViewportSize(screen);
+    await page.goto(`${server.origin}/#/files`);
+    await side(page, "Trash").click();
+    await page.getByRole("radio", { name: "List layout" }).click();
+    await expect(row(page, "Setup checklist (sample)")).toBeVisible();
+    await row(page, "Getting started (sample)").click();
+    await page.getByRole("toolbar").getByRole("button", { name: "Restore" }).click();
+    await side(page, "My files").click();
+    await expect(row(page, "Getting started (sample)")).toBeVisible();
   } finally {
     await server.stop();
   }

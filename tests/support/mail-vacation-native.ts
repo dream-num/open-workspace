@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { qualifySharedMailbox } from "../../apps/api/src/testing-mail-shared.ts";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
 import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
 import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts";
@@ -34,7 +35,7 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
 }
 
 // The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a personal vacation reply and a signed message reach the other native mailbox (MAT-16, MAT-17)", {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared mailbox rights, personal vacation replies and signatures work on native Stalwart (MAT-02, MAT-16, MAT-17)", {
   skip: !archive || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "workspace-vacation-"));
@@ -58,6 +59,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a persona
         assert.equal(mail?.from, bob);
         assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
     }
+    await t.test("MAT-02: members send, read and lose access to the native shared mailbox", subtest => qualifySharedMailbox(subtest, engine, url, local.secret));
     await qualifyVacation(t, engine, { url, secret: local.secret,
       ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) }),
       signed: readSigned, async observe(subject) {

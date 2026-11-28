@@ -28,7 +28,7 @@ Needs: E1.
 5. The menu of mailboxes from the avatar; each mailbox's data apart; late responses kept to their mailbox; a draft's sending address
 6. Shared mailboxes on Stalwart: create, members with reading, sending as and managing, sent mail kept in the shared mailbox, the real sender in the audit, removal
 
-Proves: MAT-02; MAT-04's switching.
+Proves: MAT-02; MAT-04's switching. The [shared mailbox scenario](../../apps/api/src/testing-mail-shared.ts) runs over HTTP and MCP against both the stand-in and the pinned native Stalwart on SQLite and PostgreSQL. It verifies delivery, the shared Sent copy, attribution, send-once and revocation.
 
 As built: steps 2 to 6, with the search of step 3 for Stalwart (other providers declare what they cannot answer, E3). Step 1 was not done: Gmail's screens could not be captured where E2 was built, so Web Mail follows the measures already in docs/ui/mail.md, and the comparison side by side is left to review. Drafts are kept in the page per mailbox, not in the provider's Drafts (DESIGN.md, "Open").
 

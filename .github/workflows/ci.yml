@@ -145,14 +145,18 @@ jobs:
     services:
       postgres:
         image: postgres:15
+        command: postgres -c max_connections=1000 -c shared_buffers=512MB
         env:
           POSTGRES_USER: workspace
           POSTGRES_PASSWORD: workspace
           POSTGRES_DB: workspace
+          # Both WSL runners have room for the disposable cluster in memory.
+          PGDATA: ${{ (runner.name == 'win-univer' || runner.name == 'win1') && '/run/unit-postgres/data' || '/var/lib/postgresql/data' }}
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
+          --tmpfs /run/unit-postgres:rw,size=4g
+          --health-cmd "pg_isready -h 127.0.0.1 -U workspace" --health-interval 5s --health-timeout 5s --health-retries 12
       # The bus between a cluster's machines (N3): its tests run on a real Valkey besides the RESP stand-in.
       valkey:
         image: valkey/valkey:8
@@ -172,23 +176,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
-      # Each test file has its own servers, and a machine with many processors runs as many files at once: the
-      # database is given room for all their connections, which its default of 100 is not.
-      - name: PostgreSQL takes as many connections as the files run at once need
+      - name: The machine the tests share
+        id: machine
         env:
           POSTGRES: ${{ job.services.postgres.id }}
+          # Each local shard shares its runner with database services, recorders and background workers.
+          FILE_LIMIT: ${{ runner.environment == 'self-hosted' && 4 || 12 }}
         run: |
-          docker exec "$POSTGRES" psql -U workspace -d workspace -c "ALTER SYSTEM SET max_connections = 1000" -c "ALTER SYSTEM SET shared_buffers = '512MB'"
-          docker restart "$POSTGRES"
-          for attempt in $(seq 1 30); do docker exec "$POSTGRES" pg_isready -U workspace && break; sleep 1; done
-          docker exec "$POSTGRES" psql -U workspace -d workspace -tAc "SHOW max_connections"
-      - name: The machine the tests share
-        run: |
-          echo "$(nproc) processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) files at once"
+          processors=$(nproc)
+          workers=$(( processors > 1 ? processors - 1 : 1 ))
+          if (( workers > FILE_LIMIT )); then workers=$FILE_LIMIT; fi
+          echo "workers=$workers" >> "$GITHUB_OUTPUT"
+          echo "$processors processors, $(free -g | awk '/^Mem:/ {print $2}') GB of memory; the tests run $workers files at once"
+          docker exec "$POSTGRES" sh -ec 'df -hT "$PGDATA"'
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
-        # At most 12 files at once: more, on a machine with many processors, starves the tests that measure time and load.
         run: >-
-          node --experimental-strip-types --test --test-concurrency=$(( $(nproc) - 1 < 12 ? $(nproc) - 1 : 12 )) --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
+          node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333

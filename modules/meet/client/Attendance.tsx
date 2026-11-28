@@ -60,7 +60,7 @@ export function AttendanceReports({ meeting }: { meeting: string }) {
   const timestamp = (ms: number) => new Intl.DateTimeFormat(locale, { timeZone: zone, dateStyle: "medium", timeStyle: "medium" }).format(ms);
   return <>
     <button type="button" className="mh-pill mh-report" onClick={() => setOpen(true)}>{t("meet.attendance.reports")}</button>
-    {open && <Dialog title={t("meet.attendance.reports")} onClose={() => setOpen(false)}>
+    {open && <Dialog className="mh-report-dialog" title={t("meet.attendance.reports")} onClose={() => setOpen(false)}>
       {error && <p role="alert">{error}</p>}
       {calls && (calls.length ? <label>{t("meet.attendance.occurrence")} <select value={selected} onChange={event => setSelected(event.target.value)}>
         {calls.map(c => <option key={c.id} value={c.id}>{timestamp(c.startedAt ?? c.createdAt)}</option>)}</select></label> : <p>{t("meet.attendance.noCalls")}</p>)}

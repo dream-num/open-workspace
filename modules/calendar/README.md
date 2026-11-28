@@ -58,3 +58,7 @@ Set a step's state here when it is merged (`planned`, `in progress`, `done`), an
 - Read-only, free and busy only, and details visible are three different answers
 - An event keeps its local time and its time zone; a person's time zone changes how it is shown, never when it is
 - To-dos are the `todos` module's: the calendar reads them through its capabilities, never its tables, and dragging a block never moves a due date
+
+### Suggest a time for two people
+
+For a new timed event on a person’s primary calendar, adding one other member offers **Suggest a time**. An administrator first configures and enables the Calendar scheduling model. HTTP, MCP, CLI and flows can call `calendar.scheduling.suggest` with the guest, date, preferred start, zone and duration. The result names a joint opening, reports that no time fits, or reports unavailable access. Choosing the suggestion updates the open draft. **Save** writes the event and sends its invitations.

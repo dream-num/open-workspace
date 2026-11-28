@@ -105,3 +105,9 @@ On November 29, 2026, the unsaved Google Calendar appointment editor in desktop 
 The drag measurement covers moving an existing task chip within the calendar grid. Dragging a task from the Tasks list onto the grid to schedule it still needs a live comparison for L2. L2 was built from the measures above on 2026-11-25 without opening Google Calendar or Google Tasks again, and without putting the two side by side at the same size: that comparison, the Tasks page at 390×844, the Tasks side panel and the hover states of a task row (drag handle, ⋮, star) are still to be made.
 
 The desktop General controls for language, region and time zone are recorded in [Settings](settings.md). Their signed-in phone comparison, the other Calendar settings pages, the narrow layout, and the phone view of Google's appointment editor and public booking page remain unmeasured.
+
+## Suggested times for two people
+
+Adding one guest to an unsaved timed event on the organizer’s primary calendar exposes **Suggest a time** under the guest list. In production Chrome at 1440 × 900, the event dialog is 448 px wide. The proposed start and end each include their time zone. **Use this time** fills the draft; **Save** sends the invitation. A change to the guest, duration, date or zone discards a pending answer. The [two-account browser scenario](../../tests/calendar-scheduling.spec.ts) attaches the current desktop capture and the measured control bounds.
+
+Google shows suggested times after guests are added to an event and lets the organizer select one before saving. It also documents editing existing events and asking for more suggestions. The two-person Workspace scenario covers one suggested start on the selected date. A live measurement of Google’s suggested-times panel remains open. [Google Calendar guide](https://support.google.com/calendar/answer/16690875)

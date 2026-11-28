@@ -28,7 +28,7 @@ export async function sqliteCollaboration(directory: string, objects?: Collabora
   // Worktrees (AP5) in the same file, as the SDK allows: a contract and a lifecycle of their own.
   const worktrees = new SQLiteWorktreeDatabaseAdapter({ filename });
   return {
-    database, files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
+    database, localChecklistCommit: true, files, history, comments, worktrees, ...(objects ? { fileBlobs: univerFileBlobs(objects) } : {}),
     // Every adapter holds the file open: one left undisposed keeps it locked after the server has closed.
     close: async () => { await worktrees.dispose(); await files.dispose(); await comments.dispose(); await history.dispose(); await database.dispose(); },
   };

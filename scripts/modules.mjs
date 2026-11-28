@@ -124,7 +124,7 @@ export function moduleLists(root, selected) {
     if (changed) written.push({ file: `${entry}/package.json`, text: `${JSON.stringify(manifest, null, 2)}\n` });
   }
 
-  return { problems, written, counts: { server: entries.server.length, client: entries.client.length, admin: entries.admin.length } };
+  return { problems, written, serverEntries: entries.server, counts: { server: entries.server.length, client: entries.client.length, admin: entries.admin.length } };
 }
 
 /** Writes what is out of date and says what it wrote; throws with every problem the descriptions have. */

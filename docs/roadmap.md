@@ -345,6 +345,14 @@ From [the requirements on chat platforms, forwarding and their automation](requi
 | BR8 | Flows: the trigger "A conversation receives a message" for Chat and the platforms, the action "Send message" with the picker, the preview before saving, "Customize in Flows" taking a rule over (BRG-033, BRG-040 to BRG-043) | `modules/automation`, `modules/chat` | BR7, F1 | BAT-06, BAT-07, BAT-08 | planned |
 | BR9 | Two-way sync, platform by platform, Slack and Feishu first: paired messages and threads, once on each side, no loops, retries in order, pause and resume, bridged authors as "name (platform)"; each platform offered once verified (BRG-052, BRG-053) | `modules/chat`, `modules/identity`, `connectors/*` | BR7, and BR4 to BR6 for their platforms | BAT-10 per platform | planned |
 
+## Business Plus parity
+
+[Requirements and acceptance](requirements-business-plus.md) for measuring Business Plus coverage.
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| BP0 | Inventory the included features, record the evidence and verify completed rows | `docs`, `scripts` | None | BPT-01 to BPT-03 | [Matrix](parity/business-plus.md) and BPT-01 to BPT-03 evidence checks in `scripts/parity.test.mjs` ([#525](https://github.com/dream-num/open-workspace/issues/525)). The matrix records the product gaps. |
+
 ## The second phase
 
 What the first phase leaves, by the owner's decisions, in one list ([decision 0065](decisions/0065-the-second-phase-has-one-list.md)). Each item is built or measured as far as the first phase goes; what it needs is named, and it becomes a package of its own when the second phase is ordered. An item is added here by the decision that defers it.

@@ -1,7 +1,7 @@
 import type { GroupMember } from "@open-workspace/core/organization";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase } from "./database.ts";
 
@@ -54,11 +54,16 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
     activeRoles: async (on, workspace, userIds) => (await on.query<ActiveMemberRole>(`
       SELECT user_id AS "userId", role FROM memberships WHERE workspace_id = $1 AND state = 'active' AND user_id = ANY($2::text[])
     `, [workspace, userIds])).rows,
-    async putMember(on, workspace, userId, role, state, source, now) {
+    async putMember(on, workspace, userId, role, state, source, now, destination) {
       await on.query(`
-        INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at, invitation_destination) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
-      `, [workspace, userId, role, state, source, now]);
+      `, [workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null]);
+    },
+    async arrival(on, workspace, userId) {
+      const { rows } = await on.query<{ invitation_destination: string | null }>(
+        "SELECT invitation_destination FROM memberships WHERE workspace_id = $1 AND user_id = $2 AND state = 'active'", [workspace, userId]);
+      return destinationOf(rows[0]?.invitation_destination ?? null);
     },
     setReading: async (on, workspace, userId, reading) =>
       ((await on.query("UPDATE memberships SET reading = $1 WHERE workspace_id = $2 AND user_id = $3", [reading ?? null, workspace, userId])).rowCount ?? 0) > 0,
@@ -75,13 +80,13 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       FROM invitations JOIN workspaces ON workspaces.id = invitations.workspace_id
       LEFT JOIN users ON users.id = invitations.invited_by
       WHERE invitations.email = $1 AND invitations.expires_at > $2 ORDER BY invitations.created_at
-    `, [email.toLowerCase(), now])).rows.map((row): InvitationFor => ({ ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name })),
-    async putInvitation(on, entry) {
+    `, [email.toLowerCase(), now])).rows.map((row): InvitationFor => ({ ...invitationRow(row), ...(row.destination ? { destination: destinationOf(row.destination) } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name })),
+    async putInvitation(on, entry, destination) {
       await on.query(`
-        INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at, destination) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (workspace_id, email) DO UPDATE SET id = excluded.id, role = excluded.role, invited_by = excluded.invited_by,
-          created_at = excluded.created_at, expires_at = excluded.expires_at, link_hash = NULL
-      `, [entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt]);
+          created_at = excluded.created_at, expires_at = excluded.expires_at, destination = excluded.destination, link_hash = NULL
+      `, [entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt, destination ? JSON.stringify(destination) : null]);
     },
     async removeInvitation(on, id) { await on.query("DELETE FROM invitations WHERE id = $1", [id]); },
     async setInvitationLink(on, id, linkHash) { await on.query("UPDATE invitations SET link_hash = $1 WHERE id = $2", [linkHash, id]); },
@@ -101,7 +106,7 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
         SELECT taken.*, workspaces.name AS workspace_name, COALESCE(users.name, taken.invited_by) AS invited_by_name
         FROM taken JOIN workspaces ON workspaces.id = taken.workspace_id LEFT JOIN users ON users.id = taken.invited_by
       `, [linkHash, now])).rows;
-      return row && { ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+      return row && { ...invitationRow(row), ...(row.destination ? { destination: destinationOf(row.destination) } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
     },
     domains: async (on, workspace) => (await on.query<DomainRow>("SELECT * FROM workspace_domains WHERE workspace_id = $1 ORDER BY added_at, domain", [workspace])).rows.map(domainRow),
     domain: async (on, name) => {

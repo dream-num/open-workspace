@@ -1,3 +1,5 @@
+import { dayStatus, type BusinessCalendarRules } from "@open-workspace/intl/business";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 
@@ -14,6 +16,7 @@ export interface WorkingHours {
   workingDays: number[];
   hours: { start: string; end: string }[];
   source: "calendar" | "default";
+  calendar?: string;
 }
 
 /** Google Calendar's working hours when a person set none: Monday to Friday, 9 am to 5 pm. */
@@ -64,18 +67,31 @@ export const dayOf = (at: number, timeZone: string) => localParts(at, zoneOk(tim
  * The person's working hours, asked of the calendar module as the person. A calendar that is not there, refuses, or
  * gives no hours of the person's own leaves the defaults in the person's zone.
  */
-export async function workingHours(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number): Promise<WorkingHours> {
+export async function workingHours(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number, requireCalendarAnswer = false): Promise<WorkingHours> {
   const zone = context.localization?.timeZone && zoneOk(context.localization.timeZone) ? context.localization.timeZone : "UTC";
   if (!registry.definitions().some((entry) => entry.id === FREEBUSY)) return defaultHours(zone);
   try {
     const answer = await registry.execute(FREEBUSY, { people: [context.actor.id], from: new Date(at).toISOString(), to: new Date(at + DAY).toISOString() },
       { ...context, actor: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind }, channel: "automation" }) as {
-      calendars?: { person?: string; workingHours?: { timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] } }[];
+      calendars?: { person?: string; error?: string; workingHours?: { calendar?: string; timeZone: string; workingDays: number[]; hours: { start: string; end: string }[] } }[];
     };
-    const own = answer.calendars?.find((entry) => entry.person === context.actor.id)?.workingHours;
-    if (own && zoneOk(own.timeZone) && own.workingDays.length && own.hours.length) return { timeZone: own.timeZone, workingDays: own.workingDays, hours: own.hours, source: "calendar" };
-  } catch {
+    const result = answer.calendars?.find((entry) => entry.person === context.actor.id);
+    if (requireCalendarAnswer && (!result || result.error)) throw new WorkspaceError("unavailable", "The calendar could not confirm this person's working time.", { retryable: true });
+    const own = result?.workingHours;
+    if (own && zoneOk(own.timeZone) && Array.isArray(own.workingDays) && Array.isArray(own.hours)) return { timeZone: own.timeZone, workingDays: own.workingDays, hours: own.hours, source: "calendar", ...(own.calendar ? { calendar: own.calendar } : {}) };
+  } catch (error) {
+    if (requireCalendarAnswer) throw error;
     // The calendar could not say: the defaults hold, and the agent still keeps to a working day.
   }
   return defaultHours(zone);
+}
+
+/** Check today's exceptions and holidays before a first-hour proposal interrupts the person. */
+export async function workingToday(registry: Pick<CapabilityRegistry, "execute" | "definitions">, context: ExecutionContext, at: number) {
+  const hours = await workingHours(registry, context, at, true);
+  if (!hours.calendar) return isWorking(hours, at);
+  const result = await registry.execute("calendar.businesscalendar.get", { id: hours.calendar }, context) as { rules: BusinessCalendarRules };
+  const local = localParts(at, result.rules.timeZone);
+  const day = dayStatus(result.rules, local.date);
+  return day.working && day.hours.some(segment => local.minute >= minutes(segment.start) && local.minute < minutes(segment.end));
 }

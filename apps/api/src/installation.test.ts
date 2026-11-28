@@ -59,6 +59,9 @@ for (const database of ["sqlite", "postgres"] as const) {
       assert.equal(admin.workspace.role, "owner");
       assert.ok(admin.scopes.includes("admin"));
       assert.equal((await session()).principal, null);
+      const second = await server!.app.inject({ method: "POST", url: routes.capability("organization.organization.create"),
+        headers: { origin, cookie }, payload: { name: "Studio" } });
+      assert.equal(second.json().code, "unsupported", "the console-only deployment still has one organization");
       const metadata = await (await fetch(origin + routes.oauthMetadata)).json() as { token_endpoint: string };
       assert.equal(metadata.token_endpoint, origin + routes.oauthToken);
       const post = async <T>(path: string, body: unknown, headers: Record<string, string> = {}) => {

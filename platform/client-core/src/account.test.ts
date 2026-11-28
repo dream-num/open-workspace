@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@open-workspace/core/api";
-import { createSessionReader } from "./account.ts";
+import { fileIdInRoute } from "@open-workspace/core/navigation";
+import { createSessionReader, invitationRoute } from "./account.ts";
 
 const methods: Session["methods"] = [{ id: "oidc", kind: "oidc", name: "Directory" }];
 const signedIn = (id: string): Session => ({
@@ -44,4 +45,16 @@ test("a stale session response cannot restore an identity after sign-out", async
   assert.deepEqual(signedOut, { principal: null, methods });
   assert.deepEqual(await beforeSignOut, signedOut);
   assert.deepEqual(await reader.read(), signedOut);
+});
+
+test("an invitation uses only an encoded resource in the organization that was joined", () => {
+  const workspace = { id: "target", name: "Target", role: "member" as const };
+  const id = "notes/a%2Fb?#remote";
+  const file = invitationRoute({ workspace, destination: { type: "drive.file", id } }, workspace.id);
+  assert.equal(file, "/file/notes%2Fa%252Fb%3F%23remote");
+  assert.equal(fileIdInRoute(file.slice("/file/".length)), id);
+  assert.equal(invitationRoute({ workspace, destination: { type: "chat.conversation", id: "//elsewhere.test" } }, workspace.id), "/chat/c/%2F%2Felsewhere.test");
+  assert.equal(invitationRoute({ workspace, destination: { type: "drive.file", id } }, "previous"), "/");
+  assert.equal(invitationRoute({ workspace }, workspace.id), "/");
+  assert.equal(invitationRoute({ workspace: null }, workspace.id), "/");
 });

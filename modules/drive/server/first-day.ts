@@ -30,11 +30,11 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
       if (!context || context.actor.id !== user || context.workspace !== workspace || context.actor.kind !== "person"
         || context.actor.agent || context.delegation || context.setup || !context.scopes.includes("write")) return false;
       const authority = authorization;
-      if (!authority?.withTransactionReads || !authority.privateTo || !authority.protectedAmong || !memberships) return false;
+      if (!authority?.withTransactionReads || !authority.privateTo || !authority.protectedAmong || !repository.checklistTransaction || !memberships) return false;
       const privateTo = authority.privateTo.bind(authority);
       const protectedAmong = authority.protectedAmong.bind(authority);
       const read = authority.withTransactionReads.bind(authority);
-      return repository.atomically(store => read(async () => {
+      return repository.checklistTransaction(store => read(async () => {
         if (await store.firstDayWithdrawn(workspace, user) || (await store.firstDayPair(workspace, user))?.checklist !== id) return false;
         const path = await store.catalog(workspace, [id]);
         const file = path.find(entry => entry.id === id);

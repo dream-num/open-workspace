@@ -103,7 +103,7 @@ export const FIRST_DAY_FILES = token<FirstDayFiles>("drive.first-day-files", "th
 
 /** Drive keeps one native document per person and exported revision. It never rewrites an existing file. */
 export interface MinutesDocuments {
-  find(caller: Caller, source: MinutesDocumentRequest): Promise<string | undefined>;
+  find(caller: Caller, source: MinutesDocumentRequest): Promise<{ created: boolean; file?: string }>;
   publish(caller: Caller, source: MinutesDocumentRequest, file: SavedContent & { id: string; name: string },
     verifySource: () => Promise<void>): Promise<string>;
 }

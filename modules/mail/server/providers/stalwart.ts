@@ -628,6 +628,9 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
         if (submitted) {
           // The first attempt went out; a copy still in the member's account is filed where the shared mailbox keeps it.
           const first = await submissionOf(own, mine.find((email) => !email.draft)?.id);
+          if (!first?.deliveryStatus || recipients.some((address) => !first.deliveryStatus?.[address])) {
+            throw unavailable("The sent copy was found. The server no longer reports each recipient’s reply. The message was not sent again.");
+          }
           if (shared && !filed.length) await fileInShared(where, submitted.id);
           const local = await localDomains();
           // The first attempt's own envelope id, where it gave one: the queue knows the message by that.

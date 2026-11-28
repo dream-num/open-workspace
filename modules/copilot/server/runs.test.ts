@@ -350,8 +350,12 @@ test("past the most tools a request takes, a tool the person named by a word of 
   const entry = (id: string, module: string): Partial<CatalogEntry> => ({
     id, module, description: "Does something.", input: { type: "object" }, effect: "none", channels: ["mcp"], availability: { state: "ready" },
   });
-  // 140 tools of other modules come first in the catalog, and the one asked for comes last.
-  const entries = [...Array.from({ length: 140 }, (_, index) => entry(`other${index}.thing.list`, `other${index}`)), entry("fixture.text.summarize", "fixture")];
+  // A large app comes first, then 140 distinct apps. The specifically named tool is last.
+  const entries = [
+    ...Array.from({ length: 140 }, (_, index) => entry(`drive.thing${index}.list`, "drive")),
+    ...Array.from({ length: 140 }, (_, index) => entry(`other${index}.thing.list`, `other${index}`)),
+    entry("fixture.text.summarize", "fixture"),
+  ];
   const offered: string[][] = [];
   const runs = createRuns({
     repository: memoryCopilot(), registry: registry(entries), contexts, profiles, settings,
@@ -367,6 +371,7 @@ test("past the most tools a request takes, a tool the person named by a word of 
   assert.equal(offered[0].length, 128);
   assert.ok(offered[0].includes("fixture.text.summarize"), "a word of its name was asked for");
   assert.ok(!offered[1].includes("fixture.text.summarize"), "nothing named it, and it is past the limit");
+  assert.ok(offered[1].includes("other0.thing.list"), "one large app cannot consume every slot at equal priority");
   runs.close();
 });
 

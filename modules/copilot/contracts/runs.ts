@@ -175,7 +175,12 @@ export interface AgentSupports { streaming: boolean; tools: boolean; state: bool
 export const mailActions = ["summarizeConversation", "draftReply"] as const;
 export type MailAction = typeof mailActions[number];
 
+/** Chat shortcuts read only the chosen timeline or thread. A reply stays with its author until they choose to send it. */
+export const chatActions = ["summarizeChat", "draftChatReply"] as const;
+export type ChatAction = typeof chatActions[number];
+
 export interface StartRun {
+  chatAction?: ChatAction;
   mailAction?: MailAction;
   prompt: string;
   /** How the prompt was given; `text` when left out. */

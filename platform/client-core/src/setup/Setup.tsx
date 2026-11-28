@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
-import { setupStepPages } from "../admin";
+import { adminPages, setupStepPages } from "../admin";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
 import { Administrator } from "./Administrator";
@@ -36,6 +36,8 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const [current, setCurrent] = useState<string | undefined>(() => asked(route));
   const [alive, setAlive] = useState(false);
   const [turn, setTurn] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const Help = adminPages().find(page => page.setupHelp)?.Page;
   const pages = useMemo(() => setupStepPages(), []);
   const principal = who?.principal ?? undefined;
 
@@ -128,6 +130,8 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const named = (step: SetupStepView) => step.id === ADMINISTRATOR ? t("workspace.setup.administrator.title") : titleOf(step);
   const label = (step: SetupStepView) => step.state === "done" ? t("workspace.setup.state.done") : step.state === "later" ? t("workspace.setup.state.later")
     : step.state === "dismissed" ? t("workspace.setup.state.dismissed") : step.waitingFor.length ? t("workspace.setup.state.waiting") : t("workspace.setup.state.todo");
+  const canAsk = Boolean(Help && view && (alive || steps.some(step => step.id === platformSteps.connection && step.state === "done")));
+  const showingHelp = canAsk && helpOpen;
   return <main className={`setup${alive ? " setup-alive" : ""}`}>
     <div className="setup-frame">
       <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
@@ -135,13 +139,34 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
         <ol>
           {steps.map((step) => <li key={step.id} className={step.state === "done" ? "setup-done" : undefined} aria-current={step.id === open ? "step" : undefined}>
             {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-              ? <button type="button" onClick={() => { setCurrent(step.id); setTurn((value) => value + 1); }}>{named(step)}</button>
+              ? <button type="button" onClick={() => { setHelpOpen(false); setCurrent(step.id); setTurn((value) => value + 1); }}>{named(step)}</button>
               : <span>{named(step)}</span>}
             <small>{label(step)}</small>
           </li>)}
         </ol>
       </nav>
-      <div className="setup-page" key={`${open ?? "end"}:${turn}`}>{body}</div>
+      <div className="setup-content">
+        {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
+          {(["steps", "help"] as const).map(tab => {
+            const selected = (tab === "help") === showingHelp;
+            return <button type="button" role="tab" key={tab} id={`setup-tab-${tab}`} aria-controls={`setup-panel-${tab}`}
+              tabIndex={selected ? 0 : -1} aria-selected={selected} onClick={() => setHelpOpen(tab === "help")}
+              onKeyDown={event => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const help = event.key === "End" || (event.key !== "Home" && tab === "steps");
+                setHelpOpen(help);
+                document.getElementById(`setup-tab-${help ? "help" : "steps"}`)?.focus();
+              }}>{t(tab === "steps" ? "workspace.setup.tabSteps" : "workspace.setup.tabHelp")}</button>;
+          })}
+        </div>}
+        <div id="setup-panel-steps" role={canAsk ? "tabpanel" : undefined} aria-labelledby={canAsk ? "setup-tab-steps" : undefined} hidden={showingHelp}>
+          <div className="setup-page" key={`${open ?? "end"}:${turn}`}>{body}</div>
+        </div>
+        {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
+          {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}
+        </div>}
+      </div>
     </div>
   </main>;
 }

@@ -603,6 +603,8 @@ export default {
   "workspace.draft.review": "查看",
   "workspace.draft.discard": "舍弃",
   "workspace.draft.copyName": "{name}（我的更改）",
+  "workspace.setup.tabSteps": "设置步骤",
+  "workspace.setup.tabHelp": "询问智能体",
   "workspace.setup.title": "设置 Open Workspace",
   "workspace.setup.steps": "设置步骤",
   "workspace.setup.opening": "正在打开设置…",

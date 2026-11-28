@@ -56,6 +56,13 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
       createdBindings.push(binding);
     }
 
+    // A newly bound personal mailbox receives its first-day welcome. Archive only that message before testing an empty Inbox.
+    const inbox = () => call<{ messages: { id: string; subject: string; from: string }[] }>(ada, "mail.message.search", { mailbox: ALICE, folder: "inbox" });
+    await expect.poll(async () => (await inbox()).messages.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    const { messages } = await inbox();
+    expect(messages).toEqual([expect.objectContaining({ from: "postmaster@openworkspace.test", subject: "Welcome to your Open Workspace" })]);
+    await call(ada, "mail.message.move", { mailbox: ALICE, messages: [messages[0].id], to: "archive" });
+
     // Ada's inbox is open and empty; Grace writes to her, and the message appears without a reload.
     // Keep the initial Inbox live, then withhold its optional notification for the user's own Delete.
     let holdMail = false;

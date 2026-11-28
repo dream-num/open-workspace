@@ -58,9 +58,26 @@ sudo journalctl -u open-workspace.service
 
 RPM uses the same `open-workspace` account, service, configuration directory and data directory as Debian. Both package managers check for a foreign systemd unit before unpacking the application or changing directory ownership. A new install creates the private configuration when it is absent. RPM removal keeps it for the next install. To upgrade, install the next local RPM with `dnf`. If service activation fails, the package script reports the failure and restores the previous running release. RPM can still record the new package version. Install the known good RPM to bring the package database and service back into agreement. Locally built packages are unsigned.
 
+## Local Windows installer
+
+On an x64 Windows builder with the official Node 24 distribution and WiX Toolset 3.14, build the application tarball, then build the local MSI. A package revision is between 1 and 99. Install it from an elevated PowerShell window:
+
+```powershell
+node apps/server/native/windows/build.mjs --tarball .\open-workspace-server-0.1.0.tgz --output .\packages
+msiexec /i .\packages\open-workspace-server-0.1.0-1-x64.msi
+Get-Service OpenWorkspace
+Get-Content "$env:ProgramData\Open Workspace Server\Logs\OpenWorkspaceService.out.log" -Tail 12
+```
+
+Claim the one-use setup link from the protected service log. The operator command is `%ProgramFiles%\Open Workspace Server\open-workspace.cmd`. Control the service through Windows Services. The service runs as the virtual account `NT SERVICE\OpenWorkspace`. Store deployment options in `%ProgramData%\Open Workspace Server\server.env`, beside the private `Data` and `Logs` directories. Keep the settings and the log accessible only to the service and system administrators.
+
+Install the next MSI to upgrade. Each application release has its own Node executable and native service wrapper. The installer waits for the workspace API from the process registered for that release. Failed activation restores the previous running release. Remove the MSI through Installed apps or `msiexec /x FILE.msi`. A subsequent installation uses the same service account, data and settings.
+
+The builder checks the [WinSW 2.14.0 release](https://github.com/winsw/winsw/releases/tag/v2.14.0) by SHA-256. Its 788,992-byte MIT-licensed wrapper uses .NET Framework 4.6.2 or later, included in Windows Server 2025. The installer carries Node and its target dependencies so the target can install offline. The unsigned MSI is for local qualification.
+
 ## Service installation and updates
 
-The package installation check runs `open-workspace start` on Windows Server 2025 x64 with Node 24. It claims the first administrator, reads an Office document and retains the Drive folder, sign-in and secret key across restarts. Windows service registration and upgrades are tracked in [the native installer requirements](../../docs/requirements-native-installation.md).
+The package installation check runs `open-workspace start` on Windows Server 2025 x64 with Node 24. It claims the first administrator, reads an Office document and retains the Drive folder, sign-in and secret key across restarts. The separate native MSI exercises service registration and upgrades against [the native installer requirements](../../docs/requirements-native-installation.md).
 
 Use an account with permission to install a boot service. The Linux command writes a systemd system unit. The macOS command writes a system LaunchDaemon. Both run the server as the selected operating-system account. With sudo, the default account is the invoking user. A staged copy survives eviction of the npx cache.
 

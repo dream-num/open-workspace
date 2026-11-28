@@ -5,11 +5,23 @@
  * as it is and answer with the entry to store, or throw a `CatalogError` that says what is wrong.
  */
 import type { FileCapabilities, Role } from "./access.ts";
+import type { EventDefinition } from "./event.ts";
 import type { ResourceRef } from "./resource.ts";
 
 /** The same reference identifies a file in its picker, permission checks and program interfaces. */
 export const FILE_RESOURCE_TYPE = "drive.file";
 export const fileRef = (workspace: string, id: string): ResourceRef => ({ workspace, type: FILE_RESOURCE_TYPE, id });
+
+/** Only a person's own completed binary upload can serve as a first-hour source for their agent (SET-024). */
+export const fileSavedEvent = {
+  type: "files.file.saved", version: 1, resource: FILE_RESOURCE_TYPE,
+  description: "A file's content was saved, by an editor, an upload or a program. revision is the content's new revision. personalUpload is present only when verified bytes of an ordinary upload were committed for a signed-in person acting directly.",
+  data: {
+    type: "object", required: ["id", "kind", "revision"],
+    properties: { id: { type: "string" }, kind: { type: "string" }, revision: { type: "number" }, personalUpload: { const: true } },
+    dependencies: { personalUpload: { properties: { kind: { const: "upload" } } } },
+  },
+} as const satisfies EventDefinition;
 
 /**
  * What a file is. `folder`, `project` and `upload` belong to the catalog itself; every other kind is declared

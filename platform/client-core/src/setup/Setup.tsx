@@ -5,6 +5,7 @@ import { setupStepPages } from "../admin";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
 import { Administrator } from "./Administrator";
+import { SampleFiles } from "./SampleFiles";
 import { stillness } from "./Typed";
 import "./setup.css";
 
@@ -104,6 +105,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     body = <section className="setup-step">
       <h1>{t("workspace.setup.finishedTitle")}</h1>
       <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
+      {!who?.servicesOff?.some(id => id === "office" || id === "drive") && <SampleFiles key={JSON.stringify([principal.user.id, principal.workspace?.id])}/>}
       <div className="setup-actions"><button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button></div>
     </section>;
   } else {

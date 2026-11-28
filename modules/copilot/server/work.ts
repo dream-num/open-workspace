@@ -22,7 +22,7 @@ import type { Notifications } from "@open-workspace/server-core/notifications";
 import { backoff, RetryLater, type TaskRun, type Tasks } from "@open-workspace/server-core/tasks";
 import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
-import { issuedUploadRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
+import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { fileSavedEvent } from "@open-workspace/core/files";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { dayOf, isWorking, nextWorking, workingHours, workingToday } from "./hours.ts";
@@ -50,7 +50,10 @@ import type { Agents } from "./workspace-agent.ts";
  * model out of reach leaves it waiting, and the task is tried again with backoff (WAT-21).
  */
 
-const FIRST_HOUR = "copilot.upload.propose";
+const FIRST_HOUR = "copilot.upload.propose"; // Persisted task kind, including uploads queued before the note option.
+const FIRST_HOUR_NOTE = "copilot.first-hour.check";
+type FirstDayNote = { note: "copilot.policy.changed" | "copilot.agent.created"; event: string; happened: number; locale?: keyof typeof firstDayNoteTexts };
+const CREATE_DOC = "office.document.create";
 export const WAKE = "copilot.agent.wake";
 /** The task a proposal is: it waits for its request, and runs the act once on approval. */
 export const PROPOSAL = "copilot.proposal.run";
@@ -393,9 +396,10 @@ export function createWork(options: WorkOptions) {
       if (given.firstHour) {
         // A used approval only permits replay of the registry's own receipt. Someone starring the file independently cannot complete this proposal.
         const used = standing?.state === "approved" && (await options.requests?.get(acting, given.request))?.usedAt !== undefined;
-        if (!await eligibleFile(acting, String(given.input.id), used) || !await mayProposeStar(acting)) {
+        const canAct = given.capability === CREATE_DOC || given.capability === "drive.file.update" && !!await eligibleFile(acting, String(given.input.id), used);
+        if (!canAct || !await mayPropose(acting, given.capability)) {
           if (standing?.state === "waiting") await options.requests?.cancel(acting, given.request);
-          throw new WorkspaceError("conflict", "The current file or agent settings no longer permit the proposed star.");
+          throw new WorkspaceError("conflict", "The current resource or agent settings no longer permit the first-hour proposal.");
         }
       }
       output = await registry.execute(given.capability, given.input, askFirst(given.key ? { ...acting, idempotencyKey: given.key } : acting, given.why, given.rule, given.title, given.firstHour ? given.request : undefined));
@@ -492,9 +496,9 @@ export function createWork(options: WorkOptions) {
     return consent.value === true && consent.changedBy === context.actor.id && consent.changedAt !== undefined && consent.changedAt <= before;
   }
 
-  async function mayProposeStar(acting: ExecutionContext) {
+  async function mayPropose(acting: ExecutionContext, capability: string) {
     if (!await optedIn(acting) || await idleBecause(acting, await workOf(acting.workspace, acting.actor.id, zoneOf(acting)))) return false;
-    return (await registry.agentDecision(acting, { id: "drive.file.update", effect: "write" })).decision !== "forbidden";
+    return (await registry.agentDecision(acting, { id: capability, effect: "write" })).decision !== "forbidden";
   }
 
   async function eligibleFirstHour(context: ExecutionContext, happened: number) {
@@ -512,7 +516,7 @@ export function createWork(options: WorkOptions) {
   async function firstUpload(input: { id: string; event: string; happened: number }, run: TaskRun) {
     const context = run.context;
     if (!options.requests || !options.documents?.metadata || !await agentOf(context.workspace, context.actor.id)) return;
-    const issued = await issuedUploadRequest(run, events);
+    const issued = await issuedFirstHourRequest(run, "drive.file.update", events);
     const acting = await actingFor(context, `copilot.proposal:${run.task.id}`);
     await options.agents.prepare(acting);
     const file = await eligibleFile(acting, input.id);
@@ -521,7 +525,7 @@ export function createWork(options: WorkOptions) {
       // Finish linking an already published proposal even when this retry falls after the first hour. Never ask again.
       const previous = await options.requests.get(context, issued);
       title = previous.description ?? "Star the uploaded file";
-      if (previous.state === "waiting" && (!file || !await mayProposeStar(acting))) {
+      if (previous.state === "waiting" && (!file || !await mayPropose(acting, "drive.file.update"))) {
         await options.requests.cancel(acting, issued);
       }
     } else {
@@ -537,6 +541,27 @@ export function createWork(options: WorkOptions) {
       why: "You just uploaded this file. A star keeps it in your Starred list.", title,
       source: { kind: "event", name: fileSavedEvent.type, id: input.event, resource: source }, sources: [source],
     }, { run, issued });
+  }
+
+  function offersNotes() {
+    return !!options.requests && registry.definitions().some(each => each.id === CREATE_DOC);
+  }
+
+  async function firstNote(input: FirstDayNote, run: TaskRun) {
+    const context = run.context;
+    if (!offersNotes()) return;
+    const prior = await issuedFirstHourRequest(run, CREATE_DOC, events);
+    if (!prior && !await eligibleFirstHour(context, input.happened)) return;
+    const acting = await actingFor(context, `copilot.proposal:${run.task.id}`);
+    await options.agents.prepare(acting);
+    const allowed = await mayPropose(acting, CREATE_DOC);
+    if (!allowed && !prior) return;
+    if (!allowed && prior && (await options.requests!.get(context, prior)).state === "waiting") await options.requests!.cancel(acting, prior);
+    const copy = firstDayNoteTexts[input.locale ?? "en-US"];
+    return propose(context, {
+      capability: CREATE_DOC, input: { kind: "doc", name: copy.name, text: copy.text }, effect: "write", title: copy.title, why: copy.why,
+      source: { kind: "event", name: input.note, id: input.event },
+    }, { run, issued: prior });
   }
 
   const describe = (items: StoredInboxItem[]) => items.map((item) => ({ what: item.source.kind === "event" ? item.source.name : "task", at: new Date(item.at).toISOString(), data: item.text }));
@@ -728,7 +753,7 @@ export function createWork(options: WorkOptions) {
       tasks.defineQueue({ name: QUEUE, concurrency: 4, timeoutMs: 10 * MINUTE, maxWaiting: 100_000, maxWaitingPerOrganization: 20_000, organizationShare: 2, breaker: { failures: 5, cooldownMs: MINUTE } });
       tasks.define({ kind: WAKE, queue: QUEUE, maxAttempts: 24, description: "Wakes a person's Workspace Agent: it reads what changed since it last looked and acts for its person within its rules.", run: wake });
       tasks.define({ kind: PROPOSAL, queue: QUEUE, maxAttempts: 3, description: "Something a person's Workspace Agent proposed: it waits for its person's decision on the request, and does the act once if it is approved.", run: runProposal });
-      tasks.define({ kind: FIRST_HOUR, queue: QUEUE, maxAttempts: 3, description: "Offers one action for a real first-hour upload after its person opts in.", run: firstUpload });
+      tasks.define({ kind: FIRST_HOUR, queue: QUEUE, maxAttempts: 3, description: "Offers one action in the first hour after personal opt-in.", run: (input: FirstDayNote | Parameters<typeof firstUpload>[0], run) => "note" in input ? firstNote(input, run) : firstUpload(input, run) });
       if (options.requests && options.documents?.metadata) events?.subscribe({
         name: "copilot.first-hour-upload", types: [fileSavedEvent.type],
         wants: personalUpload,
@@ -758,6 +783,34 @@ export function createWork(options: WorkOptions) {
             };
             if (await repository.addInbox(item)) await soon(context, "event");
           }
+        },
+      });
+      tasks.define({ kind: FIRST_HOUR_NOTE, queue: QUEUE, maxAttempts: 3, description: "Checks whether the person can still receive their first-hour note.", async run(input: FirstDayNote, run) {
+        if (!offersNotes()) return;
+        const agent = await eligibleFirstHour(run.context, input.happened);
+        if (!agent) return;
+        const acting = await actingFor(run.context, `copilot.proposal:${run.task.id}`);
+        await options.agents.prepare(acting);
+        if (!await mayPropose(acting, CREATE_DOC)) return;
+        // Use the upload's reservation, so simultaneous sources and replay cannot publish a second proposal.
+        await tasks.enqueue(FIRST_HOUR, { ...input, locale: run.context.localization?.uiLocale === "zh-CN" ? "zh-CN" : "en-US" }, run.context, { priority: "batch", idempotencyKey: `first-hour:${agent.id}` });
+      } });
+      if (options.requests) events?.subscribe({
+        name: "copilot.first-hour-note", types: ["copilot.policy.changed", "copilot.agent.created"],
+        async handle(event) {
+          if (event.module !== "copilot" || event.actorkind !== "person" || !offersNotes()) return;
+          const data = event.data as { user?: string; scope?: string; rules?: string[]; agent?: string } | null;
+          const note = event.type;
+          if (note !== "copilot.agent.created" && note !== "copilot.policy.changed") return;
+          const context = personContext(event.workspace, event.actorid);
+          const agent = await agentOf(context.workspace, context.actor.id);
+          const happened = Date.parse(event.time);
+          if (!agent || !withinFirstHour(agent.createdAt, happened, now()) || !await optedIn(context, happened)) return;
+          if (note === "copilot.policy.changed" && (data?.scope !== "person" || data.user !== event.actorid || !data.rules?.includes(PROACTIVE_RULE))) return;
+          if (note === "copilot.agent.created" && data?.agent !== agent.id) return;
+          await tasks.enqueue(FIRST_HOUR_NOTE, { note, event: event.id, happened }, context, {
+            priority: "batch", runAfter: Math.min(happened + MINUTE, agent.createdAt + 59 * MINUTE), idempotencyKey: `first-day-note:${event.id}`,
+          });
         },
       });
     },

@@ -1,5 +1,8 @@
-import { summarySchema } from "@open-workspace/core/call-artifacts";
-import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { fileRef } from "@open-workspace/core/files";
+import { callerOf, MINUTES_DOCUMENTS } from "@open-workspace/server-core/documents";
+import { minutesDocumentCommand, summarySchema } from "@open-workspace/core/call-artifacts";
+import { ARTIFACT_PERMISSIONS, MEETING_MINUTES_SOURCE, MEETING_TRANSCRIPT_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS } from "@open-workspace/server-core/models";
@@ -15,7 +18,7 @@ const common = { module: "minutes", version: 1, channels: ["http", "mcp", "cli",
 const read = { ...common, requires: { scopes: ["read"] }, kind: "query", openWorld: false, effect: "none" } as const;
 
 export const minutes: ServerModule = {
-  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY],
+  manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [CAPABILITIES, MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY, MINUTES_DOCUMENTS], provides: [MEETING_MINUTES_SOURCE],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes from a transcript when a person requests them.", uses: [use], runs: "asked" }],
     events: ["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
@@ -24,6 +27,13 @@ export const minutes: ServerModule = {
     const tasks = services.get(TASKS), models = services.get(MODELS), registry = services.get(CAPABILITIES);
     const permissions = services.get(ARTIFACT_PERMISSIONS);
     const service = meetingMinutes(services.get(MEETING_SUMMARIES), services.get(MEETING_TRANSCRIPT_SOURCE), permissions, tasks, services.get(EVENTS), models, services.find(REGION_POLICY));
+    services.provide(MEETING_MINUTES_SOURCE, { async read(context, { summary, expectedRevision }) {
+      await permissions.artifact(context, { workspace: context.workspace, type: "minutes.summary", id: summary }, "minutes.export");
+      const draft = await service.get(context, summary);
+      if (draft.state !== "ready" || draft.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before creating a document.");
+      return draft;
+    } });
+    const native = services.find(MINUTES_DOCUMENTS);
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
     const generate: Capability<{ transcript: string }> = {
@@ -43,7 +53,14 @@ export const minutes: ServerModule = {
         if (result.state !== "ready") return result;
         const current = { summary, expectedRevision: result.revision, item: 0, text: "Check permission" };
         const [edit, download] = await Promise.all([registry.check("minutes.summary.edit", current, ctx), registry.check("minutes.summary.export", { summary }, ctx)]);
-        return { ...result, you: { edit: result.structuredResult.length > 0 && !edit.refusal, export: !download.refusal } };
+        const you = { edit: result.structuredResult.length > 0 && !edit.refusal, export: !download.refusal };
+        if (!native || !registry.definitions().some(definition => definition.id === minutesDocumentCommand.id)) return { ...result, you };
+        const request = { summary, expectedRevision: result.revision };
+        const linked = await native.find(callerOf(ctx), request);
+        if (linked.file) return { ...result, documentRef: fileRef(ctx.workspace, linked.file), you };
+        if (linked.created || download.refusal) return { ...result, you };
+        const available = await registry.check(minutesDocumentCommand.id, request, ctx);
+        return { ...result, you: { ...you, createDocument: !available.refusal } };
       },
     };
     const edit: Capability<{ summary: string; expectedRevision: number; item: number; text: string }> = {

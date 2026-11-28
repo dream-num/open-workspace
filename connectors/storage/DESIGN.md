@@ -10,6 +10,8 @@ The [directory store](local.ts) stages uploads in the area's `.pending` folder. 
 
 Drive records the verified key in the same database transaction as the change to the file. It removes superseded bytes after that transaction commits. Its sweep checks old objects against the catalog before removing unreferenced ones.
 
+The offline storage move and cluster conversion share the same copy and readback verification. Both stream the SHA-256 of each source and destination, including keys already present after an interrupted transfer. A mismatch stops the move before the workspace switches stores.
+
 ## Office files and sheet blocks
 
 The API passes the same S3 client, bucket and deployment prefix to the Univer Server SDK. The SDK owns its object layout and metadata. The [installation guide](../../docs/guides/installation.md#choosing-file-storage) lists the locations to back up and the database formats a deployment keeps after an upgrade.

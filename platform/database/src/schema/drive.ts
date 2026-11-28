@@ -35,9 +35,16 @@ const firstDayFiles = `CREATE TABLE drive_first_day_files (
   PRIMARY KEY (workspace_id, user_id)
 );`;
 
+// Also records a withdrawal before either native file exists. A pair from migration 282 stays active until withdrawn.
+const firstDayWithdrawals = `CREATE TABLE drive_first_day_withdrawals (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id)
+);`;
+
 export const driveMigrations: Migration[] = [
   { id: 16, name: "team drives and their members", sqlite: teamDrives, postgres: teamDrives },
   { id: 282, name: "personal first-day file pairs", sqlite: firstDayFiles, postgres: firstDayFiles },
+  { id: 283, name: "withdrawn personal first-day files", sqlite: firstDayWithdrawals, postgres: firstDayWithdrawals },
 ];
 
 export interface TeamDriveRow {

@@ -74,6 +74,8 @@ export interface StoredDraft {
 export interface FirstDayPair { guide: string; checklist: string }
 
 export interface FilesRepository {
+  firstDayWithdrawn(workspace: string, user: string): Promise<boolean>;
+  withdrawFirstDay(workspace: string, user: string): Promise<void>;
   firstDayPair(workspace: string, user: string): Promise<FirstDayPair | undefined>;
   /** The first pair for this person wins. File deletion does not release its ids for adoption. */
   claimFirstDayPair(workspace: string, user: string, pair: FirstDayPair): Promise<boolean>;

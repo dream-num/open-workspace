@@ -19,11 +19,17 @@ const put = `
 
 export function postgresFiles(database: PostgresDatabase): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
+    async firstDayWithdrawn(on, workspace, user) {
+      return !!(await on.query("SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rowCount;
+    },
+    async withdrawFirstDay(on, workspace, user) {
+      await on.query("INSERT INTO drive_first_day_withdrawals (workspace_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [workspace, user]);
+    },
     async firstDayPair(on, workspace, user) {
       return (await on.query<FirstDayPair>("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rows[0];
     },
     async claimFirstDayPair(on, workspace, user, { guide, checklist }) {
-      return (await on.query("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) VALUES ($1, $2, $3, $4) ON CONFLICT (workspace_id, user_id) DO NOTHING", [workspace, user, guide, checklist])).rowCount === 1;
+      return (await on.query("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM drive_first_day_withdrawals WHERE workspace_id = $1 AND user_id = $2) ON CONFLICT (workspace_id, user_id) DO NOTHING", [workspace, user, guide, checklist])).rowCount === 1;
     },
     async createTeamDrive(on, workspace, id, creator) {
       await on.query("INSERT INTO team_drives (workspace_id, drive_id) VALUES ($1, $2)", [workspace, id]);

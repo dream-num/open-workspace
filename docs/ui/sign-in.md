@@ -76,3 +76,5 @@ The account menu opens My agents ([AgentsPage.tsx](../../modules/identity/client
 ### Invited account welcome
 
 The welcome after account creation uses the same measured sign-in card and the same primary button. It names the member and the organization. When Copilot has a configured model, the card also shows the agent's existing 64 px portrait and name. SUT-08 opens the production page at desktop width and at 390 × 844, checks that **Enter workspace** remains in view, and attaches both screens. This first-day page is specific to Open Workspace (SET-027).
+
+A configured organization welcome line appears as plain text below the name. The optional published skills use a labeled list with a name and description. Admin › Apps › Skills provides a named checkbox per published skill. The [production browser check](../../tests/first-day-partner.spec.ts) sets one and verifies the member sees it once after joining.

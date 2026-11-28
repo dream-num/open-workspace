@@ -39,6 +39,14 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     await call("models.connection.test", { id: connection.id });
     await call("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
     await turnOnWithDefaults(call, ["copilot.assistant"]);
+    await call("admin.setting.change", { key: "organization.welcomeLine", value: "Welcome to the support team.", expectedVersion: 0 });
+    const source = await call("copilot.skill.create", { name: "Team handover", description: "Prepare a weekly handover.", instructions: "Summarize the week's unresolved questions." });
+    await call("copilot.skill.publish", { id: source.id });
+    await page.goto(server.origin + "/#/admin/p/copilot.skills");
+    const introduce = page.getByRole("checkbox", { name: "Introduce Team handover to new members" });
+    await introduce.check();
+    await expect(introduce).toBeChecked();
+    await expect(introduce).toBeEnabled();
     const doc = await call("office.document.create", { kind: "doc", name: "Partner brief" });
     await call("drive.access.grant", { id: doc.id, subject: { kind: "members" }, role: "editor" });
     const invite = await call("organization.invitation.create", { email: "bob@example.test", link: true, destination: { type: "drive.file", id: doc.id } });
@@ -47,6 +55,10 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     await expect(page.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
     await signUp(partner, invite.link);
     await partner.reload();
+    await expect(partner.getByText("Welcome to the support team.", { exact: true })).toBeVisible();
+    const skills = partner.getByRole("region", { name: "Skills from your organization" });
+    await expect(skills.getByRole("listitem")).toHaveCount(1);
+    await expect(skills).toContainText("Team handover");
     const own = await partner.request.post(`${server.origin}/workspace-api/capabilities/copilot.agent.get`, { data: {} });
     expect(own.ok()).toBe(true);
     await expect(partner.getByText((await own.json()).label, { exact: true })).toBeVisible();

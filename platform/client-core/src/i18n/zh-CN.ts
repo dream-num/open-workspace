@@ -516,6 +516,7 @@ export default {
   "workspace.account.openingLink": "正在打开链接…",
   "workspace.account.linkEnded": "此链接无效",
   "workspace.account.toSignIn": "前往登录",
+  "workspace.account.organizationSkills": "组织推荐的技能",
   "workspace.account.memberWelcome": "欢迎，{name}",
   "workspace.account.joinedOrganization": "你已加入{organization}。",
   "workspace.account.enterWorkspace": "进入工作区",

@@ -514,6 +514,7 @@ export default {
   "workspace.account.openingLink": "Opening the link…",
   "workspace.account.linkEnded": "This link doesn't work",
   "workspace.account.toSignIn": "Go to sign in",
+  "workspace.account.organizationSkills": "Skills from your organization",
   "workspace.account.memberWelcome": "Welcome, {name}",
   "workspace.account.joinedOrganization": "You joined {organization}.",
   "workspace.account.enterWorkspace": "Enter workspace",

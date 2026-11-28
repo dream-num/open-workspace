@@ -244,12 +244,12 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: the assistant reads the open doc on demand before answering (COP-03, COP-09) | partial | The configured model can read the open document and append a requested summary. Referencing other files and revising selected passages remain to be qualified. |
+| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: the assistant reads the open doc on demand before answering (COP-03, COP-09) | partial | The configured model can read the open document and append a requested summary. Selected passages can also be summarized without copying adjacent text. Cross-file references and applying an inline revision still need qualification. |
 | Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create an image in a document | [Google](https://support.google.com/docs/answer/15559738) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create audio from a document | [Google](https://support.google.com/docs/answer/16386234) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create a document from instructions | [Google](https://support.google.com/docs/answer/15541387) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | copilot.run.start, office.doc.read | copilot.spec.ts :: the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09) | partial | The configured model can summarize a selected passage in the side panel. Inserting and refreshing an inline summary block remain open. |
 
 ### AI features — Sheets
 

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { openBlobStores } from "@open-workspace/connector-storage";
 import { CONTENT_KIND, routes } from "@open-workspace/core/api";
 import type { FileView } from "@open-workspace/core/files";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -15,8 +16,8 @@ import { compose } from "./server.ts";
 import { accountsServer } from "./testing.ts";
 
 /*
- * Shared storage (N1, AT-14): the same Drive on the data directory and on an S3-compatible object store, the stand-in
- * of tests/support started as a process of its own. Uploading, reading whole and in a range, copying, opening with an
+ * Shared storage (N1, AT-14): the same Drive on the data directory and on an S3-compatible object store, the gateway for cloud
+ * qualification, otherwise the stand-in of tests/support. Uploading, reading whole and in a range, copying, opening with an
  * editor, saving over the bytes and deleting behave alike; what a person may do is the workspace's to say, whatever
  * the store's own key may reach; and the bytes a file no longer names leave the store.
  */
@@ -44,14 +45,22 @@ const s3 = () => ({
 /** A server on one store, with what that store holds of Drive's bytes. */
 async function on(context: TestContext, store: "local" | "s3") {
   const variables: Record<string, string> = store === "s3" ? s3() : {};
+  if (store === "s3" && process.env.CLOUD_S3_TEST_PREFIX && process.env.WORKSPACE_TEST_S3_ENDPOINT) {
+    Object.assign(variables, {
+      WORKSPACE_S3_ENDPOINT: process.env.WORKSPACE_TEST_S3_ENDPOINT,
+      WORKSPACE_S3_BUCKET: process.env.WORKSPACE_TEST_S3_BUCKET,
+      WORKSPACE_S3_ACCESS_KEY_ID: process.env.WORKSPACE_TEST_S3_ACCESS_KEY_ID,
+      WORKSPACE_S3_SECRET_ACCESS_KEY: process.env.WORKSPACE_TEST_S3_SECRET_ACCESS_KEY,
+      WORKSPACE_S3_PREFIX: `${process.env.CLOUD_S3_TEST_PREFIX}/${randomUUID()}`,
+    });
+  }
   const server = await accountsServer(context, variables);
+  const { stores } = openBlobStores(server.config.storage, server.data);
+  context.after(() => stores.close());
   const held = async (): Promise<string[]> => {
-    if (store === "s3") {
-      const objects = await (await fetch(`${standIn.url}/_stand-in/objects?bucket=workspace`)).json() as Record<string, number>;
-      return Object.keys(objects).filter((key) => key.startsWith(`${variables.WORKSPACE_S3_PREFIX}/blobs/`)).map((key) => key.split("/").pop()!).sort();
-    }
-    const folder = join(server.data, "blobs");
-    try { return readdirSync(folder).filter((name) => !name.startsWith(".")).sort(); } catch { return []; }
+    const keys: string[] = [];
+    for await (const { key } of stores.area("blobs").list()) keys.push(key);
+    return keys.sort();
   };
   return { ...server, held };
 }

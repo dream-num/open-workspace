@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import fastify from "fastify";
-import { createInvitationInput, invitationAnswerSchema } from "./organization.ts";
+import { createInvitationInput, invitationAnswerSchema, invitationArrival } from "./organization.ts";
 
 /** Validate the wire contract with the HTTP server's schema compiler, without a running listener. */
 function statusFor(context: TestContext, schema: object) {
@@ -33,4 +33,14 @@ test("only acceptance can carry a destination and an ordinary invitation needs n
   assert.equal(await status({ workspace: null }), 200);
   assert.equal(await status({ workspace: null, destination }), 400);
   assert.equal(await status({ workspace, destination, link: "one-use-link" }), 400);
+});
+
+test("the short welcome reads only its own current destination", async (context) => {
+  const ask = statusFor(context, invitationArrival.input);
+  const answer = statusFor(context, invitationArrival.output);
+  assert.equal(await ask({}), 200);
+  for (const key of ["workspace", "user", "invitation"]) assert.equal(await ask({ [key]: "other" }), 400);
+  assert.equal(await answer({}), 200);
+  assert.equal(await answer({ destination: { type: "chat.conversation", id: "shared" } }), 200);
+  assert.equal(await answer({ destination: { type: "drive.file", id: "guide", title: "Private" } }), 400);
 });

@@ -181,8 +181,8 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   const whyNot = (action: CallAction) => notice ? t(notice) : !may(action) ? t("meet.call.publishNotAllowed") : undefined;
   const control = (source: "microphone" | "camera") => {
     const button = toggleButton(source);
-    // On a phone the camera turns instead, and a phone's browser offers no choice of speaker: no camera settings half there.
-    if (phone && source === "camera") return button;
+    // On a phone the camera turns instead, and a phone's browser offers no choice of speaker: no settings half there.
+    if (phone) return button;
     const audioSetting = source === "microphone" && <NoiseCancellation preference={noise} track={own.tracks.microphone} replace={local.replaceMicrophone} busy={own.busy.includes("microphone")} menu/>;
     return <DeviceGroup audioSetting={audioSetting} source={source} devices={devices} chosen={own.chosen} why={notice ? t(notice) : undefined} onChoose={(kind, id) => void local.choose(kind, id)}>{button}</DeviceGroup>;
   };

@@ -32,6 +32,8 @@ test("a person chooses local microphone noise cancellation before and during a m
     await lobby.click();
     await expect(lobby).toBeChecked();
     await expect.poll(liveSettings).toEqual([true]);
+    const lobbyRow = await lobby.locator("..").boundingBox();
+    expect(lobbyRow!.height).toBeGreaterThanOrEqual(44);
     await info.attach("noise-cancellation-lobby", { body: await page.screenshot(), contentType: "image/png" });
     if (process.env.WORKSPACE_TEST_EXPECT_MEDIA === "ready") {
       await page.getByRole("button", { name: "Join now" }).click();
@@ -51,6 +53,9 @@ test("a person chooses local microphone noise cancellation before and during a m
       const bounds = await active.boundingBox();
       expect(bounds!.x).toBeGreaterThanOrEqual(0);
       expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      const menuRow = await active.locator("..").boundingBox();
+      expect(menuRow!.height).toBeGreaterThanOrEqual(44);
+      console.log("Desktop noise cancellation (lobby row, menu row, checkbox), CSS px:", lobbyRow!.height, menuRow!.height, bounds!.width, bounds!.height);
       await info.attach("noise-cancellation-call", { body: await page.screenshot(), contentType: "image/png" });
     }
   } finally { await server.stop(); }

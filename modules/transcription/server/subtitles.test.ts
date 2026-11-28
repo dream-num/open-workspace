@@ -11,5 +11,6 @@ test("WebVTT retains overlapping source cues and keeps microphone and speech mar
   assert.deepEqual(cues, ["WEBVTT",
     "mic%2F%E9%9B%AA%3A0\n00:59:59.997 --> 01:00:00.103\n<v Microphone A&gt;&amp;B>&lt;/v&gt; 00:00:00.000 --&gt; later Á</v>",
     "second%3A0\n01:00:00.000 --> 01:00:00.103\n<v Microphone second>Two</v>"]);
+  assert.match(subtitles([{ ...first, segmentId: "\ud800" }]), /%5Cud800/);
   assert.equal(subtitles([]), "WEBVTT\n\n");
 });

@@ -14,7 +14,9 @@ function literal(value: string) {
 export function subtitles(segments: TranscriptSegment[]): string {
   const cues = segments.map(segment => {
     const microphone = literal(segment.speaker.endpointId ?? segment.sourceTrack);
-    return [encodeURIComponent(segment.segmentId.toWellFormed()), `${timestamp(segment.startMs)} --> ${timestamp(segment.endMs)}`,
+    // JSON preserves even isolated UTF-16 units before URI encoding the cue identifier.
+    const id = encodeURIComponent(JSON.stringify(segment.segmentId).slice(1, -1));
+    return [id, `${timestamp(segment.startMs)} --> ${timestamp(segment.endMs)}`,
       `<v Microphone ${microphone}>${literal(segment.text)}</v>`].join("\n");
   });
   return ["WEBVTT", ...cues, ""].join("\n\n");

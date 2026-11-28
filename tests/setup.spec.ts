@@ -186,6 +186,25 @@ test("SUT-10: the first administrator creates the two samples without a model an
   }
 });
 
+test("SET-023: a Drive-only server finishes setup without querying Office samples", async ({ page }) => {
+  test.setTimeout(180_000);
+  const server = await freshServer(`${CORE},files,drive`);
+  const calls: string[] = [];
+  page.on("request", request => { if (request.url().includes("/drive.samples.")) calls.push(request.url()); });
+  try {
+    await page.goto(server.link, { waitUntil: "domcontentloaded" });
+    const listed = page.waitForResponse(response => response.url().endsWith("/workspace.module.list") && response.ok());
+    await makeAdministrator(page);
+    await listed;
+    await expect(page.getByRole("region", { name: "Samples in My Drive" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Open the workspace" }).click();
+    await expect(page).toHaveURL(`${server.origin}/#/`);
+    expect(calls).toEqual([]);
+  } finally {
+    await server.stop();
+  }
+});
+
 test("SUT-12: with reduced motion every step is still and complete; without it, steps turn into one another", async ({ page }) => {
   test.setTimeout(180_000);
   const server = await freshServer();

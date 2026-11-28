@@ -18,6 +18,9 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     ownAccountOf: async (on, userId) => (await on.query<{ email: string }>("SELECT email FROM account_logins WHERE user_id = $1", [userId])).rows[0]?.email,
     createOwnAccount: async (on, email, userId, now) => (await on.query(
       "INSERT INTO account_logins (email, user_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [email.trim().toLowerCase(), userId, now])).rowCount! > 0,
+    readdressOwnAccount: async (on, userId, email) => (await on.query(
+      "UPDATE account_logins SET email = $1 WHERE user_id = $2 AND NOT EXISTS (SELECT 1 FROM account_logins WHERE email = $1)", [email.trim().toLowerCase(), userId])).rowCount! > 0,
+    async removeAdministrator(on, email) { await on.query("DELETE FROM administrators WHERE email = $1", [email.toLowerCase()]); },
     identitiesOf: async (on, userId) => (await on.query<{ issuer: string; subject: string }>(
       "SELECT issuer, subject FROM user_identities WHERE user_id = $1 ORDER BY issuer, subject", [userId])).rows.map((row) => ({ issuer: row.issuer, subject: row.subject })),
     async removeUser(on, id) { await on.query("DELETE FROM users WHERE id = $1", [id]); },

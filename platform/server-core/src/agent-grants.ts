@@ -51,7 +51,7 @@ export const itemCeiling = Symbol("grant items available when work started");
 export type ActTargets = { act: string; resource: string; ids: string[] };
 export const boundTargets = Symbol("targets of each selected act");
 export const receiptRoot = Symbol("root of this queued use");
-export type GrantContext = ExecutionContext & { [boundTargets]?: ActTargets[]; [receiptRoot]?: { id: string; reach: TaskReach; descendant: boolean }; [approval]?: string; [inPerson]?: true; [forcedAsk]?: { because: string; rule?: { key: string; level: string }; title?: string }; [planOf]?: { request: string; index: number }; [ownConversation]?: true; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
+export type GrantContext = ExecutionContext & { [boundTargets]?: ActTargets[]; [receiptRoot]?: { id: string; reach: TaskReach; descendant: boolean }; [approval]?: string; [inPerson]?: true; [forcedAsk]?: { because: string; rule?: { key: string; level: string }; title?: string; request?: string }; [planOf]?: { request: string; index: number }; [ownConversation]?: true; [itemCeiling]?: readonly string[]; [admittedReach]?: TaskReach };
 
 /** A worker may reconstruct its context for the next step. It still acts under the same identity and ceiling. */
 export const taskPrincipal = new AsyncLocalStorage<GrantContext>();

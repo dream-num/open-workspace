@@ -56,10 +56,18 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
       createdBindings.push(binding);
     }
 
+    // A newly bound personal mailbox receives its first-day welcome. Archive only that message before testing an empty Inbox.
+    const inbox = () => call<{ messages: { id: string; subject: string; from: string }[] }>(ada, "mail.message.search", { mailbox: ALICE, folder: "inbox" });
+    await expect.poll(async () => (await inbox()).messages.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    const { messages } = await inbox();
+    expect(messages).toEqual([expect.objectContaining({ from: "postmaster@openworkspace.test", subject: "Welcome to your Open Workspace" })]);
+    await call(ada, "mail.message.move", { mailbox: ALICE, messages: [messages[0].id], to: "archive" });
+
     // Ada's inbox is open and empty; Grace writes to her, and the message appears without a reload.
     // Keep the initial Inbox live, then withhold its optional notification for the user's own Delete.
     let holdMail = false;
     let sawTrash = false;
+    const labelRemoved = Promise.withResolvers<void>();
     await ada.routeWebSocket(/\/workspace-api\/live$/, socket => {
       const server = socket.connectToServer();
       server.onMessage(frame => {
@@ -69,6 +77,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
           return;
         }
         socket.send(frame);
+        if (event?.type === "mail.label.changed" && event.data.state === "deleted") labelRemoved.resolve();
       });
     });
     await visit(ada, "#/mail");
@@ -122,9 +131,27 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     holdMail = false;
     await folders.getByRole("link", { name: "Trash" }).click();
     await list.getByRole("link", { name: /Quarterly numbers/ }).click();
-    await ada.getByRole("button", { name: "Move to Inbox" }).click();
-    await folders.getByRole("link", { name: /Inbox/ }).click();
+
+    // Open the Inbox while Restore is pending. Its response should refresh the folder the reader chose.
+    const pending = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    await ada.route("**/workspace-api/capabilities/mail.message.move", async route => {
+      pending.resolve();
+      await resume.promise;
+      await route.continue();
+    }, { times: 1 });
+    holdMail = true;
+    try {
+      await ada.getByRole("button", { name: "Move to Inbox" }).click();
+      await pending.promise;
+      await folders.getByRole("link", { name: /Inbox/ }).click();
+      await expect(ada.getByText("Your inbox is empty.")).toBeVisible();
+    } finally {
+      resume.resolve();
+    }
+    await expect(ada.getByRole("status").filter({ hasText: "Conversation moved to Inbox." })).toBeVisible();
+    await expect(folders.getByRole("link", { name: /Inbox/ })).toHaveAttribute("aria-current", "page");
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
+    holdMail = false;
 
     // A draft is saved while it is written, is in Drafts after Save & close, opens again and is sent.
     await ada.getByRole("button", { name: "Compose" }).click();
@@ -148,11 +175,19 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     expect(arrived.messages.map((message) => message.subject)).toContain("Budget plan");
 
     // A label removed from the navigation leaves its conversation in the mailbox.
+    await ada.clock.install();
+    await ada.clock.pauseAt(new Date(Date.now() + 60_000));
     ada.once("dialog", (dialog) => void dialog.accept());
     await labels.getByRole("link", { name: /Finance/ }).hover();
     await labels.getByRole("button", { name: "Remove label Finance" }).click();
     await expect(labels.getByRole("link", { name: /Finance/ })).toHaveCount(0);
+    await labelRemoved.promise;
     await folders.getByRole("link", { name: /Inbox/ }).click();
+    await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
+    // The refresh queued from Drafts must issue its eventual read against the currently visible Inbox.
+    const refreshed = ada.waitForRequest(request => request.url().endsWith("/capabilities/mail.message.search"));
+    await ada.clock.runFor(1_000);
+    expect((await refreshed).postDataJSON()).toMatchObject({ folder: "inbox" });
     await expect(list.getByRole("link", { name: /Quarterly numbers/ })).toBeVisible();
 
     // On a phone's width the navigation with its labels stays inside the page.

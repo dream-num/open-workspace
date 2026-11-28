@@ -39,6 +39,7 @@ Needs: R4's TURN credentials and `transport.restartIce` answer in `modules/rtc`.
 1. `client/call/session.ts` and `device.ts` restart ICE in place, with fresh TURN credentials, when a transport's connection fails or stays disconnected, and set everything up anew only when that does not bring it back ([session.test.ts](client/call/session.test.ts))
 2. `client/call/local.ts` switches the microphone or the camera to another device in the same producer ([local.test.ts](client/call/local.test.ts))
 3. `Room.tsx`: the settings halves and their device menus, the speakers, and a person reconnecting on their tile
+4. [Microphone processing](client/call/noise.ts) uses the browser's reported noise-suppression setting. The desktop lobby and in-call audio menu share the choice. A change that needs a fresh capture keeps the same device and producer. See the [native media browser scenario](../../tests/meet-noise.spec.ts).
 
 Proves: RAT-06 and the page's part of RAT-17 in the unit tests; [calls-network.spec.ts](../../tests/calls-network.spec.ts) is written and has not run.
 

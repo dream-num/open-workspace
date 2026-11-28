@@ -2,7 +2,7 @@
 
 This package assembles the API process, CLI and browser assets for an installation with Node.js and npm. The package is built from the checkout. It uses the same modules and configuration as the source and container entry points.
 
-**Today.** The local Debian package includes Node 24 and registers a dedicated systemd service. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
+**Today.** The local Debian and RPM packages include Node 24 and register a dedicated systemd service. FR1: the first `open-workspace start` asks where data is kept and which features to install, or takes `--features`, `--yes` or `--answers FILE`, then starts with accounts of the workspace's own on the loopback address and the chosen features' modules and prints the set-up link ([apps/cli](../cli/DESIGN.md)); `WORKSPACE_AUTH=local` keeps the installation console below. The package builder emits JavaScript for the installed API and CLI, includes the web and embedded editor pages, and pins the runtime dependencies declared by the workspace. The default command starts the API and serves the packaged page. The data directory defaults to `~/.open-workspace`. Pass `--data` and `--port` to override those defaults. Office collaboration runs in the server process on a one-machine installation. The deployment file or `WORKSPACE_EXCHANGE_UNIT_RUNTIME` can select isolated workers.
 
 When the owner publishes a GitHub release, the [installation workflow](../../.github/workflows/server-install.yml) tests the server tarball against SQLite and PostgreSQL, including upgrades and recovery. After both pass, it attaches that tarball to the release. Download the `open-workspace-server-<version>.tgz` asset and install it on a machine with Node 24 and npm:
 
@@ -45,6 +45,18 @@ sudo journalctl -u open-workspace.service
 ```
 
 Choose the package built for the target architecture. The service runs as `open-workspace` and listens on loopback by default. Claim the one-use setup link from its journal. The ordinary `open-workspace` command talks to that installation. Operators keep their settings in `/etc/open-workspace/server.env` and workspace data in `/var/lib/open-workspace`. Root and the service account can read the settings. Install the next local package with the package manager. Activation checks the new service's process and readiness. A failed readiness check restores the prior release. An operator-modified unit is left in place and its replacement is refused. Removal stops the service and preserves its account and workspace. Debian purge may remove its configuration file.
+
+## Local RPM package
+
+On the target x64 or ARM64 Linux architecture, install the RPM build tools and use the official Node 24 distribution. Build the application tarball as above, then build the RPM. For example, on ARM64:
+
+```sh
+node apps/server/native/rpm/build.mjs --tarball /path/to/open-workspace-server-0.1.0.tgz --output ./packages
+sudo dnf install ./packages/open-workspace-server-0.1.0-1.aarch64.rpm
+sudo journalctl -u open-workspace.service
+```
+
+RPM uses the same `open-workspace` account, service, configuration directory and data directory as Debian. Both package managers check for a foreign systemd unit before unpacking the application or changing directory ownership. A new install creates the private configuration when it is absent. RPM removal keeps it for the next install. To upgrade, install the next local RPM with `dnf`. If service activation fails, the package script reports the failure and restores the previous running release. RPM can still record the new package version. Install the known good RPM to bring the package database and service back into agreement. Locally built packages are unsigned.
 
 ## Service installation and updates
 

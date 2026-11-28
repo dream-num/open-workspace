@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UNIVER_LICENSE as BROWSER_LICENSE } from "@open-workspace/core/license";
-import { readConfig } from "./config.ts";
+import { readConfig, serviceLanHttps } from "./config.ts";
 import { UNIVER_LICENSE, UNIVER_LICENSE_KEY } from "./license.ts";
 
 /* Which Univer license the server runs with: the one that comes with the repository, or a deployment's own. */
@@ -135,4 +135,11 @@ test("the log is text at info unless told, and metrics are off unless given a li
   assert.deepEqual(readConfig({ WORKSPACE_METRICS: "[::1]:9464" }).metrics, { host: "::1", port: 9464 });
   assert.throws(() => readConfig({ WORKSPACE_METRICS: "on" }), /is not host:port/);
   assert.throws(() => readConfig({ WORKSPACE_METRICS: "127.0.0.1:99999" }), /is not host:port/);
+});
+
+test("service LAN HTTPS requires an explicit valid opt-in", () => {
+  assert.equal(serviceLanHttps({}), false);
+  assert.equal(serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "false" }), false);
+  assert.equal(serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "true" }), true);
+  assert.throws(() => serviceLanHttps({ WORKSPACE_SERVICE_LAN_HTTPS: "enabled" }), /must be true or false/u);
 });

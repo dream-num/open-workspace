@@ -344,6 +344,14 @@ function processOf(env: NodeJS.ProcessEnv, node: NodeFile | undefined): Pick<Con
   return { roles, worker: !roles.includes("worker") ? "off" : others ? "embedded" : "only" };
 }
 
+/** A native service's persistent equivalent of the installed foreground command's --lan-https option. */
+export function serviceLanHttps(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env.WORKSPACE_SERVICE_LAN_HTTPS?.trim();
+  if (!value || value === "false") return false;
+  if (value === "true") return true;
+  throw new Error("WORKSPACE_SERVICE_LAN_HTTPS must be true or false.");
+}
+
 export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   // A machine that joined a cluster was given its settings then; what the environment sets still wins.
   const node = readNodeFile(resolve(given.WORKSPACE_DATA ?? ".data"));

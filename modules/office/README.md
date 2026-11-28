@@ -25,6 +25,8 @@ On a new PostgreSQL installation with S3, the SDK stores worksheet blocks below 
 - The collaboration service and the one write path
 - Covers, import and export, including permission-checked document exports into Drive
 
+The first-day checklist stores its editable setup rows in the original native workbook. Office binds its named header, worksheet and managed cells at creation. A refresh clears stale rows and skips occupied cells below the list. Ordinary copies and unmarked workbooks keep their own contents.
+
 ## Offers to others
 
 Document tools declare their acts on the Drive file. Queued submission declares the widest tool permission, editing a Drive file. Retrieving the result reads a workspace task. Page rendering and spreadsheet import previews act on supplied Office input, and export metadata is read from the export record (AGP-024, AGP-025).

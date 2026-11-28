@@ -59,4 +59,4 @@ Proves: PAT-11 (`apps/api/src/group-card.test.ts` over HTTP and MCP on SQLite an
 
 4. A native document or Chat space confirms the accepted destination after mounting. Organization emits one member-only arrival event for that invitation. The inviter’s agent can obtain its private source reference only while both members can still open it.
 
-
+- [x] Include the organization’s welcome line and selected, available published skills in the short member welcome (SET-025).

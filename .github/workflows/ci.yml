@@ -35,6 +35,8 @@ jobs:
     outputs:
       code: ${{ steps.decide.outputs.code }}
       image: ${{ steps.decide.outputs.image }}
+      # Only repository branches can use machines with a persistent dependency store.
+      local_unit: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,16 +134,16 @@ jobs:
   # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on GitHub's
   # machines as four shards. The repository variable OW_CI_LOCAL=true sends them to the project's own Linux machines
   # (label ow-linux) as two shards instead, for when those machines are faster than four of GitHub's; a run started by
-  # hand may ask for them too.
+  # hand may ask for them too. Fork pull requests use GitHub's machines.
   unit:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.changes.outputs.local_unit == 'true' && fromJSON('["self-hosted", "ow-linux"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON((vars.OW_CI_LOCAL == 'true' || inputs.local) && '[1, 2]' || '[1, 2, 3, 4]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.local_unit == 'true' && '[1, 2]' || '[1, 2, 3, 4]') }}
     services:
       postgres:
         image: postgres:15
@@ -172,9 +174,9 @@ jobs:
           node-version: 24
           # The project's own machines keep pnpm's store on disk between jobs; fetching and saving GitHub's copy took them
           # minutes. An empty string is false in an expression, so the test is written the other way round.
-          cache: ${{ !(vars.OW_CI_LOCAL == 'true' || inputs.local) && 'pnpm' || '' }}
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
       - name: Keep the local pnpm store between trusted runs
-        if: runner.environment == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: runner.environment == 'self-hosted'
         run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile --prefer-offline
       - run: node scripts/modules.mjs

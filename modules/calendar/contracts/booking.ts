@@ -39,6 +39,7 @@ export interface PublicAppointmentPage {
 
 export interface GuestBookingInput { requestId: string; start: Instant; name: string; email: string }
 export interface GuestBookingReceipt extends AppointmentSlot { title: string; timeZone: TimeZoneId }
+export interface ManagedBooking extends GuestBookingReceipt { cancelled: boolean }
 
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema =>
   ({ type: "object", properties, required, additionalProperties: false });
@@ -67,4 +68,6 @@ export const appointmentSchemas = {
   ["title", "timeZone", "viewerTimeZone", "date", "durationMinutes", "slots"]),
   book: object({ requestId: appointmentIdSchema, start: instantSchema, name: text(200), email: guestAddress }),
   receipt: object({ ...interval, title: settings.title, timeZone: timeZoneSchema }),
+  manage: object({ token: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } }),
+  managed: object({ ...interval, title: settings.title, timeZone: timeZoneSchema, cancelled: { type: "boolean" } }),
 };

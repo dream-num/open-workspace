@@ -10,4 +10,14 @@ async function openSheet(locale: Locale) {
     sheet: session.workbook.getActiveSheet().getSheetName() };
 }
 
-Object.assign(window, { openSheet });
+async function openDoc(locale: Locale) {
+  const { mount } = await import("../../../modules/office/client/doc.ts");
+  const file = { id: "private-language-document", name: "Private document", kind: "doc" as const, parentId: null, createdAt: 0, modifiedAt: 0 };
+  const session = await mount(document.querySelector("main")!, file, undefined, { locale, formFactor: "desktop" });
+  const texts = session.api.getLocales();
+  const doc = texts?.["docs-ui"] as { toolbar?: { bold?: string } } | undefined;
+  const fields = texts?.["docs-sdt-ui"] as { ribbon?: { contentControl?: string } } | undefined;
+  return { locale: session.api.getCurrentLocale(), bold: doc?.toolbar?.bold, field: fields?.ribbon?.contentControl };
+}
+
+Object.assign(window, { openSheet, openDoc });

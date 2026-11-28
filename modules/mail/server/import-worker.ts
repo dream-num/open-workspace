@@ -92,7 +92,7 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
     },
     async cancelAttempt(record: MailImportRecord) { await request(record, "/cancel", { revision: record.revision }); },
     status: (record: MailImportRecord) => request(record, "/renew", { revision: record.revision }),
-    async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>, context: ExecutionContext) {
+    async apply(record: MailImportRecord, action: NonNullable<MailImportView["pending"]>, context: ExecutionContext, recheck?: () => Promise<void>) {
       const existing = await request(record, "");
       // Its private retention period can end while the workspace is offline. A new action must never recreate that archive.
       if (existing?.state === "ended") return { ...existing, revision: record.revision };
@@ -100,8 +100,11 @@ export function importWorker(settings: MailSettings, credentials: MailCredential
       // Enrollment and an overlapping End can reach the private worker in either order at one revision.
       // Only a genuinely ended result satisfies erasure.
       if (action !== "end" && !recovering && existing?.revision === record.revision && existing.state !== "ending") return existing;
+      const copying = action === "run" || action === "retry";
+      const accounts = copying ? await pair(record, context, false) : undefined;
+      if (copying) await recheck?.();
       return (await request(record, recovering ? "/resume" : action === "run" || action === "retry" ? "" : "/" + action,
-        { revision: record.revision, ...(action === "run" || action === "retry" ? { ...await pair(record, context, false), retryOnly: action === "retry" } : {}) }))!;
+        { revision: record.revision, ...(accounts && { ...accounts, retryOnly: action === "retry" }) }))!;
     },
   };
 }

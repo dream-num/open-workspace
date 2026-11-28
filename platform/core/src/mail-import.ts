@@ -81,3 +81,20 @@ export const mailImportPrivateSourceSchema = {
     credential: { type: "string", minLength: 1, maxLength: 8192 },
   },
 } as const;
+
+/** A member supplies only the addresses and IMAP endpoint. The server derives identity and verifies the target binding. */
+export interface PersonalMailImport { id: string; source: string; target: string; sourceServer: ImportSourceServer }
+export const personalImportCreateInput = {
+  type: "object", additionalProperties: false, required: ["id", "source", "target", "sourceServer"],
+  properties: { id, source: address, target: address, sourceServer },
+} satisfies JsonSchema & { type: "object" };
+
+/** The destination is explicit on every request so delegated programs may be limited to this mailbox alone. */
+export const personalImportListInput = {
+  type: "object", additionalProperties: false, required: ["target"], properties: { target: address },
+} satisfies JsonSchema & { type: "object" };
+export const personalImportChangeInput = {
+  type: "object", additionalProperties: false, required: ["id", "revision", "target"], properties: { id, revision: count, target: address },
+} satisfies JsonSchema & { type: "object" };
+
+export const mailPersonalImportPrivateSourceRoute = "/workspace-api/mail/import/personal/private-source";

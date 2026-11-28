@@ -39,7 +39,7 @@ The native qualification uses a temporary workspace to call HTTP and MCP, tests 
 
 ## Remaining acceptance
 
-Administrators can use an existing personal connection or an import-only sign-in. Members bringing their own mailbox through Web Mail settings remains a separate step. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin’s “Switch incoming mail to this server” steps describe a public MX change. Independent inbound and outbound delivery require a deployment-owned domain and internet mail service under E5.
+Administrators can use an existing personal connection or an import-only sign-in. With personal imports enabled, members can enter their own source in Web Mail settings. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin’s “Switch incoming mail to this server” steps describe a public MX change. Independent inbound and outbound delivery require a deployment-owned domain and internet mail service under E5.
 
 ## Import-only credentials
 
@@ -48,3 +48,10 @@ In **Admin › Apps › Mail › Bring mail in**, choose **Use a sign-in for thi
 **Continue to private sign-in** reserves the import. The signed-in administrator then supplies the application password or OAuth access token on the dedicated form. Where the old server supports a master login, enter its provider-specific user name and password for the source mailbox. The form tests that actual IMAP login and the Stalwart destination. An agent can prepare the metadata and run or end a confirmed import; the private credential field is only available to a person in their session.
 
 The worker uses its private 0600 key and AES-256-GCM to seal the credential in the import directory. The workspace database stores the allowed host, port, transport, archive id and a random identifier for the selected sign-in. Replacing a sign-in stages a separate encrypted file. Starting an import and replacing its sign-in both check the same workspace revision, so the accepted run keeps the selected credential. Starting the native process passes the password in `VANDELAY_PASSWORD` or the OAuth access token in `VANDELAY_TOKEN`. Ending or expiring the import deletes the directory, including a staged file left by a process interruption before enrollment committed. A token that expires can be replaced in the same import; do not revoke a personal connection to end a separate one-off job.
+
+
+## A member brings old mail into their own mailbox
+
+An administrator can enable **Members can import their own mail** in the organization's Mail settings and allow the source IMAP host. In Web Mail, select the personal Stalwart destination, then **Mail settings › Import old mail**. Enter the old address and its server, continue to the private sign-in, test the two mailboxes, then select **Start import**. A checked old credential that stops working can be replaced from the same enrollment.
+
+The member sees the working copy’s progress for that mailbox and can erase it with **End import**. An administrator turning personal import off prevents new copies. The member can still end existing imports. The workspace stores the selected private credential version. Only the optional worker holds the encrypted credential itself.

@@ -120,6 +120,8 @@ export interface MailDeliverySearch {
 }
 
 export interface MailImportRecord extends MailImportView {
+  /** Only enrollments made by the member can be managed from their Web Mail. */
+  personal?: true;
   sourceServer?: ImportSourceServer;
   /** The immutable native-worker source version selected by the workspace revision comparison. */
   sourceVersion?: string;

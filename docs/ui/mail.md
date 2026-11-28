@@ -117,3 +117,11 @@ The published [Google Admin guide to importing IMAP email](https://knowledge.wor
 The [browser qualification](../../tests/support/mail-import-browser.ts) checks the mailbox pair using the keyboard, starts the copy, reads its results, cancels erasure, then ends the same import. The native test reads back the target mail after erasure.
 
 **Switch incoming mail to this server** opens a six-step [MX cutover checklist](../guides/mail-cutover.md). The disclosure uses the native keyboard interaction, with a 20 px line height and 12 px vertical padding. In the 390 × 844 px production Chrome viewport it measured 324 × 44 px on both SQLite and PostgreSQL; all six steps wrapped within the viewport. The browser test also opens and closes the checklist with Enter at 1280 × 850 px.
+
+### A member imports their own old mail
+
+The gear in Web Mail opens **Mail settings › Import old mail** for the selected personal Stalwart mailbox. The dialog names that destination and asks for the old mailbox login when personal imports are enabled. An existing import stays visible when the administrator disables new copies. Escape returns focus to the settings control.
+
+Gmail also starts the transfer of old messages from the destination account's settings. Its documented path passes through the Accounts and import tab. The personal Stalwart form uses the IMAP host and transport the organization permits. [Gmail Help](https://support.google.com/mail/answer/21289?hl=en)
+
+The [member browser qualification](../../tests/support/personal-mail-import-browser.ts) measured the dialog at 560 CSS px wide in a 1440 × 900 viewport and 356 CSS px wide at 390 × 844. At that phone width the Start import control measured 102.89 × 36 CSS px. Production Chrome opened the settings by keyboard, performed the private login, started and ended the actual worker, and returned focus to the gear on SQLite and PostgreSQL.

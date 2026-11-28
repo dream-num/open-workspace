@@ -62,6 +62,9 @@ export interface Collaboration {
    * change is. The service transforms it over what others confirmed since `baseRevision`. Answers the new revision.
    */
   submit(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number, change?: ToolChange | { submissionId: string }): Promise<number>;
+  /** A prepared private checklist mutation must pass its source, destination and exact revision at the final database write. */
+  submitChecklist?(caller: Caller, id: string, mutations: IMutationInfo[], baseRevision: number, rows: string[][],
+    guard: (write: () => Promise<void>) => Promise<boolean>): Promise<number>;
 }
 
 export const COLLABORATION = token<Collaboration>("office.collaboration", "the documents of the editors, through the collaboration service");

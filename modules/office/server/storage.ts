@@ -16,6 +16,8 @@ import { token } from "@open-workspace/server-core/module";
  */
 export interface CollaborationStorage {
   database: IDatabaseAdapter;
+  /** The guarded last-mile CAS is local and cannot continue after this process or its catalog transaction dies. */
+  localChecklistCommit?: true;
   files: IFileDatabaseAdapter;
   /** The segments version history groups the changes into (W8). */
   history: IHistoryDatabaseAdapter;

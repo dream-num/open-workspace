@@ -70,6 +70,13 @@ export interface UploadOptions {
 
 export type Uploads = ReturnType<typeof uploadsOf>;
 
+/** The platform can identify a person's own session, including a client using that session as the person. */
+export function directUpload(caller: Caller): boolean {
+  const context = caller.context;
+  return !!context && context.workspace === caller.workspace && context.actor.id === caller.user && context.actor.kind === "person"
+    && !context.actor.agent && !context.delegation && !context.setup && !context.taskId && (context.channel === "page" || context.channel === "http");
+}
+
 export function uploadsOf(options: UploadOptions) {
   const { repository, access, blobs, announce, largest, release } = options;
   const now = options.now ?? Date.now;
@@ -128,7 +135,7 @@ export function uploadsOf(options: UploadOptions) {
       if (parentId) await access.check(caller, parentId, "create_child");
       fileId = randomUUID();
       entry = {
-        kind, name, parentId, ...(input.mediaType ? { mediaType: input.mediaType } : {}),
+        kind, name, parentId, ...(kind === "upload" && directUpload(caller) ? { personalUpload: true } : {}), ...(input.mediaType ? { mediaType: input.mediaType } : {}),
         ...(input.importName ? { importName: input.importName } : {}), ...(input.preview ? { preview: input.preview } : {}),
       };
     }
@@ -201,7 +208,9 @@ export function uploadsOf(options: UploadOptions) {
           await putNewFile(store, caller, made);
           await store.putContent(workspace, fileId, { kind: "bytes", mediaType: entry.mediaType, blob: key, ...facts });
           await announce(caller, "files.file.created", { id: fileId, kind: made.kind, name: made.name, parentId: made.parentId }, fileId);
-          await announce(caller, "files.file.saved", { id: fileId, kind: made.kind, revision: contentRevision(made) }, fileId);
+          // Re-read the writer history inside this transaction. A delegated chunk may have claimed the session after the initial read.
+          const personalUpload = entry.personalUpload && directUpload(caller) && (await store.upload(workspace, id))?.entry?.personalUpload;
+          await announce(caller, "files.file.saved", { id: fileId, kind: made.kind, revision: contentRevision(made), ...(personalUpload ? { personalUpload: true } : {}) }, fileId);
           return;
         }
         await access.checkMove(store, caller, fileId, null, ["edit"]);
@@ -245,7 +254,7 @@ export function uploadsOf(options: UploadOptions) {
       throw invalid(`A part that is not the last is a multiple of ${blobs.granularity} bytes.`);
     }
     const writer = randomUUID();
-    if (!await repository.claimUpload(workspace, id, writer, now(), now() + UPLOAD_HOLD)) throw busy();
+    if (!await repository.claimUpload(workspace, id, writer, now(), now() + UPLOAD_HOLD, !directUpload(caller))) throw busy();
     let held = true;
     let state: PendingState = upload.pending;
     let received = upload.received;

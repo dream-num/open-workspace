@@ -43,7 +43,7 @@ import { driveSources, isMounted, mountRefusal } from "./sources.ts";
 import { teamDriveCapabilities } from "./team-drives.ts";
 import { fileSearchDefinition, searchFiles, type FileSearchInput } from "./search.ts";
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
-import { sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
+import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 
@@ -391,7 +391,8 @@ export const files: ServerModule = {
             const entry = current.kind === "upload" ? { ...current, size: facts.size, modifiedAt: savedAt, savedAt } : current;
             await store.put(workspace, user, entry);
             await store.putContent(workspace, id, { kind: "bytes", mediaType: current.mediaType, blob: key, ...facts });
-            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry) }, id);
+            const personalUpload = entry.kind === "upload" && current.savedAt === undefined && directUpload(caller);
+            await announce(caller, "files.file.saved", { id, kind: entry.kind, revision: contentRevision(entry), ...(personalUpload ? { personalUpload: true } : {}) }, id);
           });
           state = "named";
           return reply.send(await access.view(caller, id));

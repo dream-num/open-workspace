@@ -61,20 +61,49 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     expect(envelope.resources).toEqual([{ type: "chat.conversation", id: room.id, workspace: "default" }]);
     expect(JSON.stringify(envelope)).not.toContain(source);
     expect(JSON.stringify(envelope)).not.toContain(original);
+    const held = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const resolvePath = "**/workspace-api/capabilities/copilot.context.resolve";
+    await page.route(resolvePath, async route => {
+      const context = route.request().postDataJSON().context;
+      if (context.resources.some((ref: { id: string }) => ref.id === secret.id)) {
+        held.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+    const navigate = (id: string) => page.evaluate(hash => { location.hash = hash; }, "#/chat/c/" + id);
+    const summary = panel.getByText("Summarize this Chat conversation", { exact: true });
+    await expect(summary).toBeVisible();
+    try {
+      await navigate(secret.id);
+      await held.promise;
+      await expect(summary).toHaveCount(0);
+      await expect(panel.getByText("Draft a Chat reply for me to review", { exact: true })).toHaveCount(0);
+      release.resolve();
+      await expect(summary).toBeVisible();
+      await navigate(room.id);
+      await expect(page.getByRole("log", { name: "Messages" })).toContainText(source);
+      await expect(summary).toBeVisible();
+    } finally {
+      release.resolve();
+      await page.unroute(resolvePath);
+    }
     const control = `http://127.0.0.1:${model.port}/stub/`;
     const requests = async () => (await (await page.request.get(control + "requests")).json() as { path: string; tools: string[]; messages: { role: string; content: unknown }[] }[])
       .filter(row => row.path === "/v1/chat/completions");
     const script = (responses: object[]) => page.request.post(control + "script", { data: { model: "gpt-4.1", responses } });
     const read = (id: string) => ({ toolCalls: [{ name: "chat_message_list", arguments: { conversation: id } }] });
     await page.request.post(control + "reset");
-    await script([read(secret.id), read(room.id), { text: "Delivery is Thursday at 14:00." }]);
+    const wrongThread = { toolCalls: [{ name: "chat_message_list", arguments: { conversation: room.id, thread: "unselected-thread" } }] };
+    await script([read(secret.id), wrongThread, read(room.id), { text: "Delivery is Thursday at 14:00." }]);
     await panel.getByText("Summarize this Chat conversation", { exact: true }).click();
     await expect(panel.locator(".cp-text").last()).toHaveText("Delivery is Thursday at 14:00.");
     const turns = await requests();
-    expect(turns).toHaveLength(3);
+    expect(turns).toHaveLength(4);
+    expect(JSON.stringify(turns[2].messages)).toContain("Only the open Chat conversation or thread");
     expect(turns[0].tools).toEqual(["chat_message_list"]);
     expect(JSON.stringify(turns[0].messages)).not.toContain(source);
-    expect(JSON.stringify(turns[2].messages)).toContain(source);
+    expect(JSON.stringify(turns[3].messages)).toContain(source);
     expect(JSON.stringify(turns)).not.toContain(unrelated);
     expect(JSON.stringify(turns)).not.toContain(original);
     const reply = "I will be ready Thursday at 14:00.";

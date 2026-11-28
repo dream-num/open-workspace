@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { session as whoIsHere } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
-import { describeSurface, surfaceDraftTarget } from "@open-workspace/client-core/surface";
+import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
@@ -135,9 +135,9 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text", action?: MailAction | ChatAction) {
+  async function say(prompt: string, input: PromptInput = "text", action?: MailAction | ChatAction, checkedGeneration?: number) {
     const text = prompt.trim();
-    if (!text) return;
+    if (!text || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
     stopReading();
     const current = running(state);
@@ -152,7 +152,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity") 
         ?? (mode === "identity" ? IDENTITY_CONTEXT : mode === "setup" ? SETUP_CONTEXT : undefined);
       const draftTarget = action === "draftChatReply" ? surfaceDraftTarget() : undefined;
       const context = await captureContext(setup);
-      if (draftTarget && draftTarget !== surfaceDraftTarget()) return;
+      if (action && surfaceGeneration() !== checkedGeneration) return;
       const shortcut = action === "draftChatReply" || action === "summarizeChat" ? { chatAction: action } : action ? { mailAction: action } : {};
       const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...(state.session ? { session: state.session } : {}), context });
       set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }) }] });

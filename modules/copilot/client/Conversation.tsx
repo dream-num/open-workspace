@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useSession } from "@open-workspace/client-core/account";
@@ -37,15 +37,14 @@ const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 
 /** What Copilot sees of the open app, checked by the server, and the selection as it is now. */
 function useActiveContext(enabled: boolean) {
-  const [generation, setGeneration] = useState(surfaceGeneration);
-  const [resolved, setResolved] = useState<ResolvedContext | null>();
+  const generation = useSyncExternalStore(watchSurface, surfaceGeneration);
+  const [checked, setChecked] = useState<{ generation: number; resolved: ResolvedContext | null }>();
   const [selection, setSelection] = useState<string>();
-  useEffect(() => enabled ? watchSurface(() => setGeneration(surfaceGeneration())) : undefined, [enabled]);
   useEffect(() => {
     let live = true;
     if (!enabled) return;
     void captureContext().then((context) => callCapability<ResolvedContext>("copilot.context.resolve", { context }))
-      .then((answer) => { if (live) setResolved(answer); }, () => { if (live) setResolved(null); });
+      .then((answer) => { if (live) setChecked({ generation, resolved: answer }); }, () => { if (live) setChecked({ generation, resolved: null }); });
     return () => { live = false; };
   }, [generation, enabled]);
   // The selection moves without the surface changing: it is read again now and then while the panel is open.
@@ -56,7 +55,7 @@ function useActiveContext(enabled: boolean) {
     const timer = window.setInterval(read, 1000);
     return () => window.clearInterval(timer);
   }, [generation, enabled]);
-  return { resolved, selection };
+  return { resolved: enabled && checked?.generation === generation ? checked.resolved : undefined, selection, generation };
 }
 
 function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext>) {
@@ -204,7 +203,7 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     setTidying(false);
     setDraft("");
     setDictated(false);
-    void say(text, input, action);
+    void say(text, input, action, action ? active.generation : undefined);
     field.current?.focus();
     return true;
   };

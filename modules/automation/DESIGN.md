@@ -110,7 +110,7 @@ Built with X8 ([AGF-021 to AGF-029](../../docs/requirements-agent-friendly.md); 
 
 **People's own servers** (AGF-025): `automation.connector.add`, `.change`, `.delete`, only while the organization's `automation.peopleAddServers` is on (off by default). Such a connector's audience is its person alone; it is listed for administrators with who added it, and one an administrator turned off is turned on again only by one.
 
-**In the page.** Settings › Connections (`client/Connections.tsx`, the account menu's `#/connections`) and Admin › Apps › Connections (`client/AdminConnectors.tsx`); X6's page is Admin › Apps › Connections for flows beside it. Measures and what was not compared are in [docs/ui/flows.md](../../docs/ui/flows.md#connections-for-people-and-agents).
+**In the page.** Settings › Connections (`client/Connections.tsx`, the account menu's `#/connections`) and Admin › Connections › Outside services and agents (`client/AdminConnectors.tsx`); X6's page is Admin › Apps › Connections for flows beside it. Measures and what was not compared are in [docs/ui/flows.md](../../docs/ui/flows.md#connections-for-people-and-agents).
 
 ## Public agent cards (AP6)
 

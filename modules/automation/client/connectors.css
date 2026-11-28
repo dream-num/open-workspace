@@ -1,5 +1,5 @@
 /*
- * Settings › Connections and Admin › Apps › Connections (X8). The settings page follows "Connect an AI assistant"
+ * Settings › Connections and Admin › Connections › Outside services and agents (X8). The settings page follows "Connect an AI assistant"
  * (docs/ui/README.md): a column of cards under a centred title and lead, with the interface pack's tokens. The Admin page follows Agent access management (docs/ui/admin.md).
  */
 .cn-page { box-sizing: border-box; max-width: 45rem; margin: 0 auto; padding: 2rem 1rem 3rem; color: var(--ow-color-on-surface, #1f1f1f); }
@@ -31,7 +31,7 @@
 .cn-admin, .cn-details { color: var(--ow-color-on-surface); font-size: 14px; line-height: 20px; }
 .cn-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .cn-crumb { display: flex; align-items: center; gap: 8px; padding: 0 0 16px; margin: 0 0 20px; border-bottom: 1px solid var(--ow-color-outline-variant); }
-.cn-crumb a { color: var(--ow-color-on-surface-variant); text-decoration: none; }
+.cn-crumb a, .cn-crumb span:first-child { color: var(--ow-color-on-surface-variant); text-decoration: none; }
 .cn-admin .cn-heading h1 { margin: 0; font: 400 24px/32px var(--ow-font-family-display); }
 .cn-heading .ad-lead { margin: 0; max-width: none; }
 .cn-heading .ad-button, .cn-details .ad-button, .cn-audience .ad-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; height: auto; border-radius: 20px; text-decoration: none; }

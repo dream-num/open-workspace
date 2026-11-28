@@ -4,7 +4,7 @@ import { SERVER, startEmpty } from "./support/workspace";
 
 /*
  * Connections for people and agents in the page (X8; AGF-024, AGF-025, AGF-028): an administrator adds an outside MCP
- * server in Admin › Apps › Connections and allows its tools; a person connects it in Settings › Connections by
+ * server in Admin › Connections › Outside services and agents and allows its tools; a person connects it in Settings › Connections by
  * signing in to the service with their own account, and comes back connected; a tool the server adds waits in Admin
  * until it is allowed; people may add servers of their own once an administrator lets them. The service is the
  * stand-in of tests/support/mcp-service.mjs. AGT-17 to AGT-23 through HTTP and MCP on both databases are in
@@ -27,9 +27,12 @@ test.describe("Connections for people and agents", () => {
   test("AGT-17, AGT-20, AGT-21: an administrator adds and allows a server; a person connects with their own account; a new tool waits in Admin; people may add their own", async ({ page, request }) => {
     const service = await startMcpService();
     try {
-      // Admin › Apps › Connections: add the server, signed in to with each person's account, offered to everyone.
+      // Admin › Connections › Outside services and agents: add the server, signed in to with each person's account, offered to everyone.
       await page.goto("/#/admin/p/automation.connectors");
-      await expect(page.getByRole("heading", { name: "Connections", level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Outside services and agents", level: 1 })).toBeVisible();
+      // It sits in the console's Connections section, beside Chat platforms (the owner, 2026-11-28).
+      const section = page.getByRole("navigation", { name: "Admin" }).locator(".ad-nav-section").filter({ has: page.getByRole("heading", { name: "Connections", exact: true }) });
+      await expect(section.getByRole("link", { name: "Outside services and agents", exact: true })).toHaveAttribute("aria-current", "page");
       await expect(page.getByText("No connector yet.")).toBeVisible();
       await page.getByRole("button", { name: "Add a connector" }).click();
       const adding = page.getByRole("dialog", { name: "Add a connector" });

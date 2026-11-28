@@ -107,7 +107,7 @@ test("the server's own settings are shown as its environment set them, and are n
 test("the console is laid out as Google's, with what is not built yet greyed and the services listed with their status", async ({ page }) => {
   await page.goto("/#/admin");
   const nav = page.getByRole("navigation", { name: "Admin" });
-  for (const section of ["Directory", "Devices", "Apps", "Security", "Reporting", "Billing", "Account"]) {
+  for (const section of ["Directory", "Devices", "Apps", "Connections", "Security", "Reporting", "Billing", "Account"]) {
     await expect(nav.getByRole("heading", { name: section, exact: true })).toBeVisible();
   }
   // Usage reports are not built: the place is kept, greyed, and says so.

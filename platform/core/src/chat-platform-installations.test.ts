@@ -11,7 +11,7 @@ test("AP8 publishes the platform administration names through the capability and
   assert.ok(capabilities.every(id => CAPABILITY_ID.test(id)));
 
   const events = Object.values(chatPlatformEvents).map(event => event.type);
-  assert.deepEqual(events, ["identity.platform.installation.changed", "identity.platform.mention.received"]);
+  assert.deepEqual(events, ["identity.platform.installation.changed", "identity.platform.connection.changed", "identity.platform.mention.received"]);
   assert.ok(events.every(type => EVENT_TYPE.test(type)));
 });
 

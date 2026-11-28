@@ -249,7 +249,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const stopped = await ok<{ run: string }>("automation.flow.run", { id: flow.id, mode: "live", input: { item: "Paper" } }, ada);
     const failed = await until(() => run(stopped.run), (view) => view.state === "failed" || view.state === "done" || view.state === "waiting");
     assert.deepEqual([failed.state, failed.steps[0].error?.code, failed.steps[0].error?.message], ["failed", "not_enabled", "The connection ERP is turned off."]);
-    assert.match(failed.steps[0].error?.hint ?? "", /Admin › Apps › Connections/);
+    assert.match(failed.steps[0].error?.hint ?? "", /Admin › Apps › Connections for flows/);
     assert.equal(service.at("/orders").filter((call) => call.json?.item === "Paper").length, 0);
     assert.equal((await ok<{ name: string }[]>("automation.connection.list", {}, ada)).some((entry) => entry.name === "ERP"), false);
 

@@ -124,13 +124,18 @@ export interface ClusterRepository {
   /**
    * Takes the lease `name` for `holder` until `until`, in one statement, if no one holds it, its holder let it lapse
    * (`expiresAt` at or before `at`), or `holder` holds it already, which renews it: two machines never hold it together.
-   * Answers the lease as it is after, whoever holds it.
+   * A new holder's `takenAt` is the store's own time as the statement runs, so a later holder's is never earlier, and
+   * may serve as a fencing token; a renewal keeps it. Answers the lease as it is after, whoever holds it.
    */
   takeLease(name: string, holder: string, at: number, until: number): Promise<LeaseRecord>;
   /** The lease as it is, lapsed or not; `undefined` when no one took it or it was let go. */
   lease(name: string): Promise<LeaseRecord | undefined>;
   /** Lets the lease go, if `holder` still holds it. */
   releaseLease(name: string, holder: string): Promise<void>;
+  /** The leases whose names start with `prefix`, lapsed or not, by name. */
+  leases(prefix: string): Promise<LeaseRecord[]>;
+  /** Forgets the leases whose names start with `prefix` and that lapsed before `before`; answers how many. */
+  forgetLeases(prefix: string, before: number): Promise<number>;
   /** The database's time, in milliseconds: leases and heartbeats use it rather than each machine's clock (design, section 5, rule 6). */
   now(): Promise<number>;
   atomically<T>(change: (store: ClusterRepository) => Promise<T>): Promise<T>;
@@ -214,13 +219,22 @@ export function memoryCluster(clock: () => number = Date.now): ClusterRepository
     async takeLease(name, holder, at, until) {
       const found = leases.get(name);
       if (!found || found.holder === holder || found.expiresAt <= at) {
-        leases.set(name, { name, holder, takenAt: found?.holder === holder ? found.takenAt : at, expiresAt: until });
+        // A new holder's time is the store's clock as it takes it, never a time its caller read before.
+        leases.set(name, { name, holder, takenAt: found?.holder === holder ? found.takenAt : clock(), expiresAt: until });
       }
       return copy(leases.get(name)!);
     },
     async lease(name) { const found = leases.get(name); return found && copy(found); },
     async releaseLease(name, holder) {
       if (leases.get(name)?.holder === holder) leases.delete(name);
+    },
+    async leases(prefix) {
+      return [...leases.values()].filter((lease) => lease.name.startsWith(prefix)).sort((left, right) => left.name.localeCompare(right.name)).map(copy);
+    },
+    async forgetLeases(prefix, before) {
+      let forgotten = 0;
+      for (const [name, lease] of leases) if (name.startsWith(prefix) && lease.expiresAt < before) { leases.delete(name); forgotten++; }
+      return forgotten;
     },
     async now() { return clock(); },
     async atomically(change) {

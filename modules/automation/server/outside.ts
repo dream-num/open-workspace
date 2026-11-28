@@ -151,7 +151,7 @@ export function createOutside(options: { rules(): Promise<AddressRules>; transpo
     try { granted = JSON.parse(answer.text) as typeof granted; } catch { /* said below */ }
     if (answer.status >= 500) throw new RetryLater(`${connection.name}'s sign-in failed (${answer.status}).`, 30_000, { unavailable: true });
     if (answer.status >= 400 || typeof granted.access_token !== "string" || !granted.access_token) {
-      throw new WorkspaceError("not_configured", `${connection.name}'s sign-in refused the client's id and secret (${answer.status}).`, { hint: "An administrator checks the connection's client in Admin › Apps › Connections; then resume the run." });
+      throw new WorkspaceError("not_configured", `${connection.name}'s sign-in refused the client's id and secret (${answer.status}).`, { hint: "An administrator checks the connection's client in Admin › Apps › Connections for flows; then resume the run." });
     }
     const seconds = typeof granted.expires_in === "number" && granted.expires_in > 0 ? granted.expires_in : 300;
     // Asked for again a little before it ends, so that no call carries one that ends on the way.
@@ -177,7 +177,7 @@ export function createOutside(options: { rules(): Promise<AddressRules>; transpo
       const headers: Record<string, string> = { accept: "application/json", "idempotency-key": request.id, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...request.headers };
       const { proof } = connection;
       if (proof.kind === "key") {
-        if (!secrets.secret) throw new WorkspaceError("not_configured", `${connection.name} has no key kept.`, { hint: "An administrator gives the connection its key in Admin › Apps › Connections; then resume the run." });
+        if (!secrets.secret) throw new WorkspaceError("not_configured", `${connection.name} has no key kept.`, { hint: "An administrator gives the connection its key in Admin › Apps › Connections for flows; then resume the run." });
         const header = (proof.header ?? "authorization").toLowerCase();
         headers[header] = header === "authorization" ? `Bearer ${secrets.secret}` : secrets.secret;
       } else if (proof.kind === "oauth") {
@@ -210,7 +210,7 @@ export function refusalOf(connection: Pick<Connection, "name">, operation: Pick<
   const { status } = answer;
   if (status >= 200 && status < 300) return undefined;
   if (status === 401 || status === 403) {
-    return new WorkspaceError("not_configured", `${connection.name} refused the workspace's proof (${status}).`, { hint: "An administrator checks the connection's proof in Admin › Apps › Connections; then resume the run." });
+    return new WorkspaceError("not_configured", `${connection.name} refused the workspace's proof (${status}).`, { hint: "An administrator checks the connection's proof in Admin › Apps › Connections for flows; then resume the run." });
   }
   if (status === 408 || status === 429 || status >= 500) {
     const header = answer.headers["retry-after"];
@@ -219,7 +219,7 @@ export function refusalOf(connection: Pick<Connection, "name">, operation: Pick<
       Math.min(Math.max(wait ?? 30_000, 1000), 24 * 60 * 60 * 1000), { unavailable: status >= 500 });
   }
   if (status >= 300 && status < 400) {
-    return new WorkspaceError("precondition_failed", `${connection.name} answered ${operation.name} with a redirect (${status}), which a flow does not follow.`, { hint: "An administrator corrects the connection's address or the operation's path in Admin › Apps › Connections." });
+    return new WorkspaceError("precondition_failed", `${connection.name} answered ${operation.name} with a redirect (${status}), which a flow does not follow.`, { hint: "An administrator corrects the connection's address or the operation's path in Admin › Apps › Connections for flows." });
   }
   return new WorkspaceError("invalid_input", `${connection.name} did not accept ${operation.name} (${status}).`, { hint: "Check what the step sends against what the service expects, then run it again." });
 }

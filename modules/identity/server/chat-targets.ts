@@ -1,0 +1,478 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { PlatformResponse } from "@open-workspace/core/chat-platform";
+import {
+  chatTargetCapabilities as ops, chatTargetEvents, targetFailureOf, targetFailureReasons, WEBHOOK_ADDRESS,
+  type AdministeredTarget, type ChatWebhook, type PlatformConversation, type TargetAudience, type TargetFailure, type TargetSent,
+} from "@open-workspace/core/chat-platform-targets";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { administers } from "@open-workspace/core/organization";
+import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
+import type { Capability } from "@open-workspace/server-core/capabilities";
+import { ruleActorId, type ChatTargetQuery, type ChatTargets, type ChatTargetUse, type QueuedSend } from "@open-workspace/server-core/chat-targets";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
+import { ATTEMPT_TIMEOUT, OUTSIDE_QUEUE } from "@open-workspace/server-core/subscriptions";
+import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import type { ChatPlatformServices } from "./chat-platform-installations.ts";
+import { knownInstallation, type StoredInstallation } from "./chat-platform-repository.ts";
+import type { ChatPlatformSender } from "./chat-platform-sender.ts";
+import type { ChatTargetRepository, StoredTarget } from "./chat-targets-repository.ts";
+import english from "./messages.ts";
+import chinese from "./messages.zh-CN.ts";
+
+/*
+ * Chat targets (BRG-001 to BRG-006, decision 0071): the places on chat platforms an organization's administrators let
+ * messages go, each a webhook for one conversation or a conversation an installed app reaches. Administrators add,
+ * change, test and remove them; people find the ones they may send to through CHAT_TARGETS, by name alone (BRG-005).
+ *
+ * A webhook's address is its credential. It is checked against the platform's own address shape when it is entered,
+ * kept in the secret store under a reference, read only to post and never answered, logged or put into an event; a
+ * refusal of the transport is said in words that do not repeat it.
+ */
+
+export interface ChatTargetServices extends ChatPlatformServices {
+  targets: ChatTargetRepository;
+  sender: ChatPlatformSender;
+  transport: GuardedOutsideTransport;
+  tasks: Tasks;
+  memberships?: Memberships;
+}
+
+/** Up to this many pages of an app's conversations are read for one search: 2,000 Slack channels, 1,000 Feishu groups. */
+const SEARCH_PAGES = 10;
+const SEARCH_RESULTS = 50;
+export const targetSendTask = "identity.platform.target.send";
+
+const failure = (why: TargetFailure): TargetSent => ({ sent: false, why, reason: targetFailureReasons[why] });
+const none: TargetAbilities = { post: false, threadReply: false, edit: false, mentions: false, ordinaryMessages: false, directMessages: false, files: false };
+
+/** The name a target is shown by, folded, so that two that look alike are found to (BRG-002). */
+export const shownName = (display: TargetDisplay) => targetName(display).normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase("en-US");
+
+/** Whether a name answers what was typed: from its start, or the start of one of its words. */
+function matches(query: string, ...names: (string | undefined)[]) {
+  const wanted = query.trim().replace(/^#/, "").toLocaleLowerCase();
+  if (!wanted) return true;
+  return names.some(name => {
+    const text = name?.replace(/^#/, "").toLocaleLowerCase();
+    return Boolean(text && (text.startsWith(wanted) || text.split(/[\s·#._-]+/).some(word => word.startsWith(wanted))));
+  });
+}
+
+/** A hash of what identifies an address or a platform's unit, so that neither is kept in the clear beside the secrets. */
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+/** The address as one target keeps it, and the key that tells two targets of one address apart from any other. */
+export const addressKeyOf = (platform: string, address: string) => digest(`${platform}\u0000${address}`);
+
+/**
+ * Posts to each webhook no faster than its platform takes (BRG-053): the posts of the last span are counted per unit
+ * the platform counts on (a Google Chat space; the address itself elsewhere), whichever targets reach it, in this
+ * process, and one more waits for the first of them to leave the span.
+ */
+function postWindows(now: () => number) {
+  const sent = new Map<string, number[]>();
+  return {
+    /** Milliseconds to wait before the next post, or 0 when it may go now, in which case it is counted. */
+    take(address: string, webhook: ChatWebhook): number {
+      const at = now();
+      const unit = digest(`${webhook.platform}\u0000${webhook.unit?.(address) ?? address}`);
+      const longest = Math.max(...webhook.limits.windows.map(window => window.seconds)) * 1000;
+      const times = (sent.get(unit) ?? []).filter(time => time > at - longest);
+      let wait = 0;
+      for (const { posts, seconds } of webhook.limits.windows) {
+        const inside = times.filter(time => time > at - seconds * 1000);
+        if (inside.length >= posts) wait = Math.max(wait, inside[inside.length - posts] + seconds * 1000 - at);
+      }
+      if (wait === 0) times.push(at);
+      sent.set(unit, times);
+      return wait;
+    },
+  };
+}
+
+export function chatTargets(chat: ChatTargetServices) {
+  const { targets, platforms, repository, secrets, events, sender, transport, tasks, now } = chat;
+  const windows = postWindows(now);
+
+  function platformName(row: Pick<StoredTarget, "platform" | "connection">) {
+    if (row.connection === "webhook") return platforms.webhook(row.platform)?.name ?? row.platform;
+    return platforms.get(row.platform)?.conversations?.name ?? row.platform;
+  }
+  const displayOf = (row: Pick<StoredTarget, "platform" | "connection" | "workspaceName" | "name">): TargetDisplay =>
+    ({ platform: platformName(row), ...(row.workspaceName ? { workspace: row.workspaceName } : {}), conversation: row.name });
+  /** What it can do: what its connector declares now (BRG-003). A webhook only posts. */
+  function abilities(row: StoredTarget): TargetAbilities {
+    if (row.connection === "webhook") return platforms.webhook(row.platform) ? { ...webhookAbilities } : { ...none };
+    return { ...(platforms.get(row.platform)?.conversations?.can ?? none) };
+  }
+  const target = (row: StoredTarget): ChatTarget => ({ id: row.id, platform: row.platform, connection: row.connection, kind: row.kind, display: displayOf(row), can: abilities(row) });
+  function view(row: StoredTarget): AdministeredTarget {
+    const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
+    const fields = webhook ? [WEBHOOK_ADDRESS, ...webhook.secrets.map(field => field.id)] : Object.keys(row.secrets);
+    return { ...target(row), ...(row.installation ? { installation: row.installation } : {}), audience: row.audience,
+      ...(row.connection === "webhook" ? { secrets: fields.map(id => ({ id, set: Boolean(row.secrets[id]) })) } : {}),
+      ...(row.tested ? { tested: row.tested } : {}), createdAt: row.createdAt, updatedAt: row.updatedAt, createdBy: row.createdBy };
+  }
+
+  const changed = (as: ExecutionContext, row: StoredTarget, change: "created" | "updated" | "removed" | "tested", sent?: boolean) =>
+    events.publish(as, chatTargetEvents.changed.type, { id: row.id, platform: row.platform, connection: row.connection, change, ...(sent === undefined ? {} : { sent }) }, { subject: row.id });
+
+  function admin<Input>(definition: CapabilityDefinition, run: (input: Input, as: ExecutionContext) => unknown): Capability {
+    return { definition, run(input, as) {
+      if (!administers(as.role) && !as.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only an organization administrator can manage chat targets.");
+      return run(input as Input, as);
+    } };
+  }
+  async function existing(store: ChatTargetRepository, as: ExecutionContext, id: string) {
+    const row = await store.get(as.workspace, id);
+    if (!row) throw new WorkspaceError("not_found", "There is no such chat target in this organization.");
+    return row;
+  }
+  async function installationOf(as: ExecutionContext, id: string) {
+    const row = await repository.installation(as.workspace, id);
+    if (!row) throw new WorkspaceError("not_found", "There is no such chat installation in this organization.");
+    const conversations = platforms.get(row.platform)?.conversations;
+    if (!conversations) throw new WorkspaceError("unsupported", "This platform's app does not reach conversations as targets yet.");
+    return { row, conversations };
+  }
+  /** A read through the app, refused in words when the platform does not answer (BRG-004). */
+  async function ask<T extends object>(installation: StoredInstallation, request: Parameters<ChatPlatformSender["ask"]>[1], read: (response: PlatformResponse) => T | { failed: Parameters<typeof targetFailureOf>[0] }) {
+    let result;
+    try {
+      result = await sender.ask(installation, request, read as never) as T | { failed: Parameters<typeof targetFailureOf>[0] } | { kind: "unsupported" };
+    } catch (error) {
+      const why: TargetFailure = error instanceof RetryLater || (error instanceof WorkspaceError && error.code === "rate_limited") ? "rate_limited"
+        : error instanceof WorkspaceError && error.code === "precondition_failed" ? "connection_off" : "unreachable";
+      throw new WorkspaceError("unavailable", targetFailureReasons[why], { detail: { why }, retryable: why === "rate_limited" });
+    }
+    if ("kind" in result) throw new WorkspaceError("unsupported", "This platform's app may not read its conversations.");
+    if ("failed" in result) {
+      const why = targetFailureOf(result.failed);
+      const code = why === "not_in_conversation" ? "invalid_input" : why === "missing_permission" ? "precondition_failed" : "unavailable";
+      throw new WorkspaceError(code, targetFailureReasons[why], { detail: { why } });
+    }
+    return result as T;
+  }
+  /** Who may send: groups named only for groups, or for rules, where they say who may make a rule; each of this organization. */
+  async function audienceOf(as: ExecutionContext, audience: TargetAudience | undefined): Promise<TargetAudience> {
+    if (!audience) return { who: "everyone" };
+    if (audience.who === "groups" && !audience.groups?.length) throw new WorkspaceError("invalid_input", "Name the groups whose members may send to this target.");
+    if (audience.who === "everyone" && audience.groups?.length) throw new WorkspaceError("invalid_input", "Groups are named only when the target is for members of groups, or for rules.");
+    const groups = [...new Set(audience.groups ?? [])];
+    for (const group of groups) {
+      if (chat.memberships?.groupExists && !await chat.memberships.groupExists(as.workspace, group)) throw new WorkspaceError("invalid_input", "There is no such group in this organization.");
+    }
+    return groups.length ? { who: audience.who, groups } : { who: audience.who };
+  }
+  /** The address as the platform gave it, written as one (`URL.href`), so that one address is one target. */
+  function checkedAddress(webhook: ChatWebhook, address: string) {
+    const refused = webhook.check(address);
+    if (refused) throw new WorkspaceError("invalid_input", refused);
+    return new URL(address.trim()).href;
+  }
+  function checkedSecrets(webhook: ChatWebhook, entered: Record<string, string> = {}) {
+    const declared = new Set(webhook.secrets.map(field => field.id));
+    for (const id of Object.keys(entered)) if (!declared.has(id)) throw new WorkspaceError("invalid_input", `A ${webhook.name} webhook keeps no secret with that id.`);
+    return entered;
+  }
+  /** Writes what was entered into the secret store, each under a reference of its own, and forgets what it replaces. */
+  async function keep(row: StoredTarget, entered: Record<string, string>) {
+    for (const [id, value] of Object.entries(entered)) {
+      const kept = row.secrets[id];
+      if (kept) await secrets.write("", kept.ref);
+      row.secrets[id] = { ref: await secrets.write(value) };
+    }
+  }
+  async function save(store: ChatTargetRepository, row: StoredTarget, create: boolean) {
+    const shown = shownName(displayOf(row));
+    if (!(create ? await store.create(row, shown) : await store.update(row, shown))) {
+      throw new WorkspaceError("conflict", `Another target is shown as "${targetName(displayOf(row))}", or reaches the same conversation or webhook. Give this one a name that tells them apart, or use the one there.`);
+    }
+  }
+
+  /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
+  async function send(as: ExecutionContext, row: StoredTarget, text: string): Promise<TargetSent & { retryAfterMs?: number }> {
+    if (row.connection === "webhook") {
+      const webhook = platforms.webhook(row.platform);
+      const kept = row.secrets[WEBHOOK_ADDRESS];
+      if (!webhook || !kept) return failure("connection_off");
+      const address = await secrets.read(kept.ref);
+      if (!address || webhook.check(address)) return failure("removed");
+      const wait = windows.take(address, webhook);
+      if (wait > 0) return { ...failure("rate_limited"), retryAfterMs: wait };
+      const values: Record<string, string> = {};
+      for (const field of webhook.secrets) {
+        const ref = row.secrets[field.id]?.ref;
+        const value = ref ? await secrets.read(ref) : undefined;
+        if (value) values[field.id] = value;
+      }
+      const post = webhook.post(address, text, values, now());
+      let response;
+      try {
+        response = await transport({ method: "POST", url: post.url, headers: post.headers, body: post.body, timeoutMs: ATTEMPT_TIMEOUT });
+      } catch {
+        // The transport's words may repeat the address, which is a secret.
+        return failure("unreachable");
+      }
+      const result = webhook.posted(response);
+      return !result.sent && result.why === "rate_limited" && response.retryAfterMs !== undefined ? { ...result, retryAfterMs: response.retryAfterMs } : result;
+    }
+    const installation = row.installation ? await repository.installation(as.workspace, row.installation) : undefined;
+    if (!installation || installation.state !== "active" || !row.conversation) return failure("connection_off");
+    const request = sender.connector(installation).answer({ conversation: row.conversation, text });
+    if (request.kind === "unsupported") return failure("unknown");
+    try {
+      const result = await sender.sendNow(installation.id, request, as);
+      return "failed" in result ? failure(targetFailureOf(result.failed)) : { sent: true };
+    } catch (error) {
+      if (error instanceof RetryLater) return { ...failure("rate_limited"), retryAfterMs: error.afterMs };
+      if (error instanceof WorkspaceError && error.code === "rate_limited") return failure("rate_limited");
+      if (error instanceof WorkspaceError && error.code === "precondition_failed") return failure("connection_off");
+      return failure("unreachable");
+    }
+  }
+
+  function testText(as: ExecutionContext, row: StoredTarget) {
+    const catalog: Record<string, string> = as.localization?.uiLocale === "zh-CN" ? chinese : english;
+    return (catalog["identity.platformTarget.test"] ?? english["identity.platformTarget.test"]).replace("{target}", targetName(displayOf(row)));
+  }
+
+  /*
+   * A send another module queued through the port (BR3): it waits within the platform's rate rather than failing
+   * (BRG-053). It is checked again when it runs, as the one who queued it is now (the worker reads their role
+   * afresh): an audience narrowed, a member who became a guest, a rule's creator who left, a connection turned off
+   * or a webhook found removed stop it, with the reason. A payload without its use is refused: the kind alone
+   * never sends.
+   */
+  tasks.define({ kind: targetSendTask, queue: OUTSIDE_QUEUE, description: "Send a text to a chat target through its webhook or its app.",
+    async run(input: Partial<QueuedText>, { context }) {
+      const { id, text, use } = input;
+      if (typeof id !== "string" || typeof text !== "string" || !isUse(use)) throw new WorkspaceError("invalid_input", "A send to a chat target is queued through CHAT_TARGETS.send, with what it is for.");
+      const row = await targets.get(context.workspace, id);
+      if (!row) return failure("removed");
+      if (context.role === "guest" || !mayQueue(context, use) || !await mayUse(context, row, use, groupsOf(context))) return failure("not_allowed");
+      if (!await usable(row)) return failure(row.tested?.why === "removed" ? "removed" : "connection_off");
+      const result = await send(context, row, text);
+      if (!result.sent && result.why === "rate_limited") throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);
+      return result.sent ? { sent: true } : { sent: false, why: result.why, reason: result.reason };
+    },
+  });
+
+  const capabilities: Capability[] = [
+    admin(ops.webhooks, () => platforms.webhooks().map(webhook => ({ platform: webhook.platform, name: webhook.name, secrets: [...webhook.secrets], can: { ...webhookAbilities } }))),
+    admin<{ installation: string; query?: string }>(ops.conversations, async (input, as) => {
+      const { row, conversations } = await installationOf(as, input.installation);
+      if (!conversations.list || !conversations.listed) throw new WorkspaceError("unsupported", "This platform's app may not list its conversations.");
+      const found: PlatformConversation[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < SEARCH_PAGES && found.length < SEARCH_RESULTS; page++) {
+        const listed = await ask(row, conversations.list(cursor), conversations.listed);
+        found.push(...listed.conversations.filter(item => matches(input.query ?? "", item.name)));
+        cursor = listed.next;
+        if (!cursor) break;
+      }
+      return { conversations: found.slice(0, SEARCH_RESULTS) };
+    }),
+    admin(ops.list, async (_input, as) => (await targets.list(as.workspace)).map(view)),
+    admin<{ id: string }>(ops.get, async (input, as) => view(await existing(targets, as, input.id))),
+    admin<{ platform: string; connection: "webhook" | "app"; address?: string; secrets?: Record<string, string>; installation?: string; link?: string;
+      conversationId?: string; conversation?: string; workspace?: string; audience?: TargetAudience }>(ops.create, async (input, as) => {
+      const at = now();
+      const row: StoredTarget = { id: randomUUID(), workspace: as.workspace, platform: input.platform, connection: input.connection, kind: "conversation",
+        name: input.conversation?.trim() ?? "", ...(input.workspace?.trim() ? { workspaceName: input.workspace.trim() } : {}), secrets: {},
+        audience: await audienceOf(as, input.audience), createdBy: as.actor.id, createdAt: at, updatedAt: at };
+      let entered: Record<string, string> = {};
+      if (input.connection === "webhook") {
+        const webhook = platforms.webhook(input.platform);
+        if (!webhook) throw new WorkspaceError("not_found", "No webhook of this platform is registered on this server.");
+        if (input.installation !== undefined || input.link !== undefined || input.conversationId !== undefined) {
+          throw new WorkspaceError("invalid_input", "A webhook posts to its own conversation: give its address, not an installation, a link or a conversation.");
+        }
+        if (!input.address) throw new WorkspaceError("invalid_input", "Paste the webhook's address.");
+        if (!row.name) throw new WorkspaceError("invalid_input", "Name the conversation the webhook posts to.");
+        entered = { [WEBHOOK_ADDRESS]: checkedAddress(webhook, input.address), ...checkedSecrets(webhook, input.secrets) };
+        for (const field of webhook.secrets) if (field.required && !entered[field.id]) throw new WorkspaceError("invalid_input", `A ${webhook.name} webhook needs its ${field.id}.`);
+        row.addressKey = addressKeyOf(row.platform, entered[WEBHOOK_ADDRESS]);
+      } else {
+        if (input.address !== undefined || input.secrets !== undefined) throw new WorkspaceError("invalid_input", "An app's target keeps no address or secret: the installation sends.");
+        if (!input.installation) throw new WorkspaceError("invalid_input", "Choose the installation whose app reaches the conversation.");
+        const { row: installation, conversations } = await installationOf(as, input.installation);
+        if (installation.platform !== input.platform) throw new WorkspaceError("invalid_input", "The installation is of another platform.");
+        if ((input.link === undefined) === (input.conversationId === undefined)) throw new WorkspaceError("invalid_input", "Paste a link to the conversation, or choose it by name.");
+        const known = knownInstallation(installation);
+        const elsewhere = () => new WorkspaceError("invalid_input", `This conversation is in another ${conversations.name} workspace than the app's installation.`);
+        let conversation = input.conversationId;
+        if (input.link !== undefined) {
+          const link = conversations.link(input.link);
+          if (!link) throw new WorkspaceError("invalid_input", `This is not a link to a ${conversations.name} conversation the app can reach. Copy the conversation's link on ${conversations.name}, or find it by name.`);
+          if (link.workspace !== undefined && known !== undefined && link.workspace !== known) throw elsewhere();
+          conversation = link.conversation;
+        }
+        if (!conversation || !conversations.accepts(conversation)) throw new WorkspaceError("invalid_input", `This is not a ${conversations.name} conversation a target can be: choose a channel or a group.`);
+        // Nothing the link or the caller says is believed: the app reads the conversation, and the platform says where it is.
+        const described = await ask(installation, conversations.describe(conversation), conversations.described);
+        if (described.workspace !== undefined && known !== undefined && described.workspace !== known) throw elsewhere();
+        if (described.sharedOutside) throw new WorkspaceError("invalid_input", `This conversation is shared with another company (${conversations.name === "Slack" ? "Slack Connect" : "an outside organization"}), which is never a target. Choose one of your own workspace.`);
+        row.installation = installation.id;
+        row.conversation = conversation;
+        if (!row.name) row.name = described.name;
+      }
+      return targets.atomically(async store => {
+        await keep(row, entered);
+        await save(store, row, true);
+        await changed(as, row, "created");
+        return view(row);
+      });
+    }),
+    admin<{ id: string; address?: string; secrets?: Record<string, string>; conversation?: string; workspace?: string; audience?: TargetAudience }>(ops.update, async (input, as) => {
+      // The groups are the organization's to say, read before the targets' own transaction.
+      const audience = input.audience === undefined ? undefined : await audienceOf(as, input.audience);
+      return targets.atomically(async store => {
+        const row = await existing(store, as, input.id);
+        let entered: Record<string, string> = {};
+        if (input.address !== undefined || input.secrets !== undefined) {
+          const webhook = row.connection === "webhook" ? platforms.webhook(row.platform) : undefined;
+          if (!webhook) throw new WorkspaceError("invalid_input", "Only a webhook keeps an address and secrets.");
+          entered = { ...(input.address !== undefined ? { [WEBHOOK_ADDRESS]: checkedAddress(webhook, input.address) } : {}), ...checkedSecrets(webhook, input.secrets) };
+          if (entered[WEBHOOK_ADDRESS]) row.addressKey = addressKeyOf(row.platform, entered[WEBHOOK_ADDRESS]);
+        }
+        if (input.conversation !== undefined) row.name = input.conversation.trim();
+        if (!row.name) throw new WorkspaceError("invalid_input", "Name the conversation.");
+        if (input.workspace !== undefined) row.workspaceName = input.workspace.trim() || undefined;
+        if (audience) row.audience = audience;
+        await keep(row, entered);
+        // A new address is another conversation, perhaps: what the last test said no longer holds.
+        if (entered[WEBHOOK_ADDRESS]) row.tested = undefined;
+        row.updatedAt = Math.max(now(), row.updatedAt + 1);
+        await save(store, row, false);
+        await changed(as, row, "updated");
+        return view(row);
+      });
+    }),
+    admin<{ id: string }>(ops.remove, (input, as) => targets.atomically(async store => {
+      const row = await store.get(as.workspace, input.id);
+      if (!row) return { removed: false };
+      await store.remove(as.workspace, row.id);
+      for (const { ref } of Object.values(row.secrets)) await secrets.write("", ref);
+      await changed(as, row, "removed");
+      return { removed: true };
+    })),
+    admin<{ id: string }>(ops.test, async (input, as) => {
+      const row = await existing(targets, as, input.id);
+      const { retryAfterMs: _wait, ...result } = await send(as, row, testText(as, row));
+      return targets.atomically(async store => {
+        const current = await store.get(as.workspace, row.id);
+        if (!current) return result;
+        current.tested = { at: now(), sent: result.sent, ...(result.sent ? {} : { why: result.why, reason: result.reason }) };
+        current.updatedAt = Math.max(now(), current.updatedAt + 1);
+        await store.update(current, shownName(displayOf(current)));
+        await changed(as, current, "tested", result.sent);
+        return result;
+      });
+    }),
+  ];
+
+  /** Whether a target may be offered now: its connection is registered and on, and a webhook not found removed at its last test. */
+  async function usable(row: StoredTarget) {
+    if (row.connection === "webhook") {
+      return Boolean(platforms.webhook(row.platform) && row.secrets[WEBHOOK_ADDRESS]) && !(row.tested && !row.tested.sent && row.tested.why === "removed");
+    }
+    if (!platforms.get(row.platform)?.conversations || !row.installation) return false;
+    return (await repository.installation(row.workspace, row.installation))?.state === "active";
+  }
+  /**
+   * Who may send to a target for a use (BRG-006): never a guest; a target for groups only their members; a target kept
+   * for rules only a conversation's rule, never a forward or a flow, and only a rule whose creator is in its rule
+   * audience (its groups, every member where it names none). A person is checked as themselves: that is how a rule is
+   * made, by someone who also manages the source conversation, which Chat checks. A rule's sends run as the rule's
+   * own system actor (`ruleActor`) and are checked against its creator as they are now: an active member, not a
+   * guest, in the audience. No other system actor sends. Which targets a conversation may reach (BRG-034) is the
+   * organization's policy of BR7, and where a bridged message may go (BRG-014) waits for the sync of BR9: neither
+   * narrows anything yet.
+   */
+  async function mayUse(context: ExecutionContext, row: StoredTarget, use: ChatTargetUse, groups: () => Promise<string[]>) {
+    if (row.audience.who === "rules" && use.purpose !== "rule") return false;
+    let member = groups;
+    if (context.actor.kind === "system") {
+      if (use.purpose !== "rule" || !use.rule || context.actor.id !== ruleActorId(use.rule.id)) return false;
+      const creator = use.rule.creator;
+      const role = (await chat.memberships?.roles?.(context.workspace, [creator]))?.get(creator);
+      if (!role || role === "guest") return false;
+      member = () => chat.memberships?.groupsOf(context.workspace, creator) ?? Promise.resolve([]);
+    } else if (context.role === "guest") return false;
+    if (row.audience.who === "everyone" || (row.audience.who === "rules" && !row.audience.groups?.length)) return true;
+    const mine = await member();
+    return Boolean(row.audience.groups?.some(group => mine.includes(group)));
+  }
+  function groupsOf(context: ExecutionContext) {
+    let groups: Promise<string[]> | undefined;
+    return () => groups ??= chat.memberships?.groupsOf(context.workspace, context.actor.id) ?? Promise.resolve([]);
+  }
+  /** What sends: a person for a forward or a flow, and a rule's own actor for a rule (BRG-006). */
+  const mayQueue = (context: ExecutionContext, use: ChatTargetUse) => context.role !== "guest"
+    && (use.purpose === "rule" ? context.actor.kind === "system" && use.rule !== undefined && context.actor.id === ruleActorId(use.rule.id) : context.actor.kind !== "system");
+
+  /** The outside places a person may send to (CHAT_TARGETS), by name alone (BRG-005). */
+  const port: ChatTargets = {
+    async mine() {
+      // "Me on <platform>" needs a platform whose app writes to one person and the person's linked account there; no
+      // connector here declares direct messages for targets yet.
+      return [];
+    },
+    async conversations(context: ExecutionContext, query: ChatTargetQuery) {
+      if (context.role === "guest") return [];
+      const groups = groupsOf(context);
+      const found: ChatTarget[] = [];
+      for (const row of await targets.list(context.workspace)) {
+        if (found.length >= query.limit) break;
+        const display = displayOf(row);
+        if (!matches(query.text, display.conversation, display.workspace, display.platform, targetName(display))) continue;
+        if (await mayUse(context, row, query, groups) && await usable(row)) found.push(target(row));
+      }
+      return found;
+    },
+    async people() {
+      return [];
+    },
+    get: (context: ExecutionContext, ids: string[], use: ChatTargetUse) => allowed(context, ids, use),
+    async send(context: ExecutionContext, ids: string[], text: string, use: ChatTargetUse) {
+      if (!isUse(use)) throw new WorkspaceError("invalid_input", "Say what the text is sent for.");
+      if (!mayQueue(context, use)) {
+        throw new WorkspaceError("forbidden", context.role === "guest" ? "Guests can't send outside the workspace."
+          : use.purpose === "rule" ? "A rule sends as the rule itself." : "Only a person forwards a message or sends a flow's message.");
+      }
+      const queued: QueuedSend[] = [];
+      for (const found of await allowed(context, ids, use)) {
+        const payload: QueuedText = { id: found.id, text, use: { purpose: use.purpose, ...(use.from ? { from: use.from } : {}), ...(use.message ? { message: use.message } : {}), ...(use.rule ? { rule: { id: use.rule.id, creator: use.rule.creator } } : {}) } };
+        queued.push({ target: found.id, task: (await tasks.enqueue(targetSendTask, payload, context)).id });
+      }
+      return queued;
+    },
+  };
+  async function allowed(context: ExecutionContext, ids: string[], use: ChatTargetUse) {
+    if (context.role === "guest") return [];
+    const groups = groupsOf(context);
+    const found: ChatTarget[] = [];
+    for (const id of new Set(ids)) {
+      const row = await targets.get(context.workspace, id);
+      if (row && await mayUse(context, row, use, groups) && await usable(row)) found.push(target(row));
+    }
+    return found;
+  }
+
+  return { capabilities, port, send };
+}
+
+export type ChatTargetService = ReturnType<typeof chatTargets>;
+
+/** What a queued send carries: the target, the text and what it is for, which is checked again when it runs. */
+interface QueuedText { id: string; text: string; use: ChatTargetUse }
+
+function isUse(use: unknown): use is ChatTargetUse {
+  if (typeof use !== "object" || use === null) return false;
+  const { purpose, rule } = use as ChatTargetUse;
+  if (!recipientPurposes.includes(purpose)) return false;
+  return rule === undefined || (typeof rule === "object" && rule !== null && typeof rule.id === "string" && typeof rule.creator === "string");
+}

@@ -15,19 +15,26 @@ import chinese from "./messages.zh-CN.ts";
 
 const noModel: AgentRunStartReason = "no_model";
 
-type Notice = { state: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "no_model" } | { answer: string };
+type Notice = { state: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled" | "no_model" | "private" } | { answer: string } | { privately: string };
 
 interface Progress {
   pending: Notice[];
   question?: string;
   /** The approval the question asks for, which the person decides on the task's page. */
   ask?: string;
+  /** What the asked call would be made with, for the person's page alone. */
+  input?: unknown;
+  /** The answer kept for the person alone: the platform does not prove who spoke and the answer used their data
+   * (requirements-agent-permissions, section 11 item 28). The thread shows only that it was answered privately. */
+  kept?: string;
+  /** While set, the person may still choose on the task's page to post the kept answer to the conversation. */
+  posting?: true;
   /** When the run began to wait on its person, which bounds the wait. */
   waitingSince?: number;
   /** The run once waited on its person: a later attempt follows that run again instead of only finishing its sends. */
   follow?: true;
   /** The last state posted, so that following the run again does not post it twice. */
-  shown?: Exclude<Notice, { answer: string }>["state"];
+  shown?: Extract<Notice, { state: string }>["state"];
   sending?: string;
   message?: string;
   ending?: "completed" | "failed" | "cancelled" | "no_model";
@@ -53,6 +60,13 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
 
   function build(notice: Notice): PlatformRequest {
     if ("answer" in notice) return platformAnswerRequest(connector, { ...target, text: notice.answer }, workspaceUrl);
+    if ("privately" in notice) {
+      // The kept answer, to the person alone where the platform lets the bot write to them, with the way to post it.
+      if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
+      const text = catalog["identity.platformAgent.privateAnswer"].replace("{answer}", notice.privately)
+        .replace("{url}", new URL(platformTaskPage(task.id), workspaceUrl).href);
+      return connector.supports.privateReplies ? connector.private(target, mention.speaker, text) : { kind: "unsupported", feature: "privateReplies" };
+    }
     let text = catalog[`identity.platformAgent.${notice.state}`];
     if (notice.state === "waiting") {
       if (!workspaceUrl) throw new WorkspaceError("not_configured", "The public workspace URL is missing.");
@@ -60,7 +74,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     }
     if (notice.state === "no_model") return connector.private(target, mention.speaker, text);
     if (!connector.supports.states) return { kind: "unsupported", feature: "states" };
-    return connector.state(target, { state: notice.state, text }, connector.supports.editAnswer ? progress.message : undefined);
+    return connector.state(target, { state: notice.state === "private" ? "done" : notice.state, text }, connector.supports.editAnswer ? progress.message : undefined);
   }
 
   async function deliver() {
@@ -85,7 +99,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
         if (child?.state !== "done" || !result || !("message" in result)) {
           throw new WorkspaceError("precondition_failed", "The chat platform could not deliver the agent update.");
         }
-        if ("state" in notice && notice.state !== "no_model") {
+        if ("state" in notice && notice.state !== "no_model" && notice.state !== "private") {
           progress.message ??= result.message;
           progress.shown = notice.state;
         }
@@ -96,13 +110,22 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     }
   }
 
-  async function update(notices: Notice[], ending?: Progress["ending"], waiting?: { question: string; ask?: string }) {
+  async function update(notices: Notice[], ending?: Progress["ending"], waiting?: { question: string; ask?: string; input?: unknown }, keep?: string) {
     signal.throwIfAborted();
     if (progress.ending) return;
     if (waiting?.ask !== undefined && waiting.ask !== progress.ask) progress.waitingSince = now();
     progress.question = waiting?.question;
     progress.ask = waiting?.ask;
+    if (waiting?.input !== undefined) progress.input = waiting.input;
+    else delete progress.input;
     if (!waiting?.ask) delete progress.waitingSince;
+    // A kept answer waits for its person's choice as an approval does, and as long.
+    if (keep !== undefined) {
+      progress.kept = keep;
+      progress.posting = true;
+      progress.waitingSince = now();
+    }
+    if (ending) delete progress.posting;
     if (waiting?.ask !== undefined) progress.follow = true;
     progress.pending = notices;
     progress.ending = ending;
@@ -112,14 +135,23 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
 
   async function report(updateFromAgent: AgentRunUpdate) {
     switch (updateFromAgent.state) {
-      case "completed": return update([{ state: "done" }, { answer: updateFromAgent.answer }], "completed");
+      case "completed": {
+        // Following the run again after its answer was kept reports it again: it is kept already.
+        if (progress.kept !== undefined) return;
+        // Where the platform does not prove who spoke, an answer that used the person's data, or may have, goes to them
+        // alone; only an answer from the prompt alone (an empty `read`) is posted as it is (section 11 item 28).
+        if (connector.speakerSigned !== true && updateFromAgent.read?.length !== 0) {
+          return update([{ state: "private" }, { privately: updateFromAgent.answer }], undefined, undefined, updateFromAgent.answer);
+        }
+        return update([{ state: "done" }, { answer: updateFromAgent.answer }], "completed");
+      }
       case "failed": return update([{ state: "failed" }], "failed");
       case "cancelled": return update([{ state: "cancelled" }], "cancelled");
       case "waiting_for_input": {
-        const { question, ask } = updateFromAgent;
+        const { question, ask, input } = updateFromAgent;
         // Following the run again repeats the question it still waits on; the thread has it already.
         if (progress.shown === "waiting" && progress.question === question && progress.ask === ask) return;
-        return update([{ state: "waiting" }], undefined, { question, ...(ask !== undefined && { ask }) });
+        return update([{ state: "waiting" }], undefined, { question, ...(ask !== undefined && { ask }), ...(input !== undefined && { input }) });
       }
       default: {
         const state = updateFromAgent.state;
@@ -139,7 +171,9 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     const inOrder = (notice: AgentRunUpdate) => (reports = reports.then(() => report(notice)));
     try {
       // A stop is a cancellation the run reports, as the queue's own cancellation is.
-      refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own" }, ownContext(context), inOrder,
+      refusal = runs ? await startOwnRun(runs, { task: task.id, prompt: mention.text, tools: "own",
+        // A platform that does not prove the speaker with the message: every change waits for the person's own yes.
+        ...(connector.speakerSigned !== true ? { confirmChanges: true as const } : {}) }, ownContext(context), inOrder,
         stop ? AbortSignal.abort(new Error("cancelled")) : signal) : { reason: noModel };
     } catch {
       signal.throwIfAborted();
@@ -154,9 +188,15 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
     if (refusal?.reason === noModel) await update([{ state: "no_model" }], "no_model");
   }
 
+  // A kept answer is posted only when its person chose so on the task's page, which keeps that choice with the
+  // delivery; otherwise it stays theirs once the wait runs out. Neither follows the run again: it has answered.
+  if (!progress.ending && progress.posting && !first) {
+    if (await grants.postChosen(installation, mention.deliveryId)) await update([{ state: "done" }, { answer: progress.kept! }], "completed");
+    else if (progress.waitingSince !== undefined && now() - progress.waitingSince >= waitLimitMs) await update([], "completed");
+  }
   // A provider follows a run again by its task id once it reported that the run waits on its person (AP6). Before
   // that, starting it again after a lost lease could repeat what it already did, so the task ends instead.
-  if (!progress.ending && (first || progress.follow)) {
+  if (!progress.ending && !progress.posting && (first || progress.follow)) {
     // Follow until the run ends, or until it still waits on the approval it waited on before this look: an answer
     // given while this attempt was posting the waiting state, before it could be woken, is found here.
     for (let looks = 0; looks < 10 && !progress.ending; looks++) {
@@ -172,7 +212,7 @@ export async function reportPlatformRun(runs: AgentRuns | undefined, run: TaskRu
 
   // The run waits on its person's decision: the attempt gives its worker back until the page wakes it, or until the
   // wait runs out and the next attempt stops the run.
-  if (!progress.ending && progress.ask !== undefined && progress.waitingSince !== undefined) {
+  if (!progress.ending && (progress.ask !== undefined || progress.posting) && progress.waitingSince !== undefined) {
     throw new RetryLater("Waiting for the person to answer their agent's question.", Math.max(0, progress.waitingSince + waitLimitMs - now()));
   }
   if (!progress.ending) await update([{ state: "failed" }], "failed");

@@ -3,7 +3,7 @@ name: Cloud store qualification
 # CI's SeaweedFS. Start it by hand on main. The cloud-storage-ci environment supplies these secrets:
 # CLOUD_S3_ENDPOINT, CLOUD_S3_BUCKET, CLOUD_S3_ACCESS_KEY_ID and CLOUD_S3_SECRET_ACCESS_KEY. The tests address the
 # store in path style with the region us-east-1, which Amazon S3 in that region and Cloudflare R2 both accept. They
-# write under prefixes of their own and remove what they wrote; use a bucket kept for tests.
+# remove current objects and unfinished uploads under this run's prefix. Use an unversioned test bucket for full removal.
 on:
   workflow_dispatch:
 permissions:
@@ -35,7 +35,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Drive, storage and Office on the cloud bucket
+      - name: Drive API, storage contract and SDK object persistence on the cloud bucket
         env:
           WORKSPACE_TEST_S3_ENDPOINT: ${{ secrets.CLOUD_S3_ENDPOINT }}
           WORKSPACE_TEST_S3_BUCKET: ${{ secrets.CLOUD_S3_BUCKET }}
@@ -55,8 +55,15 @@ jobs:
           ENDPOINT: ${{ secrets.CLOUD_S3_ENDPOINT }}
           BUCKET: ${{ secrets.CLOUD_S3_BUCKET }}
         run: |
+          set -euo pipefail
           [[ "$CLOUD_S3_TEST_PREFIX" =~ ^open-workspace-ci/[0-9]+/[0-9]+$ ]]
           aws --endpoint-url "$ENDPOINT" s3 rm "s3://$BUCKET/$CLOUD_S3_TEST_PREFIX/" --recursive --only-show-errors
+          aws --endpoint-url "$ENDPOINT" s3api list-multipart-uploads --bucket "$BUCKET" --prefix "$CLOUD_S3_TEST_PREFIX/" --output json |
+            jq -r '.Uploads[]? | [.Key, .UploadId] | @tsv' |
+            while IFS=$'\t' read -r key upload; do
+              aws --endpoint-url "$ENDPOINT" s3api abort-multipart-upload --bucket "$BUCKET" --key "$key" --upload-id "$upload"
+            done
+          test "$(aws --endpoint-url "$ENDPOINT" s3api list-multipart-uploads --bucket "$BUCKET" --prefix "$CLOUD_S3_TEST_PREFIX/" --no-paginate --max-uploads 1 --query 'length(Uploads || `[]`)' --output text)" = 0
           test "$(aws --endpoint-url "$ENDPOINT" s3api list-objects-v2 --bucket "$BUCKET" --prefix "$CLOUD_S3_TEST_PREFIX/" --no-paginate --max-keys 1 --query KeyCount --output text)" = 0
       - name: Every unit test
         run: pnpm test:unit

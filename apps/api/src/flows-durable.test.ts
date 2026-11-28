@@ -132,7 +132,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`${engine}: EVT-04 a run waits for a time and for a mail, then takes its failure path when a step fails for good`, async (context) => {
-    const { ok, done, app, ada, bob, settled, events } = await workspace(context, engine);
+    const { ok, done, capability, app, ada, bob, settled, events } = await workspace(context, engine);
     const assistant = await app("Ada's assistant", ada);
     const table = await ok<{ id: string }>("flowsfixture.table.create", { name: "Invoices", columns: ["From"] }, ada);
     const definition: FlowDocument = {
@@ -162,6 +162,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal((await ok<FlowRunView>("automation.run.get", { id: started.run }, ada)).state, "waiting");
     await ok("flowsfixture.mail.deliver", { from: "erp@example.com", subject: "Invoice 7", text: "1500" }, bob);
+    // The run is her assistant's, and stays so after its waits: its failure path's message leaves the workspace, so it
+    // waits for Ada's confirmation, which her assistant cannot give (decision 0042, AGP-031, section 13 item 3). The
+    // step is seen waiting a moment before the run itself is.
+    const asking = await until(() => ok<FlowRunView>("automation.run.get", { id: started.run }, ada), (view) => view.state === "done" || view.state === "failed" || (view.state !== "running" && view.steps.some((step) => step.name === "tell" && step.state !== "running")));
+    const tell = asking.steps.find((step) => step.name === "tell");
+    assert.deepEqual([asking.state, tell?.state, tell?.awaiting?.for], ["waiting", "waiting", "request"], JSON.stringify(asking.steps));
+    assert.match(asking.reason ?? "", /^Waiting for ada to approve tell/);
+    assert.deepEqual(await ok<unknown[]>("flowsfixture.chat.message.list", { space: "finance" }, ada), [], "nothing is sent before Ada's yes");
+    assert.equal((await capability("workspace.request.decide", { id: tell!.awaiting!.request!, decision: "approve" }, assistant.headers)).status, 403, "an app does not decide for its person");
+    await ok("workspace.request.decide", { id: tell!.awaiting!.request!, decision: "approve" }, ada);
     const ended = await settled(started.run, ada, "done");
     assert.deepEqual(ended.steps.map((step) => [step.name, step.state]), [["pause", "done"], ["reply", "done"], ["file", "failed"], ["guard", "done"], ["tell", "done"]]);
     assert.equal(ended.steps.find((step) => step.name === "guard")?.outputValue && (ended.steps.find((step) => step.name === "guard")!.outputValue as { status: number }).status, 403);

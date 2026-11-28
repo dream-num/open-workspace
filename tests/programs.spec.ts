@@ -114,8 +114,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     "flowsfixture_todo_create", "flowsfixture_todo_list",
-    // Chat without a message server offers only the tool that says so (AT-20).
-    "chat_status_get",
+    // Chat without a message server offers the tool that says so (AT-20) and the search for where to send (BR1).
+    "chat_recipient_search", "chat_status_get",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_attachment_get",
@@ -162,7 +162,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "localization_preferences_get", "localization_preferences_update", "localization_preferences_reset", "localization_resolution_explain",
     // The texts an organization published for its language, as its pages show them (G3.2); publishing them is administration.
     "localization_catalog_texts",
-    "copilot_context_resolve", "copilot_profile_read", "copilot_run_answer",
+    "copilot_context_resolve", "copilot_profile_read",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
     // Times in natural language read under an explicit frame (G8).
@@ -172,9 +172,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // The person's Workspace Agent: its name and face, its rules and their explanation, its memory (WA1).
     "copilot_agent_get", "copilot_agent_update", "copilot_agent_face", "copilot_policy_get", "copilot_policy_update", "copilot_policy_explain",
     "copilot_memory_list", "copilot_memory_save", "copilot_memory_remove",
-    // The agent at work on its own: its state, its wakes and stop, and its proposals (WA2).
+    // The agent at work on its own: its state, its wakes and stop (WA2). Its proposals are requests its person decides (AP3).
     "copilot_agent_status", "copilot_agent_wake", "copilot_agent_stop", "copilot_agent_resume",
-    "copilot_proposal_list", "copilot_proposal_accept", "copilot_proposal_decline",
     // My agents (AP4): the person's agents, what each did by task, and undoing an act by its capability's own undo.
     "identity_agent_list", "identity_agent_pause", "identity_agent_resume", "identity_activity_list", "identity_activity_undo",
     // Skills a person writes (WA6): listed, read, written, copied and turned off by an assistant; turning on, sharing and
@@ -192,7 +191,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   type Listed = { id: string; state: string };
   // The server runs for the tests, so it has the models and flows fixtures too.
   expect(loaded.filter((module: Listed) => module.state !== "planned").map((module: Listed) => `${module.id} ${module.state}`))
-    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
+    .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "discord running", "teams running", "googlechat running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
       "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "automation running", "flowsfixture running", "copilot running", "agui running", "a2a running",

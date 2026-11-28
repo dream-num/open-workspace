@@ -8,10 +8,12 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ArrowLeft, Copy, RefreshCw } from "@open-workspace/client-core/ui/icons";
 import type { PlatformSupport } from "@open-workspace/core/chat-platform";
 import { chatPlatformCapabilities as ops, chatPlatformEvents, type ChatInstallation } from "@open-workspace/core/chat-platform-installations";
+import { chatTargetCapabilities as targetOps, chatTargetEvents, type AdministeredTarget } from "@open-workspace/core/chat-platform-targets";
+import { NewAppTarget, NewWebhook, TargetDetail, TargetsSection, type Webhook } from "./ChatTargets";
 import "./apps.css";
 import "./chat-platforms.css";
 
-interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[]; installationFrom?: string }
+interface Platform { platform: string; supports: PlatformSupport; credentials: { id: string; secret: boolean }[]; installationFrom?: string; keptConnection?: boolean }
 interface Created { installation: ChatInstallation }
 const home = "#/admin/p/identity.platforms";
 const credentialInput = "credential.";
@@ -46,18 +48,35 @@ function Status({ row }: { row: ChatInstallation }) {
     })}</span>}</>;
 }
 
+/** Where a kept connection stands (BRG-061), on a platform that delivers over one. */
+function Connection({ row }: { row: ChatInstallation }) {
+  const t = useT();
+  const locale = useLocale();
+  const { connection } = row;
+  if (!connection) return null;
+  const options = { dateStyle: "medium", timeStyle: "short" } as const;
+  const time = (at: number) => displayFormats()?.dateTime(at, options) ?? new Intl.DateTimeFormat(locale, options).format(at);
+  const text = connection.state === "connected" ? connection.since !== undefined ? t("identity.platformSetup.connected", { time: time(connection.since) }) : t("identity.platformSetup.connectedNow")
+    : connection.state === "reconnecting" ? t("identity.platformSetup.reconnecting", { reason: t(`identity.platformSetup.reason.${connection.reason ?? "dropped"}`) })
+      : t("identity.platformSetup.connectionOff");
+  return <><p className="id-connection" role="status" aria-label={t("identity.platformSetup.connection")}>
+    <span className={`ad-status ${connection.state === "connected" ? "" : connection.state === "off" ? "not_loaded" : "planned"}`}>{t("identity.platformSetup.connection")}</span> {text}</p>
+    {connection.notes?.map(note => <p className="id-connection" role="note" key={note}>{t(`identity.platformSetup.note.${note}`)}</p>)}</>;
+}
+
 export default function ChatPlatforms({ route }: AdminPageProps) {
   const t = useT();
-  const [catalog, setCatalog] = useState<{ platforms: Platform[]; installations: ChatInstallation[] }>();
+  const [catalog, setCatalog] = useState<{ platforms: Platform[]; installations: ChatInstallation[]; targets: AdministeredTarget[]; webhooks: Webhook[] }>();
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
   const refresh = () => setRevision(value => value + 1);
-  useLiveEvents([chatPlatformEvents.changed.type], refresh, refresh);
+  useLiveEvents([chatPlatformEvents.changed.type, chatPlatformEvents.connection.type, chatTargetEvents.changed.type], refresh, refresh);
   useEffect(() => {
     let current = true;
-    Promise.all([callCapability<Platform[]>(ops.platforms.id), callCapability<ChatInstallation[]>(ops.list.id)])
-      .then(([platforms, installations]) => {
-        if (current) { setCatalog({ platforms, installations }); setFailed(false); }
+    Promise.all([callCapability<Platform[]>(ops.platforms.id), callCapability<ChatInstallation[]>(ops.list.id),
+      callCapability<AdministeredTarget[]>(targetOps.list.id), callCapability<Webhook[]>(targetOps.webhooks.id)])
+      .then(([platforms, installations, targets, webhooks]) => {
+        if (current) { setCatalog({ platforms, installations, targets, webhooks }); setFailed(false); }
       }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [revision]);
@@ -66,22 +85,42 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
   if (failed) return <section className="id-platforms">{back}<p className="ad-error" role="alert">{t("identity.platformSetup.loadError")}</p>
     <button className="ad-button" onClick={refresh}>{t("identity.platformSetup.refresh")}</button></section>;
   if (!catalog) return <p role="status">{t("identity.platformSetup.loading")}</p>;
-  const { platforms, installations } = catalog;
+  const { platforms, installations, targets, webhooks } = catalog;
+  if (route.startsWith("targets/")) {
+    const id = decodeURIComponent(route.slice("targets/".length));
+    const show = (target: AdministeredTarget) => {
+      setCatalog({ ...catalog, targets: [...targets.filter(item => item.id !== target.id), target] });
+      location.replace(home + "/targets/" + encodeURIComponent(target.id));
+      refresh();
+    };
+    const target = targets.find(item => item.id === id);
+    return <section className="id-platforms id-platform-detail">{back}
+      {id === "new/webhook" ? <NewWebhook webhooks={webhooks} onCreated={show}/>
+        : id === "new/app" ? <NewAppTarget installations={installations} onCreated={show}/>
+        : target ? <TargetDetail key={target.id} target={target} webhooks={webhooks} onChange={updated => {
+          setCatalog({ ...catalog, targets: targets.map(item => item.id === updated.id ? updated : item) });
+        }} onRemove={() => {
+          setCatalog({ ...catalog, targets: targets.filter(item => item.id !== id) });
+          location.hash = home;
+          refresh();
+        }}/> : <p role="status">{t("identity.platformTarget.missing")}</p>}
+    </section>;
+  }
   if (route) {
     const row = installations.find(item => item.id === route);
     const platform = platforms.find(item => row ? item.platform === row.platform : route === `new/${encodeURIComponent(item.platform)}`);
     const add = (result: Created) => {
-      setCatalog({ platforms, installations: [...installations.filter(item => item.id !== result.installation.id), result.installation] });
+      setCatalog({ ...catalog, installations: [...installations.filter(item => item.id !== result.installation.id), result.installation] });
       location.replace(home + "/" + result.installation.id);
       refresh();
     };
     return <section className="id-platforms id-platform-detail">{back}
       {row ? <Installation key={row.id} row={row} platform={platform}
         onUpdate={updated => {
-          setCatalog({ platforms, installations: installations.map(item => item.id === updated.id ? updated : item) });
+          setCatalog({ ...catalog, installations: installations.map(item => item.id === updated.id ? updated : item) });
           refresh();
         }} refresh={refresh} onRemove={() => {
-          setCatalog({ platforms, installations: installations.filter(item => item.id !== row.id) });
+          setCatalog({ ...catalog, installations: installations.filter(item => item.id !== row.id) });
           location.hash = home;
           refresh();
         }}/> : platform ? <Create key={platform.platform} platform={platform.platform} installationFrom={platform.installationFrom} onCreate={add}/> :
@@ -89,8 +128,8 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
     </section>;
   }
   return <div className="id-platforms">
-    <a className="id-platform-back" href="#/admin/p/console.apps"><ArrowLeft size={18}/>{t("identity.platformSetup.apps")}</a>
     <h1>{t("identity.platformSetup.title")}</h1>
+    <p className="ad-lead">{t("identity.platformSetup.lead")}</p>
     <section className="ad-section">
       <h2>{t("identity.platformSetup.registered")}</h2>
       {!platforms.length ? <p>{t("identity.platformSetup.noPlatforms")}</p> : platforms.map(entry =>
@@ -113,6 +152,7 @@ export default function ChatPlatforms({ route }: AdminPageProps) {
         <tbody>{installations.map(row => <tr key={row.id}><td><a href={home + "/" + row.id}>{titleOf(row)}</a></td><td>{platformName(t, row.platform)}</td><td><Status row={row}/></td></tr>)}</tbody>
       </table></div>}
     </section>
+    <TargetsSection targets={targets} installations={installations.filter(row => row.state === "active")}/>
   </div>;
 }
 
@@ -202,13 +242,15 @@ function Installation({ row, platform, onUpdate, refresh, onRemove }: {
     <section className="ad-card"><div className="id-heading"><h2>{t("identity.platformSetup.status")}</h2>
       <button className="ad-button" onClick={refresh} disabled={busy}><RefreshCw size={16}/>{t("identity.platformSetup.refresh")}</button></div>
       <div role="status"><Status row={row}/> {row.botUserId ? t("identity.platformSetup.identified", { id: row.botUserId }) : t("identity.platformSetup.unidentified")}</div>
+      <Connection row={row}/>
     </section>
     <section className="ad-card"><h2>{t("identity.platformSetup.nameApp")}</h2><p>{row.appName} · {platformName(t, row.platform)}</p></section>
     <section className="ad-card"><h2>{t("identity.platformSetup.configuration")}</h2>
       <p>{t("identity.platformSetup.copyInstructions")}</p>
       <CopyValue label={t("identity.platformSetup.manifest")} value={JSON.stringify(row.manifest, null, 2)}/>
-      {row.requestUrl !== undefined ? <CopyValue label={t("identity.platformSetup.address")} value={row.requestUrl}/> :
-        <p role="note">{t("identity.platformSetup.addressLater", { field: credentialLabel(t, row.platform, platform?.installationFrom ?? "") })}</p>}
+      {platform?.keptConnection ? <p role="note">{t("identity.platformSetup.keptConnection", { platform: platformName(t, row.platform) })}</p> :
+        row.requestUrl !== undefined ? <CopyValue label={t("identity.platformSetup.address")} value={row.requestUrl}/> :
+          <p role="note">{t("identity.platformSetup.addressLater", { field: credentialLabel(t, row.platform, platform?.installationFrom ?? "") })}</p>}
     </section>
     <form className="ad-card id-form" onSubmit={save}><h2>{t("identity.platformSetup.credentials")}</h2>
       {platform?.supports.identify && <p>{t("identity.platformSetup.identifyOnSave", { platform: platformName(t, row.platform) })}</p>}

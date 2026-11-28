@@ -1,8 +1,8 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CopilotRepository } from "@open-workspace/copilot-server/repository";
-import type { StoredActivity, StoredFailure, StoredInboxItem, StoredProposal, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredFailure, StoredInboxItem, StoredSkill, StoredWork } from "@open-workspace/copilot-server/repository";
 import {
-  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, proposalValues, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
+  activityValues, agentColumns, agentRow, agentValues, bodyOf, failureValues, inboxValues, noteRow, runColumns, runRow, runValues, sessionRow, sessionValues, skillStateRow, skillValues, workValues,
   type AgentRow, type BodyRow, type NoteRow, type RunRow, type SessionRow, type SkillStateRow,
 } from "../schema/copilot.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
@@ -41,10 +41,6 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
   const addInbox = sql("INSERT INTO copilot_agent_inbox (workspace_id, person_id, id, at, body) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
   const inbox = sql("SELECT body FROM copilot_agent_inbox WHERE workspace_id = ? AND person_id = ? ORDER BY at, id LIMIT ?");
   const takeInbox = sql("DELETE FROM copilot_agent_inbox WHERE workspace_id = ? AND person_id = ? AND id = ?");
-  const addProposal = sql("INSERT INTO copilot_proposals (workspace_id, id, person_id, state, created_at, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
-  const changeProposal = sql("UPDATE copilot_proposals SET state = ?, body = ? WHERE workspace_id = ? AND id = ? AND person_id = ? AND state = ?");
-  const proposal = sql("SELECT body FROM copilot_proposals WHERE workspace_id = ? AND id = ?");
-  const proposals = sql("SELECT body FROM copilot_proposals WHERE workspace_id = ? AND person_id = ? AND (? IS NULL OR state = ?) ORDER BY created_at DESC, id DESC LIMIT ?");
   const addActivity = sql("INSERT INTO copilot_activity (workspace_id, id, person_id, at, undone_at, body) VALUES (?, ?, ?, ?, ?, ?)");
   const activity = sql("SELECT body FROM copilot_activity WHERE workspace_id = ? AND id = ?");
   const activities = sql("SELECT body FROM copilot_activity WHERE workspace_id = ? AND person_id = ? AND (? IS NULL OR at < ?) ORDER BY at DESC, id DESC LIMIT ?");
@@ -95,11 +91,6 @@ export function sqliteCopilot(database: SqliteDatabase): CopilotRepository {
     addInbox: (entry) => addInbox.run(...inboxValues(entry)).changes > 0,
     inbox: (workspace, person, limit) => all<StoredInboxItem>(inbox.all(workspace, person, limit)),
     takeInbox: (workspace, person, ids) => ids.reduce((taken, id) => taken + Number(takeInbox.run(workspace, person, id).changes), 0),
-    putProposal: (entry, expectedState) => expectedState === undefined
-      ? addProposal.run(...proposalValues(entry)).changes > 0
-      : changeProposal.run(entry.state, JSON.stringify(entry), entry.workspace, entry.id, entry.person, expectedState).changes > 0,
-    proposal: (workspace, id) => one<StoredProposal>(proposal.get(workspace, id)),
-    proposals: (workspace, person, filter) => all<StoredProposal>(proposals.all(workspace, person, filter.state ?? null, filter.state ?? null, filter.limit)),
     addActivity(entry) { addActivity.run(...activityValues(entry)); },
     activity: (workspace, id) => one<StoredActivity>(activity.get(workspace, id)),
     activities: (workspace, person, filter) => all<StoredActivity>(activities.all(workspace, person, filter.before ?? null, filter.before ?? null, filter.limit)),

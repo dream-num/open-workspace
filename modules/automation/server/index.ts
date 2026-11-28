@@ -34,6 +34,7 @@ import { MENTIONABLE } from "@open-workspace/server-core/mentionable";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
+import { REQUESTS } from "@open-workspace/server-core/requests";
 import { MENTION_TASK_RECORD, TASK_CREDENTIALS } from "@open-workspace/server-core/task-credentials";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { automationFeatures, automationModelUses, startAi } from "./ai.ts";
@@ -106,7 +107,7 @@ export const automationSettings: ServerConfigDefinition[] = [
   { key: "automation.waitDays", version: 1, type: "integer", default: 30, minimum: 1, maximum: 365, scopes: ["organization"], narrows: true, effect: "live",
     label: "Longest wait in a run", description: "The most days a run waits at one step: for a time, an event or a person's approval. A wait for an event or an approval that nobody answers ends after it. 30 days is how long Power Automate lets a flow run, and when its approvals time out." },
   { key: PEOPLE_ADD_SERVERS, version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
-    label: "People may add their own MCP servers", description: "Whether people may add MCP servers for their own use in Settings › Connections (AGF-025). Each serves its person alone, under the same policy on data, and is listed for administrators in Admin › Apps › Connections, who can turn it off. Off unless an administrator turns it on." },
+    label: "People may add their own MCP servers", description: "Whether people may add MCP servers for their own use in Settings › Connections (AGF-025). Each serves its person alone, under the same policy on data, and is listed for administrators in Admin › Connections › Outside services and agents, who can turn it off. Off unless an administrator turns it on." },
   { key: "automation.researchWeb", version: 1, type: "boolean", default: false, scopes: ["organization"], effect: "live",
     label: "Research in flows may search the web", description: "Whether a flow's research step may search the web as well as the workspace's knowledge. Off, a report is written from the workspace's knowledge only and says so. No web search is connected to the workspace yet, so today a report says which of the two kept it from the web." },
 ];
@@ -233,7 +234,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [SERVER_SKILLS, DOCUMENTS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, REQUESTS],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), mentionChanged], configuration: automationSettings,
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -311,6 +312,8 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const waitDays = (workspace: string) => value<number>("automation.waitDays", workspace);
     const runner = startRunner({
       repository, events, tasks, registry, limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
+      // A step a rule asks first about waits for its request and goes on when it is decided (AP3, #485).
+      ...(services.find(REQUESTS) ? { requests: services.find(REQUESTS)! } : {}),
       standing: (workspace, actor) => durable.standing(workspace, actor),
       ended: (run) => schedules.ended(run),
     });

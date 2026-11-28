@@ -21,6 +21,10 @@ import { postgresOrganization } from "./organization.ts";
 import { postgresRtc } from "./rtc.ts";
 import { postgresAudit, postgresOutbox, postgresTasks } from "./work.ts";
 
+// Each test makes and migrates a fresh database before it measures anything: on a machine running many test files at
+// once that alone can take most of 15 seconds, so the bound is a minute. What a test waits for is bounded inside it.
+const LIMIT = 60_000;
+
 /*
  * The database for a cluster (N6, docs/design/cluster.md sections 11 and 12), on one PostgreSQL: each store's lock
  * in place of the one lock, one release of difference while machines are upgraded one at a time (CL-05), the steps
@@ -83,7 +87,7 @@ async function pending(promise: Promise<unknown>, after = 300) {
   return await Promise.race([promise.then(() => "settled", () => "settled"), wait(after, marker)]) === marker;
 }
 
-test("postgres: transactions of different stores do not wait for each other; those of one store take turns", { timeout: 15_000 }, async () => {
+test("postgres: transactions of different stores do not wait for each other; those of one store take turns", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
   const accounts = postgresAccounts(database);
@@ -101,7 +105,7 @@ test("postgres: transactions of different stores do not wait for each other; tho
   assert.deepEqual(await second, ["first"]);
 });
 
-test("postgres: a store's reads inside another store's transaction are waited for by that store's own transactions", { timeout: 15_000 }, async () => {
+test("postgres: a store's reads inside another store's transaction are waited for by that store's own transactions", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
   const access = postgresAccess(database);
@@ -123,7 +127,7 @@ test("postgres: a store's reads inside another store's transaction are waited fo
   assert.deepEqual(await grant, []);
 });
 
-test("postgres: a change of groups asked for after a move began waits for the move, which answers by the groups it began with (W15)", { timeout: 15_000 }, async () => {
+test("postgres: a change of groups asked for after a move began waits for the move, which answers by the groups it began with (W15)", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
   const organization = postgresOrganization(database);
@@ -153,7 +157,7 @@ const withOther = async (database: PostgresDatabase) => {
   await database.pool.query("INSERT INTO workspaces (id, name, created_at, created_by) VALUES ('other', 'Other', 1, 'test')");
 };
 
-test("postgres: Chat's transactions of two organizations do not wait for each other; those of one organization take turns (CAT-27)", { timeout: 15_000 }, async () => {
+test("postgres: Chat's transactions of two organizations do not wait for each other; those of one organization take turns (CAT-27)", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   await withOther(database);
   const chat = postgresChat(database);
@@ -223,7 +227,7 @@ async function tallies(database: PostgresDatabase) {
   return { tally, reader };
 }
 
-test("postgres: a statement of a store with parts that names none waits for every part, and every part waits for it", { timeout: 15_000 }, async () => {
+test("postgres: a statement of a store with parts that names none waits for every part, and every part waits for it", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const { tally } = await tallies(database);
   const held = gate();
@@ -248,7 +252,7 @@ test("postgres: a statement of a store with parts that names none waits for ever
   assert.equal(await tally.total(), 3);
 });
 
-test("postgres: another store's transaction that read a part holds up that part's writers, and no other's", { timeout: 15_000 }, async () => {
+test("postgres: another store's transaction that read a part holds up that part's writers, and no other's", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const { tally, reader } = await tallies(database);
   await tally.set("a", 1);
@@ -278,7 +282,7 @@ const member = (workspace: string, user: string) => ({
   addedAt: 1, notify: "default", muted: false, starred: false, changedAt: 1,
 }) as const;
 
-test("postgres: two Chat transactions that reach two organizations in opposite orders take turns and do not deadlock", { timeout: 15_000 }, async () => {
+test("postgres: two Chat transactions that reach two organizations in opposite orders take turns and do not deadlock", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   await withOther(database);
   const chat = postgresChat(database);
@@ -308,7 +312,7 @@ test("postgres: two Chat transactions that reach two organizations in opposite o
   assert.deepEqual([(await chat.conversation("default", "c1"))?.version, (await chat.conversation("other", "c1"))?.version], [2, 2]);
 });
 
-test("postgres: a statement that reaches an organization its transaction did not name is refused, and nothing of it is kept", { timeout: 15_000 }, async () => {
+test("postgres: a statement that reaches an organization its transaction did not name is refused, and nothing of it is kept", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   await withOther(database);
   const chat = postgresChat(database);
@@ -334,7 +338,7 @@ test("postgres: a statement that reaches an organization its transaction did not
   assert.equal((await lax.conversation("other", "c1"))?.id, "c1");
 });
 
-test("postgres: a call's transaction holds the organization's Chat from when it begins, and answers by the members it began with (3b)", { timeout: 15_000 }, async () => {
+test("postgres: a call's transaction holds the organization's Chat from when it begins, and answers by the members it began with (3b)", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   await withOther(database);
   const chat = postgresChat(database);
@@ -360,7 +364,7 @@ test("postgres: a call's transaction holds the organization's Chat from when it 
   assert.deepEqual((await chat.memberships("default", "ada")).map((entry) => entry.conversation), ["c1"]);
 });
 
-test("postgres: a cursor over the outbox never steps past an event whose transaction has not ended", { timeout: 15_000 }, async () => {
+test("postgres: a cursor over the outbox never steps past an event whose transaction has not ended", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
   const outbox = postgresOutbox(database);
@@ -391,7 +395,7 @@ test("postgres: a cursor over the outbox never steps past an event whose transac
   }
 });
 
-test("postgres: the queues, the outbox and the audit log joined in a transaction hold up none of their own", { timeout: 15_000 }, async () => {
+test("postgres: the queues, the outbox and the audit log joined in a transaction hold up none of their own", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
   const tasks = postgresTasks(database);
@@ -414,7 +418,7 @@ test("postgres: the queues, the outbox and the audit log joined in a transaction
   assert.deepEqual((await tasks.due("test", 1_000, 10)).map((entry) => entry.id), ["t-joined"]);
 });
 
-test("postgres: an event asked for by its id is answered once the transaction that published it has ended", { timeout: 15_000 }, async () => {
+test("postgres: an event asked for by its id is answered once the transaction that published it has ended", { timeout: LIMIT }, async () => {
   const { database } = await fresh();
   const files = postgresFiles(database);
   const outbox = postgresOutbox(database);

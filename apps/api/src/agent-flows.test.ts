@@ -48,7 +48,7 @@ const answer = (value: object, closing = "Done.") => [{ toolCalls: [{ name: "giv
 
 const MODULES = "files,drive,office,admin,organization,authorization,localization,calendar,models,modelsfixture,chat,automation,copilot";
 interface Judgment { id: string; decision: string; reasons: string; sources: { type: string; id: string }[]; changes: number; proposal?: string; run?: string; agent?: { id: string; name: string } }
-interface Proposal { id: string; state: string; capability: string; input: Record<string, any>; why: string }
+interface Asked { id: string; kind: string; state: string; capability?: string; input?: Record<string, any>; message?: string }
 
 const CHAT_KEY = "agent-flows-test-chat-key";
 /** Chat's message server: the Matrix stand-in of tests/support. */
@@ -156,15 +156,17 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   assert.deepEqual([latest.decision, latest.changes, latest.sources.map((source) => source.id)], ["proposed", 2, [deal, contract]]);
   assert.equal((await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada)).length, 0, "nothing runs before Ada's yes");
 
-  // The same over MCP, with her assistant's token: the judgments, the proposal and the activity with reasons and sources.
+  // The proposal is a request Ada decides (AP3): what it runs, with the agent's reasons.
+  const [proposal] = (await ok<Asked[]>("workspace.request.list", { role: "decider" }, ada)).filter((request) => request.capability === "automation.flow.run");
+  assert.deepEqual([proposal.id, proposal.input?.id], [latest.proposal, flow.id]);
+  assert.match(proposal.message ?? "", /legal approved/);
+  // The same judgments over MCP, with her assistant's token; an app sees no request it did not make, and decides none.
   const assistant = await server.app("Ada's assistant", ada, { items: [
-    kindGrant("automation.decision", "read"), kindGrant("copilot.proposal", "read", "approve"), kindGrant("identity.activity", "read"),
-    kindGrant("automation.flow", "run_once"), { ...kindGrant("chat.conversation", "post"), audience: "organization" },
+    kindGrant("automation.decision", "read"), kindGrant("workspace.request", "read", "approve"), kindGrant("identity.activity", "read"),
   ] });
   assert.deepEqual((await tool<Judgment[]>("automation_judgment_list", { flow: flow.id }, assistant.headers)).value, await judgments());
-  const [proposal] = (await tool<Proposal[]>("copilot_proposal_list", { state: "waiting" }, assistant.headers)).value;
-  assert.deepEqual([proposal.id, proposal.capability, proposal.input.id], [latest.proposal, "automation.flow.run", flow.id]);
-  assert.match(proposal.why, /legal approved/);
+  assert.deepEqual((await tool<Asked[]>("workspace_request_list", { role: "decider" }, assistant.headers)).value, []);
+  assert.equal((await tool("workspace_request_decide", { id: proposal.id, decision: "approve" }, assistant.headers)).isError, true);
   // What the agent decided without calling anything is in Ada's activity in My agents, from Copilot's notes: the
   // proposal that waits for her, and the earlier "not yet", each with its reasons and what it read.
   const activity = (await ok<{ tasks: ActivityTask[] }>("identity.activity.list", {}, ada)).tasks.flatMap((task) => task.steps);
@@ -175,23 +177,16 @@ copilotScenario("WAT-14: a flow starts on Ada's agent's judgment, asked only whe
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { type: "automation.flow.judged" }, ada)).map((event) => event.data.decision);
   assert.deepEqual(events.sort(), ["no", "proposed"]);
 
-  // Ada permits her app to speak to others before accepting the proposal through it.
-  await ok("copilot.policy.update", { key: "copilot.agentAutonomy", value: "forMeAndOthers", expectedVersion: 0 }, ada);
-  const accepted = await tool<{ proposal: Proposal; output: { run: string } }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
-  assert.equal(accepted.isError, undefined, accepted.text);
-  // The proposal was accepted. Its Chat step names a room, so the app cannot prove the post's audience.
+  // Ada approves on the request's page: its task starts the run once, as her agent; the run's steps are the flow's,
+  // and the message goes to finance once.
+  await ok("workspace.request.decide", { id: proposal.id, decision: "approve" }, ada);
   const terminal = (run: FlowRunView) => run.state === "done" || run.state === "failed";
-  const restricted = await until(() => server.run(accepted.value.output.run), terminal, "the delegated run ended");
-  assert.deepEqual([restricted.state, restricted.error?.code], ["failed", "forbidden"]);
-  assert.match(restricted.error!.message, /Approve the post act/);
-  const messages = () => ok<{ messages: { text: string; sender: { id: string } }[] }>("chat.message.list", { conversation: finance }, ada);
-  assert.deepEqual((await messages()).messages.filter(message => message.text), []);
-  // Ada can run the same approved work herself. Her fresh run must send the message exactly once.
-  const personal = await ok<{ run: string }>("automation.flow.run", proposal.input, ada);
-  const done = await until(() => server.run(personal.run), terminal, "Ada's run ended");
+  const [started] = await until(() => ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada), (found) => found.length === 1, "the approved run starts");
+  const done = await until(() => server.run(started.id), terminal, "the run ended");
   assert.equal(done.state, "done", JSON.stringify(done));
-  const told = await messages();
+  const told = await ok<{ messages: { text: string; sender: { id: string } }[] }>("chat.message.list", { conversation: finance }, ada);
   assert.deepEqual(told.messages.filter((message) => message.text).map((message) => [message.text, message.sender.id]), [["The signed Acme contract is ready for finance.", "ada"]]);
+  assert.equal((await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada)).length, 1, "approved, it ran once");
 });
 
 copilotScenario("WAT-15: a flow's step asks the agent for the weekly summary as a title and three points; the next step receives them, and the agent was offered only the tools the step named", async (context, db) => {
@@ -251,19 +246,17 @@ copilotScenario("WAT-16: Ada posts the same numbers to a space three Fridays run
   assert.ok(kept);
 
   await ok("chat.message.send", { conversation: numbers, text }, ada);
-  const proposals = () => ok<Proposal[]>("copilot.proposal.list", { state: "waiting" }, ada);
-  const [proposal] = await until(proposals, (found) => found.some((entry) => entry.capability === "automation.flow.create"), "a flow proposed");
-  const definition = proposal.input.definition as FlowDocument & { schedule: { cron: string } };
+  const proposals = () => ok<Asked[]>("workspace.request.list", { role: "decider" }, ada);
+  const [proposal] = (await until(proposals, (found) => found.some((entry) => entry.capability === "automation.flow.create"), "a flow proposed")).filter((entry) => entry.capability === "automation.flow.create");
+  const definition = proposal.input!.definition as FlowDocument & { schedule: { cron: string } };
   assert.equal(definition.schedule.cron.split(" ")[4], String(new Date(at).getUTCDay()), "on the weekday she posts");
-  assert.match(proposal.why, /nothing runs until you check it and turn it on/);
+  assert.match(proposal.message ?? "", /nothing runs until you check it and turn it on/);
   assert.equal((await ok<FlowView[]>("automation.flow.list", { format: "document" }, ada)).length, 0, "nothing was made before her yes");
 
-  // She accepts over MCP: the flow is saved as the proposal had it, off, and passes its checks; nothing ran.
-  const assistant = await server.app("Ada's assistant", ada, { items: [kindGrant("copilot.proposal", "approve"), kindGrant("automation.flow", "create")] });
-  const accepted = await tool<{ output: FlowView }>("copilot_proposal_accept", { id: proposal.id }, assistant.headers);
-  assert.equal(accepted.isError, undefined, accepted.text);
-  const [flow] = await ok<(FlowView & { enabled: boolean })[]>("automation.flow.list", { format: "document" }, ada);
-  assert.deepEqual([flow.id, flow.enabled], [accepted.value.output.id, false]);
+  // She approves it, signed in: its task saves the flow as the proposal had it, off, and it passes its checks; nothing ran.
+  await ok("workspace.request.decide", { id: proposal.id, decision: "approve" }, ada);
+  const [flow] = await until(() => ok<(FlowView & { enabled: boolean })[]>("automation.flow.list", { format: "document" }, ada), (found) => found.length === 1, "the proposed flow is saved");
+  assert.equal(flow.enabled, false);
   const checked = await ok<{ findings: { severity: string; code: string }[] }>("automation.flow.verify", { id: flow.id, revision: flow.draftRevision }, ada);
   assert.deepEqual(checked.findings.filter((finding) => finding.severity === "error"), [], "an ordinary definition, checked like any other");
   assert.deepEqual(await ok<FlowRunView[]>("automation.run.list", { format: "document", flow: flow.id }, ada), []);

@@ -1,4 +1,6 @@
 import type { FUniver } from "@univerjs/core/facade";
+import type { IUniverCollaborationClientConfig } from "@univerjs-pro/collaboration-client";
+import type { DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type * as shell from "@open-workspace/client-core/editor/session";
 
 /*
@@ -23,9 +25,30 @@ export interface CommandBridge {
 export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   api: FUniver;
   commands: CommandBridge;
+  /**
+   * The document's "Agent changes need review" as the editor read it from the server once it opened (AP5), which File ›
+   * Agent changes follows: disabled with the reason where it cannot be turned on and is off. Absent until it is read,
+   * and without a workspace server.
+   */
+  review?: Pick<DocumentReviewSetting, "enabled" | "limit">;
+  /**
+   * Set on a browser agent's page (AGP-053, agent-page.ts): the editor works as this app, its name or "" where the
+   * workspace did not say, and the actions that are the person's own are disabled.
+   */
+  agent?: { app: string };
 }
 
-export type MountEditor<S extends EditorSession = EditorSession> = shell.MountEditor<S>;
+/**
+ * What an Office editor may be mounted with beyond the platform's options. `view`: the document is only shown, from
+ * where the SDK's configuration says, as a worktree's merge preview is (AP5): nothing is collaborated, saved or kept
+ * in the browser, and the canvas is held as a viewer's.
+ */
+export interface OfficeMountOptions extends shell.MountOptions {
+  view?: Pick<IUniverCollaborationClientConfig, "snapshotServerUrl" | "override">;
+}
+
+export type MountEditor<S extends EditorSession = EditorSession> =
+  (container: HTMLElement, file: shell.EditorDialogProps["file"], data: unknown, options: OfficeMountOptions) => Promise<S>;
 export type EditorContext<S extends EditorSession = EditorSession> = shell.EditorContext<S>;
 /** A product is one module. Adding a product means adding a module and one line in `registry.ts`. */
 export type ProductModule<S extends EditorSession = EditorSession> = shell.EditorModule<S>;

@@ -1,10 +1,13 @@
 import { CommandType } from "@univerjs/core";
 import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
 import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
+import { callCapability } from "@open-workspace/client-core/capabilities";
+import { officeReviewCapabilities, type DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import type { EditorSession, ProductModule } from "./session";
+import type { EditorSession, OfficeMountOptions, ProductModule } from "./session";
 import { comparisonOf } from "./compare";
+import { agentApp } from "./agent-page";
 
 // The menus and toolbars of every editor keep their English beside their entries; their translations come here.
 registerMessages("office.menu", { "zh-CN": () => import("./menus.zh-CN") });
@@ -26,7 +29,7 @@ const products: Record<OfficeKind, () => Promise<ProductModule<any>>> = {
 };
 
 /** Tells the shell what a Univer editor does, in the shell's terms. Every command runs through the SDK's event. */
-function watch({ api }: EditorSession, unitId: string, events: EditorEvents) {
+function watch({ api }: EditorSession, unitId: string, events: EditorEvents, grown: Set<() => void>) {
   const commands = api.addEvent(api.Event.CommandExecuted, (event) => {
     // A mutation is a change to a document. Other units, such as a cell editor's own document, are not the file.
     if (event.type === CommandType.MUTATION && (!event.params?.unitId || event.params.unitId === unitId)) events.edited();
@@ -37,7 +40,25 @@ function watch({ api }: EditorSession, unitId: string, events: EditorEvents) {
   });
   // Feature plugins register many commands only once the editor has rendered or settled.
   const lifecycle = api.addEvent(api.Event.LifeCycleChanged, () => events.grew());
-  return () => { commands.dispose(); lifecycle.dispose(); };
+  // What the editor learns from the server after it opened, such as the document's review setting.
+  const told = () => events.grew();
+  grown.add(told);
+  return () => { commands.dispose(); lifecycle.dispose(); grown.delete(told); };
+}
+
+/**
+ * The document's "Agent changes need review" (AP5), read once the editor is open, so that File › Agent changes can be
+ * disabled with the reason where the organization does not offer worktrees: a menu decides from what the editor holds,
+ * and the organization's setting is the server's. Opening the document does not wait for it.
+ */
+async function readReview(session: EditorSession, id: string, grown: Set<() => void>) {
+  try {
+    const { enabled, limit } = await callCapability<DocumentReviewSetting>(officeReviewCapabilities.get, { id });
+    session.review = { enabled, ...(limit ? { limit } : {}) };
+    for (const tell of grown) tell();
+  } catch {
+    // A server without the setting, or a document one can no longer read: the entry stays, and its dialog says why.
+  }
 }
 
 /**
@@ -56,8 +77,15 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       const session: EditorSession = await product.mount(container, file, data, options);
       // In development the Facade is reachable from the console, so a result can be read back from the model.
       if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
+      const grown = new Set<() => void>();
+      // A browser agent's page works as its app, which the editor learnt while it opened.
+      const app = (options as OfficeMountOptions).view ? undefined : agentApp(file.id);
+      if (app !== undefined) session.agent = { app };
+      // An editor that only shows a document, as a merge preview, has no menus to follow the setting, nor has an
+      // agent's page, where the entry is the person's.
+      else if (options.collaboration && !(options as OfficeMountOptions).view) void readReview(session, file.id, grown);
       return Object.assign(session, {
-        watch: (events: EditorEvents) => watch(session, file.id, events),
+        watch: (events: EditorEvents) => watch(session, file.id, events, grown),
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes
         // no typing until the page is loaded again. Held, the SDK waits and claims it when it is let go.

@@ -34,7 +34,15 @@ export interface Actor {
 }
 
 /** A person's Workspace Agent, as the work it does for them names it: its account's id and "Mochi · Ada's agent". */
-export interface AgentActor { id: string; name: string }
+export interface AgentActor {
+  id: string;
+  name: string;
+  /**
+   * Set by the module that runs the agent when it works on its own (a wake, a background run, a flow's step, a proposal
+   * accepted), never in a conversation its person holds: whose cost a model call made in this work is (AGP-073).
+   */
+  onItsOwn?: true;
+}
 
 /** The workspace itself, as the actor of work nobody asked for in person. */
 export const SYSTEM_ACTOR: Actor = { id: "system", name: "Open Workspace", kind: "system" };

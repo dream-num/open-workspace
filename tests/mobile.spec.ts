@@ -75,7 +75,8 @@ test("MW2 edits a PDF on a phone and restores its pages after reopening", async 
   await measure(page, { pdfOverview: overview, pdfPage: overview.getByRole("button", { name: "Page 1", exact: true }) });
   await overview.getByRole("button", { name: "Page 1", exact: true }).tap();
   await expect(overview).toBeHidden();
-  await expect(shell.getByRole("button", { name: "More actions", exact: true })).toBeVisible();
+  // The PDF's own toolbar is back: its More actions, not the shell's, which holds File › Agent changes on a phone.
+  await expect(shell.getByLabel("PDF canvas").getByRole("button", { name: "More actions", exact: true })).toBeVisible();
   await shell.getByRole("button", { name: "Page preview", exact: true }).tap();
   await expect(overview).toBeVisible();
   await shell.getByRole("button", { name: "Organize pages", exact: true }).tap();

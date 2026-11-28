@@ -150,8 +150,8 @@ jobs:
           POSTGRES_USER: workspace
           POSTGRES_PASSWORD: workspace
           POSTGRES_DB: workspace
-          # win-univer has room for the disposable cluster in memory. Other runners use the image's data volume.
-          PGDATA: ${{ runner.name == 'win-univer' && '/run/unit-postgres/data' || '/var/lib/postgresql/data' }}
+          # Both WSL runners have room for the disposable cluster in memory.
+          PGDATA: ${{ (runner.name == 'win-univer' || runner.name == 'win1') && '/run/unit-postgres/data' || '/var/lib/postgresql/data' }}
         ports:
           - 5432:5432
         options: >-
@@ -170,8 +170,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          # The project's own machines keep pnpm's store on disk between jobs; fetching GitHub's copy took them minutes.
-          cache: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && '' || 'pnpm' }}
+          # The project's own machines keep pnpm's store on disk between jobs; fetching and saving GitHub's copy took them
+          # minutes. An empty string is false in an expression, so the test is written the other way round.
+          cache: ${{ !(vars.OW_CI_LOCAL == 'true' || inputs.local) && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh

@@ -11,6 +11,8 @@
     "./chat-platform-schedules-repository": "./chat-platform-schedules-repository.ts",
     "./chat-platform-schedules-testing": "./chat-platform-schedules-testing.ts",
     "./chat-platform-repository": "./chat-platform-repository.ts",
+    "./chat-targets-repository": "./chat-targets-repository.ts",
+    "./chat-targets-testing": "./chat-targets-testing.ts",
     "./apps-repository": "./apps-repository.ts",
     "./testing": "./testing.ts",
     "./chat-platform-task-page": "./chat-platform-task-page.ts",

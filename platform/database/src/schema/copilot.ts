@@ -2,7 +2,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { RunState, RunStep, RunTarget, RunTime, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentFace, AgentPersona } from "@open-workspace/copilot-contracts";
 import type { UsedSkill } from "@open-workspace/core/skills";
-import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredProposal, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
+import type { StoredActivity, StoredAgent, StoredFailure, StoredInboxItem, StoredNote, StoredRun, StoredSession, StoredSkill, StoredSkillState, StoredWork } from "@open-workspace/copilot-server/repository";
 import { agentAccountsTable } from "./accounts.ts";
 import type { Migration } from "./migration.ts";
 
@@ -165,7 +165,7 @@ const skills = (big: string) => `
 export const copilotSkillTables = ["copilot_skills", "copilot_skill_states"] as const;
 
 /** The agents' work tables, in the order a move copies them (schema/index.ts). */
-export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_proposals", "copilot_activity", "copilot_failures"] as const;
+export const copilotWorkTables = ["copilot_agent_work", "copilot_agent_inbox", "copilot_activity", "copilot_failures"] as const;
 
 export const copilotMigrations: Migration[] = [
   { id: 40, name: "Copilot's conversations and runs", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
@@ -178,6 +178,13 @@ export const copilotMigrations: Migration[] = [
   // The time a run reads its prompt in and the expressions it worked out (G8, GLB-051): JSON text, read with the run.
   // Runs kept before this step have none, which is what a run that names no time is.
   { id: 206, name: "the time a Copilot run reads its prompt in", sqlite: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;", postgres: "ALTER TABLE copilot_runs ADD COLUMN run_time TEXT;" },
+  // AP3, step 6: what a person's agent proposes is a request of the request service, with a task that waits for it
+  // (migration 250). Its own store goes, with what it held: nothing is kept for compatibility before the first release.
+  {
+    id: 260, name: "Copilot's proposals move onto the request service", sqlite: "DROP TABLE copilot_proposals;", postgres: "DROP TABLE copilot_proposals;",
+    // It drops the table, which this release no longer reads.
+    removes: { since: "0.1.0" },
+  },
 ];
 
 /** A row whose whole is its JSON body. */
@@ -185,7 +192,6 @@ export interface BodyRow { body: string }
 export const bodyOf = <T>(row: BodyRow): T => JSON.parse(row.body) as T;
 export const workValues = (entry: StoredWork) => [entry.workspace, entry.person, entry.nextWake ?? null, entry.version, JSON.stringify(entry)];
 export const inboxValues = (entry: StoredInboxItem) => [entry.workspace, entry.person, entry.id, entry.at, JSON.stringify(entry)];
-export const proposalValues = (entry: StoredProposal) => [entry.workspace, entry.id, entry.person, entry.state, entry.createdAt, JSON.stringify(entry)];
 export const activityValues = (entry: StoredActivity) => [entry.workspace, entry.id, entry.person, entry.at, entry.undoneAt ?? null, JSON.stringify(entry)];
 export const skillValues = (entry: StoredSkill) => [entry.workspace, entry.id, entry.scope, entry.owner.id, entry.createdAt, entry.updatedAt, JSON.stringify(entry)];
 export interface SkillStateRow { workspace_id: string; person_id: string; skill_id: string; state: string; at: number | string }

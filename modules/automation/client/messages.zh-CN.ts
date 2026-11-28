@@ -474,7 +474,7 @@ export default {
   "flows.judgments.decision.skipped": "无法决定",
   "flows.judgments.startAt": "将于 {at} 运行",
   "flows.judgments.sources": "查看了 {count} 个来源",
-  // Connections for people and agents (X8): Settings › Connections and Admin › Apps › Connections.
+  // Connections for people and agents (X8): Settings › Connections and Admin › Connections › Outside services and agents.
   "flows.connectors.title": "连接",
   "flows.connectors.lead": "组织为你提供的外部服务。用你自己的账号连接每一个服务，之后你的流程、Copilot 和你的智能体会代你使用，能访问的范围就是你的账号在那里能访问的范围。",
   "flows.connectors.landedConnected": "已连接。你的流程、Copilot 和你的智能体现在可以使用它了。",
@@ -557,8 +557,8 @@ export default {
   "flows.connectors.nobodyHint": "对本组织中的所有人隐藏此连接器。",
   "flows.connectors.mentionPlaces": "可以提及此连接器的位置",
   "flows.connectors.back": "返回",
-  "flows.connectors.apps": "应用",
-  "flows.connectors.adminTitle": "连接",
+  "flows.connectors.section": "连接",
+  "flows.connectors.adminTitle": "外部服务和智能体",
   "flows.connectors.forFlows": "流程的连接",
   "flows.connectors.peopleAdd": "允许人员添加自己的 MCP 服务器",
   "flows.connectors.waitingTitle": "等待允许的工具",
@@ -601,5 +601,5 @@ export default {
   "flows.connectors.removeLead": "它的连接会结束，在服务允许的情况下撤销其令牌。使用它的流程会在该步骤停止。",
   "flows.connectors.close": "关闭",
   "flows.app.connections.name": "连接",
-  "flows.admin.automation.connectors.name": "连接",
+  "flows.admin.automation.connectors.name": "外部服务和智能体",
 };

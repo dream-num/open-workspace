@@ -27,8 +27,11 @@ import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, t
  * and for each thread apart (CHAT-030). Messages written offline wait on this device and go once (CAT-04).
  */
 
-export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">, me: string, t: (id: string) => string) =>
-  view.kind === "space" ? view.name : view.people.filter((person) => person.id !== me).map((person) => person.name).join(", ") || t("chat.justYou");
+export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">, me: string, t: (id: string, params?: Record<string, string>) => string) =>
+  view.kind === "space" ? view.name
+  // One's own conversation is named as Google Chat names it, after its person (BRG-012).
+  : view.kind === "self" ? t("chat.self.name", { name: view.people.find((person) => person.id === me)?.name ?? view.people[0]?.name ?? "" })
+  : view.people.filter((person) => person.id !== me).map((person) => person.name).join(", ") || t("chat.justYou");
 
 const retryable = (error: unknown) => !(error instanceof CapabilityRefusal) || ["unavailable", "internal", "rate_limited"].includes(error.code);
 
@@ -517,7 +520,8 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       <span className="ch-conversation-avatar">{view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={32}/>}</span>
       <div className="ch-conversation-title">
         <h1>{name}</h1>
-        <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount }) : ""}
+        <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
+          : view.kind === "self" ? t("chat.self.subtitle") : ""}
           {view.external && <External/>}</span>
       </div>
       <div className="ch-conversation-tools">
@@ -554,7 +558,7 @@ export function Conversation({ storage, id, thread, message, me, catalog, transl
       <div className="ch-main">
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
-          {!loading && !messages.length && <p className="ch-empty">{t("chat.noMessagesYet")}</p>}
+          {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>

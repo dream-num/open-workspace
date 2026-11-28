@@ -70,15 +70,15 @@ test("a module's uses of models carry its name, a known kind and known needs, ea
   ]);
 });
 
-test("a module groups each of its uses into exactly one AI feature, whose uses say what they send and which says when it runs (decision 0054)", () => {
+test("a module groups each of its uses into exactly one AI feature, whose uses say what they send and which says when it runs (decision 0054) and in which inside agent's line it is metered (AGP-073)", () => {
   const use = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "chat", label: "Summary", description: "Summarizes a meeting.", sends: ["documents"], ...extra }) as never;
   const feature = (id: string, uses: string[], extra: Record<string, unknown> = {}) => ({ id, name: "Notes", description: "Writes notes.", uses, runs: "asked", ...extra }) as never;
   assert.deepEqual(manifestProblems([module({
     id: "minutes", models: [use("minutes.summary"), use("minutes.title"), use("minutes.loose"), use("minutes.silent", { sends: undefined })],
     aiFeatures: [
       feature("minutes.notes", ["minutes.summary", "minutes.title"]), feature("minutes.notes", ["minutes.title"]), feature("chat.notes", ["minutes.ghost"]),
-      feature("minutes.auto", [], { runs: "sometimes", proposed: true, name: " " }), feature("minutes.background", ["minutes.loose"], { runs: "itself", proposed: true }),
-      feature("minutes.quiet", ["minutes.silent"]),
+      feature("minutes.auto", [], { runs: "sometimes", proposed: true, name: " " }), feature("minutes.background", ["minutes.loose"], { runs: "itself", proposed: true, meter: "everyone" }),
+      feature("minutes.quiet", ["minutes.silent"], { meter: "conversation" }),
     ],
   })]), [
     "minutes declares the AI feature minutes.notes twice.",
@@ -89,6 +89,7 @@ test("a module groups each of its uses into exactly one AI feature, whose uses s
     "minutes: the AI feature minutes.auto names the uses it is made of.",
     "minutes: the AI feature minutes.auto runs sometimes, which is not one of asked, itself.",
     "minutes: the AI feature minutes.background runs by itself, so the quick set-up never proposes it ticked.",
+    "minutes: the AI feature minutes.background is metered as everyone, which is not one of conversation, onItsOwn.",
     "minutes: the use minutes.silent of the AI feature minutes.quiet says what it sends.",
   ]);
 });

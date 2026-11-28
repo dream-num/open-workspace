@@ -1,3 +1,4 @@
+import type { MailImportView } from "@open-workspace/core/mail-import";
 import type { DeliveryStatus, MailProviderKind, MailServerAddress, SendOutcome } from "@open-workspace/mail-contracts";
 import { token } from "@open-workspace/server-core/module";
 
@@ -118,7 +119,19 @@ export interface MailDeliverySearch {
   limit: number;
 }
 
+export interface MailImportRecord extends MailImportView {
+  workspace: string;
+  sourceOwner: string;
+  createdBy: string;
+  /** Random, deployment-private archive ID. Two workspaces can choose the same public import ID. */
+  archive: string;
+}
+
 export interface MailRepository {
+  importRecord(workspace: string, id: string): Promise<MailImportRecord | undefined>;
+  imports(workspace: string): Promise<MailImportRecord[]>;
+  /** Insert when expected is null; otherwise replace this exact revision. */
+  putImport(record: MailImportRecord, expected: number | null): Promise<boolean>;
   /** People's mailboxes: one person's, oldest first, or the organization's. */
   bindings(workspace: string, user?: string): Promise<MailBindingRecord[]>;
   /** Adds a binding or replaces what it holds; one there already keeps when it was made. */

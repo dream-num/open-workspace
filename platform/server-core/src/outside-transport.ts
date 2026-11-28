@@ -1,7 +1,7 @@
 import type { PlatformResponse } from "@open-workspace/core/chat-platform";
 import { token } from "./module.ts";
 
-/** A pinned private file already authorized for one connector upload. The wire is streamed and checked against this digest. */
+/** A pinned private file already authorized for one connector upload. The complete contents must match this digest before any byte leaves the workspace. */
 export interface OutsideUpload {
   bytes: AsyncIterable<Uint8Array>; size: number; sha256: string;
 }

@@ -40,7 +40,8 @@ test("the short welcome reads only its own current destination", async (context)
   const answer = statusFor(context, invitationArrival.output);
   assert.equal(await ask({}), 200);
   for (const key of ["workspace", "user", "invitation"]) assert.equal(await ask({ [key]: "other" }), 400);
-  assert.equal(await answer({}), 200);
-  assert.equal(await answer({ destination: { type: "chat.conversation", id: "shared" } }), 200);
-  assert.equal(await answer({ destination: { type: "drive.file", id: "guide", title: "Private" } }), 400);
+  assert.equal(await answer({ workspace: "joined" }), 200);
+  assert.equal(await answer({}), 400);
+  assert.equal(await answer({ workspace: "joined", destination: { type: "chat.conversation", id: "shared" } }), 200);
+  assert.equal(await answer({ workspace: "joined", destination: { type: "drive.file", id: "guide", title: "Private" } }), 400);
 });

@@ -5,6 +5,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Page } from "@playwright/test";
+import { deferredMail } from "./deferred-mail.ts";
 import { qualifySharedMailbox } from "../../apps/api/src/testing-mail-shared.ts";
 import { qualifyVacation } from "../../apps/api/src/testing-mail-vacation.ts";
 import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
@@ -19,19 +21,63 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
   const address = socket.address();
   assert.ok(address && typeof address === "object");
   await new Promise<void>((resolve, reject) => socket.close(error => error ? reject(error) : resolve()));
-  return { root, port: address.port, async qualify(origin: string, cookie: string) {
-    const { chromium } = await import("@playwright/test"), { vacationPage } = await import("./vacation-page.ts");
+  async function signedInPage(origin: string, cookie: string, see: (page: Page) => Promise<void>) {
+    const { chromium } = await import("@playwright/test");
     const browser = await chromium.launch({ channel: "chrome" });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       const [name, value] = cookie.split("=");
       await page.context().addCookies([{ name, value, url: origin, httpOnly: true }]);
-      await vacationPage(page, origin, bob, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
-      const { signaturePage } = await import("./signature-page.ts");
-      const { subject, message } = await signaturePage(page, origin, bob, alice, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
-      await readSigned(subject, message);
+      await see(page);
     } finally { await browser.close(); }
-  } };
+  }
+  return {
+    root, port: address.port,
+    loseReply(origin: string, cookie: string, input: object) {
+      return signedInPage(origin, cookie, async page => {
+        const path = "/workspace-api/capabilities/mail.message.send";
+        await page.goto(origin + "/workspace-api/server");
+        let accepted = false;
+        await page.route(origin + path, async request => {
+          const reply = await request.fetch();
+          accepted = reply.status() === 200 && (await reply.json()).state === "partial";
+          await request.abort("timedout");
+        }, { times: 1 });
+        const response = await page.evaluate(async ({ path, input }) => {
+          try {
+            return (await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) })).status;
+          } catch { return "network error"; }
+        }, { path, input });
+        assert.equal(response, "network error");
+        assert.equal(accepted, true, "the workspace accepted the send before its reply was lost");
+      });
+    },
+    inspect(origin: string, cookie: string, mailbox: string, deferred: string, missing: string) {
+      return signedInPage(origin, cookie, async page => {
+        const { expect } = await import("@playwright/test");
+        await page.goto(origin + "/#/admin/p/mail.settings");
+        const search = page.getByRole("search", { name: "Find sent mail" });
+        await search.getByLabel("Recipient", { exact: true }).fill(missing);
+        await search.getByRole("button", { name: "Search" }).click();
+        const rows = page.getByRole("table", { name: "Delivery of sent mail" }).getByRole("row");
+        for (const [recipient, status] of [[bob, "Delivered"], [deferred, "Retrying"], [missing, "Bounced"]]) {
+          const row = rows.filter({ has: page.getByRole("cell", { name: recipient, exact: true }) });
+          await expect(row).toContainText(mailbox);
+          await expect(row).toContainText(status);
+        }
+        if (process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS) await page.screenshot({ path: join(process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS, "native-delivery-admin.png") });
+      });
+    },
+    qualify(origin: string, cookie: string) {
+      return signedInPage(origin, cookie, async page => {
+        const { vacationPage } = await import("./vacation-page.ts");
+        await vacationPage(page, origin, bob, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
+        const { signaturePage } = await import("./signature-page.ts");
+        const { subject, message } = await signaturePage(page, origin, bob, alice, process.env.WORKSPACE_TEST_MAIL_SCREENSHOTS);
+        await readSigned(subject, message);
+      });
+    },
+  };
 }
 
 // The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
@@ -59,9 +105,12 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
         assert.equal(mail?.from, bob);
         assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
     }
-    await t.test("MAT-02: members send, read and lose access to the native shared mailbox", subtest => qualifySharedMailbox(subtest, engine, url, local.secret));
+    const temporary = await deferredMail(t, url, local.secret);
+    const web = process.env.WORKSPACE_TEST_MAIL_WEB_ROOT ? await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) : undefined;
+    await t.test("MAT-02, MAT-03: members use the native shared mailbox and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
+    assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");
     await qualifyVacation(t, engine, { url, secret: local.secret,
-      ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT, readSigned) }),
+      web,
       signed: readSigned, async observe(subject) {
       const message = "vacation-" + engine + "@openworkspace.test";
       const sent = await client.send(alice, { send: message, messageId: message, from: alice, to: [bob], subject: "A question for Bob", text: "When will you return?" });

@@ -7,18 +7,25 @@ const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", SUPPOR
 
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 interface Summary { id: string; from: string; subject: string; unread: boolean; hasAttachment?: boolean }
+interface TracePage {
+  root: string;
+  port: number;
+  loseReply(origin: string, cookie: string, input: object): Promise<void>;
+  inspect(origin: string, cookie: string, mailbox: string, deferred: string, missing: string): Promise<void>;
+}
 interface Delivery {
   available: boolean;
   mailbox: string;
   messageId: string;
   user: string;
-  recipients: { recipient: string; status: string; reason?: string }[];
+  recipients: { recipient: string; status: string; reason?: string; tries?: number; nextAt?: number; queue?: string; host?: string }[];
 }
 
-export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string) {
+export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string, deferred = "defer@openworkspace.test", web?: TracePage) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const { capability, mcp, person } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,admin,mail",
+  const { capability, mcp, person, server } = await accountsServer(t, {
+    WORKSPACE_MODULES: web ? "organization,authorization,admin,localization,mail" : "organization,admin,mail",
+    ...(web && { WORKSPACE_WEB_ROOT: web.root, WORKSPACE_URL: "http://127.0.0.1:" + web.port }),
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const hedy = await person("hedy", "owner");
@@ -156,10 +163,14 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     const missing = "nobody@openworkspace.test";
     const subject = "Local delivery receipt";
     const body = "Only Bob has a mailbox.";
-    const sent = await tool<{ messageId: string; state: string; recipients: { address: string; state: string; status: string }[] }>("mail_message_send", { mailbox: SUPPORT, to: [BOB, missing], subject, text: body }, ada);
+    const input = { mailbox: SUPPORT, send: "shared-delivery-1", to: [BOB, deferred, missing], subject, text: body };
+    const origin = web ? await server.app.listen({ port: web.port, host: "127.0.0.1" }) : undefined;
+    if (web && origin) await web.loseReply(origin, ada.cookie, input);
+    const sent = await tool<{ messageId: string; state: string; recipients: { address: string; state: string; status: string }[] }>("mail_message_send", input, ada);
     assert.equal(sent.state, "partial");
-    assert.deepEqual(sent.recipients.map(row => [row.address, row.state]), [[BOB, "accepted"], [missing, "refused"]]);
-    assert.equal(sent.recipients[1].status, "bounced");
+    assert.deepEqual(sent.recipients.map(row => [row.address, row.state]), [[BOB, "accepted"], [deferred, "accepted"], [missing, "refused"]]);
+    assert.equal(sent.recipients[2].status, "bounced");
+    assert.deepEqual(await ok("mail.message.send", input, ada), sent);
     const arrived = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: BOB, subject }, grace));
     assert.deepEqual(arrived.map(message => [message.from, message.subject]), [[SUPPORT, subject]]);
     const [copy] = await messagesWhenIndexed(() => ok<{ messages: Summary[] }>("mail.message.search", { mailbox: SUPPORT, folder: "sent", subject }, ada));
@@ -168,12 +179,20 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     await t.waitFor(async () => {
       const trace = await ok<Delivery>("mail.delivery.get", target, ada);
       assert.equal(trace.recipients.find(row => row.recipient === BOB)?.status, "delivered");
+      const retry = trace.recipients.find(row => row.recipient === deferred);
+      assert.equal(retry?.status, "retrying");
+      assert.ok(retry.tries && retry.tries >= 1);
     }, { timeout: 12_000, interval: 150 });
     const senderTrace = await ok<Delivery>("mail.delivery.get", target, ada);
     assert.equal(senderTrace.available, true);
     assert.deepEqual([senderTrace.mailbox, senderTrace.messageId, senderTrace.user], [SUPPORT, sent.messageId, "ada"]);
-    assert.deepEqual(senderTrace.recipients.map(row => [row.recipient, row.status]), [[BOB, "delivered"], [missing, "bounced"]]);
-    assert.match(senderTrace.recipients[1].reason ?? "", /^550 /);
+    assert.equal(senderTrace.recipients.length, 3);
+    assert.deepEqual(Object.fromEntries(senderTrace.recipients.map(row => [row.recipient, row.status])), { [BOB]: "delivered", [deferred]: "retrying", [missing]: "bounced" });
+    const retry = senderTrace.recipients.find(row => row.recipient === deferred)!;
+    assert.match(retry.reason ?? "", /^4\d\d /);
+    assert.equal(typeof retry.nextAt, "number");
+    assert.ok(retry.queue && retry.host);
+    assert.match(senderTrace.recipients.find(row => row.recipient === missing)?.reason ?? "", /^550 /);
     assert.deepEqual(await tool<Delivery>("mail_delivery_get", target, grace), senderTrace);
     const matches = await ok<{ sends: Delivery[] }>("mail.admin.delivery.search", { recipient: missing, from: SUPPORT });
     assert.equal(matches.sends.length, 1);
@@ -181,6 +200,7 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     assert.equal(matches.sends[0].messageId, sent.messageId);
     assert.ok(!JSON.stringify(matches.sends).includes(body));
     assert.equal((await capability("mail.admin.delivery.search", { recipient: missing }, grace)).status, 403);
+    if (web && origin) await web.inspect(origin, hedy.cookie, SUPPORT, deferred, missing);
   });
 
   // Grace is taken off: after a refresh her list has no support@, and opening it directly is refused.

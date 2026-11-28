@@ -173,6 +173,8 @@ for (const engine of engines) {
       const session = (await server.call("GET", "/workspace-api/session", undefined, ada)).body;
       assert.equal(session.principal.workspace.role, "owner");
       assert.ok(session.principal.scopes.includes("admin"));
+      const studio = await server.ok("organization.organization.create", { name: "Partner studio" }, ada);
+      assert.equal((await server.database.organization.member(studio.id, session.principal.user.id))?.role, "owner");
       const settings = (await server.ok("admin.setting.list", { scope: "organization" }, ada)) as { key: string; own?: { value: unknown } }[];
       assert.equal(settings.find((entry) => entry.key === "localization.uiLocale")?.own?.value, "zh-CN");
       assert.equal(settings.find((entry) => entry.key === "localization.timeZone")?.own?.value, "Europe/London");

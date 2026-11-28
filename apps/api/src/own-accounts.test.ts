@@ -554,3 +554,37 @@ for (const engine of engines) test(`${engine}: partner invitation destinations f
     assert.deepEqual(await database.organization.arrival("default", grace.principal.user.id), doc);
     assert.deepEqual(await database.organization.invitations("default"), []);
   });
+
+for (const engine of engines) test(`${engine}: the first signed-in deployment administrator can create another organization (#577)`,
+  { skip: needsPostgres(engine), timeout: 120_000 }, async context => {
+    const server = await workspace(context, engine);
+    const step = steps(server);
+    const printed = await nameFirstAdministrator(server.config, "ada@example.com");
+    const password = madePassword();
+    const made = await step.createWithPassword(tokenIn(printed, "join"), "Ada Lovelace", password);
+    assert.equal(made.status, 200, JSON.stringify(made.body));
+    await step.signOut(sessionOf(made));
+    const who = sessionOf(await step.password("ada@example.com", password));
+    const session = await step.whoIs(who);
+    assert.equal(session.principal.user.id, "local-user");
+    assert.ok(session.principal.scopes.includes("admin"));
+    const create = (actor: Headers) => server.capability("organization.organization.create", { name: "Studio" }, actor);
+    const result = await create(who);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.equal((await server.database.organization.member(result.body.id, session.principal.user.id))?.role, "owner");
+    assert.equal((await step.whoIs(who)).workspaces.length, 2);
+    const member = await server.person("bob", "owner");
+    assert.equal((await create(member)).status, 403, "an organization's owner cannot administer the deployment");
+    const assistant = await server.app("Ordinary app", who, "read write");
+    assert.equal((await create(assistant.headers)).status, 403, "the caller's deployment authority is not inherited by an ordinary app");
+  });
+
+test("an accountless workspace still has exactly one organization (#577)", async context => {
+  const server = await workspace(context, "sqlite", { WORKSPACE_AUTH: "local" });
+  const session = await steps(server).whoIs(page);
+  assert.deepEqual(session.methods.map((method: { kind: string }) => method.kind), ["local"]);
+  assert.equal(session.principal.user.id, "local-user");
+  const response = await server.capability("organization.organization.create", { name: "Studio" }, page);
+  assert.equal(response.body.code, "unsupported", JSON.stringify(response.body));
+  assert.equal((await server.database.organization.organizations()).length, 1);
+});

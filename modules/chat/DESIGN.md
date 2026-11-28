@@ -226,7 +226,7 @@ Left open by M1, each reversible, for the owner:
 
 ## Forwarding a message
 
-`chat.forward.preview` takes the source conversation and message, an optional note and recipients from the shared picker. Each recipient may name original files to copy. Everything else stays a link governed by the file's existing access. For each selection the server returns the rendered text, its files, whether everyone there may open each link and any refusal. A guest, an encrypted source or a message bridged from a different platform cannot authorize an outside send by constructing a request manually.
+`chat.forward.preview` takes the source conversation and message, an optional note and recipients from the shared picker. Each recipient may name original files to copy. Everything else stays a link governed by the file's existing access. For each selection the server returns the rendered text, its files, whether everyone there may open each link and any refusal. The server refuses outside delivery for a guest or an encrypted source. BR9 supplies the authenticated source platform needed to restrict an incoming bridged message to that platform when forwarding outside.
 
 `chat.message.forward` takes that same selection, its preview fingerprint and an operation ID which the sender keeps when retrying. The server rechecks the source, recipients, copy policy and permissions before sending. An intervening change that affects the preview requires a new preview. Outcomes distinguish a delivered Chat message, queued platform delivery and refusal. A queue receipt is not proof a platform received a message. The audit must identify the source, recipient, mode and eventual outcome without storing message bodies or external credentials.
 

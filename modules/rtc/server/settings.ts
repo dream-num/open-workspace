@@ -26,6 +26,8 @@ export const rtcSettings: ServerConfigDefinition[] = [
       if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(region)) throw new WorkspaceError("invalid_input", "rtc.mediaRegion is a region's id: lower-case letters, digits and hyphens.");
       return region;
     } },
+  { ...deployment, key: "rtc.meetingParticipants", type: "integer", default: CALL_DEFAULTS.participants, minimum: 2, maximum: 500, label: "People per meeting",
+    description: "Maximum distinct people present in a meeting. Additional devices of the same person share their place. Choose a limit the media deployment can serve." },
   { ...deployment, key: "rtc.mediaTimeoutSeconds", type: "integer", default: 5, minimum: 1, maximum: 60, label: "Media service time limit",
     description: "How long the workspace waits for the media service to answer, in seconds, before it asks what became of the request." },
   { ...deployment, key: "rtc.signalingBurst", type: "integer", default: SIGNALING_LIMITS.burst, minimum: 20, maximum: 2000, label: "Signaling requests at once",

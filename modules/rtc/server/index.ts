@@ -51,7 +51,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
           if (refused) return { ...answer, media: refused };
         }
         return media.prepare(ctx, answer);
-      }, { membership: Boolean(members) });
+      }, { membership: Boolean(members), meetingLimit: async () => (await configuration.value<number>("rtc.meetingParticipants")) ?? CALL_DEFAULTS.participants });
       region?.declareProviders("rtc", async () => residency.placements(Boolean(await configuration.value<string>("rtc.mediaUrl"))));
       const permissions = createRtcPermissions(configuration, services.get(JOIN_GRANT_USES));
       media = createCallMedia({ repository, configuration, permissions, events: bus, unstop: calls.unstop,

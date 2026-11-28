@@ -74,7 +74,7 @@ export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise
 
 export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
   events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
-  options: { membership?: boolean } = {}): RtcCallService {
+  options: { membership?: boolean; meetingLimit?(): Promise<number> } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
   const emit = (ctx: ExecutionContext, type: string, id: string, data: Record<string, unknown>) =>
     events.publish(ctx, type, { call: id, ...data }, { subject: id });
@@ -195,13 +195,23 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
     });
   }
 
+  async function checkMeetingCapacity(store: RtcRepository, c: CallRecord, participant: string, endpoints: EndpointRecord[]) {
+    if (c.mode !== "meeting") return;
+    const people = new Set(endpoints.filter(live).map(e => e.participant));
+    if (people.has(participant)) return;
+    const limit = await store.readRules(() => options.meetingLimit?.() ?? Promise.resolve(CALL_DEFAULTS.participants));
+    if (people.size >= limit) throw conflict("The meeting is full. A place must open before another person can join.");
+  }
+
   async function takeSeat(store: RtcRepository, ctx: ExecutionContext, c: CallRecord, p: ParticipantRecord, options: JoinCall) {
     const at = now();
     let endpoint = options.endpoint ? await store.endpoint(c.workspace, options.endpoint) : undefined;
     if (options.endpoint && (!endpoint || endpoint.call !== c.id || endpoint.participant !== p.id || !live(endpoint))) throw hidden();
     const mode = options.mode ?? endpoint?.mode ?? "publish";
+    const endpoints = await store.endpoints(c.workspace, c.id);
+    await checkMeetingCapacity(store, c, p.id, endpoints);
     if (mode === "publish") {
-      for (const seat of (await store.endpoints(c.workspace, c.id)).filter(e => e.id !== endpoint?.id && e.participant === p.id && e.mode === "publish" && live(e))) {
+      for (const seat of endpoints.filter(e => e.id !== endpoint?.id && e.participant === p.id && e.mode === "publish" && live(e))) {
         if (!options.handover) throw conflict("Another device publishes for you. Join to listen or hand the call over.");
         await store.putEndpoint({ ...seat, mode: "listen", connectionEpoch: seat.connectionEpoch + 1 });
       }
@@ -298,6 +308,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const next = { ...p, role, stopped: { ...p.stopped }, revision: p.revision + 1 };
       if (action === "admit" || action === "deny") {
         if (p.admission !== "waiting") throw conflict("This participant is no longer in the waiting room.");
+        if (action === "admit") await checkMeetingCapacity(store, c, p.id, endpoints);
         next.admission = action === "admit" ? "admitted" : "denied";
       } else if (action === "remove") {
         if (p.admission === "removed") return participantView(p, endpoints);

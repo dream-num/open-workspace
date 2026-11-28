@@ -51,7 +51,7 @@ export function schedulingCapability(time: ITimeService, models: () => ModelServ
   return {
     definition: {
       id: "calendar.scheduling.suggest", module: "calendar", version: 1, channels: ["http", "mcp", "cli", "automation"],
-      kind: "query", execution: "inline", effect: "none", idempotent: false, openWorld: true,
+      kind: "query", execution: "inline", effect: "none", idempotent: true, openWorld: true,
       description: "Suggest a time for the caller and one other member on a date. The configured model receives only joint openings and the supplied timing preference. The answer does not reserve a time or invite anyone.",
       input: schedulingInput, output: schedulingOutput, requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: CALENDAR, reaches: ["outside"] }, { act: "spend", resource: "models.use" }],

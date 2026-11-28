@@ -28,6 +28,8 @@ try {
     "Description: Open Workspace server with its Node runtime and systemd service", "",
   ].join("\n"));
   await writeFile(join(control, "conffiles"), "/etc/open-workspace/server.env\n");
+  await copyFile(join(source, "../linux/preinstall"), join(control, "preinst"));
+  await chmod(join(control, "preinst"), 0o755);
   for (const name of ["postinst", "prerm"]) {
     await copyFile(join(source, name), join(control, name));
     await chmod(join(control, name), 0o755);

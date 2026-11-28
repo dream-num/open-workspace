@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -11,6 +11,8 @@ export async function packRpm(root, output, version, revision) {
   if (!/^\d+\.\d+\.\d+$/u.test(version) || !/^[1-9][0-9]*$/u.test(revision)) throw new Error("Expected a release version and a positive RPM revision.");
   const work = await mkdtemp(join(packageScratch, "ow-rpmbuild-"));
   try {
+    await mkdir(join(work, "SOURCES"));
+    await copyFile(fileURLToPath(new URL("../linux/preinstall", import.meta.url)), join(work, "SOURCES/preinstall"));
     execFileSync("rpmbuild", ["-bb", "--define", "_topdir " + work, "--define", "_binary_payload w2.gzdio",
       "--define", "workspace_version " + version, "--define", "workspace_release " + revision, spec],
     { env: { ...process.env, OW_RPM_PAYLOAD: root }, stdio: "inherit" });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readlink, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { packageScratch } from "./payload.mjs";
@@ -32,6 +32,7 @@ export async function verifyLinuxPackage(packages) {
   const origin = "http://localhost:" + port;
   const overrides = "/run/systemd/system/" + unit + ".d";
   const override = join(overrides, "port-for-package-verification.conf");
+  await assert.rejects(access(override), { code: "ENOENT" });
   const env = { ...process.env, XDG_CONFIG_HOME: client, WORKSPACE_SERVER: origin };
   const install = file => packages.install(file, run);
   const cli = (args, input) => run("/usr/bin/open-workspace", args, { env, input });
@@ -49,6 +50,22 @@ export async function verifyLinuxPackage(packages) {
     const system = (await readFile("/etc/os-release", "utf8")).match(/^PRETTY_NAME=(.+)$/mu)?.[1] ?? "Linux";
     console.log(system, process.arch, "SHA-256", run("sha256sum", [archive]));
     assert.equal(control("show", "-p", "LoadState", "--value", unit), "not-found");
+    const unitFile = "/etc/systemd/system/" + unit;
+    const otherUnit = "[Unit]\nDescription=Existing workspace service\n[Service]\nExecStart=/bin/true\n";
+    await mkdir(data, { mode: 0o755 });
+    await mkdir("/etc/open-workspace", { mode: 0o755 });
+    await writeFile(unitFile, otherUnit, { flag: "wx" });
+    control("daemon-reload");
+    await packages.expectFailedUpgrade(archive, run, /Another installation already owns/u);
+    assert.equal(await readFile(unitFile, "utf8"), otherUnit);
+    assert.equal((await stat(data)).mode & 0o777, 0o755);
+    assert.equal((await stat(data)).uid, 0);
+    assert.equal((await stat("/etc/open-workspace")).mode & 0o777, 0o755);
+    await assert.rejects(access("/usr/lib/open-workspace-server/payload"), { code: "ENOENT" });
+    await rm(unitFile);
+    await rmdir(data);
+    await rmdir("/etc/open-workspace");
+    control("daemon-reload");
     // Exercise the package's real first-run settings while keeping the test on an ephemeral port.
     await mkdir(overrides, { recursive: true });
     await writeFile(override, "[Service]\nEnvironment=PORT=" + port + "\n", { flag: "wx" });
@@ -77,7 +94,6 @@ export async function verifyLinuxPackage(packages) {
       assert.equal((await stat("/etc/open-workspace")).mode & 0o777, 0o750);
     };
     const { good, bad } = await packages.candidates(archive, work, run);
-    const unitFile = "/etc/systemd/system/" + unit;
     const ownedUnit = await readFile(unitFile, "utf8");
     const changedUnit = ownedUnit + "\n# Locally replaced unit\n";
     await writeFile(unitFile, changedUnit);

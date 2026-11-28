@@ -6,6 +6,7 @@ License:        LicenseRef-Open-Workspace-Local
 ExclusiveArch:  aarch64 x86_64
 AutoReqProv:    no
 Requires:       glibc >= 2.28, libstdc++, libgcc, systemd
+Requires(pre):  systemd
 Requires(post): systemd
 Requires(preun): systemd
 
@@ -24,6 +25,8 @@ cp -a "$OW_RPM_PAYLOAD/." "%{buildroot}/"
 if [ -f "%{buildroot}/etc/open-workspace/server.env" ]; then
   mv "%{buildroot}/etc/open-workspace/server.env" "%{buildroot}/usr/lib/open-workspace-server/server.env.example"
 fi
+
+%pre -f %{_sourcedir}/preinstall
 
 %post
 set -e

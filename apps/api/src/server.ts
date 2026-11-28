@@ -284,16 +284,17 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // The modules everything stands on cannot be turned off, whatever the setting holds.
   const essential = new Set(["workspace", ...all.filter(({ manifest }) => manifest.essential).map(({ manifest }) => manifest.id)]);
   // Asked for every call, task and event, so kept for a few seconds, and dropped on every machine when it changes (N3).
+  const currentServicesOff = async (workspace: string): Promise<ReadonlySet<string>> =>
+    new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter(id => !essential.has(id)));
   const servicesOff = createCache({
     notices, topic: noticeTopics.settings, ttlMs: 5_000,
-    load: async (workspace): Promise<ReadonlySet<string>> =>
-      new Set((await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? []).filter((id) => !essential.has(id))),
+    load: currentServicesOff,
     keysOf(key) {
       const changed = readSettingNotice(key);
       return changed.key !== "workspace.servicesOff" ? [] : changed.organization ? [changed.organization] : "all";
     },
   });
-  const modulesOff = (workspace: string) => servicesOff.get(workspace);
+  const modulesOff = (workspace: string, options?: { fresh: true }) => options?.fresh ? currentServicesOff(workspace) : servicesOff.get(workspace);
   const localize: LocalizationResolver = async (subject) => await started?.find(LOCALIZATION)?.resolve(subject) ?? productLocalization;
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for

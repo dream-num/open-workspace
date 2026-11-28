@@ -143,7 +143,7 @@ interface Held {
   fence: number;
   /** When the lease may have lapsed, by this process's monotonic clock: past it, the connection is closed. */
   deadline: number;
-  timer?: ReturnType<typeof setTimeout>;
+  cancelDeadline?: () => void;
   controller: AbortController;
   done: Promise<void>;
 }
@@ -170,6 +170,8 @@ export function keptConnections(options: {
   backoff?(attempt: number): number;
   /** This process's monotonic clock in milliseconds, for the deadlines of its leases. */
   clock?(): number;
+  /** Arm a deadline on that clock and return its cancellation. */
+  deadlineTimer?(delay: number, expire: () => void): () => void;
   onError?(error: unknown): void;
 }): KeptConnections {
   const { leases, holder } = options;
@@ -179,6 +181,11 @@ export function keptConnections(options: {
   const margin = Math.min(5_000, Math.floor(leaseMs / 5));
   const backoff = options.backoff ?? taskBackoff;
   const clock = options.clock ?? (() => performance.now());
+  const deadlineTimer = options.deadlineTimer ?? ((delay, expire) => {
+    const timer = setTimeout(expire, delay);
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  });
   const sources = new Map<string, KeptConnectionSource>();
   const held = new Map<string, Held>();
   // Each lease name's holding that is closing: none is opened again under that name until it has closed, so that one
@@ -222,9 +229,8 @@ export function keptConnections(options: {
   /** Sets when the connection is closed unless its lease is renewed before. */
   function until(name: string, entry: Held, deadline: number) {
     entry.deadline = deadline;
-    clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => { void close(name, false); }, Math.max(0, deadline - clock()));
-    entry.timer.unref?.();
+    entry.cancelDeadline?.();
+    entry.cancelDeadline = deadlineTimer(Math.max(0, deadline - clock()), () => { void close(name, false); });
   }
 
   function open(source: KeptConnectionSource, key: string, fence: number, deadline: number) {
@@ -240,7 +246,7 @@ export function keptConnections(options: {
     const entry = held.get(name);
     if (!entry) return closing.get(name) ?? Promise.resolve();
     held.delete(name);
-    clearTimeout(entry.timer);
+    entry.cancelDeadline?.();
     entry.controller.abort(keptConnectionAborts[why]);
     const closed = entry.done.then(async () => {
       if (release) await leases.releaseLease(name, holder).catch(fail);

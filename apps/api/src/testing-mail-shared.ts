@@ -130,6 +130,7 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     await ok("mail.message.label", { ...target, add: [label.id] }, ada);
     await tool("mail_message_move", { ...target, to: "archive" }, ada);
     assert.deepEqual(await ids({ folder: "inbox" }), []);
+    assert.deepEqual(await ids({ folder: "all" }), [id]);
     assert.deepEqual(await ids({ label: label.id }), [id]);
     await ok("mail.message.move", { ...target, to: "trash" }, ada);
     assert.deepEqual(await ids({ folder: "trash" }), [id]);
@@ -137,6 +138,7 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     assert.deepEqual(await ids({ label: label.id }), []);
     await tool("mail_message_move", { ...target, to: "inbox" }, ada);
     assert.deepEqual(await ids({ folder: "inbox" }), [id]);
+    assert.deepEqual(await ids({ folder: "all" }), [id]);
     assert.deepEqual(await ids({ label: label.id }), [id]);
     await ok("mail.label.delete", { mailbox: ALICE, label: label.id }, ada);
     assert.deepEqual(await ids({ folder: "all" }), [id]);

@@ -76,7 +76,7 @@ function object(properties: Record<string, JsonSchema>, required: string[] = Obj
 /** The native document is made from this checked source; no meeting text travels in a queued command. */
 export const minutesDocumentCommand = {
   id: "office.document.fromMinutes",
-  input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 } }),
+  input: { ...object({ summary: { ...id, maxLength: 256 }, expectedRevision: { type: "integer", minimum: 1 } }), additionalProperties: false },
   output: object({ file: id }),
 } as const;
 export interface MinutesDocumentRequest { summary: string; expectedRevision: number }

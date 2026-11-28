@@ -28,6 +28,8 @@ export interface Recording {
 }
 export interface TranscriptSegment {
   segmentId: string;
+  /** The track inside the source recording, used to seek into the original audio. */
+  sourceTrack: string;
   startMs: number;
   endMs: number;
   /** The source endpoint or speaker label does not assert a person's identity. */
@@ -77,7 +79,7 @@ export const recordingSchema = object({
 }, ["id", "callId", "mode", "state", "timeline", "revision"]);
 export const transcriptSchema = object({
   id, recordingRef: resource, sourceRevision: number, state: { enum: processingStates }, language: id, revision: number,
-  segments: array(object({ segmentId: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id })),
+  segments: array(object({ segmentId: id, sourceTrack: id, ...span, speaker: object({ endpointId: id, label: id, confirmedUserId: id }, []), text, language: id })),
 });
 export const summarySchema = object({
   id, transcriptRef: resource, sourceRevision: number, state: { enum: processingStates }, revision: number, documentRef: resource,

@@ -1,11 +1,11 @@
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, isTrashed } from "@open-workspace/core/files";
 import { administers } from "@open-workspace/core/organization";
 import { firstDaySampleCapabilities, type FirstDaySamples } from "@open-workspace/core/setup";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller, type Documents, type FirstDayFiles } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { driveIdOf } from "./access.ts";
+import { driveIdOf, type FilesAccess } from "./access.ts";
 import type { FilesRepository } from "./repository.ts";
 
 export function firstDayFiles(repository: FilesRepository, documentsOf: (store: FilesRepository) => Documents, memberships?: Memberships): FirstDayFiles {
@@ -45,43 +45,59 @@ export function firstDayFiles(repository: FilesRepository, documentsOf: (store: 
 }
 
 /** Only the two enrolled native files can be withdrawn. Renaming and filing them elsewhere in personal Drive preserve enrollment. */
-export function withdrawSamples(repository: FilesRepository, registry: CapabilityRegistry, documentsOf: (store: FilesRepository) => Documents,
-  trash: (caller: Caller, id: string) => Promise<unknown>): Capability {
-  async function eligible(store: FilesRepository, caller: Caller) {
+export function withdrawSamples(repository: FilesRepository, registry: CapabilityRegistry, access: FilesAccess,
+  trash: (store: FilesRepository, caller: Caller, id: string) => Promise<void>): Capability {
+  async function originals(store: FilesRepository, caller: Caller) {
     if (!caller.context || caller.context.actor.kind !== "person" || caller.context.setup) throw new WorkspaceError("forbidden", "Sign in to withdraw personal samples.");
     if (await store.firstDayWithdrawn(caller.workspace, caller.user)) return [];
     const pair = await store.firstDayPair(caller.workspace, caller.user);
     if (!pair) return [];
     const catalog = await store.catalog(caller.workspace, [pair.guide, pair.checklist]);
-    const documents = documentsOf(store);
-    const ids: string[] = [];
-    for (const purpose of ["guide", "checklist"] as const) {
-      const file = catalog.find(entry => entry.id === pair[purpose]);
-      if (!file || file.kind !== (purpose === "guide" ? "doc" : "sheet") || file.owner !== caller.user
-        || isTrashed(catalog, file) || driveIdOf(catalog, file.id)) continue;
-      if (await documents.allowed(caller, file.id, "trash")) ids.push(file.id);
+    return catalog.filter(file => (file.id === pair.guide && file.kind === "doc" || file.id === pair.checklist && file.kind === "sheet")
+      && file.owner === caller.user && !isTrashed(catalog, file) && !driveIdOf(catalog, file.id)).map(file => file.id);
+  }
+  async function eligible(caller: Caller, ids: string[]) {
+    const allowed: string[] = [];
+    for (const id of ids) {
+      try {
+        await access.check(caller, id, "trash");
+        allowed.push(id);
+      } catch (error) {
+        if (!isWorkspaceError(error) || (error.code !== "not_found" && error.code !== "forbidden")) throw error;
+      }
     }
-    return ids;
+    return allowed;
   }
 
   return {
     definition: firstDaySampleCapabilities.remove,
     async resources(_input, context) {
-      return (await eligible(repository, callerOf(context))).map(id => ({ resource: fileRef(context.workspace, id), action: "trash" }));
+      const caller = callerOf(context);
+      const ids = await eligible(caller, await originals(repository, caller));
+      return ids.map(id => ({ resource: fileRef(context.workspace, id), action: "trash" }));
     },
     async run(_input, context) {
       const caller = callerOf(context);
-      await repository.atomically(async store => {
-        // Check each current target at the ordinary file capability under the same Drive transaction as trash and withdrawal.
-        const ids = await eligible(store, caller);
-        for (const id of ids) {
+      for (;;) {
+        const seen = await originals(repository, caller);
+        const permitted = await eligible(caller, seen);
+        for (const id of permitted) {
           const { refusal } = await registry.check("drive.file.trash", { id }, context);
           if (refusal) throw new WorkspaceError(refusal.code, refusal.message, refusal);
         }
-        for (const id of ids) await trash(caller, id);
-        await store.withdrawFirstDay(caller.workspace, caller.user);
-      });
-      return { state: "withdrawn" };
+        const done = await repository.atomically(async store => {
+          const current = await originals(store, caller);
+          // A concurrent ensure or restore may have just exposed a target the program has not authorized yet.
+          if (current.some(id => !seen.includes(id))) return false;
+          for (const id of current.filter(id => permitted.includes(id))) {
+            await access.checkMove(store, caller, id, null, ["read", "trash"]);
+            await trash(store, caller, id);
+          }
+          await store.withdrawFirstDay(caller.workspace, caller.user);
+          return true;
+        });
+        if (done) return { state: "withdrawn" };
+      }
     },
   };
 }

@@ -232,20 +232,24 @@ export const files: ServerModule = {
       await repository.atomically(async (store) => {
         if (marking) await store.putMark(workspace, user, id, { ...("starred" in patch ? { starred: Boolean(starred) } : {}), ...("openedAt" in patch ? { openedAt } : {}) });
         if (!Object.keys(fields).length) return;
-        const catalog = await store.catalog(workspace);
-        const previous = catalog.find((file) => file.id === id);
-        if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
-          throw new CatalogError("A shared drive cannot be converted to or from another kind.");
-        }
-        const entry = planChange(catalog, id, fields, Date.now());
-        if (move) await move(store, catalog, entry, required);
-        else if (entry.parentId !== previous?.parentId) throw new WorkspaceError("conflict", "The file moved. Try the change again.");
-        await store.put(workspace, user, entry);
-        await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
-        const driveFields = Object.keys(fields).filter((field) => field === "name" || field === "trashedAt");
-        if (entry.kind === "project" && driveFields.length) await announce(caller, teamDriveEvents.changed.type, { id, fields: driveFields }, id);
+        await changeEntry(store, caller, id, fields, required, move);
       });
       return (await access.view(caller, id))!;
+    }
+    async function changeEntry(store: FilesRepository, caller: Caller, id: string, fields: FilePatch, required: Action[], move?: Awaited<ReturnType<typeof prepareMove>>) {
+      const { workspace, user } = caller;
+      const catalog = await store.catalog(workspace);
+      const previous = catalog.find((file) => file.id === id);
+      if (fields.kind !== undefined && (previous?.kind === "project") !== (fields.kind === "project")) {
+        throw new CatalogError("A shared drive cannot be converted to or from another kind.");
+      }
+      const entry = planChange(catalog, id, fields, Date.now());
+      if (move) await move(store, catalog, entry, required);
+      else if (entry.parentId !== previous?.parentId) throw new WorkspaceError("conflict", "The file moved. Try the change again.");
+      await store.put(workspace, user, entry);
+      await announce(caller, "files.file.changed", { id, kind: entry.kind, fields: Object.keys(fields) }, id);
+      const driveFields = Object.keys(fields).filter((field) => field === "name" || field === "trashedAt");
+      if (entry.kind === "project" && driveFields.length) await announce(caller, teamDriveEvents.changed.type, { id, fields: driveFields }, id);
     }
     async function create(caller: Caller, input: NewFile) {
       if (input.parentId) await access.check(caller, input.parentId, "create_child");
@@ -701,7 +705,7 @@ export const files: ServerModule = {
 
     const registry = services.find(CAPABILITIES);
     const capabilities: Capability[] = [
-      ...(registry ? [withdrawSamples(repository, registry, documentStore, (caller, id) => change(caller, id, { trashedAt: Date.now() }))] : []),
+      ...(registry ? [withdrawSamples(repository, registry, access, (store, caller, id) => changeEntry(store, caller, id, { trashedAt: Date.now() }, []))] : []),
       capability({
         ...query, id: "drive.file.list",
         acts: [{ act: "reach", resource: "drive.file" }],

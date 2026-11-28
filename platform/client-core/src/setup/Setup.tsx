@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
-import { setupStepPages } from "../admin";
+import { adminPages, setupStepPages } from "../admin";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
 import { Administrator } from "./Administrator";
@@ -104,6 +104,8 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     body = <section className="setup-step">
       <h1>{t("workspace.setup.finishedTitle")}</h1>
       <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
+      {adminPages().map(({ id, setupCompletion: Complete }) => Complete &&
+        <Suspense key={JSON.stringify([id, principal.user.id, principal.workspace?.id])} fallback={null}><Complete servicesOff={who?.servicesOff}/></Suspense>)}
       <div className="setup-actions"><button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button></div>
     </section>;
   } else {

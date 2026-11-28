@@ -38,6 +38,8 @@ export interface AdminPage {
    * component for the step, and a step no page draws shows what it decides and the capabilities that do it.
    */
   setup?: SetupStepPage[];
+  /** An installed module's own contribution to the completed setup page. */
+  setupCompletion?: ComponentType<{ servicesOff?: readonly string[] }>;
 }
 
 /** What a set-up step's page is handed by the frame (platform/client-core/src/setup). */

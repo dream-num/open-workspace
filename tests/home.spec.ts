@@ -21,10 +21,10 @@ test("starts, finds and manages files from a product home page", async ({ page }
   await expect(titles).toHaveText(["Budget tracker", "Inventory", "Roadmap"]);
 
   // A local workspace has one owner, so nothing is owned by someone else.
-  await page.getByLabel("Owned by anyone").click();
+  await page.getByRole("button", { name: "Owned by anyone", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Not owned by me" }).click();
   await expect(page.getByText("No spreadsheets yet")).toBeVisible();
-  await page.getByLabel("Not owned by me").click();
+  await page.getByRole("button", { name: "Not owned by me", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Owned by anyone" }).click();
 
   await actions(page, "Roadmap").click();

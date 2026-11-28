@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect, Socket } from "node:net";
+import { createServer } from "node:http";
+import { connect, Socket, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -73,8 +74,16 @@ test("a browser preconnection that arrives while a module drains cannot delay sh
   }
 });
 
-test("selecting an unavailable S3 bucket refuses startup, including storage selected by deployment file", async () => {
-  const endpoint = "http://127.0.0.1:1";
+test("selecting an unavailable S3 bucket refuses startup, including storage selected by deployment file", async (t) => {
+  const requests: string[] = [];
+  // Report a missing bucket immediately on hosts that silently drop traffic to a closed port.
+  const storage = createServer((request, response) => {
+    requests.push(`${request.method} ${request.url?.split("?")[0]}`);
+    response.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => storage.listen(0, "127.0.0.1", resolve));
+  t.after(() => storage[Symbol.asyncDispose]());
+  const endpoint = `http://127.0.0.1:${(storage.address() as AddressInfo).port}`;
   const config = settings({
     WORKSPACE_STORAGE: "s3", WORKSPACE_S3_BUCKET: "files", WORKSPACE_S3_ENDPOINT: endpoint,
     WORKSPACE_S3_ACCESS_KEY_ID: "test-key", WORKSPACE_S3_SECRET_ACCESS_KEY: "test-secret",
@@ -89,6 +98,7 @@ test("selecting an unavailable S3 bucket refuses startup, including storage sele
   assert.equal(selected.storage.s3.bucket, "overridden");
   assert.equal(selected.storage.s3.pathStyle, false);
   await assert.rejects(compose(selected, []), unavailable);
+  assert.deepEqual(requests, ["HEAD /files/", "HEAD /overridden/"]);
   const local = settings({ WORKSPACE_CONFIG_FILE: file, WORKSPACE_STORAGE: "local" });
   const running = await compose(local, []);
   await running.close();

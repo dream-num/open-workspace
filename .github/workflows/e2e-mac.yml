@@ -1,8 +1,8 @@
 name: e2e on the owner's Mac
 
 # Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. Started only by hand or through the API (`workflow_dispatch`), never by
-# a pull request, so no code from outside the repository's writers runs on that machine.
+# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
+# one SQLite shard on the Mac for pull requests from branches in this repository.
 
 on:
   workflow_dispatch:

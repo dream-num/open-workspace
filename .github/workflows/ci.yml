@@ -216,7 +216,7 @@ jobs:
           if [ "$CODE" != "true" ]; then exit 0; fi
           test "$STATIC" = success && test "$UNIT" = success
 
-  # Build the workspace and its cover render page once for all three shards.
+  # Build the workspace and its cover render page once for every browser shard.
   e2e-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -250,16 +250,18 @@ jobs:
   # runs at night and by hand.
   e2e-shard:
     needs: e2e-build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.shard == 4 && fromJSON('["self-hosted", "macOS", "ARM64", "ow-mac"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        # Only code from branches in this repository goes to the owner's Mac.
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && '[1,2,3,4]' || '[1,2,3]') }}
         storage: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["local","s3"]' || '["local"]') }}
     services:
       postgres:
-        image: postgres:15
+        # PRs exercise SQLite. Only the scheduled and manual database matrix starts a service container.
+        image: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'postgres:15' || '' }}
         env:
           POSTGRES_USER: workspace
           POSTGRES_PASSWORD: workspace
@@ -271,16 +273,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+      - if: runner.os == 'macOS'
+        run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - uses: actions/download-artifact@v4
         with:
           name: e2e-build
       - if: matrix.storage == 'local'
-        run: pnpm test:e2e --shard=${{ matrix.shard }}/3
+        # The PR matrix has only local storage. Nightly and manual runs have three shards per storage type.
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/${{ github.event_name == 'pull_request' && strategy.job-total || 3 }}
       - name: Drive displays the separate service's real cover
         if: matrix.shard == 1 && matrix.storage == 'local'
         env:

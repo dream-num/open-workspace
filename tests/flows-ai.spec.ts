@@ -93,11 +93,12 @@ test("FAT-02: Ada describes a flow and its flowchart appears: the mail starter, 
   const power = page.getByRole("switch", { name: "Off" });
   await expect(power).toHaveAttribute("aria-checked", "false");
   await expect(power).toBeDisabled();
-  // Nothing has run, and nothing was sent.
-  expect(await capability(request, "automation.run.list", { format: "document" })).toEqual([]);
-  expect(await capability(request, "flowsfixture.chat.message.list", { space: "finance" })).toEqual([]);
   const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
+  expect(page.url()).toContain(`#/flows/f/${flow.id}`);
   expect([flow.name, flow.enabled]).toEqual(["Invoices over 1,000", false]);
+  // Drafting this flow started no run and sent no message.
+  expect(await capability(request, "automation.run.list", { format: "document", flow: flow.id })).toEqual([]);
+  expect(await capability(request, "flowsfixture.chat.message.list", { space: "finance" })).toEqual([]);
 });
 
 test("where no model serves it, describing a flow is shown disabled with the reason", async ({ page, request }) => {

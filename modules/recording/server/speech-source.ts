@@ -29,7 +29,7 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
   return microphones;
 }
 
-export function recordingSpeechSource(repository: RecordingRepository, permissions: ArtifactPermissions, blobs?: BlobStorage): RecordingSpeechSource {
+export function recordingSpeechSource(repository: RecordingRepository, permissions: Pick<ArtifactPermissions, "artifact" | "job">, blobs?: Pick<BlobStorage, "read">): RecordingSpeechSource {
   async function load(context: ExecutionContext, id: string, revision?: number) {
     const resource = { workspace: context.workspace, type: "recording.recording", id };
     if (revision === undefined) await permissions.artifact(context, resource, "transcript.create");
@@ -50,11 +50,15 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
       const microphone = microphones(record).find(item => item.track === track);
       const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
       if (!object || !blobs) throw missing();
+      signal.throwIfAborted();
       const source = await blobs.read(object.key);
+      const cancel = () => { source.destroy(); };
+      signal.addEventListener("abort", cancel, { once: true });
       const hash = createHash("sha256");
       const parts: Buffer[] = [];
       let length = 0;
       try {
+        signal.throwIfAborted();
         for await (const part of source) {
           signal.throwIfAborted();
           const bytes = Buffer.isBuffer(part) ? part : Buffer.from(part);
@@ -63,7 +67,11 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
           parts.push(bytes);
           hash.update(bytes);
         }
-      } finally { source.destroy(); }
+        signal.throwIfAborted();
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        source.destroy();
+      }
       if (length !== object.size || hash.digest("hex") !== object.sha256) throw new WorkspaceError("conflict", "The stored recording no longer matches its verified audio.");
       return Buffer.concat(parts, length);
     },

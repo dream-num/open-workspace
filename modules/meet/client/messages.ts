@@ -1,5 +1,18 @@
 // Meet's messages in English, their source (ICU MessageFormat).
 export default {
+  "meet.attendance.track": "Attendance tracking",
+  "meet.attendance.reports": "Attendance reports",
+  "meet.attendance.occurrence": "Meeting session",
+  "meet.attendance.noCalls": "This meeting has no sessions yet.",
+  "meet.attendance.name": "Participant",
+  "meet.attendance.joined": "First joined",
+  "meet.attendance.left": "Last left",
+  "meet.attendance.duration": "Time present",
+  "meet.attendance.seconds": "{count} s",
+  "meet.attendance.export": "Download CSV",
+  "meet.attendance.untracked": "Attendance was not tracked for this session.",
+  "meet.attendance.in_progress": "The report will be available after this session ends.",
+  "meet.attendance.insufficient": "Fewer than two people attended while tracking was on.",
   "meet.close": "Close",
   "meet.home.product": "Meet",
   "meet.home.codePlaceholder": "Enter a code or link",

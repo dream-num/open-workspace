@@ -1,5 +1,18 @@
 // Meet's messages in Simplified Chinese.
 export default {
+  "meet.attendance.track": "参会记录",
+  "meet.attendance.reports": "参会报告",
+  "meet.attendance.occurrence": "会议场次",
+  "meet.attendance.noCalls": "此会议尚无场次。",
+  "meet.attendance.name": "参会者",
+  "meet.attendance.joined": "首次加入",
+  "meet.attendance.left": "最后离开",
+  "meet.attendance.duration": "参会时长",
+  "meet.attendance.seconds": "{count} 秒",
+  "meet.attendance.export": "下载 CSV",
+  "meet.attendance.untracked": "此次会议未跟踪参会情况。",
+  "meet.attendance.in_progress": "此次会议结束后可查看报告。",
+  "meet.attendance.insufficient": "跟踪期间参会人数不足两人。",
   "meet.app.meet.description": "视频会议，支持共享屏幕、字幕和录制。",
   "meet.app.meet.name": "会议",
   "meet.close": "关闭",

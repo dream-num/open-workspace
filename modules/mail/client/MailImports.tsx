@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MailImportView } from "@open-workspace/core/mail-import";
-import { callCapability } from "@open-workspace/client-core/capabilities";
+import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import "./mail-import.css";
@@ -12,6 +12,7 @@ export function MailImports({ overview }: { overview: MailOverview }) {
   const [source, setSource] = useState(""), [target, setTarget] = useState("");
   const [imports, setImports] = useState<MailImportView[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ id: string; revision: number }>();
+  const [loaded, setLoaded] = useState(false), [refresh, setRefresh] = useState(0);
   const creation = useRef<{ pair: string; id: string } | undefined>(undefined);
   const pending = imports.some(item => item.pending);
   const generation = useRef(0);
@@ -21,13 +22,13 @@ export function MailImports({ overview }: { overview: MailOverview }) {
       const request = ++generation.current;
       try {
         const items = await callCapability<MailImportView[]>("mail.import.list");
-        if (mounted && request === generation.current) setImports(items);
+        if (mounted && request === generation.current) { setImports(items); setLoaded(true); }
       } catch (failure) { if (mounted && request === generation.current) setError(errorText(failure)); }
     };
     void load();
     const timer = pending ? window.setInterval(() => void load(), 1500) : undefined;
     return () => { mounted = false; window.clearInterval(timer); };
-  }, [pending]);
+  }, [pending, refresh]);
   async function run(operation: string, input: object) {
     setBusy(true);
     setError("");
@@ -40,14 +41,20 @@ export function MailImports({ overview }: { overview: MailOverview }) {
         setTarget("");
       }
       setConfirm(undefined);
-    } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); }
+    } catch (failure) {
+      setError(errorText(failure));
+      if (failure instanceof CapabilityRefusal && failure.code === "conflict") {
+        setConfirm(undefined);
+        setRefresh(value => value + 1);
+      }
+    } finally { setBusy(false); }
   }
   const selected = sources.find(account => JSON.stringify([account.user, account.address]) === source);
   const targets = [...new Set([...(overview.bindings ?? []), ...overview.testMailboxes].map(mailbox => mailbox.address))];
   return <>
     <form className="ad-form" onSubmit={event => {
       event.preventDefault();
-      if (!selected || !target.trim()) return;
+      if (!loaded || !selected || !target.trim()) return;
       const pair = JSON.stringify([selected.user, selected.address, target.trim()]);
       if (creation.current?.pair !== pair) creation.current = { pair, id: crypto.randomUUID() };
       void run("create", { id: creation.current.id, sourceOwner: selected.user, source: selected.address, target: target.trim() });
@@ -58,10 +65,11 @@ export function MailImports({ overview }: { overview: MailOverview }) {
       </select></label>
       <label className="ad-field">{t("mail.import.target")}<input required type="email" value={target} list="mail-import-targets" onChange={event => setTarget(event.target.value)}/></label>
       <datalist id="mail-import-targets">{targets.map(address => <option key={address} value={address}/>)}</datalist>
-      <button className="ad-button" disabled={busy || !selected || !target.trim()}>{t("mail.import.test")}</button>
+      <button className="ad-button" disabled={!loaded || busy || !selected || !target.trim()}>{t("mail.import.test")}</button>
     </form>
     {!sources.length && <p className="ad-hint">{t("mail.import.noSource")}</p>}
     {error && <p role="alert" className="ad-error">{error}</p>}
+    {!loaded && error && <button className="ad-button" onClick={() => { setError(""); setRefresh(value => value + 1); }}>{t("mail.compose.tryAgain")}</button>}
     {imports.map(item => <section key={item.id} data-import-id={item.id} aria-label={item.source + " → " + item.target}>
       <h3>{item.source} → {item.target}</h3>
       <p role="status">{t(`mail.import.state.${item.state}`)}{item.pending && " · " + t(`mail.import.pending.${item.pending}`)}{item.reason && " · " + t(`mail.import.reason.${item.reason}`)}</p>

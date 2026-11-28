@@ -8,12 +8,24 @@ export async function migrationPage(options: { origin: string; cookie: string; s
     const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
     const [name, ...value] = options.cookie.split("=");
     await page.context().addCookies([{ name, value: value.join("="), url: options.origin, httpOnly: true }]);
+    const listed = Promise.withResolvers<void>(), show = Promise.withResolvers<void>();
+    await page.route("**/capabilities/mail.import.list", async route => {
+      const response = await route.fetch();
+      listed.resolve();
+      await show.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
     await page.goto(options.origin + "/#/admin/p/mail.settings");
     const section = page.getByRole("region", { name: "Bring mail in" });
     await expect(section).toBeVisible({ timeout: 20_000 });
     await section.getByLabel("Source mailbox").selectOption({ value: JSON.stringify(["ada", options.source]) });
     await section.getByLabel("Target mailbox").fill(options.target);
     const check = section.getByRole("button", { name: "Test both mailboxes" });
+    await listed.promise;
+    await expect(check).toBeDisabled();
+    show.resolve();
+    await expect(section.getByText("Ended", { exact: true })).toBeVisible();
+    await expect(check).toBeEnabled();
     await check.focus();
     await page.keyboard.press("Enter");
     const addresses = section.getByRole("region", { name: options.source + " → " + options.target });

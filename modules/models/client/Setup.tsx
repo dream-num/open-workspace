@@ -81,7 +81,7 @@ export function Connection({ done, later, alive }: SetupStepProps) {
 
   return <section className="setup-step">
     <h1>{t("models.setup.connection.title")}</h1>
-    <p className="setup-lead">{t("models.setup.connection.lead")}</p>
+    <p className="setup-lead">{t("models.setup.connection.description")}</p>
     {error && <p className="setup-error" role="alert">{error}</p>}
     {!connected ? <form className="setup-step-form" noValidate onSubmit={(event) => { event.preventDefault(); void connect(); }}>
       <label className="setup-field"><span>{t("models.setup.provider")}</span>
@@ -147,7 +147,7 @@ export function Speech({ done, later }: SetupStepProps) {
   }
   return <section className="setup-step">
     <h1>{t("models.setup.speech.title")}</h1>
-    <p className="setup-lead">{t("models.setup.speech.lead")}</p>
+    <p className="setup-lead">{t("models.setup.speech.description")}</p>
     {error && <p className="setup-error" role="alert">{error}</p>}
     {models && !models.length && <p>{t("models.setup.speech.none")}</p>}
     {models && models.length > 0 && <label className="setup-field"><span>{t("models.setup.speech.model")}</span>
@@ -187,7 +187,7 @@ export function Features({ done, later }: SetupStepProps) {
   }
   return <section className="setup-step">
     <h1>{t("models.setup.features.title")}</h1>
-    <p className="setup-lead">{t("models.setup.features.lead")}</p>
+    <p className="setup-lead">{t("models.setup.features.description")}</p>
     {error && <p className="setup-error" role="alert">{error}</p>}
     <ul className="setup-list">
       {shown.map((feature) => <li key={feature.id}>

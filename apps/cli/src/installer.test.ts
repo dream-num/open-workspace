@@ -34,8 +34,8 @@ function person(answers: string[], interactive = true) {
 
 test("the first start asks where data is kept and which features, with the core fixed and the built ones proposed (SET-001)", async (context) => {
   const data = join(place(context), "workspace");
-  // Data where the person says; mail untouched, then models untucked, which takes Copilot with it.
-  const { io, said } = person([data, "6", ""]);
+  // Data where the person says, then the AI models unticked (the fourth), which takes Copilot with it.
+  const { io, said } = person([data, "4", ""]);
   const started = await prepareStart({ env: {}, catalog, modules, io });
   assert.equal(started.data, data);
   assert.equal(started.first, true);

@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { platformSteps } from "@open-workspace/core/setup";
 
 registerMessages("models", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -13,9 +14,9 @@ export const modelsPages: AdminPage[] = [
     id: "models.ai", section: "apps", name: "AI models", messages: "models", order: 30, Page: lazy(() => import("./Models")),
     // The first set-up's models steps (FR1), drawn by the set-up pages beside this page's tabs.
     setup: [
-      { step: "models.connection", Step: lazy(() => import("./Setup").then((module) => ({ default: module.Connection }))) },
-      { step: "models.speech", Step: lazy(() => import("./Setup").then((module) => ({ default: module.Speech }))) },
-      { step: "models.features", Step: lazy(() => import("./Setup").then((module) => ({ default: module.Features }))) },
+      { step: platformSteps.connection, Step: lazy(() => import("./Setup").then((module) => ({ default: module.Connection }))) },
+      { step: platformSteps.speech, Step: lazy(() => import("./Setup").then((module) => ({ default: module.Speech }))) },
+      { step: platformSteps.features, Step: lazy(() => import("./Setup").then((module) => ({ default: module.Features }))) },
     ],
   },
 ];

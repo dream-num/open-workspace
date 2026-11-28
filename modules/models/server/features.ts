@@ -8,6 +8,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Setup } from "@open-workspace/server-core/setup";
+import { platformSteps } from "@open-workspace/core/setup";
 import { dataKinds } from "@open-workspace/server-core/data-policy";
 import { modelKinds, modelRuns, type ModelFeatureDeclaration, type ModelKind } from "@open-workspace/server-core/models";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
@@ -406,7 +407,7 @@ export function createFeatures(options: FeatureOptions) {
         }, { ifAbsent: true });
       }
       // The quick set-up confirmed is the set-up's features step done, whatever was ticked (FR1, SET-013).
-      await options.setup?.()?.done(context, "models.features");
+      await options.setup?.()?.done(context, platformSteps.features);
       return { enabled: turned.map((entry) => entry.feature) };
     }),
 

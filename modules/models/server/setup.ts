@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { setupCapabilities, type SetupStepDeclaration } from "@open-workspace/core/setup";
+import { platformSteps, setupCapabilities, type SetupStepDeclaration } from "@open-workspace/core/setup";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
@@ -20,21 +20,21 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository } from "./
  */
 
 export const connectionStep: SetupStepDeclaration = {
-  id: "models.connection", order: 20, title: "A model that works",
+  id: platformSteps.connection, order: 20, title: "A model that works",
   description: "Connect a model provider with its key or address; it is kept once a model answered through it. It can wait: without a model the workspace works without AI.",
   capabilities: ["models.preset.list", "models.setup.connect", "models.setup.main"],
   meanwhile: "Nothing speaks as an agent, and no AI feature can be turned on.",
 };
 export const speechStep: SetupStepDeclaration = {
-  id: "models.speech", order: 25, title: "A model for speech",
+  id: platformSteps.speech, order: 25, title: "A model for speech",
   description: "A model that turns speech into text, for voice input. The same connection may serve it. It can wait.",
-  capabilities: ["models.model.list", "models.setup.speech"], after: ["models.connection"], useKinds: ["transcription"],
+  capabilities: ["models.model.list", "models.setup.speech"], after: [platformSteps.connection], useKinds: ["transcription"],
   meanwhile: "Voice input is absent and says it waits for a model for speech.",
 };
 export const featuresStep: SetupStepDeclaration = {
-  id: "models.features", order: 40, title: "Features, the few that matter",
+  id: platformSteps.features, order: 40, title: "Features, the few that matter",
   description: "The AI features to turn on first, each with the model it would use. Nothing is on until it is ticked and confirmed.",
-  capabilities: ["models.feature.list", "models.setup.confirm"], after: ["models.connection"],
+  capabilities: ["models.feature.list", "models.setup.confirm"], after: [platformSteps.connection],
   meanwhile: "No AI feature is on.",
 };
 export const setupSteps = [connectionStep, speechStep, featuresStep];

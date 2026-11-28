@@ -1,7 +1,7 @@
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
-import type { SetupStepDeclaration } from "@open-workspace/core/setup";
+import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
@@ -120,7 +120,7 @@ class Refused extends Error {
 
 /** The first step of the set-up (FR1, SET-010): nobody but the link's holder gets in until it is done. */
 export const administratorStep: SetupStepDeclaration = {
-  id: "identity.administrator", order: 10, required: true,
+  id: platformSteps.administrator, order: 10, required: true,
   title: "The administrator and the organization",
   description: "Who administers the workspace and how they sign in, the organization's name, and its language, formats and time zone.",
   capabilities: ["identity.setup.administrator"],

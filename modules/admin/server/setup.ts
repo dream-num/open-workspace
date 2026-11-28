@@ -3,7 +3,7 @@ import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/c
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
-  setupCapabilities, setupRoutes, setupStepChanged,
+  platformSteps, setupCapabilities, setupRoutes, setupStepChanged,
   type SetupState, type SetupStepDeclaration, type SetupStepState, type SetupStepView, type SetupView,
 } from "@open-workspace/core/setup";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -19,7 +19,7 @@ import type { Setup, SetupProbes, SetupRepository, StoredSetupStep } from "@open
  */
 
 /** The administrator's step, whose being done is what lets anyone but the link's holder in. */
-export const ADMINISTRATOR_STEP = "identity.administrator";
+export const ADMINISTRATOR_STEP = platformSteps.administrator;
 
 interface Declared { declaration: SetupStepDeclaration; module: string }
 

@@ -117,8 +117,11 @@ test("a publisher shares a release with two named viewers and the third stays ou
   }
   await expect(share.getByRole("combobox", { name: "Role", exact: true })).toHaveValue("viewer");
   await share.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(share.getByText("Grace Hopper", { exact: true })).toBeVisible();
-  await expect(share.getByText("Katherine Johnson", { exact: true })).toBeVisible();
+  // The selected names also appear before the grants are saved. Wait for the server-backed list.
+  for (const name of viewers) {
+    const member = share.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
+    await expect(member.getByRole("combobox")).toHaveValue("viewer");
+  }
 
   const address = `members-${id.slice(0, 12)}`;
   await call(page, "sites.release.publish", { site: id, address });

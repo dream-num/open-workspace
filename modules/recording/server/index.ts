@@ -107,8 +107,11 @@ export const recording: ServerModule = {
       sweeping ??= recordings.sweep().catch((error) => app.log.error(error, "Following recordings failed")).finally(() => { sweeping = undefined; });
     }, SWEEP_MS);
     timer.unref();
+    const maintenance = new AbortController();
+    void recordings.recover(maintenance.signal);
     let retaining: Promise<void> | undefined;
     const retention = setInterval(() => {
+      void recordings.recover(maintenance.signal);
       retaining ??= recordings.retain().catch((error) => app.log.error(error, "Removing recordings past their retention failed")).finally(() => { retaining = undefined; });
     }, RETENTION_MS);
     retention.unref();
@@ -121,7 +124,7 @@ export const recording: ServerModule = {
       capabilities: recordingCapabilities(recordings, permissions, availability),
       status: async () => ({ recorder: (await availability()).state }),
       async close() {
-        clearInterval(timer); clearInterval(retention);
+        clearInterval(timer); clearInterval(retention); maintenance.abort();
         unwatch?.();
         await Promise.all([sweeping, retaining, recordings.idle()]);
       },

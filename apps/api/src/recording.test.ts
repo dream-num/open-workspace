@@ -286,6 +286,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrad
   const id = (await capability("recording.recording.start", { call: call.id }, who.ada)).body.recording.id;
   await eventually(() => repository.get("default", id), row => row?.tracks.some(track => track.state === "receiving") === true, "the recorder receives audio");
   await capability("recording.recording.stop", { call: call.id }, who.ada);
+  const client = await app.app("Recording helper", who.bob, "read write");
+  const grant = await app.database.apps.grantOf("default", "bob", client.client);
+  assert.ok(grant);
+  const admin = await app.person("admin", "owner");
+  const revocation = await capability("identity.grant.revoke", { grant: grant.id, expectedWorkspace: "default" }, admin);
+  assert.equal(revocation.status, 200, revocation.body.message);
+  await app.app("Recording helper", who.bob, "read", "default", client.client);
+  const readOnly = await app.database.apps.grantOf("default", "bob", client.client);
+  assert.deepEqual([readOnly?.id, readOnly?.scopes], [grant.id, ["read"]], "the same live OAuth grant now has read scope only");
   await app.server.close();
 
   const stopped = await repository.get("default", id);
@@ -296,22 +305,24 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrad
   await jobs.take(original.id, "old-worker", at, at + 30_000);
   assert.ok(await jobs.finish(original.id, "old-worker", { state: "done", output: { state: "recording" }, at }));
   // These additional rows were left at exactly the same update time. Queued work, expired receipts and other results must remain untouched.
-  const fixture = async (name: string, state: "queued" | "done" | "expired", output?: { state: string }, grantId?: string) => {
+  const fixture = async (name: string, state: "queued" | "done" | "expired", output?: { state: string }, options: { grantId?: string; target?: string; write?: boolean } = {}) => {
     const id = randomUUID(), task = randomUUID();
     await repository.add({ ...stopped, id, call: name, task });
-    if (state !== "expired") await jobs.add({ ...original, id: task, input: { recording: id }, state, output,
-      ...(grantId ? { actor: context("bob").actor, scopes: ["read"], grantId } : {}) });
+    if (state !== "expired") await jobs.add({ ...original, id: task, input: { recording: options.target ?? id }, state, output,
+      ...(options.grantId ? { actor: context("bob").actor, scopes: options.write ? ["read", "write"] : ["read"], grantId: options.grantId } : {}) });
     return { id, task };
   };
   const missing = await fixture("lost-source", "done", { state: "starting" });
   const revokedGrant = randomUUID();
-  const revoked = await fixture("revoked-grant", "done", { state: "recording" }, revokedGrant);
+  const revoked = await fixture("revoked-grant", "done", { state: "recording" }, { grantId: revokedGrant });
+  const wrongTarget = await fixture("another-recording", "done", { state: "recording" }, { grantId: grant.id, target: id });
+  const narrowed = await fixture("narrowed-grant", "done", { state: "recording" }, { grantId: grant.id, write: true });
   const pending = await fixture("still-queued", "queued");
   const expired = await fixture("receipt-expired", "expired");
   const other = await fixture("different-result", "done", { state: "ready" });
   const first = await repository.inStates(["finalizing"], 2);
-  const rest = await repository.inStates(["finalizing"], 4, first.at(-1));
-  assert.deepEqual([...first, ...rest].map(row => row.id).sort(), [id, missing.id, revoked.id, pending.id, expired.id, other.id].sort());
+  const rest = await repository.inStates(["finalizing"], 6, first.at(-1));
+  assert.deepEqual([...first, ...rest].map(row => row.id).sort(), [id, missing.id, revoked.id, wrongTarget.id, narrowed.id, pending.id, expired.id, other.id].sort());
 
   // The restarted processes release their database connections before the original fixture stops PostgreSQL.
   await t.test("restart with the stored workspace and resume the worker", async (restarted) => {
@@ -325,7 +336,8 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrad
     assert.ok(restricted);
     assert.deepEqual([restricted.actor.id, restricted.scopes, restricted.grantId], ["bob", ["read"], revokedGrant]);
     assert.deepEqual([queued.actor, queued.scopes, queued.grantId, queued.input], [original.actor, original.scopes, original.grantId, original.input]);
-    for (const untouched of [pending, expired, other]) assert.equal((await repository.get("default", untouched.id))?.task, untouched.task);
+    for (const untouched of [pending, expired, other, wrongTarget]) assert.equal((await repository.get("default", untouched.id))?.task, untouched.task);
+    const narrowedRow = await eventually(() => repository.get("default", narrowed.id), row => !!row?.task && row.task !== narrowed.task, "the old writable receipt is continued");
     await upgraded.server.close();
 
     const serving = await reopen(restarted, "embedded");
@@ -343,8 +355,14 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: an upgrad
     assert.deepEqual(lost.objects, []);
     assert.equal(lost.task, missingReplacement!.task);
     await eventually(() => jobs.get(restricted.id), job => job?.state === "failed", "the worker refuses the revoked grant");
-    assert.equal((await jobs.list({ workspace: "default", queue: original.queue, limit: 100 })).filter(job => (job.input as { recording: string }).recording === id).length, 2,
-      "only the original receipt and its one replacement exist after two restarts");
+    const denied = await eventually(() => jobs.get(narrowedRow!.task!), job => job?.state === "failed", "the actual worker applies the narrower current grant");
+    assert.deepEqual([denied?.error?.code, denied?.error?.message], ["forbidden", "Finishing a recording requires write access."]);
+    assert.deepEqual((await repository.get("default", narrowed.id))?.objects, []);
+    assert.equal((await repository.get("default", wrongTarget.id))?.task, wrongTarget.task);
+    const all = await jobs.list({ workspace: "default", queue: original.queue, limit: 100 });
+    assert.deepEqual(all.filter(job => (job.input as { recording: string }).recording === id).map(job => job.id).sort(),
+      [original.id, wrongTarget.task, queued.id].sort(), "only the correctly linked receipt produced a successor after two restarts");
+    assert.ok(!all.some(job => (job.input as { recording: string }).recording === wrongTarget.id));
     assert.equal((await events("recording.recording.ready")).filter(event => event.subject === id).length, 1);
     assert.equal((await events("recording.recording.failed")).filter(event => event.subject === missing.id).length, 1);
   });

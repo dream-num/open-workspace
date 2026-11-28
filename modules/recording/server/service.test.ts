@@ -34,12 +34,12 @@ function harness(tracks: Partial<CallTracks> | undefined, settings: Record<strin
   } as unknown as Calls;
   const exits = {
     async tracks() { return tracks && { over: false, mediaEpoch: 1, ready: true, encryption: "transport", tracks: [], ...tracks }; },
-    watch() { return () => {}; },
+    async renew() {}, watch() { return () => {}; },
   } as unknown as CallExits;
   const recorder = { async call(method: string) { asked.push(method); throw new RecorderError("unreachable", "The recorder did not answer."); } } as unknown as RecorderClient;
   const repository = memoryRecordings();
   const recordings = createRecordings({ repository, configuration, permissions, calls, exits, events: { async publish() { return {} as never; } }, log() {}, recorder, ...options });
-  return { recordings, repository, recorder, asked };
+  return { recordings, repository, recorder, exits, asked };
 }
 
 test("a call whose media is end-to-end encrypted is not recorded by a server, and says so (RAT-18, RTC-035)", async () => {
@@ -94,6 +94,42 @@ test("a stop that loses a revision leaves no finalization task for a worker to t
   assert.equal(stopped?.state, "finalizing");
   const queued = await queue.list({ workspace: ada.workspace, queue: RECORDING_QUEUE, limit: 10 });
   assert.deepEqual(queued.map(({ id, input }) => ({ id, input })), [{ id: stopped.task, input: { recording: current.id } }]);
+});
+
+test("a blocked maintenance pass allows another live sweep to renew media exits", async (t) => {
+  const tasks = createTasks({ repository: memoryTasks() });
+  const source: CallTracks["tracks"][number] = { id: "microphone", participant: "p1", user: ada.actor, endpoint: "device",
+    source: "microphone", kind: "audio", paused: false, mediaEpoch: 1 };
+  const { recordings, repository, exits } = harness({ tracks: [source] }, {}, { tasks });
+  const active = await repository.add({ workspace: ada.workspace, id: "live", call: "c1", origin: { type: "meet.meeting", id: "m1" },
+    startedBy: ada.actor, mode: "audio", operationId: "start", state: "recording", requestedAt: 1, startedAt: 1, updatedAt: 1, revision: 1,
+    tracks: [{ ...source, sourceTrack: source.id, state: "receiving", exit: "exit", exitOperation: "opened", segments: [], gaps: [] }], marks: [], objects: [], gaps: [] });
+  await repository.add({ ...active, id: "unfinished", call: "c2", state: "finalizing", task: "receipt" });
+  let reached!: () => void, release!: () => void;
+  const lookup = new Promise<void>(resolve => { reached = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(tasks, "completed", async () => { reached(); await held; });
+  const renew = t.mock.method(exits, "renew");
+  const signal = AbortSignal.timeout(5000);
+  const maintenance = recordings.recover(signal);
+  await lookup;
+  try {
+    assert.equal(recordings.recover(signal), maintenance, "an overlapping maintenance tick joins the pending pass");
+    await recordings.sweep();
+    assert.equal(renew.mock.callCount(), 1, "the active capture renews before the held receipt lookup returns");
+  } finally {
+    release();
+    await maintenance;
+  }
+});
+
+test("a finalizer whose effective grant is read-only refuses before consulting a recorder", async (t) => {
+  const { recordings, repository, asked } = harness({});
+  const lookup = t.mock.method(repository, "get");
+  await assert.rejects(recordings.finalize("r1", { ...ada, scopes: ["read"] }, AbortSignal.timeout(5000)),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden");
+  assert.equal(lookup.mock.callCount(), 0, "no recording, recorder, storage or Drive path is entered");
+  assert.deepEqual(asked, []);
 });
 
 test("gaps are the spans no valid segment covers, and nothing outside the span asked for (RTC-039, RTC-042)", () => {

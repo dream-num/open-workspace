@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
+import { setImmediate as yieldToMedia } from "node:timers/promises";
 import { atLeast, type Role } from "@open-workspace/core/access";
 import { hosts, mayRecord } from "@open-workspace/core/call";
 import type { CallRecordingStatus, RecordingMark, RecordingObject, RecordingState, RecordingTrack, RecordingView } from "@open-workspace/core/call-artifacts";
@@ -390,6 +391,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   // ---- Finalizing, in the recording queue ----
 
   async function finalize(id: string, context: ExecutionContext, signal: AbortSignal) {
+    if (!context.scopes.includes("write")) throw new WorkspaceError("forbidden", "Finishing a recording requires write access.");
     const recording = await repository.get(context.workspace, id);
     // Finished, it is filed in Drive; a task retried after that failed takes it up there.
     if (recording && recording.deletedAt === undefined && filed(recording)) return fileInDrive(recording, context);
@@ -657,13 +659,12 @@ export function createRecordings(options: RecordingServiceOptions) {
     return { deleted: true };
   }
 
-  // Scan at startup and again with the hourly maintenance pass, one bounded page per media sweep.
-  let checkFinalizers = true;
-  let finalizerCursor: RecordingCursor | undefined;
+  let recovery: Promise<void> | undefined;
   async function recoverFinalizer(recording: RecordingRecord) {
     if (!tasks || !recording.task) return;
-    const earlier = await tasks.get(recording.task);
-    if (!earlier || earlier.workspace !== recording.workspace || earlier.kind !== FINALIZE_KIND || earlier.state !== "done" || earlier.actor.kind !== "person") return;
+    const input = { recording: recording.id };
+    const earlier = await tasks.completed(recording.task, recording.workspace, FINALIZE_KIND, input);
+    if (!earlier || earlier.actor.kind !== "person") return;
     const output = earlier.output;
     if (!output || typeof output !== "object" || !("state" in output) || (output.state !== "starting" && output.state !== "recording")) return;
 
@@ -671,15 +672,13 @@ export function createRecordings(options: RecordingServiceOptions) {
     const task = randomUUID();
     await repository.atomically(async (store) => {
       if (!await changed(store, { ...recording, task, revision: recording.revision + 1, updatedAt: now() }, recording.revision)) return;
-      const replacement = await tasks.enqueue(FINALIZE_KIND, { recording: recording.id }, system(recording.workspace), { id: task, like: earlier.id, priority: "interactive" });
-      // If retention removed the receipt, enqueue would fall back to the caller. Roll back rather than run as the sweeper.
-      if (replacement.actor.kind !== earlier.actor.kind || replacement.actor.id !== earlier.actor.id) throw new Error("The original recording task is no longer available.");
+      // Recheck the receipt and its target inside this transaction, including if retention removed it.
+      await tasks.enqueue(FINALIZE_KIND, input, system(recording.workspace), { id: task, like: earlier, priority: "interactive" });
     });
   }
 
   /** Removes what passed the organization's retention (RTC-042): `recording.retentionDays`, unset keeps everything. */
   async function retain() {
-    checkFinalizers = true;
     for (const workspace of await repository.workspaces()) {
       const days = await configuration.value<number>("recording.retentionDays", placesOf(workspace));
       if (!days) continue;
@@ -691,17 +690,32 @@ export function createRecordings(options: RecordingServiceOptions) {
 
   async function sweep() {
     for (const recording of await repository.inStates(inProgress, 200)) await follow(recording.workspace, recording.id);
-    if (!tasks || !checkFinalizers) return;
-    const page = await repository.inStates(["finalizing"], 200, finalizerCursor);
-    for (const recording of page) {
-      await recoverFinalizer(recording).catch((error) => log(error, "Reconciling a recording finalizer failed"));
+  }
+
+  // Independent of the live sweep: a slow receipt lookup must never delay renewal of a media exit.
+  async function reconcile(signal: AbortSignal) {
+    if (!tasks) return;
+    let after: RecordingCursor | undefined;
+    const through = now(), limit = 200;
+    while (!signal.aborted) {
+      const page = await repository.inStates(["finalizing"], limit, after);
+      for (const recording of page) {
+        if (signal.aborted || recording.updatedAt > through) return;
+        await recoverFinalizer(recording).catch((error) => log(error, "Reconciling a recording finalizer failed"));
+      }
+      if (page.length < limit) return;
+      after = page.at(-1);
+      await yieldToMedia();
     }
-    checkFinalizers = page.length === 200;
-    finalizerCursor = checkFinalizers ? page.at(-1) : undefined;
+  }
+
+  function recover(signal: AbortSignal) {
+    recovery ??= reconcile(signal).catch((error) => log(error, "Scanning recording finalizers failed")).finally(() => { recovery = undefined; });
+    return recovery;
   }
 
   return {
-    status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, sweep, retain, follow,
+    status, start, stop, get, list, object, export: exportOf, share, delete: deleteOne, finalize, sweep, recover, retain, follow,
     /** Follows the recordings of a call whose media may have changed, at once. */
     async changed(workspace: string, call: string) {
       const current = await repository.current(workspace, call);
@@ -715,7 +729,7 @@ export function createRecordings(options: RecordingServiceOptions) {
       return { resource: ref(workspace, id), callId: recording.call, owner: inDrive?.owner ?? recording.startedBy.id, revision: recording.revision,
         source: { workspace, type: recording.origin.type, id: recording.origin.id }, ...(inDrive ? { file: inDrive.file } : {}) };
     },
-    async idle() { await Promise.all([...following.values()]); },
+    async idle() { await Promise.all([...following.values(), recovery]); },
   };
 }
 

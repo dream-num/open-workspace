@@ -114,7 +114,15 @@ test("SUT-01, SUT-03, SUT-04, SUT-06: the link opens the steps of what was insta
     expect(bounds?.width).toBe(96);
     expect(bounds?.height).toBe(96);
     await expect(page.getByText(/^Character:/)).toBeVisible();
-    await test.info().attach("first-run-agent", { body: await page.locator(".setup-frame").screenshot(), contentType: "image/png" });
+    await test.info().attach("first-run-agent-wide", { body: await page.locator(".setup-frame").screenshot(), contentType: "image/png" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(face).toHaveAttribute("data-still", "true");
+    expect(await steps.getByRole("listitem").evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth)).toBeLessThanOrEqual(390);
+    await test.info().attach("first-run-agent-phone", { body: await page.locator(".setup-frame").screenshot(), contentType: "image/png" });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: "Keep this identity and continue" }).click();
     await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Copilot", exact: true })).toBeChecked();

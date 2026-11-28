@@ -106,12 +106,12 @@ export const invitationArrival = {
 export const enterInvitation = {
   id: "organization.invitation.enter",
   description: "Enter your accepted invitation destination after its owning app confirms you can still open it. Reports your arrival once for this invitation. A missing or inaccessible destination returns just this organization's ID.",
-  input: invitationArrival.input, output: invitationArrival.output,
+  input: { type: "object", required: ["destination"], additionalProperties: false, properties: { destination: invitationDestinationSchema } }, output: invitationArrival.output,
 } as const;
 export const invitationEntered = {
   type: "organization.invitation.entered", version: 1, resource: "organization.member",
   description: "A member entered their accepted invitation destination. The subject is that member. Target and inviter are private.",
-  data: { type: "object", additionalProperties: false, properties: {} },
+  data: { type: "object", required: ["member"], additionalProperties: false, properties: { member: { type: "string" } } },
 } as const;
 
 /** Input for a partner invitation. The ordinary invitation needs only the email address. */

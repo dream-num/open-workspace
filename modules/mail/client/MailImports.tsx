@@ -64,14 +64,14 @@ export function MailImports({ overview }: { overview: MailOverview }) {
     {error && <p role="alert" className="ad-error">{error}</p>}
     {imports.map(item => <section key={item.id} data-import-id={item.id} aria-label={item.source + " → " + item.target}>
       <h3>{item.source} → {item.target}</h3>
-      <p role="status">{t("mail.import.state." + item.state)}{item.pending && " · " + t("mail.import.pending." + item.pending)}{item.reason && " · " + t("mail.import.reason." + item.reason)}</p>
+      <p role="status">{t(`mail.import.state.${item.state}`)}{item.pending && " · " + t(`mail.import.pending.${item.pending}`)}{item.reason && " · " + t(`mail.import.reason.${item.reason}`)}</p>
       {item.folders.length > 0 && <table className="ad-table mail-import-counts"><thead><tr>
-        {["folder", "sourceCount", "targetCount", "copied", "skipped", "failed"].map(key => <th key={key}>{t("mail.import." + key)}</th>)}
+        {["folder", "sourceCount", "targetCount", "copied", "skipped", "failed"].map(key => <th key={key}>{t(`mail.import.${key}`)}</th>)}
       </tr></thead><tbody>{item.folders.map(folder => <tr key={folder.folder}><th scope="row">{folder.folder}</th>
         {(["source", "target", "copied", "skipped", "failed"] as const).map(key => <td key={key}><span className="mail-import-count-label" aria-hidden="true">
-          {t("mail.import." + (key === "source" || key === "target" ? key + "Count" : key))}</span>{folder[key]}</td>)}</tr>)}</tbody></table>}
+          {t(`mail.import.${key === "source" || key === "target" ? key + "Count" : key}`)}</span>{folder[key]}</td>)}</tr>)}</tbody></table>}
       {item.failures.length > 0 && <ul>{item.failures.map(failure => <li key={failure.folder + "-" + failure.uid}>
-        {t("mail.import.failure", { folder: failure.folder, uid: failure.uid, size: failure.size, reason: t("mail.import.reason." + failure.reason) })}</li>)}</ul>}
+        {t("mail.import.failure", { folder: failure.folder, uid: failure.uid, size: failure.size, reason: t(`mail.import.reason.${failure.reason}`) })}</li>)}</ul>}
       {item.state !== "ended" && <div className="ad-actions">
         {!item.pending && <button className="ad-button" disabled={busy} onClick={() => void run("run", { id: item.id, revision: item.revision })}>{t(item.state === "ready" ? "mail.import.start" : "mail.import.again")}</button>}
         {!item.pending && item.failures.length > 0 && <button className="ad-button" disabled={busy} onClick={() => void run("retry", { id: item.id, revision: item.revision })}>{t("mail.import.retry")}</button>}

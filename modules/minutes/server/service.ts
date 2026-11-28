@@ -7,6 +7,7 @@ import type { Events } from "@open-workspace/server-core/events";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
+import { summaryMarkdown } from "./markdown.ts";
 import type { MeetingSummaryRecord, MeetingSummaryRepository } from "./repository.ts";
 
 export const use = "minutes.summary", kind = "minutes.summary.process";
@@ -93,6 +94,31 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       return { summary };
     });
   }
+  async function edit(context: ExecutionContext, id: string, expectedRevision: number, item: number, text: string) {
+    const value = text.trim();
+    if (!value) throw new WorkspaceError("invalid_input", "Enter text for this point.");
+    return store.atomically(async repository => {
+      await permissions.artifact(context, ref(context.workspace, id), "minutes.edit");
+      const row = await repository.get(context.workspace, id);
+      if (!row) throw missing();
+      const { transcript } = await reader.read(context, row.transcriptRef.id);
+      if (transcript.revision !== row.sourceRevision) throw changed();
+      if (row.state !== "ready" || row.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before editing this point.");
+      if (!row.structuredResult[item]) throw new WorkspaceError("invalid_input", "This point does not exist in these minutes.");
+      const points = row.structuredResult.slice();
+      points[item] = { ...points[item], text: value, edited: { by: context.actor.id, at: Date.now() } };
+      const next = { ...row, structuredResult: points, revision: row.revision + 1 };
+      if (!await repository.put(next, expectedRevision)) throw new WorkspaceError("conflict", "The minutes changed while you were editing.");
+      await events.publish(context, "minutes.summary.edited", { summary: id, revision: next.revision }, { subject: id });
+      return { summary: id, revision: next.revision };
+    });
+  }
+  async function exportText(context: ExecutionContext, id: string) {
+    await permissions.artifact(context, ref(context.workspace, id), "minutes.export");
+    const summary = await get(context, id);
+    if (summary.state !== "ready") throw new WorkspaceError("conflict", "Wait until these minutes are ready.");
+    return { markdown: summaryMarkdown(summary), revision: summary.revision };
+  }
   async function process(id: string, run: TaskRun) {
     const { context, task, signal } = run;
     const row = await store.get(context.workspace, id);
@@ -128,5 +154,5 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     });
     return { summary: id };
   }
-  return { get, find, generate, process };
+  return { get, find, generate, edit, exportText, process };
 }

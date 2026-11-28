@@ -18,7 +18,7 @@ export const minutes: ServerModule = {
   manifest: { id: "minutes", version: "0.1.0", platform: PLATFORM_API, requires: [MEETING_TRANSCRIPT_SOURCE, ARTIFACT_PERMISSIONS, MEETING_SUMMARIES, MODELS, EVENTS, TASKS], optional: [REGION_POLICY],
     models: [{ id: use, label: "Meeting minutes", kind: "chat", description: "Draft minutes from authorized transcript passages with evidence.", needs: ["structured-output"], sends: ["recordings"], priority: "batch" }],
     aiFeatures: [{ id: "minutes.meetings", name: "Meeting minutes", description: "Draft cited minutes from a transcript when a person requests them.", uses: [use], runs: "asked" }],
-    events: ["ready", "requested"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : "A person requested private meeting minutes.",
+    events: ["ready", "requested", "edited"].map(state => ({ type: "minutes.summary." + state, version: 1, description: state === "ready" ? "A private meeting summary is ready to read." : state === "edited" ? "A caller edited one point in the private minutes." : "A person requested private meeting minutes.",
       resource: "minutes.summary", data: object({ summary: id, revision: { type: "integer", minimum: 1 } }) })) },
   start(_server, services) {
     const tasks = services.get(TASKS), models = services.get(MODELS);
@@ -37,11 +37,25 @@ export const minutes: ServerModule = {
         description: "Read a meeting summary you may open, while you can still read the originating transcript and recording. Each recorded item cites its supporting passages and recording times.",
         input: object({ summary: id }), output: summarySchema }, run: ({ summary }, ctx) => service.get(ctx, summary),
     };
+    const edit: Capability<{ summary: string; expectedRevision: number; item: number; text: string }> = {
+      definition: { ...common, id: "minutes.summary.edit", requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: false,
+        acts: [{ act: "edit", resource: "minutes.summary", target: "summary" }],
+        description: "Edit one point in private meeting minutes at the stated revision, keeping its original citations. The item index starts at zero. Read the current revision again after a conflict.",
+        input: object({ summary: id, expectedRevision: { type: "integer", minimum: 1 }, item: { type: "integer", minimum: 0 }, text: { type: "string", minLength: 1 } }),
+        output: object({ summary: id, revision: { type: "integer", minimum: 1 } }) },
+      retainResult: false, run: ({ summary, expectedRevision, item, text }, ctx) => service.edit(ctx, summary, expectedRevision, item, text),
+    };
+    const exportText: Capability<{ summary: string }> = {
+      definition: { ...read, id: "minutes.summary.export", acts: [{ act: "export", resource: "minutes.summary", target: "summary" }],
+        description: "Export the current authorized minutes as Markdown, including the cited transcript revision and exact recording times. Requires export permission on these minutes and current access to their transcript and recording.",
+        input: object({ summary: id }), output: object({ markdown: { type: "string" }, revision: { type: "integer", minimum: 1 } }) },
+      run: ({ summary }, ctx) => service.exportText(ctx, summary),
+    };
     const find: Capability<{ transcript: string }> = {
       definition: { ...read, id: "minutes.summary.find", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
         description: "Find the id of your private minutes for the current readable transcript revision. An empty object means you have not requested them.", input: object({ transcript: id }), output: object({ summary: id }, []) },
       run: ({ transcript }, ctx) => service.find(ctx, transcript),
     };
-    return { capabilities: [generate, get, find], status: () => ({ citations: true }) };
+    return { capabilities: [generate, get, find, edit, exportText], status: () => ({ citations: true }) };
   },
 };

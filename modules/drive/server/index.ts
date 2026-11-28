@@ -16,7 +16,7 @@ import { teamDriveEvents } from "@open-workspace/core/team-drives";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
-import { callOf, ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
+import { CAPABILITIES, callOf, ConfirmedActChanged, confirmedActOf, contextFor, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { AUDIT_LOG, recordedFirst, Unrecorded } from "@open-workspace/server-core/audit";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -36,7 +36,7 @@ import { driveAccessRequests } from "./requests.ts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
-import { firstDayFiles } from "./first-day.ts";
+import { firstDayFiles, withdrawSamples } from "./first-day.ts";
 import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
@@ -107,7 +107,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW], provides: [DOCUMENTS, FIRST_DAY_FILES, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [CAPABILITIES, EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW], provides: [DOCUMENTS, FIRST_DAY_FILES, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -699,7 +699,9 @@ export const files: ServerModule = {
       availability: () => definition.kind === "command" && repository.readOnly ? readOnly : { state: "ready" },
     } as Capability);
 
+    const registry = services.find(CAPABILITIES);
     const capabilities: Capability[] = [
+      ...(registry ? [withdrawSamples(repository, registry, documentStore, (caller, id) => change(caller, id, { trashedAt: Date.now() }))] : []),
       capability({
         ...query, id: "drive.file.list",
         acts: [{ act: "reach", resource: "drive.file" }],

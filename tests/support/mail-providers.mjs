@@ -28,7 +28,7 @@
 //   grace@imap.test). The IMAP server offers AUTHENTICATE OAUTHBEARER and XOAUTH2 (without SASL-IR, so the first
 //   message follows a continuation), the SMTP server AUTH XOAUTH2 only; each takes a token for the user it names, and
 //   answers any other with an error challenge before it refuses, as RFC 7628 and Google's XOAUTH2 say.
-// POST /control/deliver puts a message into a mailbox: {provider, to, from, subject, text, file?}.
+// POST /control/deliver puts a message into a mailbox: {provider, to, from, subject, text, file?}. Gmail accepts receivedAt in milliseconds.
 import { createHash, createVerify, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createServer as createTcp } from "node:net";
@@ -458,8 +458,10 @@ const http = createServer(async (request, response) => {
     if (path === "/control/deliver" && request.method === "POST") {
       const body = JSON.parse(await readBody(request));
       const raw = rawMessage({ from: body.from, to: [body.to], subject: body.subject, text: body.text, file: body.file });
-      if (body.provider === "gmail") gmailPut(body.to, raw, ["INBOX", "UNREAD"]);
-      else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text } });
+      if (body.provider === "gmail") {
+        const message = gmailPut(body.to, raw, ["INBOX", "UNREAD"]);
+        if (body.receivedAt !== undefined) message.internalDate = String(body.receivedAt);
+      } else if (body.provider === "microsoft") outlookPut(body.to, { from: who(body.from), toRecipients: [who(body.to)], subject: body.subject, body: { contentType: "text", content: body.text } });
       else imapPut(body.to, "INBOX", raw);
       return json(response, 200, { delivered: true });
     }

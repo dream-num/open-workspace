@@ -55,7 +55,27 @@ test("SUT-08: a new partner meets their own agent and opens the inviter's shared
     const enter = partner.getByRole("button", { name: "Enter workspace" });
     await expect(enter).toBeInViewport();
     await info.attach("member-welcome-phone", { body: await partner.screenshot(), contentType: "image/png" });
+    // A reply for a welcome someone already left cannot take over the page they chose.
+    const lookup = "**/workspace-api/capabilities/organization.invitation.arrival";
+    let held!: () => void, release!: () => void;
+    const arrived = new Promise<void>(resolve => { held = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    await partner.route(lookup, async request => {
+      const response = await request.fetch();
+      held();
+      await resume;
+      await request.fulfill({ response });
+    }, { times: 1 });
     await enter.click();
+    await arrived;
+    await partner.evaluate(() => { window.location.hash = "#/files"; });
+    const delivered = partner.waitForResponse(response => response.url().endsWith("/organization.invitation.arrival"));
+    release();
+    await delivered;
+    await expect(partner.getByRole("heading", { name: "Welcome to Drive" })).toBeVisible();
+    await expect(partner).toHaveURL(`${server.origin}/#/files`);
+    await partner.goto(`${server.origin}/#/welcome/default`);
+    await partner.getByRole("button", { name: "Enter workspace" }).click();
     await expect(partner).toHaveURL(address);
     await expect(partner).toHaveTitle(/Partner brief/);
     await expect(partner.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });

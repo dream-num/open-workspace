@@ -50,13 +50,16 @@ test("the organizer tracks two people in a call and downloads its final attendan
     await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
     await host.setViewportSize({ width: 390, height: 844 });
     await occurrence.getByRole("button", { name: "Attendance reports" }).click();
-    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("cell", { name: "Grace Hopper" })).toBeVisible();
+    await expect(dialog.getByRole("cell", { name: "Ada Lovelace" })).toBeVisible();
+    const action = dialog.getByRole("button", { name: "Download CSV" });
+    expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     const bounds = await dialog.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
     await info.attach("organizer-attendance-phone", { body: await host.screenshot(), contentType: "image/png" });
     const download = host.waitForEvent("download");
-    await dialog.getByRole("button", { name: "Download CSV" }).click();
+    await action.click();
     const csv = await download;
     expect(csv.suggestedFilename()).toMatch(/^attendance-.+\.csv$/u);
     const stream = await csv.createReadStream();

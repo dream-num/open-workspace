@@ -65,13 +65,14 @@ export function AttendanceReports({ meeting }: { meeting: string }) {
       {calls && (calls.length ? <label>{t("meet.attendance.occurrence")} <select value={selected} onChange={event => setSelected(event.target.value)}>
         {calls.map(c => <option key={c.id} value={c.id}>{timestamp(c.startedAt ?? c.createdAt)}</option>)}</select></label> : <p>{t("meet.attendance.noCalls")}</p>)}
       {selected && <Report key={selected} call={selected} meeting={meeting} timestamp={timestamp}/>}
-      <button type="button" onClick={() => setOpen(false)}>{t("meet.close")}</button>
+      <button type="button" className="text-button" onClick={() => setOpen(false)}>{t("meet.close")}</button>
     </Dialog>}
   </>;
 }
 
 function Report({ meeting, call, timestamp }: { meeting: string; call: string; timestamp: (value: number) => string }) {
-  const t = useT();
+  const t = useT(), locale = useLocale();
+  const seconds = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const { report, error, setError } = useReport(meeting, call);
   async function download() {
     try {
@@ -85,10 +86,10 @@ function Report({ meeting, call, timestamp }: { meeting: string; call: string; t
   return <>
     {error && <p role="alert">{error}</p>}
     {report && (report.state === "ready" ? <>
-      <table><thead><tr>{["name", "joined", "left", "duration"].map(key => <th key={key}>{t(`meet.attendance.${key}`)}</th>)}</tr></thead>
-        <tbody>{report.attendees.map(row => <tr key={row.user}><td>{row.name}</td><td>{timestamp(row.firstJoinedAt)}</td>
-          <td>{timestamp(row.lastLeftAt)}</td><td>{t("meet.attendance.seconds", { count: Math.round(row.durationMs / 1000) })}</td></tr>)}</tbody></table>
-      <button type="button" onClick={() => void download()}>{t("meet.attendance.export")}</button>
+      <table><thead><tr>{["name", "joined", "left", "duration"].map(key => <th key={key} scope="col">{t(`meet.attendance.${key}`)}</th>)}</tr></thead>
+        <tbody>{report.attendees.map(row => <tr key={row.user}><td>{row.name}</td><td data-label={t("meet.attendance.joined")}>{timestamp(row.firstJoinedAt)}</td>
+          <td data-label={t("meet.attendance.left")}>{timestamp(row.lastLeftAt)}</td><td data-label={t("meet.attendance.duration")}>{t("meet.attendance.seconds", { count: seconds.format(row.durationMs / 1000) })}</td></tr>)}</tbody></table>
+      <button type="button" className="text-button" onClick={() => void download()}>{t("meet.attendance.export")}</button>
     </> : <p>{t(`meet.attendance.${report.state}`)}</p>)}
   </>;
 }

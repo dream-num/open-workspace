@@ -37,7 +37,7 @@ The native qualification uses a temporary workspace to call HTTP and MCP, tests 
 
 ## Remaining acceptance
 
-Administrators can use an existing personal connection or an import-only sign-in. Members bringing their own mailbox through Web Mail settings remains a separate step. A public MX cutover depends on the deployment's domain, a functioning internet mail route and independent inbound and outbound acceptance under E5.
+Administrators can use an existing personal connection or an import-only sign-in. Members bringing their own mailbox through Web Mail settings remains a separate step. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin’s “Switch incoming mail to this server” steps describe a public MX change. Independent inbound and outbound delivery require a deployment-owned domain and internet mail service under E5.
 
 ## Import-only credentials
 

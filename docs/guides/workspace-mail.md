@@ -1,5 +1,7 @@
 # The workspace's own mail
 
+To move existing mailboxes and switch incoming delivery for their domain, follow [the mail cutover guide](mail-cutover.md).
+
 How the mail the workspace sends of its own accord leaves, and how an organization's administrators set it up: invitations with their single-use links, notification mail such as calendar invitations, and the notices administrators send. It describes the code as it is today (K3, the owner's decision of 2026-11-25). The parts are [modules/notifications](../../modules/notifications/README.md), which sends it, [modules/admin](../../modules/admin/README.md), whose pages set it up, and [modules/mail](../../modules/mail/README.md), which offers the organization's Stalwart as its own mail server (E1).
 
 ## What happens without set-up

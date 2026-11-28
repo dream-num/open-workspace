@@ -20,6 +20,8 @@ export interface MailImportView {
   target: string;
   state: MailImportState;
   revision: number;
+  /** A queued stop or erasure can still be waiting for the native process to drain. */
+  pending?: "run" | "retry" | "stop" | "end";
   folders: ImportFolder[];
   /** The workspace task that runs or controls this migration. */
   task?: string;
@@ -35,7 +37,7 @@ const reason: JsonSchema = { type: "string", enum: [...mailImportReasons] };
 export const mailImportViewSchema: JsonSchema = {
   type: "object", additionalProperties: false, required: ["id", "source", "target", "state", "revision", "folders", "failures"],
   properties: {
-    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, task: text, reason,
+    id: text, source: text, target: text, state: { type: "string", enum: [...mailImportStates] }, revision: count, pending: { type: "string", enum: ["run", "retry", "stop", "end"] }, task: text, reason,
     folders: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "source", "target", "copied", "skipped", "failed"],
       properties: { folder: text, source: count, target: count, copied: count, skipped: count, failed: count } } },
     failures: { type: "array", items: { type: "object", additionalProperties: false, required: ["folder", "uid", "size", "reason"],

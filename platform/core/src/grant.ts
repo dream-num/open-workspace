@@ -119,7 +119,7 @@ const resourceKindFlags = {
   "knowledge.ontology": true, // The types of entity and relation declared to Knowledge.
   "mail.mailbox": true, // A personal or shared mailbox, its folders, membership and sending identity.
   "mail.account": true, // A connection between the workspace and a mail account.
-  "mail.import": false, // One migration chosen by ID in the organization.
+  "mail.import": true, // One migration chosen by ID in the organization.
   "mail.server": true, // The configured mail route managed by administrators.
   "mail.thread": true, // A conversation in a particular mailbox.
   "mail.message": true, // An individual message, including its original and remote content.

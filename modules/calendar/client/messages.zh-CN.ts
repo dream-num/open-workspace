@@ -33,7 +33,7 @@ export default {
   "calendar.booking.page": "预约会面",
   "calendar.booking.retry": "重试",
   "calendar.booking.sent": "确认邮件将发送至 {email}。",
-  "calendar.booking.taken": "该时段已被预约，请选择其他可用时段。",
+  "calendar.booking.taken": "预约信息已更改或该时段已被预约，请重新选择可用时段。",
   "calendar.booking.times": "可用时段",
   "calendar.booking.unavailable": "此预约链接不可用。",
   "calendar.cancel": "取消",

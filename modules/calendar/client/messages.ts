@@ -33,7 +33,7 @@ export default {
   "calendar.booking.page": "Book an appointment",
   "calendar.booking.retry": "Try again",
   "calendar.booking.sent": "The confirmation goes to {email}.",
-  "calendar.booking.taken": "Someone booked that time. Choose another available time.",
+  "calendar.booking.taken": "The appointment changed or the time is taken. Choose an available time.",
   "calendar.booking.times": "Available times",
   "calendar.booking.unavailable": "This booking link is unavailable.",
   "calendar.cancel": "Cancel",

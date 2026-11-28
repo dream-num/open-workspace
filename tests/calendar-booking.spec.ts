@@ -27,15 +27,28 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     const calendar = (await call<{ id: string; primary: boolean }[]>("calendar.calendar.list", {})).find(row => row.primary)!.id;
     const target = new Date(Date.now() + 4 * 86_400_000).toISOString().slice(0, 10);
     const weekday = new Date(`${target}T12:00:00Z`).getUTCDay() || 7;
-    const schedule = await call<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings: {
+    const settings = {
       title: "Office hours", description: "Discuss your calendar question", timeZone: "UTC", durationMinutes: 30, minimumLeadMinutes: 0,
-      advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 570 }] } });
-    const { publicId } = await call<{ publicId: string }>("calendar.appointment.publish", { calendar, id: schedule.id, expectedVersion: schedule.version });
+      advanceDays: 14, bufferMinutes: 0, windows: [{ weekday, startMinute: 540, endMinute: 570 }] };
+    const schedule = await call<{ id: string; version: number }>("calendar.appointment.create", { calendar, settings });
+    const { publicId, version } = await call<{ publicId: string; version: number }>("calendar.appointment.publish", { calendar, id: schedule.id, expectedVersion: schedule.version });
     const url = `${server.origin}/#/bookings/${publicId}`;
-    const published = page.waitForRequest(request => request.method() === "GET" && request.url().includes(`/bookings/${publicId}?`));
-    await page.goto(url);
+    const preview = await page.context().newPage();
+    const privateReads: string[] = [];
+    preview.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith("/workspace-api/") && !path.startsWith("/workspace-api/bookings/")) privateReads.push(path);
+    });
+    const published = preview.waitForRequest(request => request.method() === "GET" && request.url().includes(`/bookings/${publicId}?`));
+    await preview.goto(url);
     expect((await (await published).allHeaders()).cookie).toBeUndefined();
-    await expect(page.getByRole("heading", { name: "Office hours" })).toBeVisible();
+    await expect(preview.getByRole("heading", { name: "Office hours" })).toBeVisible();
+    expect(privateReads).toEqual([]);
+    const session = preview.waitForRequest(request => new URL(request.url()).pathname === "/workspace-api/session");
+    await preview.evaluate(() => { location.hash = "#/calendar"; });
+    await session;
+    await expect(preview.getByRole("heading", { name: "Office hours" })).toHaveCount(0);
+    await preview.close();
     // Private HTTP hosts expose random bytes but need not expose the secure-context UUID convenience method.
     await guest.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
     for (const visitor of [guest, phone]) {
@@ -56,6 +69,13 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
       await visitor.getByLabel("Your name").fill("A guest");
       await visitor.getByLabel("Email address").fill(visitor === guest ? "guest@example.test" : "second@example.test");
     }
+    const longer = { ...settings, durationMinutes: 60, windows: [{ weekday, startMinute: 540, endMinute: 600 }] };
+    const changed = await call<{ version: number }>("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: version, settings: longer });
+    await guest.getByRole("button", { name: "Book appointment", exact: true }).click();
+    await expect(guest.getByRole("alert")).toHaveText(/Choose an available time/);
+    await expect(guest.getByText("60 minutes")).toBeVisible();
+    expect(relay.received.filter(mail => mail.to === "guest@example.test")).toHaveLength(0);
+    await guest.locator(".cb-slots button").click();
     const attempts: string[] = [];
     await guest.route(`${server.origin}/workspace-api/bookings/${publicId}`, async route => {
       if (route.request().method() === "POST") {
@@ -64,6 +84,8 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
           // Calendar accepted the appointment but the guest did not receive its HTTP response.
           const committed = await route.fetch();
           expect(committed.ok()).toBe(true);
+          // A subsequent organizer edit must not destroy the existing receipt for this already committed request.
+          await call("calendar.appointment.update", { calendar, id: schedule.id, expectedVersion: changed.version, settings: { ...longer, description: "Updated hours" } });
           await route.abort("failed");
           return;
         }
@@ -77,7 +99,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
     expect(attempts).toHaveLength(2);
     expect(attempts[1]).toBe(attempts[0]);
     await phone.getByRole("button", { name: "Book appointment", exact: true }).click();
-    await expect(phone.getByRole("alert")).toHaveText(/Someone booked that time/);
+    await expect(phone.getByRole("alert")).toHaveText(/Choose an available time/);
     await expect(phone.getByRole("status")).toHaveText(/No times are available/);
     await expect.poll(() => relay.received.filter(mail => mail.to === "guest@example.test").length).toBe(1);
     const plain = mailText(relay.received.find(mail => mail.to === "guest@example.test")!.data);

@@ -6,6 +6,7 @@ import { API } from "@open-workspace/core/api";
 import { addDays, createTimeService, isPlainDate } from "@open-workspace/intl/time";
 import type { AppointmentSlot, GuestBookingInput, GuestBookingReceipt, ManagedBooking, PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { appointmentIdSchema } from "@open-workspace/calendar-contracts/booking";
+import { appointmentTime } from "./format";
 import "./booking.css";
 
 const time = createTimeService();
@@ -29,15 +30,9 @@ async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Pr
   return response.json();
 }
 
-function times(slot: AppointmentSlot, zone: string, locale: string, date = false) {
-  const formatter = new Intl.DateTimeFormat(locale, { timeZone: zone, hour: "numeric", minute: "2-digit", timeZoneName: "short",
-    ...(date && { month: "short", day: "numeric", year: "numeric" }) });
-  return formatter.formatRange(new Date(slot.start), new Date(slot.end));
-}
-
 function Receipt({ booking, zone }: { booking: GuestBookingReceipt; zone: string }) {
   const locale = useLocale();
-  return <><h2>{booking.title}</h2><p>{times(booking, zone, locale, true)}</p></>;
+  return <><h2>{booking.title}</h2><p>{appointmentTime(booking, zone, locale, true)}</p></>;
 }
 
 function Manage({ token }: { token: string }) {
@@ -99,11 +94,11 @@ function Available({ id }: { id: string }) {
   function reload() { setAnswer(undefined); setRefresh(count => count + 1); }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!slot || pending) return;
+    if (!slot || !page || pending) return;
     const guest = name.trim(), address = email.trim();
     if (!guest || !address) { setNotice(t("calendar.booking.details")); return; }
-    if (proposed.current?.start !== slot.start || proposed.current.name !== guest || proposed.current.email !== address) {
-      proposed.current = { start: slot.start, name: guest, email: address, requestId: guestRequestId() };
+    if (proposed.current?.expectedVersion !== page.version || proposed.current.start !== slot.start || proposed.current.name !== guest || proposed.current.email !== address) {
+      proposed.current = { expectedVersion: page.version, start: slot.start, name: guest, email: address, requestId: guestRequestId() };
     }
     setPending(true); setNotice("");
     try { setReceipt(await request<GuestBookingReceipt>(`${endpoint}/${id}`, proposed.current)); }
@@ -119,7 +114,7 @@ function Available({ id }: { id: string }) {
     {page?.description && <p className="cb-description">{page.description}</p>}
     {page && <p>{t("calendar.booking.minutes", { count: page.durationMinutes })}</p>}
     {notice && <p role="alert">{notice}</p>}
-    {slot ? <form onSubmit={event => void submit(event)}><h2>{times(slot, zone, locale, true)}</h2>
+    {slot ? <form onSubmit={event => void submit(event)}><h2>{appointmentTime(slot, zone, locale, true)}</h2>
       <label>{t("calendar.booking.name")}<input autoFocus autoComplete="name" required maxLength={200} disabled={pending} value={name} onChange={e => setName(e.target.value)}/></label>
       <label>{t("calendar.booking.email")}<input type="email" autoComplete="email" required maxLength={254} disabled={pending} value={email} onChange={e => setEmail(e.target.value)}/></label>
       <div className="cb-actions"><button type="button" disabled={pending} onClick={() => { choose(undefined); setNotice(""); }}>{t("calendar.booking.back")}</button>
@@ -135,7 +130,7 @@ function Available({ id }: { id: string }) {
         <button onClick={() => { setDate(addDays(date, 1)); setNotice(""); }}>{t("calendar.next.day")}</button></div>
       <h2>{t("calendar.booking.times")}</h2>
       {error ? <><p role="alert">{failure(error)}</p><button onClick={reload}>{t("calendar.booking.retry")}</button></> : !page ? <p role="status">{t("calendar.booking.loading")}</p>
-        : page.slots.length ? <div className="cb-slots">{page.slots.map(entry => <button key={entry.start} onClick={() => { choose(entry); setNotice(""); }}>{times(entry, zone, locale)}</button>)}</div>
+        : page.slots.length ? <div className="cb-slots">{page.slots.map(entry => <button key={entry.start} onClick={() => { choose(entry); setNotice(""); }}>{appointmentTime(entry, zone, locale)}</button>)}</div>
         : <p role="status">{t("calendar.booking.empty")}</p>}
     </>}
   </section>;

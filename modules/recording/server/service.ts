@@ -373,13 +373,15 @@ export function createRecordings(options: RecordingServiceOptions) {
       const asking: ExecutionContext = context?.actor.kind === "person" ? context
         : { workspace, actor: { id: recording.startedBy.id, name: recording.startedBy.name, kind: "person" }, scopes: ["read", "write"], channel: "automation", requestId: randomUUID() };
       const done = await repository.atomically(async (store) => {
-        if (!captured) {
-          if (!await changed(store, next, recording.revision, context)) return false;
+        // Only the stop that wins this revision can publish a task. The worker may pick it up as soon as this transaction commits.
+        const task = captured && tasks ? randomUUID() : undefined;
+        if (!await changed(store, task ? { ...next, task } : next, recording.revision, context)) return false;
+        if (task && tasks) {
+          await tasks.enqueue(FINALIZE_KIND, { recording: id }, asking, { id: task, priority: "interactive" });
+        } else if (!captured) {
           await events.publish(context ?? system(workspace), "recording.recording.failed", { recording: id, call: recording.call, state: "failed", reason, revision: next.revision }, { subject: id });
-          return true;
         }
-        const task = tasks ? await tasks.enqueue(FINALIZE_KIND, { recording: id }, asking, { idempotencyKey: id, priority: "interactive" }) : undefined;
-        return changed(store, { ...next, ...(task ? { task: task.id } : {}) }, recording.revision, context);
+        return true;
       });
       if (done) return;
     }

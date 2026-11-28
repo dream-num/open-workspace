@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
@@ -263,6 +263,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   assert.deepEqual([nothing.state, nothing.objects.length, nothing.transcription], ["failed", 0, undefined]);
   const forged = await round("bad-digest");
   assert.equal(forged.state, "failed", "bytes that are not the ones the signed manifest names are not kept");
+  assert.deepEqual(forged.objects, []);
+  const rejectedObject = `${forged.tracks[0].id}.ogg`;
+  assert.equal((await app.call("GET", `/workspace-api/recording/recordings/${forged.id}/objects/${encodeURIComponent(rejectedObject)}`, undefined, who.ada)).status, 404);
+  assert.equal((await capability("recording.recording.export", { recording: forged.id }, who.ada)).status, 404);
 
   const slow = await round("slow-finalize");
   assert.equal(slow.state, "ready", "finishing waited in the queue while the recorder worked, and then was whole");
@@ -288,8 +292,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: playing, 
   const get = (headers: Headers, url = address, more: Record<string, string> = {}) => app.call("GET", url, undefined, { ...headers, ...more });
 
   // The owner plays it, whole and in ranges, as a player seeks.
-  const whole = await get(who.ada);
-  assert.deepEqual([whole.status, whole.headers["content-type"], whole.headers["cache-control"]], [200, object.mediaType, "private, no-store"]);
+  const whole = await app.server.app.inject({ method: "GET", url: address, headers: { host: new URL(app.config.url!).host, ...who.ada } });
+  assert.deepEqual([whole.statusCode, whole.headers["content-type"], whole.headers["cache-control"]], [200, object.mediaType, "private, no-store"]);
+  assert.equal(createHash("sha256").update(whole.rawPayload).digest("hex"), object.sha256, "the delivered audio matches its recorded digest");
   const part = await get(who.ada, address, { range: "bytes=4-9" });
   assert.deepEqual([part.status, part.headers["content-range"], String(part.body).length], [206, `bytes 4-9/${object.size}`, 6]);
   assert.equal((await get(who.ada, address, { range: `bytes=${object.size + 5}-` })).status, 416);

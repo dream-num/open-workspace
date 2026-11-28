@@ -12,6 +12,21 @@ What a server needs, which database to choose, and how to keep and move its data
 
 Shared storage works on a single server. Several servers sharing one workspace still require collaboration across servers.
 
+## HTTPS on a private IPv4 address
+
+Use the address assigned to this machine on the local network. The following example uses a separate installation data directory. Choose the same directory for every command.
+
+```sh
+open-workspace https init --ip 192.168.1.20 --data ./workspace-data
+open-workspace start --lan-https --data ./workspace-data --port 3443
+```
+
+The first command displays the SHA-256 fingerprint and the path to the public `root.pem`. Check that fingerprint through the installer before importing the public certificate into a device's trusted certificates. In Chrome, open **Settings › Privacy and security › Security › Manage certificates › Local certificates › Installed by you**, then import the certificate under **Trusted Certificates**. Keep the two private key files on the server. Only the public root is needed by another device.
+
+Open `https://192.168.1.20:3443` in an enrolled browser. The server uses workspace accounts. Its plain HTTP listener stays on loopback for the local service manager. The HTTPS listener accepts requests only on the configured network address and forwards HTTP and WebSocket connections to the same process. The installation can issue TLS server certificates for this IPv4 address. An existing directory keeps its enrolled identity when setup is repeated.
+
+Before the 90-day server certificate expires, run `open-workspace https renew --data ./workspace-data` and restart the workspace. Enrolled browsers keep their existing trust. Removing the imported root from the browser removes that installation's trust. Device-wide enrollment, phone profiles and DNS certificate issuance are tracked in [BP1](https://github.com/dream-num/open-workspace/issues/530).
+
 ## Choosing the database
 
 **SQLite**, the default, needs nothing installed: the workspace's data is `workspace.sqlite` in the data directory, and the SDK's is `collaboration.sqlite` beside it. It suits one server on one machine, a NAS or a small team. Writes take turns, so a large organization writing all day is better served by PostgreSQL.

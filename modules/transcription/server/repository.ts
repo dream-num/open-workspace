@@ -1,4 +1,4 @@
-import type { Transcript, TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import type { Transcript } from "@open-workspace/core/call-artifacts";
 import { token } from "@open-workspace/server-core/module";
 
 export interface TranscriptRecord extends Transcript {
@@ -7,7 +7,7 @@ export interface TranscriptRecord extends Transcript {
   call: string;
   task: string;
   /** Completed provider responses survive worker restarts and are never public task output. */
-  processed: Record<string, TranscriptSegment[]>;
+  completedTracks: string[];
 }
 export interface TranscriptRepository {
   get(workspace: string, id: string): Promise<TranscriptRecord | undefined>;

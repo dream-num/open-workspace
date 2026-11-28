@@ -184,11 +184,14 @@ export interface Embeddings {
 
 /** Audio in memory: a recording with its media type, such as `audio/wav`, or `audio/L16` for 16-bit PCM. */
 export interface AudioBytes { bytes: Uint8Array; mediaType: string }
+/** One immutable recorder output. The recorder, after probing its encoded bytes, reports the playable duration. */
+export interface RecordedAudio extends AudioBytes { mediaType: "audio/ogg"; durationMs: number }
 /** Audio as it streams: 16-bit little-endian PCM, with its rate (16 000 Hz unless said) and channels (one). */
 export interface AudioFormat { mediaType: string; sampleRate?: number; channels?: number }
 export interface TranscriptResult {
   text: string;
   language?: string;
+  /** Provider anchors in seconds relative to the start of this audio object. */
   segments?: { start: number; end: number; text: string }[];
   /** The seconds of audio heard, which is how speech is counted as usage. */
   seconds?: number;
@@ -196,7 +199,7 @@ export interface TranscriptResult {
 export interface TranscribeInput {
   use: string;
   /** A recording kept as a resource, or audio in memory, as voice input has it (design/voice-input.md, section 4). */
-  audio: ResourceRef | AudioBytes;
+  audio: ResourceRef | AudioBytes | RecordedAudio;
   language?: string;
   /** Names and terms likely to be said, for engines that take them. */
   hints?: string[];

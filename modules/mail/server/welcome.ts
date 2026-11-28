@@ -14,12 +14,12 @@ import type { MailSettings } from "./settings.ts";
 const copy = {
   "en-US": {
     subject: "Welcome to your Open Workspace", hello: "I'm your Workspace Agent.",
-    work: "I can help you read a file you upload, plan this week's calendar, or draft a note inviting your team. Open Agent to choose what to do.",
+    work: "When your administrator has connected a model, open Agent to read a file you upload, plan this week's calendar, or draft a note inviting your team.",
     guide: "Read the getting-started guide", invite: "Invite a colleague", people: "Find your colleagues", phone: "Open your workspace on your phone",
   },
   "zh-CN": {
     subject: "欢迎来到你的 Open Workspace", hello: "我是你的工作区智能体。",
-    work: "我可以帮你阅读上传的文件、安排本周日程，或起草邀请团队成员的消息。打开智能体，选择你想做的事。",
+    work: "管理员连接模型后，打开智能体即可让它帮你阅读上传的文件、安排本周日程，或起草邀请团队成员的消息。",
     guide: "阅读入门指南", invite: "邀请同事", people: "查找同事", phone: "在手机上打开工作区",
   },
 } as const;

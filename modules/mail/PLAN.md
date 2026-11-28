@@ -38,6 +38,8 @@ Then, what the first part left: drafts kept in the provider's Drafts (`mail.draf
 
 **MAIL-029 / MAT-17.** Built in [Mail settings](../../docs/ui/mail.md#sender-signature-mail-029). A matching personal Stalwart identity stores the plain-text signature. Programs use the same state-guarded operations. An independent native mailbox received the edited message, and a saved draft reopens with its original text. Multiple named choices and rich editing remain outside this step.
 
+**COP-03, COP-04, MAIL-023.** An open conversation contributes its mailbox and selected message to the assistant. The [browser case](../../tests/mail-conversation.spec.ts) reads the thread on request, reopens an unsent reply in the provider’s Drafts, and checks withdrawal of shared mailbox access.
+
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 
 Needs: E2.

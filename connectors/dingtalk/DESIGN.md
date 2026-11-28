@@ -4,7 +4,7 @@
 
 The [package entry](index.ts) returns one connector for the platform `dingtalk`. Every operation returns data synchronously, as [Slack's](../slack/DESIGN.md) and [Feishu's](../feishu/DESIGN.md) do: the caller reads the secrets from their references, supplies its clock, takes signatures and delivery ids and sends the requests. The [server entry](server.ts) registers the platform and the runbook.
 
-DingTalk differs from Slack and Feishu in five ways, and each is an optional member of the [interface](../../platform/core/src/chat-platform.ts), or an optional argument, that they do not use:
+DingTalk differs from Slack and Feishu in six ways, and each is an optional member of the [interface](../../platform/core/src/chat-platform.ts), or an optional argument, that they do not use:
 
 | DingTalk | The interface |
 | --- | --- |
@@ -13,8 +13,9 @@ DingTalk differs from Slack and Feishu in five ways, and each is an optional mem
 | Has no call that says who the robot is; its calls name the robot by a code the administrator enters | `identify(credentials)` is given the credentials that are no secret, and builds a query of that robot code. |
 | Answers that query without naming the robot | `identified(response, request)` is also given the request, and reads the robot code from it. |
 | Names the robot's organization in the body, outside what the signature covers | `tenant(delivery)` returns `chatbotCorpId`. The caller keeps the first one a verified post names with the installation and refuses a post that names another. |
+| Does not prove who spoke with the message, as Teams and Google Chat do not | `speakerSigned: false`; `membership(mention)` and `member(response, mention)` ask DingTalk whether the speaker is in the group before a mention is handed over, and `ownConversation(mention)` says a direct conversation is the speaker's own, so nothing is asked for it. |
 
-Like Slack and Feishu it declares the one `origin` its requests go to, `https://api.dingtalk.com`; the caller refuses a request to any other before it adds the access token.
+Like Slack, Feishu, Teams and Google Chat it declares the `origins` its requests go to, `https://api.dingtalk.com` alone, and the `exchangeOrigin` of the access token's exchange, the same; the caller refuses a request to any other before it adds the access token, and sends the Client Secret nowhere else.
 Like Feishu, it exchanges stored credentials for a bearer (`authorize` and `authorized`), and the installation's id is one of its credentials (`installationFrom`).
 
 ## Why the HTTP address and not Stream mode
@@ -39,6 +40,8 @@ DingTalk's API is written here from its published pages and not from memory. The
 | [Access token of an internal app](https://help.dingtalk.io/open/development/obtain-the-access-token-of-an-internal-app.md) | `POST /v1.0/oauth2/accessToken`, `appKey` and `appSecret` as the Client ID and Secret, `expireIn` in seconds, the two hours, `invalidClientIdOrSecret` |
 | [Query a single-chat robot's quick entries](https://help.dingtalk.io/open/development/quick-entrance-of-inquiry-single-chat-robot.md) | `POST /v1.0/robot/plugins/query`, its permission, `pluginInfoList`, `invalidRequest.robotCodeNotMatch` |
 | [Call frequency limits](https://help.dingtalk.io/open/development/call-frequency-limit) | That a limit is answered as an error, and the limit per address |
+| [Query group information](https://help.dingtalk.io/open/development/obtain-a-group-session.md) | `qyapi_chat_read`, the read permission for basic information of groups, which their member lists are part of |
+| [DingTalk's own SDK](https://www.npmjs.com/package/@alicloud/dingtalk), `im_1_0`, `GetInnerGroupMembers` ("query an internal group's members") | `POST /v1.0/im/innerGroups/members/query` with `openConversationId`, `userId` and `maxResults`, all required, and `nextToken`; the answer's `userIds`, `hasMore` and `nextToken`. No page of `help.dingtalk.io` that could be read describes a query of an ordinary group's members; the SDK DingTalk publishes for its API is the source here, and its `BatchQueryGroupMember` gives 200 as the example of a page of group members |
 
 ## Credentials
 
@@ -80,6 +83,10 @@ DingTalk shows three values for one app and its robot. The connector [declares](
 
 In a group the message is a mention only when `isInAtList` is true. A direct message needs none. A speaker whose `senderCorpId` is not the robot's organization, or who has none, as a member of another organization in a shared group, reads as `outside_installation`. A sender whose `senderId` is the robot's `chatbotUserId` reads as `from_a_bot`. A message that is not text reads as `not_a_mention`. The name, the encrypted `senderId`, `isAdmin` and everything else DingTalk says about the sender are not read (AGP-060). Nor is `sessionWebhook`, the address DingTalk offers for answering this conversation for a while: it carries a session of its own, and the robot's calls serve every answer, early or late.
 
+**Who spoke is not proved.** A post that never reached the workspace leaves its signature untaken, and whoever saw its headers can send under them a body that names another linked person of the robot's organization, for up to an hour (see Open). The connector therefore declares `speakerSigned: false`, and identity handles a mention as Teams' and Google Chat's (requirements-agent-permissions, section 11 items 27 and 28 and 13.1; BRG-051): DingTalk is asked whether the speaker is in the group before anything is handed over, and a speaker it does not list makes nothing (`not_a_member`); every change the speaker's agent would make, and every read that sends their data out, waits for that person's own yes on the private task page; and an answer that used their data goes to them alone, in the robot's message to them, the group saying only that it was answered privately, until they post it. A direct conversation with the robot is the speaker's userId, so it is theirs and nobody else's (`ownConversation`), and DingTalk is not asked about it.
+
+**Asking whether the speaker is in the group.** `membership(mention)` is `POST /v1.0/im/innerGroups/members/query` with the group's `openConversationId`, the speaker's `userId` and `maxResults` 200. `member(response, mention)` is true when DingTalk's `userIds` list the speaker, false when they do not and no page follows (`hasMore` false). A page that does not list them while more follow, an answer that is not that list, and a refusal are no answer: the receiver hands nothing over, keeps nothing and answers DingTalk 503. A direct conversation is never asked about; `membership` is unsupported for it.
+
 **Taking a delivery once.** DingTalk's pages say nothing of sending a message again. A message's id is its `msgId`, so a second sending of it, under a signature of its own, is one mention.
 
 ## Requests to send
@@ -97,6 +104,7 @@ Every address is under `https://api.dingtalk.com`.
 | A group | `POST /v1.0/robot/groupMessages/send` with `robotCode`, `openConversationId` and the text |
 | A direct conversation (`user:…`), and one speaker (`private`) | `POST /v1.0/robot/oToMessages/batchSend` with `robotCode`, `userIds` with that one person, and the text |
 | A thread, an earlier message, links, files | `unsupported`: `threads`, `editAnswer`, `links`, `files` |
+| Whether the speaker is in a group | `POST /v1.0/im/innerGroups/members/query` with `openConversationId`, `userId` and `maxResults`, see above |
 
 A state is a message of its own each time, since a robot's message cannot be changed: the person sees "queued", then "working", then the answer.
 
@@ -119,12 +127,13 @@ DingTalk's developer console takes no file for a whole app. [`manifest`](manifes
 | --- | --- |
 | Permission to send messages from an internal bot | Sending as the robot to a group and to people |
 | `Robot.SingleChat.ReadWrite` | The robot query that identifies the robot |
+| `qyapi_chat_read` | The query of a group's members that asks whether the speaker is in it |
 
 The Admin page draws one input for each declared credential and labels it in DingTalk's words: Client ID, Client Secret, RobotCode.
 
 ## What identity does with it
 
-Identity is the caller and holds every credential, by the ids declared here. Its receiver verifies, takes the signature, then reads. Its sender exchanges the Client ID and Secret before the first request, keeps the access token in the process until a minute before it ends, presents it in `x-acs-dingtalk-access-token`, and identifies the robot with the robot code entered. The [API test](../../apps/api/src/chat-platform-dingtalk.test.ts) runs the whole of it against a stand-in for DingTalk, on SQLite and PostgreSQL.
+Identity is the caller and holds every credential, by the ids declared here. Its receiver verifies, takes the signature, then reads; for a mention in a group it ends that transaction, giving the signature back, asks DingTalk whether the speaker is in the group, and runs it again with the answer, which takes the signature for good. Its run starts the speaker's agent with `confirmChanges` and keeps an answer that used their data for them alone. Its sender exchanges the Client ID and Secret before the first request, keeps the access token in the process until a minute before it ends, presents it in `x-acs-dingtalk-access-token`, and identifies the robot with the robot code entered. The [API test](../../apps/api/src/chat-platform-dingtalk.test.ts) runs the whole of it against a stand-in for DingTalk, on SQLite and PostgreSQL, and [the runs test](../../apps/api/src/chat-platform-dingtalk-runs.test.ts) shows, with the real Copilot, that a body forged under untaken headers changes nothing without its person's yes, that an approved change is made once, that the answer stays private until the person posts it, that nobody else, no app and no agent can answer or post it, and that a speaker outside the group makes nothing.
 
 ## Not done
 
@@ -138,8 +147,11 @@ Identity is the caller and holds every credential, by the ids declared here. Its
 What DingTalk's pages leave unsaid, with what is built until a real tenant or the owner answers:
 
 - **HTTP mode until Stream mode (the owner, 2026-11-28).** HTTP mode is accepted with the residual risk below until Stream mode is built. Stream mode is the next step and will be the default: the owner decided that long-lived connections to a platform run in the workers, one machine holding each installation's connection and another taking it over when that machine fails. Its protocol still has to come from a page that can be read. What HTTP mode leaves, since its signature covers the time and not the body:
-  - **A post rolled back or never handled leaves its signature unused for up to an hour.** A signature is taken in the transaction that handles the post. When that transaction rolls back, or the post never reaches the workspace (a proxy that logs and drops it), the signature is not taken, and whoever saw its headers can send any body under them until DingTalk's hour ends. The organization is pinned and a speaker's link is still needed, so such a body can only speak for a linked person of the robot's own organization.
+  - **A post rolled back or never handled leaves its signature unused for up to an hour.** A signature is taken in the transaction that handles the post. When that transaction rolls back, or the post never reaches the workspace (a proxy that logs and drops it), the signature is not taken, and whoever saw its headers can send any body under them until DingTalk's hour ends. The organization is pinned and a speaker's link is still needed, so such a body can only speak for a linked person of the robot's own organization, and only for one DingTalk lists in the group it names. Since the owner's answer of 2026-11-28 (requirements-agent-permissions, section 11 items 27 and 28) such a body changes nothing without that person's own yes and shows the group none of their data unless they post it: see "Who spoke is not proved" above.
   - **Two posts DingTalk signs in the same millisecond lose the second.** Their signatures are the same, so the second is answered 200 and makes nothing. Its speaker sees no answer and can write again.
+- **The query of a group's members.** Its path, fields and answer are from DingTalk's SDK, not from a page; its permission is taken to be `qyapi_chat_read`, which the page on group information names for reading a group's basic information. Whether `userId` must itself be in the group, and what DingTalk answers when it is not, a tenant has to show: either way such a speaker makes nothing, since only a list that names them is a yes. Whether it serves every group a robot is in, and not only those created through the API, is also a tenant's to show; where it does not, no group mention is handed over until it does.
+- **Groups larger than a page.** One request asks for 200 members. A speaker not on that page of a larger group is no answer, so their mention makes nothing; reading further pages needs the interface's membership to take more than one request.
+- **Why a private message is refused.** `invalidStaffIdList` is read as a person the robot cannot write to alone, most likely one outside the app's availability, and the group's notice (`identity.platformLink.privateRefused.dingtalk`) asks them to have an administrator check it. A tenant has to confirm the reason.
 - **`robotCode` in an HTTP post.** The page on receiving messages lists it for Stream mode and not for HTTP mode; the guides to sending say to take it from the received message. A post without it is refused as for no installation. If a tenant shows it missing, the installation would have to be taken from the address alone, which the receiver does not do for any platform today.
 - **The hosts.** The paths and fields are from `help.dingtalk.io`, whose pages show `api.dingtalk.io`; the connector talks to `api.dingtalk.com`, as `open.dingtalk.com`'s pages do. Whether DingTalk's international service should be a second platform, as Lark is to Feishu, is the owner's.
 - **The body of a refusal.** The pages list error codes and HTTP statuses, not the body's shape. The connector reads the code from `code`.

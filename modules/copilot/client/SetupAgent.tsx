@@ -4,6 +4,8 @@ import { useT } from "@open-workspace/client-core/i18n";
 import type { SetupStepProps } from "@open-workspace/client-core/setup";
 import { setupCapabilities } from "@open-workspace/core/setup";
 import type { AgentFace } from "@open-workspace/copilot-contracts";
+import { FirstIdentityConversation } from "./FirstIdentityConversation";
+import { SetupModelConsent } from "./SetupModelConsent";
 import { FaceControls } from "./FaceControls";
 import { changeAgent, loadAgent, useAgent } from "./agent-store";
 import { AgentFaceView } from "./face";
@@ -13,6 +15,7 @@ export default function SetupAgent({ step, done, later }: SetupStepProps) {
   const t = useT();
   const { agent, error } = useAgent();
   const [draft, setDraft] = useState<{ face: AgentFace; version: number }>();
+  const [thinking, setThinking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
 
@@ -43,16 +46,20 @@ export default function SetupAgent({ step, done, later }: SetupStepProps) {
       <h2>{agent.name}</h2>
       <p className="setup-note">{t("copilot.setup.agent.character", { persona: t(`copilot.persona.${agent.persona}`) })}</p>
       <div className="cp-setup-appearance">
-        <AgentFaceView face={face} seed={agent.id} size={96} label={agent.label} still={agent.state === "suspended"}/>
+        <AgentFaceView face={face} seed={agent.id} size={96} state={thinking ? "thinking" : "idle"} label={agent.label} still={agent.state === "suspended"}/>
         <FaceControls face={face} first={agent.firstFace} onChange={face => setDraft({ face, version: draft?.version ?? agent.version })} disabled={saving || agent.state === "suspended"}/>
       </div>
+      {!step.waitingFor.length && agent.state === "active" && <SetupModelConsent identity>{scope =>
+        <FirstIdentityConversation key={scope} onThinking={setThinking} onSaving={setSaving} onSkip={() => keep(false)}
+          onSaved={(previous, version) => setDraft(current => current?.version === previous ? { ...current, version } : current)}/>
+      }</SetupModelConsent>}
     </>}
     {!agent && !error && <p role="status">{t("copilot.loading")}</p>}
     {step.waitingFor.length > 0 && <p className="setup-note">{t("copilot.setup.agent.waiting")}</p>}
     {(error || failure) && <p className="setup-error" role="alert">{error || failure}</p>}
     <div className="setup-actions">
       {later && <button type="button" onClick={later} disabled={saving}>{t("workspace.setup.later")}</button>}
-      {changed && <button type="button" onClick={() => void keep(false)} disabled={saving}>{t("copilot.setup.agent.skipChanges")}</button>}
+      <button type="button" onClick={() => void keep(false)} disabled={saving}>{t(changed ? "copilot.setup.agent.skipChanges" : "copilot.setup.intro.skip")}</button>
       <button type="button" className="primary" onClick={() => void keep(true)} disabled={!agent || saving}>{t("copilot.setup.agent.keep")}</button>
     </div>
   </section>;

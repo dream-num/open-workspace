@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect as secureConnect } from "node:tls";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -92,10 +93,16 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
       }
     }
     await start();
-    const port = await unusedPort();
+    const port = await unusedPort(), oauthPort = await unusedPort();
+    const cert = join(directory, "imap.crt"), keyFile = join(directory, "imap.key"), openssl = join(directory, "imap.cnf");
+    await writeFile(openssl, "[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=localhost\n[ext]\nsubjectAltName=DNS:localhost\nbasicConstraints=critical,CA:TRUE\n");
+    await execute("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-config", openssl, "-keyout", keyFile, "-out", cert]);
+    const pinned = await readFile(cert, "utf8");
     await jmap("admin", [
+      ["x:Certificate/set", { create: { test: { certificate: { "@type": "File", filePath: cert },
+        privateKey: { "@type": "File", filePath: keyFile } } } }, "tls"],
       ["x:Imap/set", { update: { singleton: { allowPlainTextAuth: true } } }, "config"],
-      ["x:NetworkListener/set", { create: { source: { name: "migration-source", protocol: "imap", bind: { [`127.0.0.1:${port}`]: true }, useTls: false } } }, "listener"],
+      ["x:NetworkListener/set", { create: { source: { name: "migration-source", protocol: "imap", bind: { [`127.0.0.1:${port}`]: true }, useTls: false }, oauth: { name: "migration-oauth", protocol: "imap", bind: { [`127.0.0.1:${oauthPort}`]: true }, useTls: true, implicitTls: true } } }, "listener"],
     ]);
     await stop(); await start();
     async function session(login: string) {
@@ -302,6 +309,47 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
     const afterRetry = await snapshot(bob, targetId);
     assert.ok(afterRetry.some(row => row.hash === hash(message("quota-failure"))));
     assert.ok(!afterRetry.some(row => row.hash === hash(message("after-quota"))));
+    await t.test("the source authorizes the native copy with its own mail-only OAuth token", async () => {
+      // The source's own OAuth server issues this token for the disposable Alice account, with mail scope only.
+      const client = "migration-test";
+      await jmap("admin", [["x:OAuthClient/set", { create: { test: { clientId: client, description: "IMAP migration qualification",
+        scopes: { mail: true }, grantTypes: { deviceCode: true } } } }, "client"]]);
+      const device = await fetch(base + "/auth/device", { method: "POST", body: new URLSearchParams({ client_id: client, scope: "urn:ietf:params:oauth:scope:mail" }) });
+      const request = await device.json();
+      assert.equal(device.status, 200, request.error);
+      const consent = await fetch(base + "/api/auth", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "authDevice", accountName: alice, accountSecret: connection.passwords.alice, code: request.user_code, consent: true }) });
+      assert.equal(consent.status, 200);
+      const exchanged = await fetch(base + "/auth/token", { method: "POST", body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: client, device_code: request.device_code }) });
+      const tokenResult = await exchanged.json();
+      assert.equal(exchanged.status, 200, tokenResult.error);
+      assert.ok(typeof tokenResult.access_token === "string");
+      // Test-only local transport. Stalwart offers SASL OAuth only over TLS. The bridge validates its dedicated
+      // ephemeral certificate and forwards the real authentication and mail bytes without touching the Mac trust store.
+      const handshake = secureConnect({ host: "127.0.0.1", port: oauthPort, servername: "localhost", ca: pinned });
+      try { await once(handshake, "secureConnect"); }
+      finally { handshake.destroy(); }
+      const bridge = createServer(socket => {
+        const secure = secureConnect({ host: "127.0.0.1", port: oauthPort, servername: "localhost", ca: pinned });
+        secure.on("error", () => socket.destroy());
+        socket.on("error", () => secure.destroy());
+        secure.on("close", () => socket.destroy());
+        socket.on("close", () => secure.destroy());
+        socket.pipe(secure).pipe(socket);
+      });
+      bridge.listen(0, "127.0.0.1");
+      await once(bridge, "listening");
+      try {
+        const local = bridge.address();
+        assert.ok(local && typeof local === "object");
+        await seed("oauth-batch", [first], true);
+        const oauthDirectory = await mkdtemp(join(directory, "oauth-job-"));
+        const oauth = await copyMailbox({ ...verified, archive: join(oauthDirectory, "archive.sqlite"), source: { server: { ...options.source.server, port: local.port }, user: alice, token: tokenResult.access_token } });
+        assert.equal(oauth.progress!.failures.length, 0);
+        assert.ok((await snapshot(bob, targetId)).some(row => row.hash === hash(message("oauth-batch"))));
+      } finally { await new Promise<void>(resolve => bridge.close(() => resolve())); }
+    });
     for (const engine of ["sqlite", "postgres"] as const) {
       await t.test(engine + ": the public HTTP and MCP task copies into real Stalwart and erases only its private archive", {
         skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,

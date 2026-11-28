@@ -216,17 +216,24 @@ The dialog uses the shell's own dialog, buttons and table styles (`platform/clie
 
 ## Native editor language downloads
 
-The production Sheets mount was opened at 1440 × 900 in a fresh installed Chrome context for each row. The table counts the exact locale entry files identified by Vite’s production manifest and their HTTP response body sizes before browser decompression. Decoded body sizes include the same thirteen files after browser decompression. Common editor JavaScript and shared assets are outside these figures.
+At 1440 × 900, a fresh installed Chrome context opened each row through the production Sheets mount. The private build includes Sheets and Docs. The table counts dedicated locale entry files identified in that build’s Vite manifest and their HTTP response body sizes before and after browser decompression. Shared JavaScript chunks and other assets are outside these figures. Each sheet opened its cell menu and displayed its native Copy command.
 
-| Editor language requested | Native SDK language | Locale bytes before opening | Selected pack files | Selected pack bytes | Decoded bytes | Other locale bytes |
+| Requested | Native SDK language | Locale bytes before opening | Selected locale files | Selected response bytes | Decoded bytes | Other locale bytes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| English | English | 0 | 13 | 131,683 | 667,909 | 0 |
-| Simplified Chinese | Simplified Chinese | 0 | 13 | 144,353 | 613,067 | 0 |
-| Japanese | Japanese | 0 | 13 | 148,700 | 750,847 | 0 |
-| Traditional Chinese | Traditional Chinese | 0 | 13 | 138,650 | 581,555 | 0 |
-| Korean | Korean | 0 | 13 | 148,782 | 732,419 | 0 |
-| French | French | 0 | 13 | 169,504 | 899,641 | 0 |
-| Spanish | Spanish | 0 | 13 | 135,790 | 721,035 | 0 |
-| German | English fallback | 0 | 13 | 131,683 | 667,909 | 0 |
+| English | English | 0 | 17 | 80,230 | 426,213 | 0 |
+| Simplified Chinese | Simplified Chinese | 0 | 18 | 88,569 | 389,057 | 0 |
+| Japanese | Japanese | 0 | 18 | 94,847 | 493,896 | 0 |
+| Traditional Chinese | Traditional Chinese | 0 | 18 | 90,111 | 386,799 | 0 |
+| Korean | Korean | 0 | 18 | 88,782 | 454,029 | 0 |
+| French | French | 0 | 18 | 112,627 | 620,295 | 0 |
+| Spanish | Spanish | 0 | 18 | 88,741 | 467,590 | 0 |
+| German | German | 0 | 18 | 117,154 | 615,032 | 0 |
+| Brazilian Portuguese | Brazilian Portuguese | 0 | 18 | 106,770 | 573,705 | 0 |
+| Arabic | Arabic | 0 | 18 | 118,241 | 727,473 | 0 |
+| Italian | English fallback | 0 | 17 | 80,230 | 426,213 | 0 |
 
-Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles the real Sheets product, opens the mounted worksheet, right-clicks a cell and checks the visible Copy command in its native menu, reads its native toolbar dictionary and checks every dedicated language file the browser requested. This measures the native Office mount independently of the [workspace language inventory and release gate](../parity/release-languages.md).
+The Arabic Copy control had computed direction RTL and a width of 59.33 px. The first glyph began at x=252.20 and the last at x=239.53. The entire menu control lay within the viewport, from x=217.67 to 277.00. The supported SDK language and the content direction of an individual spreadsheet remain separate settings.
+
+The same build mounted a German, Brazilian Portuguese and Arabic document in three new contexts. Each loaded the selected native toolbar and exactly one off-language file, the English structured-field dictionary. The toolbar returned each package’s localized Bold label. The structured-field control returned Content Control in all three.
+
+Run `node --disable-warning=ExperimentalWarning tests/verification/office-locales/qualify.mts` on Node 24 with installed Chrome. The script compiles only the real Sheets and Docs entries. The application translation and release evidence is recorded in the [workspace language inventory](../parity/release-languages.md).

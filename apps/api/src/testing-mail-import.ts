@@ -8,7 +8,9 @@ import { setTimeout as wait } from "node:timers/promises";
 import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
 import { sealedSecrets } from "@open-workspace/server-core/config/secrets";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
+import { installed } from "./modules.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 function latch() {
   let resolve!: () => void;
@@ -20,6 +22,7 @@ function latch() {
 export async function qualifyMigration(t: TestContext, options: {
   engine: "sqlite" | "postgres"; directory: string; workerUrl: string; token: string; port: number; base: string; source: string; target: string;
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
+  personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(): Promise<void>;
 }) {
   const { engine, source, target } = options;
@@ -49,23 +52,37 @@ export async function qualifyMigration(t: TestContext, options: {
   t.after(() => { relay.closeAllConnections(); return new Promise<void>(resolve => relay.close(() => resolve())); });
   const socket = relay.address();
   assert.ok(socket && typeof socket === "object");
-  const { capability, mcp, database, person, organization, server, call, app } = await accountsServer(t, {
-    WORKSPACE_MODULES: "organization,admin,mail,notifications",
+  let commitGate: { arrived: ReturnType<typeof latch>; release: ReturnType<typeof latch> } | undefined;
+  const { capability, mcp, database, person, organization, server, call, app, confirm } = await accountsServer(t, {
+    WORKSPACE_MODULES: "organization,authorization,admin,mail,notifications",
     ...(options.webRoot && { WORKSPACE_WEB_ROOT: options.webRoot, WORKSPACE_URL: "http://127.0.0.1:" + options.webPort }), WORKSPACE_WORKER: "embedded", WORKSPACE_SECRET_KEY: key.toString("base64"),
     WORKSPACE_MAIL_STALWART_MODE: "test", WORKSPACE_MAIL_STALWART_URL: options.base, WORKSPACE_MAIL_STALWART_SECRET: options.serverSecret,
     WORKSPACE_MAIL_IMPORT_URL: "http://127.0.0.1:" + socket.port, WORKSPACE_MAIL_IMPORT_SECRET: token,
     ...(pg && { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() }),
-  }).finally(() => { if (pg) t.after(() => pg.stop()); });
+  }, installed.map(module => module.manifest.id !== "mail" ? module : { ...module, start(context, services) {
+    const mail = services.get(MAIL_REPOSITORY);
+    const atomically = mail.atomically.bind(mail);
+    t.mock.method(mail, "atomically", async (work: Parameters<typeof atomically>[0]) => {
+      const gate = commitGate;
+      if (gate) {
+        commitGate = undefined;
+        gate.arrived.resolve();
+        await gate.release.promise;
+      }
+      return atomically(work);
+    });
+    return module.start(context, services);
+  } })).finally(() => { if (pg) t.after(() => pg.stop()); });
   const admin = await person("hedy", "owner", "default", 180_000), member = await person("ada", "member");
   await organization("other", "Other");
   const other = await person("other-owner", "owner", "other");
-  async function ok<T>(id: string, input: object, who = admin) {
+  async function ok<T>(id: string, input: object, who: Headers = admin) {
     const response = await capability(id, input, who);
     assert.equal(response.status, 200, id + ": " + JSON.stringify(response.body));
     return response.body as T;
   }
   async function tool(name: string, input: object, who: Headers = admin) {
-    return (await mcp("tools/call", { name, arguments: input }, who)).body.result as { isError?: boolean; content: { text: string }[] };
+    return (await mcp("tools/call", { name, arguments: input }, who)).body.result as { isError?: boolean; content: { text: string }[]; structuredContent?: unknown };
   }
   await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 });
   await ok("admin.setting.change", { key: "mail.imap.servers", value: ["127.0.0.1"], expectedVersion: 0 });
@@ -177,6 +194,7 @@ export async function qualifyMigration(t: TestContext, options: {
   assert.equal((await terminalOne()).state, "ended");
   await assert.rejects(stat(secretFile), { code: "ENOENT" });
   await options.checkTarget();
+  const origin = options.webRoot ? await server.app.listen({ port: options.webPort, host: "127.0.0.1" }) : undefined;
   await t.test("MAIL-107: a member imports into their assigned mailbox only while policy permits, and can erase it afterwards", async () => {
     const recipient = await person("grace", "member", "default", 180_000);
     await ok("mail.admin.binding.set", { user: "grace", address: target, bound: true });
@@ -184,7 +202,9 @@ export async function qualifyMigration(t: TestContext, options: {
     const list = (who: Headers) => ok<{ canStart: boolean; imports: MailImportView[] }>("mail.import.personal.list", { target }, who);
     assert.deepEqual(await list(recipient), { canStart: false, imports: [] });
     assert.equal((await capability("mail.import.personal.create", input, recipient)).status, 403);
-    await ok("admin.setting.change", { key: "mail.import.personal", value: true, expectedVersion: 0 });
+    let policyRevision = 0;
+    const allowImport = (value: boolean) => ok("admin.setting.change", { key: "mail.import.personal", value, expectedVersion: policyRevision++ });
+    await allowImport(true);
     assert.equal((await capability("mail.import.personal.create", input, member)).status, 403);
     assert.equal((await capability("mail.import.personal.create", { ...input, sourceOwner: "ada" }, recipient)).status, 400);
     assert.equal((await list(recipient)).canStart, true);
@@ -211,13 +231,40 @@ export async function qualifyMigration(t: TestContext, options: {
     assert.ok(waiting?.personal && !waiting.sourceVersion);
     assert.ok(!(await readdir(directory + "/" + waiting.archive)).some(name => name.endsWith(".sealed")));
     await ok("mail.admin.binding.set", { user: "grace", address: target, bound: true });
+    // Change organization policy after native staging and the last preflight, while waiting to enter Mail's transaction.
+    const promotion = { arrived: latch(), release: latch() };
+    commitGate = promotion;
+    const promoting = call("POST", mailPersonalImportPrivateSourceRoute, privateInput, recipient);
+    try {
+      await Promise.race([promotion.arrived.promise, promoting.then(response => { throw new Error("Missing credential commit: " + response.status); })]);
+      await allowImport(false);
+    } finally { promotion.release.resolve(); }
+    assert.equal((await promoting).status, 409);
+    assert.equal((await database.mail.importRecord("default", newId))?.sourceVersion, undefined);
+    assert.ok(!(await readdir(directory + "/" + waiting.archive)).some(name => name.endsWith(".sealed")));
+    await allowImport(true);
     const connected = await call("POST", mailPersonalImportPrivateSourceRoute, privateInput, recipient);
     assert.equal(connected.status, 200, JSON.stringify(connected.body));
     await options.beforePersonal();
     const run = { id: newId, target, revision: connected.body.revision };
     assert.equal((await capability("mail.import.personal.run", run, member)).status, 404);
     assert.equal((await capability("mail.import.personal.run", { ...run, target: source }, recipient)).status, 404);
-    const queued = await tool("mail_import_personal_run", run, recipient);
+    const enqueue = { arrived: latch(), release: latch() };
+    commitGate = enqueue;
+    const running = capability("mail.import.personal.run", run, recipient);
+    try {
+      await Promise.race([enqueue.arrived.promise, running.then(response => { throw new Error("Missing task commit: " + response.status); })]);
+      await database.organization.putMember("default", "grace", "member", "suspended", "test", Date.now());
+    } finally { enqueue.release.resolve(); }
+    assert.equal((await running).status, 404);
+    assert.equal((await database.mail.importRecord("default", newId))?.task, undefined);
+    await database.organization.putMember("default", "grace", "member", "active", "test", Date.now());
+    const mailboxGrant = (address: string) => ({ ...kindGrant("mail.mailbox", "edit"), resource: { kind: "mail.mailbox", id: address } });
+    const unrelated = await app("Other mailbox automation", recipient, { items: [mailboxGrant(source)] });
+    assert.equal((await capability("mail.import.personal.run", run, unrelated.headers)).status, 403);
+    const programRun = await app("Selected mailbox automation", recipient, { items: [mailboxGrant(target)] });
+    let queued = await tool("mail_import_personal_run", run, programRun.headers);
+    if (queued.isError && await confirm(queued.structuredContent, recipient)) queued = await tool("mail_import_personal_run", run, programRun.headers);
     assert.ok(!queued.isError, queued.content[0]?.text);
     async function settled() {
       const deadline = Date.now() + 35_000;
@@ -229,19 +276,19 @@ export async function qualifyMigration(t: TestContext, options: {
       }
     }
     const done = await settled();
-    assert.equal(done.state, "complete", JSON.stringify(done));
+    assert.equal(done.state, "complete", JSON.stringify({ done, error: done.task && (await database.work.tasks.get(done.task))?.error }));
     assert.ok(done.folders.some(row => row.copied > 0));
     await options.checkPersonal();
-    await ok("admin.setting.change", { key: "mail.import.personal", value: false, expectedVersion: 1 });
+    await allowImport(false);
     assert.equal((await list(recipient)).canStart, false);
     assert.equal((await capability("mail.import.personal.run", { ...run, revision: done.revision }, recipient)).status, 403);
     await ok("mail.import.personal.end", { ...run, revision: done.revision }, recipient);
     assert.equal((await settled()).state, "ended");
     await assert.rejects(stat(directory + "/" + waiting.archive), { code: "ENOENT" });
     await options.checkPersonal();
+    if (options.personalBrowser && origin) await options.personalBrowser({ origin, cookie: recipient.cookie, allowImport });
   });
-  if (options.browser) {
-    const origin = await server.app.listen({ port: options.webPort, host: "127.0.0.1" });
+  if (options.browser && origin) {
     await options.browser({ origin, cookie: admin.cookie });
     await options.checkTarget();
   }

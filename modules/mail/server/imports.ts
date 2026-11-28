@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { importAddressPattern, importOwnerPattern, type MailImportView, type ImportSourceServer, type PersonalMailImport, type PrivateImportLogin } from "@open-workspace/core/mail-import";
 import { administers } from "@open-workspace/core/organization";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import type { MailImportWorker } from "./import-worker.ts";
@@ -26,7 +27,7 @@ function view({ id, source, target, sourceServer, revision, state, task, reason,
   return { id, source, target, ...(sourceServer && { privateSource: true as const }), revision, state, ...(task && { task }), ...(pending && { pending }), ...(reason && { reason }), folders, failures };
 }
 
-export function mailImports(repository: MailRepository, worker: MailImportWorker, tasks?: Tasks, events?: Events, notifications?: Notifications, isMember?: (workspace: string, user: string) => Promise<boolean>,
+export function mailImports(repository: MailRepository, worker: MailImportWorker, tasks?: Tasks, events?: Events, notifications?: Notifications, memberships?: Memberships,
   personalImports?: (workspace: string) => Promise<boolean>) {
   notifications?.catalog("mail", {
     "en-US": { "mail.import.notify.started": "{actor} started copying your mailbox.", "mail.import.notify.ended": "{actor} ended your mailbox migration." },
@@ -50,8 +51,15 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     const bindings = await store.bindings(workspace, user);
     return bindings.some(row => row.address === target && row.provider === "stalwart" && row.state === "active" && (!row.kind || row.kind === "personal"));
   }
-  async function mayCopy(workspace: string, owner: string, target: string) {
-    return Boolean(await personalImports?.(workspace) && await isMember?.(workspace, owner) && await boundTo(repository, workspace, owner, target));
+  async function isMember(workspace: string, user: string) {
+    return (await memberships?.of(user))?.some(entry => entry.id === workspace) ?? false;
+  }
+  async function mayCopy(workspace: string, owner: string, target: string, transaction?: MailRepository) {
+    if (!await personalImports?.(workspace)) return false;
+    const member = transaction
+      ? await memberships?.withTransactionReads?.(() => isMember(workspace, owner))
+      : await isMember(workspace, owner);
+    return Boolean(member && await boundTo(transaction ?? repository, workspace, owner, target));
   }
   async function requireTarget(item: MailImportRecord) {
     if (!await mayCopy(item.workspace, item.sourceOwner, item.target)) throw new WorkspaceError("forbidden", "Personal import is unavailable for this mailbox.");
@@ -135,7 +143,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
       throw new WorkspaceError("invalid_input", "Supply two complete mailbox addresses and a valid source owner.");
     }
     const sourceServer = input.sourceServer && { ...input.sourceServer, host: input.sourceServer.host.trim().toLowerCase() };
-    if (sourceServer && !await isMember?.(context.workspace, input.sourceOwner)) {
+    if (sourceServer && !await isMember(context.workspace, input.sourceOwner)) {
       throw new WorkspaceError("not_found", "Select a current member whose source address is being migrated.");
     }
     const item: MailImportRecord = { id: input.id, workspace: context.workspace, sourceOwner: input.sourceOwner, source, target,
@@ -144,9 +152,8 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     const previous = await repository.importRecord(context.workspace, input.id);
     if (!previous) {
       await worker.check(item, context);
-      if (personal) await requireTarget(item);
       const added = await repository.atomically(async (store) => {
-        if (personal && !await boundTo(store, item.workspace, item.sourceOwner, item.target)) throw missing();
+        if (personal && !await mayCopy(item.workspace, item.sourceOwner, item.target, store)) throw missing();
         if (!await store.putImport(item, null)) return false;
         await announce(context, item);
         return true;
@@ -177,15 +184,16 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     const version = randomUUID();
     await worker.privateLogin(item, context, input, version);
     const next = { ...item, sourceVersion: version, revision: item.revision + 1, state: "ready" as const, reason: undefined };
-    const selected = (!personal || await mayCopy(item.workspace, item.sourceOwner, item.target)) && await repository.atomically(async store => {
-      if (personal && !await boundTo(store, item.workspace, item.sourceOwner, item.target)) return false;
-      if (!await store.putImport(next, item.revision)) return false;
-      await announce(context, next);
-      return true;
-    });
-    if (!selected) {
-      await worker.discardSource(item, version);
-      throw conflict();
+    try {
+      await repository.atomically(async store => {
+        if (personal && !await mayCopy(item.workspace, item.sourceOwner, item.target, store)) throw conflict();
+        if (!await store.putImport(next, item.revision)) throw conflict();
+        await announce(context, next);
+      });
+    } catch (failure) {
+      // A lost acknowledgement may have committed the selection. Never discard the selected generation.
+      if ((await record(item.workspace, item.id)).sourceVersion !== version) await worker.discardSource(item, version);
+      throw failure;
     }
     if (item.sourceVersion) await worker.discardSource(item, item.sourceVersion);
     return view(next);
@@ -204,7 +212,7 @@ export function mailImports(repository: MailRepository, worker: MailImportWorker
     const next = { ...current, pending: action, state: action === "run" || action === "retry" ? "running" as const : current.state, reason: undefined,
       revision: revision + 1, task: randomUUID() };
     await repository.atomically(async (store) => {
-      if (copying && !await boundTo(store, stored.workspace, stored.sourceOwner, stored.target)) throw missing();
+      if (copying && !await mayCopy(stored.workspace, stored.sourceOwner, stored.target, store)) throw missing();
       if (!await store.putImport(next, revision)) throw conflict();
       await tasks.enqueue("mail.import.process", { id, revision: next.revision }, context, { id: next.task, priority: "interactive" });
       await announce(context, next);

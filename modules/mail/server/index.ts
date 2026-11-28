@@ -81,7 +81,7 @@ export const mail: ServerModule = {
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
     const imports = mailImports(repository, importWorker(settings, accounts.credentials, accounts.allowed), services.find(TASKS), events, services.find(NOTIFICATIONS),
-      memberships && (async (workspace, user) => (await memberships.of(user)).some(entry => entry.id === workspace)), settings.personalImports);
+      memberships, settings.personalImports);
     // Secrets are entered directly in a human session. A generic capability may pass its input to an approval or automation.
     for (const path of [mailImportPrivateSourceRoute, mailPersonalImportPrivateSourceRoute]) {
       context.app.post<{ Body: PrivateImportLogin }>(path, {

@@ -67,6 +67,13 @@ test("the optional recorder installs offline and answers the workspace outside i
   const config = readConfig(env);
   await enrollLocalRecorder(config, directory, port);
   const launch = async () => startLocalRecorder({ data, version: manifest.version, env, membership: await localRecorderMembership(config, directory), heartbeatMs: 50 });
+  const other = createServer().listen(port, "127.0.0.1");
+  await once(other, "listening");
+  try {
+    await assert.rejects(launch(), /exited before opening its port/);
+    assert.equal(other.listening, true);
+    assert.equal(env.WORKSPACE_RECORDING_URL, undefined);
+  } finally { await new Promise(resolve => other.close(resolve)); }
   const first = await launch();
   const client = recorderClient({ url: env.WORKSPACE_RECORDING_URL, secret: env.WORKSPACE_RECORDING_SECRET, timeoutMs: 5000 });
   const session = { recordingId: "supervised", workspace: "test", operationId: "installed", mode: "audio" };

@@ -22,7 +22,9 @@ import { createTimeService } from "@open-workspace/intl/time";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { SETUP } from "@open-workspace/server-core/setup";
 import { SKILLS } from "@open-workspace/server-core/skills";
+import { agentStep, finishAgentSetup } from "./setup.ts";
 import { agentCapabilities, agentEvents } from "./agent-capabilities.ts";
 import { copilotCapabilities } from "./capabilities.ts";
 import { createPolicy, policySettings } from "./policy.ts";
@@ -115,8 +117,8 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
-    configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [AUDIT_LOG, EVENTS, DOCUMENTS, AUTHORIZATION, MEMBERSHIPS, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP], provides: [COPILOT_RUNS, AGENT_RUNS, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED],
+    setup: [agentStep], configuration: settings, events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions],
     models: [{
       id: CHAT_USE, kind: "chat", needs: ["tools"], priority: "interactive", label: "Copilot conversations", sends: ["typed", "documents", "messages"],
       description: "Answers a person in Copilot's panel and acts for them through the workspace's capabilities, as their assistant.",
@@ -325,7 +327,7 @@ export const copilot: ServerModule = {
     });
 
     return {
-      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
+      capabilities: [...copilotCapabilities({ runs, contexts, profiles, models, readAloud: createReadAloud({ runs, models, configuration }) }), ...agentCapabilities({ agents, policy }), finishAgentSetup(() => services.find(SETUP)), ...workCapabilities(work, agents), ...flows.capabilities, ...skillCapabilityList(skills, models, CHAT_USE)],
       status: () => ({ provider: "pi", supports: runs.supports() }),
       close: () => { if (sweeping) clearInterval(sweeping); runs.close(); },
     };

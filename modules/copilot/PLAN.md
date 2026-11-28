@@ -165,6 +165,12 @@ Needs: G3, G4, C1. Requirements: GLB-051, GLB-052.
 
 Left for G10: the support matrix's line for Copilot's languages of time, and more languages than English and Chinese.
 
+## FR2: Meeting the administrator's agent
+
+- [x] Show the current identity and face in the set-up when Copilot is installed. Keep it through the checklist capability or leave the step for later. Exercise both database adapters, HTTP, MCP, the CLI and the browser.
+- [ ] Hold the three-exchange introduction, offer the face controls, proactive mode, skills and the organization's limits.
+- [ ] Offer the optional set-up conversation with Admin's settings and a confirmation for each proposed change (SUT-07).
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

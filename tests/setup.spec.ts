@@ -106,6 +106,16 @@ test("SUT-01, SUT-03, SUT-04, SUT-06: the link opens the steps of what was insta
     // Speech is left for later; the features are confirmed as proposed.
     await expect(page.getByRole("heading", { name: "A model for speech" })).toBeVisible();
     await page.getByRole("button", { name: "Later" }).click();
+    await expect(page.getByRole("heading", { name: "Meet your Workspace Agent" })).toBeVisible();
+    const face = page.getByRole("img", { name: /Ada.*agent/ });
+    await expect(face).toBeVisible();
+    await expect(face).toHaveAttribute("data-state", "idle");
+    const bounds = await face.boundingBox();
+    expect(bounds?.width).toBe(96);
+    expect(bounds?.height).toBe(96);
+    await expect(page.getByText(/^Character:/)).toBeVisible();
+    await test.info().attach("first-run-agent", { body: await page.locator(".setup-frame").screenshot(), contentType: "image/png" });
+    await page.getByRole("button", { name: "Keep this identity and continue" }).click();
     await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Copilot", exact: true })).toBeChecked();
     await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();

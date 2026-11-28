@@ -1,5 +1,10 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.setup.agent.title": "认识你的工作区智能体",
+  "copilot.setup.agent.description": "认识你的专属智能体，并决定是否保留当前身份。你可以稍后回到这一步。",
+  "copilot.setup.agent.character": "性格：{persona}",
+  "copilot.setup.agent.waiting": "选择主模型后，即可与你的智能体交谈。",
+  "copilot.setup.agent.keep": "保留此身份并继续",
   "copilot.app.copilot.name": "智能助手",
   "copilot.app.copilot.panel": "询问智能助手",
   "copilot.panelTitle": "智能助手",

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { serverStatus } from "@open-workspace/client-core/server";
-import { errorText } from "@open-workspace/client-core/shell";
+import { download, errorText } from "@open-workspace/client-core/shell";
 import type { RecordingView, Transcript } from "@open-workspace/core/call-artifacts";
 
 import { RecordingMinutes, RecordingTime } from "./RecordingMinutes";
@@ -33,6 +33,15 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) setPending(false); }
   }
+  async function exportSubtitles() {
+    if (!result?.you?.export) return;
+    setPending(true); setProblem(undefined);
+    try {
+      const file = await callCapability<{ webvtt: string }>("transcription.transcript.export", { transcript: result.id, expectedRevision: result.revision });
+      if (mounted.current) download(new Blob([file.webvtt], { type: "text/vtt;charset=utf-8" }), "meeting-transcript.vtt");
+    } catch (error) { if (mounted.current) setProblem(errorText(error)); }
+    finally { if (mounted.current) setPending(false); }
+  }
   if (!installed || !loaded || (!id && !["owner", "manager", "editor"].includes(recording.you.role ?? ""))) return null;
   return <><section aria-label={t("meet.transcript.title")} className="mr-transcript">
     <h2>{t("meet.transcript.title")}</h2>
@@ -49,6 +58,7 @@ export function RecordingTranscript({ recording, play }: { recording: RecordingV
           <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
           <p lang={segment.language}>{segment.text}</p>
         </li>)}</ol>}
+      {result.you?.export && <button type="button" disabled={pending} onClick={() => void exportSubtitles()}>{t("meet.transcript.download")}</button>}
       {result.state === "ready" && !result.segments.length && <p>{t("meet.transcript.silence")}</p>}
     </>}
   </section>

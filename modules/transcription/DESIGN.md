@@ -8,4 +8,6 @@ The worker uses the organization's selected `transcription.speech` model. The pr
 
 A microphone must be complete and continuous, and its Ogg/Opus object must match its recorded digest and byte length. The first valid packet anchors the returned provider times; the endpoint is a microphone, without asserting a person's identity. Silent audio may have zero segments. If there is speech with no usable segment timestamps, no invented timestamps are saved. This implementation supports one microphone object up to 25 MB per request, the hosted endpoint's [speech input limit](https://developers.openai.com/api/docs/guides/speech-to-text).
 
+The `transcription.transcript.export` query takes the transcript ID and expected revision. It checks export permission on the transcript and current read access to its recording, then renders the ready revision as [WebVTT](https://www.w3.org/TR/webvtt1/). Every cue carries its escaped segment ID, original millisecond interval, microphone label and literal speech. An overlap stays on both tracks and silence yields only the WebVTT header. Export does not call a model or retain a task result.
+
 The product contracts are in [Calls, Meet and meeting records](../../docs/requirements-rtc-meet.md).

@@ -181,6 +181,7 @@ export default {
   "meet.minutes.kind.decision": "Decision",
   "meet.minutes.kind.disagreement": "Disagreement",
   "meet.minutes.kind.action": "Proposed action",
+  "meet.transcript.download": "Download subtitles (.vtt)",
   "meet.transcript.title": "Transcript",
   "meet.transcript.destination": "Your organization’s speech model will process this recording’s microphones.",
   "meet.transcript.generate": "Generate transcript",

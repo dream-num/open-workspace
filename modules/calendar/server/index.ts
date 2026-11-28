@@ -24,6 +24,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TIME } from "@open-workspace/server-core/time";
 import { calendarAccess } from "./access.ts";
 import { appointmentCapabilities, scheduleChanged } from "./booking-schedules.ts";
+import { visitorBookingCapabilities } from "./visitor-booking.ts";
 import { publicBookings, publicBookingRoutes } from "./public-booking.ts";
 import { originEvents } from "./attachments.ts";
 import { calendarEvents } from "./definitions.ts";
@@ -364,8 +365,9 @@ export const calendar: ServerModule = {
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf);
     // What else makes people busy, such as a to-do's planned block, is asked of the module that keeps it (CAL-023).
     const busySources: BusySource[] = [];
-    publicBookingRoutes(context, publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
-      meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) }));
+    const publishedBookings = publicBookings({ repository, time, memberships, busySources, isOn: context.isOn, origin: context.config.url,
+      meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
+    publicBookingRoutes(context, publishedBookings);
     services.provide(BUSY_TIME, { register: (source) => { busySources.push(source); } });
     // A meeting's recording is attached to the events the meeting is held at, as Google Meet attaches it (R5).
     services.provide(CALL_EVENTS, originEvents({ repository, events: services.get(EVENTS), time, now: () => epochMilliseconds(time.now()) }));
@@ -380,6 +382,7 @@ export const calendar: ServerModule = {
     });
     return {
       capabilities: [
+        ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
         ...calendarCapabilities(repository, services.get(EVENTS), time),
         ...eventCapabilities({ repository, access, events: services.get(EVENTS), time, busySources, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),

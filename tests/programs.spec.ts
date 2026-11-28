@@ -101,7 +101,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_workingday_add", "calendar_workinghours_save",
     "calendar_calendar_list", "calendar_calendar_create", "calendar_calendar_update", "calendar_calendar_delete",
     // Organizers manage their own appointment schedules. Guests use the published booking page.
-    "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_update", "calendar_appointment_withdraw",
+    "calendar_appointment_available", "calendar_appointment_create", "calendar_appointment_get", "calendar_appointment_list", "calendar_appointment_publish", "calendar_appointment_reserve", "calendar_appointment_update", "calendar_appointment_withdraw",
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
     "calendar_event_respond",

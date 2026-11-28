@@ -1,8 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { platformSteps, setupCapabilities, type SetupStepDeclaration } from "@open-workspace/core/setup";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import { holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
+import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
 import type { ModelKind } from "@open-workspace/server-core/models";
@@ -22,13 +23,13 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository } from "./
 export const connectionStep: SetupStepDeclaration = {
   id: platformSteps.connection, order: 20, title: "A model that works",
   description: "Connect a model provider with its key or address; it is kept once a model answered through it. It can wait: without a model the workspace works without AI.",
-  capabilities: ["models.preset.list", "models.setup.connect", "models.setup.main"],
+  capabilities: ["models.preset.list", "models.setup.connect", "models.setup.main"], deployment: true,
   meanwhile: "Nothing speaks as an agent, and no AI feature can be turned on.",
 };
 export const speechStep: SetupStepDeclaration = {
   id: platformSteps.speech, order: 25, title: "A model for speech",
   description: "A model that turns speech into text, for voice input. The same connection may serve it. It can wait.",
-  capabilities: ["models.model.list", "models.setup.speech"], after: [platformSteps.connection], useKinds: ["transcription"],
+  capabilities: ["models.model.list", "models.setup.speech"], after: [platformSteps.connection], useKinds: ["transcription"], deployment: true,
   meanwhile: "Voice input is absent and says it waits for a model for speech.",
 };
 export const featuresStep: SetupStepDeclaration = {
@@ -95,9 +96,18 @@ export function setupCapabilitiesOf(options: {
     });
   }
 
-  return [
-    capability<{ preset: string; name?: string; address?: string; key?: string; language?: string }>(setupCapabilities.connect, async (input, context) => {
+  /**
+   * Where a connection made from this input sends its key, for the confirmation an app's call of it asks first
+   * (AGP-031), as models.connection.test binds its own: confirmed for an address and a key, it sends that key there.
+   */
+  const reachOf = (input: { preset: string; address?: string; key?: string }): ConfirmedAct => {
+    const address = input.address?.trim() || presetOf(input.preset)?.address;
+    const key = input.key?.trim();
+    return { shown: address ? { audience: address } : {}, bound: { preset: input.preset, address: address ?? null, key: key ? createHash("sha256").update(key).digest("hex") : null } };
+  };
+  const connect = capability<{ preset: string; name?: string; address?: string; key?: string; language?: string }>(setupCapabilities.connect, async (input, context) => {
       deploymentOnly(context);
+      holdToConfirmed(context, reachOf(input));
       const preset = presetOf(input.preset);
       if (!preset) throw new WorkspaceError("invalid_input", `There is no preset ${input.preset}. The presets are ${presets.map((entry) => entry.id).join(", ")}.`);
       const address = input.address?.trim() || undefined;
@@ -146,7 +156,9 @@ export function setupCapabilitiesOf(options: {
       calls.queue(connection);
       const offered = Object.fromEntries(Object.entries(proposal).filter(([, ref]) => ref !== undefined));
       return { connection: { id, name: connection.name, preset: preset.id, models: listed.length }, greeting, proposal: offered };
-    }),
+    });
+  return [
+    { ...connect, confirmation: async (input: unknown, context: ExecutionContext) => { deploymentOnly(context); return reachOf(input as { preset: string }); } },
 
     capability<{ main: ModelRef; fast?: ModelRef; vision?: ModelRef }>(setupCapabilities.main, async (input, context) => {
       deploymentOnly(context);

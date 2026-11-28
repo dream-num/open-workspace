@@ -333,6 +333,8 @@ jobs:
         if: matrix.shard == 2 && matrix.storage == 'local'
         env:
           WORKSPACE_RTC_MEDIA_URL: http://127.0.0.1:3030
+          # Keep the single worker’s TCP/UDP listener below the Linux ephemeral client-port range.
+          WORKSPACE_RTC_PORTS: "24110"
           WORKSPACE_TEST_EXPECT_MEDIA: ready
         run: |
           # The service and the workspace share a secret, and the workspace signs join grants with a key: both made here.

@@ -26,6 +26,8 @@ const EndSession = lazy(() => import("./EndSession"));
 // The pages a link opens (K7): making an account from an invitation, getting back in with a recovery link.
 const Join = lazy(() => import("./Join"));
 const Recover = lazy(() => import("./Join").then((module) => ({ default: module.Recover })));
+// The first set-up's pages (FR1), opened from the terminal's link and from Admin's list: a chunk of their own.
+const Setup = lazy(() => import("./setup/Setup"));
 const getRoute = () => window.location.hash.slice(1) || "/";
 /** The changes to files others make, which the lists and the open file follow. */
 const FILE_EVENTS = ["files.file.*"];
@@ -141,6 +143,9 @@ export function Workspace() {
   const tabTitle = mustSignIn ? `${t("workspace.signIn")} - Open Workspace` : outside ? `${t("workspace.noOrganization")} - Open Workspace` : `${subject ? `${subject} - ` : ""}Open ${appName(app ?? homeApp())}`;
   useEffect(() => { document.title = tabTitle; }, [tabTitle]);
 
+  if (/^\/setup(?:[/?]|$)/.test(route) && who !== undefined) {
+    return <Suspense fallback={<main className="message" role="status"/>}><Setup route={route} who={who}/></Suspense>;
+  }
   const link = linkRoute(route);
   if (link && who !== undefined && (mustSignIn || who?.principal)) {
     return <Suspense fallback={<main className="message" role="status"/>}>

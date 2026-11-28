@@ -1,5 +1,6 @@
 import type { AdministeredGroup } from "@open-workspace/core/group-administration";
 import type { ComponentType } from "react";
+import type { SetupStepView } from "@open-workspace/core/setup";
 
 /*
  * What modules add to the Admin console (ADM-02). The console is laid out as Google's: Home, then Directory, Devices,
@@ -31,7 +32,31 @@ export interface AdminPage {
   /** For routes with their own task bar. The title is a message id; backRoute is relative to this Admin page. */
   fullPage?: (route: string) => { title: string; backRoute: string } | undefined;
   Page: ComponentType<AdminPageProps>;
+  /**
+   * The steps of the first set-up this module draws (FR1), each by the server's step id: the set-up pages show the
+   * component for the step, and a step no page draws shows what it decides and the capabilities that do it.
+   */
+  setup?: SetupStepPage[];
 }
+
+/** What a set-up step's page is handed by the frame (platform/client-core/src/setup). */
+export interface SetupStepProps {
+  step: SetupStepView;
+  /** The step is done: the frame reads the list again and turns to the next step. */
+  done(): void;
+  /** "Later": the frame records it and turns to the next step. Absent for a required step. */
+  later?(): void;
+  /** Something answered for the first time, as a model does: the still page comes alive (SET-027). */
+  alive(): void;
+}
+export interface SetupStepPage {
+  /** `<module>.<name>`, as the module's server declares it. */
+  step: string;
+  Step: ComponentType<SetupStepProps>;
+}
+
+/** The set-up's step pages every installed module draws, by step id. */
+export const setupStepPages = () => new Map(installed.flatMap((page) => page.setup ?? []).map((entry) => [entry.step, entry.Step]));
 
 let installed: AdminPage[] = [];
 

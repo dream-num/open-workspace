@@ -60,6 +60,7 @@ An area's `AGENTS.md` says only what differs there. The one nearest to the file 
 | [`connectors/discord`](connectors/discord/README.md) | Discord as a chat platform: mentions and direct messages over the Gateway the workers keep open, replies through its REST API, the credentials an installation declares | BR6 |
 | [`connectors/teams`](connectors/teams/README.md) | Microsoft Teams as a chat platform: Bot Framework activities with their signed token, replies and private messages through the Bot Connector, the credentials an installation declares | BR4 |
 | [`connectors/google-chat`](connectors/google-chat/README.md) | Google Chat as a chat platform: interaction events Google signs, replies and private messages through the Chat API as the app, the credentials an installation declares | BR5 |
+| [`connectors/chat-webhooks`](connectors/chat-webhooks/README.md) | Each chat platform's incoming webhook: the addresses each platform gives, the post of a text, and the platform's answer read as a reason | BR2 |
 | [`apps/web`](apps/web/README.md) | The default client: one composition of client packages | W1, W10 |
 | [`apps/api`](apps/api/README.md) | The process that serves the HTTP API and the MCP endpoint | W1, W3, N2, N5 |
 | [`apps/collab`](apps/collab/README.md) | Document sessions, the order of changes, and their persistence | W8, N4 |

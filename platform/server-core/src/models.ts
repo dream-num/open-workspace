@@ -127,6 +127,8 @@ export interface ToolDefinition {
 }
 
 export interface GenerateInput {
+  /** Recheck the protected source after waiting for each selected provider, including fallbacks. */
+  authorize?(): Promise<void>;
   /** The use, as its module declared it: `minutes.summary`. */
   use: string;
   messages: Message[];

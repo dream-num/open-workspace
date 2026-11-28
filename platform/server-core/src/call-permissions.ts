@@ -1,4 +1,5 @@
 import type { AdmissionState, ArtifactAction, CallAction, CallPolicy, JoinGrantClaims, MediaObjectBinding, ParticipantRole } from "@open-workspace/core/call";
+import type { Transcript } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IdempotencyRepository } from "./idempotency.ts";
@@ -100,3 +101,9 @@ export interface RecordingSpeechSource {
   read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal): Promise<Uint8Array>;
 }
 export const RECORDING_SPEECH_SOURCE = token<RecordingSpeechSource>("recording.speech-source", "authorized recorded microphones for speech recognition");
+
+/** The current private transcript, as its ordinary reader can open it, including the underlying recording check. */
+export interface MeetingTranscriptSource {
+  read(context: ExecutionContext, transcript: string): Promise<Transcript>;
+}
+export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcription.source", "readable transcript with original recording timestamps");

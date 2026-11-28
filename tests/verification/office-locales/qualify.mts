@@ -17,19 +17,22 @@ try {
   const manifest = JSON.parse(await readFile(join(out, ".vite/manifest.json"), "utf8")) as Record<string, { file: string }>;
   const chunks = new Map<string, Set<string>>();
   for (const [key, value] of Object.entries(manifest)) {
-    const tag = /\/locales?\/(en-US|zh-CN|ja-JP)(?:\.(?:js|mjs))?$/.exec(key)?.[1];
+    const tag = /\/locales?\/([a-z]{2}-[A-Z]{2})(?:\.(?:js|mjs))?$/.exec(key)?.[1];
     if (!tag) continue;
     const files = chunks.get(tag) ?? new Set<string>();
     files.add("/" + value.file);
     chunks.set(tag, files);
   }
-  for (const tag of ["en-US", "zh-CN", "ja-JP"]) assert.ok(chunks.get(tag)?.size, "No dedicated " + tag + " package chunks in the production manifest");
+  for (const tag of ["en-US", "zh-CN", "ja-JP", "zh-TW", "ko-KR", "fr-FR", "es-ES"]) assert.ok(chunks.get(tag)?.size, "No dedicated " + tag + " package chunks in the production manifest");
   server = await preview({ root, configFile: false, logLevel: "silent", build: { outDir: out }, preview: { host: "127.0.0.1", port: 0 } });
   browser = await chromium.launch({ channel: "chrome" });
   const address = server.httpServer.address();
   assert.ok(address && typeof address !== "string");
   const origin = "http://127.0.0.1:" + address.port;
-  for (const [locale, selected, bold] of [["en-US", "enUS", "Bold"], ["ja-JP", "jaJP", "太字"], ["de-DE", "enUS", "Bold"]]) {
+  for (const [locale, tag, bold] of [
+    ["en-US", "en-US", "Bold"], ["zh-CN", "zh-CN", "粗体"], ["ja-JP", "ja-JP", "太字"], ["zh-TW", "zh-TW", "粗體"],
+    ["ko-KR", "ko-KR", "굵게"], ["fr-FR", "fr-FR", "Gras"], ["es-ES", "es-ES", "Negrita"], ["de-DE", "en-US", "Bold"],
+  ]) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.addInitScript(() => performance.setResourceTimingBufferSize(8000));
@@ -46,12 +49,11 @@ try {
         const host = window as unknown as { openSheet(tag: string): Promise<{ locale: string; bold: string; sheet: string }> };
         return host.openSheet(tag);
       }, locale);
-      assert.equal(active.locale, selected);
+      assert.equal(active.locale, tag.replace("-", ""));
       assert.equal(active.bold, bold);
       assert.ok(active.sheet);
       await page.locator("canvas:visible").first().waitFor();
       const entries = await resources();
-      const tag = selected === "jaJP" ? "ja-JP" : "en-US";
       const fetched = used(entries, tag);
       assert.ok(fetched.length > 0, "The selected native locale was not fetched");
       const off = [...chunks.keys()].filter(other => other !== tag).flatMap(other => used(entries, other));

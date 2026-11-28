@@ -47,7 +47,7 @@ try {
   await writeFile(join(root, "usr/lib/tmpfiles.d/open-workspace.conf"), "d /var/lib/open-workspace 0700 open-workspace open-workspace -\n");
   await writeFile(join(control, "control"), [
     "Package: open-workspace-server", "Version: " + version, "Architecture: " + architecture, "Section: web", "Priority: optional",
-    "Maintainer: Open Workspace contributors <open-workspace@users.noreply.github.com>", "Depends: systemd, libc6, libstdc++6, libgcc-s1",
+    "Maintainer: Open Workspace local build <root@localhost>", "Depends: systemd, libc6, libstdc++6, libgcc-s1",
     "Description: Open Workspace server with its Node runtime and systemd service", "",
   ].join("\n"));
   await writeFile(join(control, "conffiles"), "/etc/open-workspace/server.env\n");

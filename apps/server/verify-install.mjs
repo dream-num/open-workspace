@@ -57,12 +57,18 @@ async function start(fresh = false) {
   });
   let log = "";
   for (const pipe of [child.stdout, child.stderr]) pipe.on("data", part => { log = (log + part).slice(-16000); serverLog = log; });
-  const ended = new Promise(resolve => child.once("exit", resolve));
+  // npm can exit before its server. The server inherits these pipes, so their closure also observes its exit.
+  const closed = new Promise(resolve => child.once("close", resolve));
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) {
       if (process.platform === "win32") child.kill(); else process.kill(-child.pid, "SIGTERM");
     }
-    await ended;
+    let timer;
+    try {
+      await Promise.race([closed, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The installed server did not finish stopping.")), 30_000);
+      })]);
+    } finally { clearTimeout(timer); }
   };
   try {
     const end = Date.now() + 120000;

@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
+import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -92,7 +93,7 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     </div>}
     {event && event.attachments.length > 0 && <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
       <ul aria-label={t("calendar.attachments")}>{event.attachments.map((item) => <li key={item.id}>
-        {item.type === "meet.meeting" ? <MeetingAttachment id={item.id}/>
+        {item.type === appointmentMeetingType ? <MeetingAttachment id={item.id}/>
           : item.type.startsWith("drive.") ? <a href={`#/file/${encodeURIComponent(item.id)}`}>{t("calendar.openAttachment")}</a> : item.id}
       </li>)}</ul>
     </div>}

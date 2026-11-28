@@ -3,7 +3,7 @@ import { API } from "@open-workspace/core/api";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import { appointmentIdSchema, appointmentSchemas, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
+import { appointmentIdSchema, appointmentMeetingType, appointmentSchemas, type GuestBookingInput, type GuestBookingReceipt, type ManagedBooking, type PublicAppointmentPage } from "@open-workspace/calendar-contracts/booking";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { dateOf, epochMilliseconds, instant, isInstant, isPlainDate, type ITimeService } from "@open-workspace/intl/time";
 import type { AppointmentMeetings } from "@open-workspace/server-core/calls";
@@ -120,7 +120,7 @@ export function publicBookings({ repository, time, memberships, busySources, isO
         const join = new URL(`/#/meet/${meeting.code}`, origin).href;
         await store.putEvent({ id: event, workspace: schedule.workspace, calendar: schedule.calendar, series: { uid: event, time: { kind: "instant", ...slot } },
           title: schedule.title, description: `${input.name} <${input.email}>`, location: join, busy: true, visibility: "private", attendees: [],
-          attachments: [{ type: "meet.meeting", id: meeting.id }], firstAt, lastAt, version: 1, createdBy: schedule.owner, createdAt: now, updatedAt: now });
+          attachments: [{ type: appointmentMeetingType, id: meeting.id }], firstAt, lastAt, version: 1, createdBy: schedule.owner, createdAt: now, updatedAt: now });
         await store.putBooking(booking);
         await events.publish(context, "calendar.event.created", { calendar: schedule.calendar, event, version: 1 }, { subject: schedule.calendar });
         const manage = new URL(`/#/bookings/manage/${secret}`, origin).href;

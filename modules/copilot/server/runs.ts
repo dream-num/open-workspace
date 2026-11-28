@@ -25,6 +25,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
 import { chatConversation } from "./chat-conversation.ts";
+import { selectedDocument } from "./doc-passage.ts";
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
@@ -927,8 +928,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
       const resolved: ResolvedContext | undefined = input.context ? await contexts.resolve(setup ? setupEnvelope(input.context) : input.context, context) : undefined;
-      if (input.mailAction && input.chatAction) throw new WorkspaceError("invalid_input", "Choose one conversation action.");
-      const bounded = input.chatAction ? chatConversation(resolved) : input.mailAction && mailConversation(input.mailAction, resolved);
+      if ([input.docAction, input.chatAction, input.mailAction].filter(Boolean).length > 1) throw new WorkspaceError("invalid_input", "Choose one assistant shortcut.");
+      const bounded = input.docAction ? selectedDocument(resolved) : input.chatAction ? chatConversation(resolved) : input.mailAction && mailConversation(input.mailAction, resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];

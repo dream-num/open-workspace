@@ -225,8 +225,10 @@ export function keptConnectionsContract(name: string, make: () => Promise<Cluste
     await one.round();
     await until(() => fences.length === 1, "held once, stale");
     await until(() => one.held("test").length === 0, "let go");
-    await wait(5);
-    assert.equal(await one.leaseOf("test", "a"), undefined, "its lease given back");
+    // The lease is given back in the store a moment after the holding ends; wait for the store, not a fixed delay.
+    let lease = await one.leaseOf("test", "a");
+    for (let i = 0; i < 300 && lease !== undefined; i++) { await wait(5); lease = await one.leaseOf("test", "a"); }
+    assert.equal(lease, undefined, "its lease given back");
     await wait(50);
     await one.round();
     await until(() => open === 1, "held again");

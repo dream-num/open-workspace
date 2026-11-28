@@ -1,3 +1,4 @@
+import { signatureCapabilities, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mailFolders, mailModes, mailMoves, mailProtections, mailProviderKinds, mailSecurities } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
@@ -726,6 +727,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       },
       run: (input: Input, context: ExecutionContext) => mail.watch(context, input as never),
     },
+    { definition: signatureCapabilities.get, run: (input, context) => mail.signatureGet(context, input.mailbox as string) },
+    { definition: signatureCapabilities.update, run: (input, context) => mail.signatureUpdate(context, input as unknown as SignatureUpdate) },
     { definition: vacationCapabilities.get, run: (input, context) => mail.vacationGet(context, input.mailbox as string) },
     { definition: vacationCapabilities.update, run: (input, context) => mail.vacationUpdate(context, input as unknown as VacationUpdate) },
     {

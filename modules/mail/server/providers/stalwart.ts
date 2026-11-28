@@ -4,6 +4,7 @@ import type {
   DeliveryStatus, MailAbilities, MailAttachment, MailboxAccess, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPage, MailProvider, MailProviderState, MailSearch,
   MailSummary, MailThread, OutgoingDraft, OutgoingMessage, RecipientOutcome, ReportedDelivery, SendOutcome,
 } from "@open-workspace/mail-contracts";
+import type { SenderSignature } from "@open-workspace/mail-contracts/signature";
 import { nativeVacation } from "./vacation.ts";
 import { sentDateOfJmap } from "../dates.ts";
 import { textOfHtml } from "../text.ts";
@@ -203,6 +204,10 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
     // A refused create has no #submission for its dependent read. Keep the original refusal for the sender.
     const declined = responses.some(([method, value]) => method === "EmailSubmission/set" && (value.notCreated as Record<string, unknown> | undefined)?.submission);
     const failed = responses.find(([name, value, id]) => name === "error" && !(declined && id === "recipientReplies" && value.type === "invalidResultReference"));
+    if (failed && methodCalls.some(([method,, id]) => method === "Identity/set" && id === "signature" && id === failed[2])) {
+      if (failed[1].type === "stateMismatch") throw new WorkspaceError("conflict", "The sender identity changed. Reload its signature before saving.");
+      throw unavailable("The mail server refused the signature change.");
+    }
     if (failed && methodCalls.some(([method,, id]) => method === "VacationResponse/set" && id === failed[2])) {
       if (failed[1].type === "stateMismatch") throw new WorkspaceError("conflict", "Vacation settings or mail filters changed. Read the current settings and try again.");
       throw unavailable("The mail server refused to update the vacation reply.");
@@ -422,6 +427,33 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       const list = result(await admin([["x:Account/get", { ids: null, properties: ["name", "domainId", "emailAddress"] }, "a"]]), "a").list as { id: string; "@type"?: string; name: string; emailAddress?: string }[];
       return list.filter((entry) => (entry["@type"] ?? "User") === "User" && entry.emailAddress)
         .map((entry) => ({ id: entry.id, address: entry.emailAddress!.toLowerCase(), name: entry.name }));
+    },
+    async signature(address: string) {
+      const where = await reach({ address });
+      const mailbox = address.trim().toLowerCase();
+      async function read() {
+        const args = { accountId: where.accountId, ids: null, properties: ["id", "email", "textSignature"] };
+        const answer = result(await jmap(where, [["Identity/get", args, "identity"]], [MAIL, SUBMISSION]), "identity");
+        const identities = answer.list as { id: string; email: string; textSignature: string }[] | undefined;
+        const matches = identities?.filter(identity => identity.email?.toLowerCase() === mailbox);
+        if (matches?.length !== 1) throw new WorkspaceError("precondition_failed", "This mailbox needs one matching Stalwart sender identity to manage its signature.");
+        const match = matches[0];
+        if (!match.id || typeof match.textSignature !== "string" || typeof answer.state !== "string") throw unavailable("The mail server did not return the sender signature.");
+        return { identity: match.id, reply: { mailbox, state: answer.state, text: match.textSignature } satisfies SenderSignature };
+      }
+      return {
+        get: async () => (await read()).reply,
+        async set(expectedState: string, text: string, authorize: () => Promise<void>) {
+          if (Buffer.byteLength(text) >= 2048) throw new WorkspaceError("invalid_input", "Stalwart accepts signatures under 2048 UTF-8 bytes.");
+          const before = await read();
+          if (before.reply.state !== expectedState) throw new WorkspaceError("conflict", "The sender identity changed. Reload its signature before saving.");
+          await authorize();
+          const write = { accountId: where.accountId, ifInState: expectedState, update: { [before.identity]: { textSignature: text } } };
+          const answer = result(await jmap(where, [["Identity/set", write, "signature"]], [MAIL, SUBMISSION]), "signature");
+          if (!answer.updated || !Object.hasOwn(answer.updated, before.identity)) throw unavailable("The mail server did not save the signature.");
+          return (await read()).reply;
+        },
+      };
     },
     async vacation(address: string) {
       const where = await reach({ address });

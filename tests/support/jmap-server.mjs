@@ -434,11 +434,17 @@ function run(name, args, who, responses, created) {
     }
     case "Identity/get": {
       const made = state.identities.filter((identity) => identity.accountId === account.id);
-      return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name }, ...made.map(({ accountId: _accountId, ...identity }) => identity)], notFound: [], state: "1" };
+      return { accountId: account.id, list: [{ id: `identity-${account.id}`, email: account.emailAddress, name: account.name, textSignature: account.signature ?? "" }, ...made.map(({ accountId: _accountId, ...identity }) => identity)], notFound: [], state: String(account.identityVersion ?? 0) };
     }
     case "Identity/set": {
       // An account may send as its own address and, as Stalwart lets members since its issue 485, as its groups'.
-      const out = { accountId: account.id, created: {}, notCreated: {} };
+      if (args.ifInState !== undefined && args.ifInState !== String(account.identityVersion ?? 0)) return ["error", { type: "stateMismatch" }];
+      const out = { accountId: account.id, created: {}, notCreated: {}, updated: {}, notUpdated: {} };
+      for (const [key, value] of Object.entries(args.update ?? {})) {
+        if (!own || key !== `identity-${account.id}` || typeof value.textSignature !== "string") { out.notUpdated[key] = { type: "forbidden" }; continue; }
+        account.signature = value.textSignature;
+        out.updated[key] = null;
+      }
       for (const [key, value] of Object.entries(args.create ?? {})) {
         const email = String(value.email ?? "").toLowerCase();
         if (!own || ![account.emailAddress, ...groupsOf(account).map((group) => group.emailAddress)].includes(email)) { out.notCreated[key] = { type: "forbiddenFrom", description: `${account.emailAddress} may not send as ${email}.` }; continue; }
@@ -446,6 +452,7 @@ function run(name, args, who, responses, created) {
         state.identities.push(identity);
         out.created[key] = { id: identity.id };
       }
+      if (Object.keys(out.created).length || Object.keys(out.updated).length) account.identityVersion = (account.identityVersion ?? 0) + 1;
       save();
       return out;
     }

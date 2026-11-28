@@ -134,6 +134,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // an inbox kept watched for new mail (E2's second part).
     "mail_draft_save", "mail_draft_get", "mail_draft_send", "mail_draft_discard", "mail_folder_list", "mail_label_create", "mail_label_rename",
     "mail_label_delete", "mail_message_label", "mail_message_move", "mail_mailbox_watch",
+    "mail_signature_get", "mail_signature_update",
     "mail_vacation_get", "mail_vacation_update",
     // A member can manage their own imports through a program. Only their browser accepts the old mailbox login.
     "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",

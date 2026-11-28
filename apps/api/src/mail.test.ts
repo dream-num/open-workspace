@@ -29,7 +29,7 @@ async function launch(context: TestContext) {
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(engine + ": a personal automatic reply follows the mailbox grant and provider version (MAT-16)", {
+  test(engine + ": personal automatic replies and sender signatures follow the mailbox grant and provider version (MAT-16, MAT-17)", {
     skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL,
   }, async t => qualifyVacation(t, engine, { url: await launch(t), secret: SECRET }));
 

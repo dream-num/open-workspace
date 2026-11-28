@@ -31,7 +31,7 @@ async function webFixture(root: string) {
 }
 
 // The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
-for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a bound mailbox's automatic reply reaches its sender and preserves a concurrent native filter (MAT-16)", {
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a personal vacation reply and a signed message reach the other native mailbox (MAT-16, MAT-17)", {
   skip: !archive || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "workspace-vacation-"));
@@ -47,7 +47,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": a bound m
     const client = stalwartClient({ url, user: "admin", secret: local.secret });
     await t.waitFor(async () => { assert.ok((await client.domains()).some(domain => domain.name === "openworkspace.test")); }, { timeout: 15_000 });
     await qualifyVacation(t, engine, { url, secret: local.secret,
-      ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT) }), async observe(subject) {
+      ...(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT && { web: await webFixture(process.env.WORKSPACE_TEST_MAIL_WEB_ROOT) }),
+      async signed(subject, text) {
+        await t.waitFor(async () => { assert.ok((await client.list(alice, 30)).some(item => item.subject === subject)); }, { timeout: 15_000 });
+        const matches = (await client.list(alice, 30)).filter(item => item.subject === subject);
+        assert.equal(matches.length, 1);
+        const mail = (await client.thread({ address: alice }, matches[0].id))?.messages.find(item => item.id === matches[0].id);
+        assert.equal(mail?.from, bob);
+        assert.equal(mail?.text.replace(/\r\n/g, "\n").trimEnd(), text);
+      }, async observe(subject) {
       const message = "vacation-" + engine + "@openworkspace.test";
       const sent = await client.send(alice, { send: message, messageId: message, from: alice, to: [bob], subject: "A question for Bob", text: "When will you return?" });
       assert.equal(sent.state, "submitted");

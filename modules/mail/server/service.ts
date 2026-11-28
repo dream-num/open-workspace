@@ -10,6 +10,7 @@ import {
   type MailOverview, type MailProvider, type MailProviderKind, type MailSearch, type MailStatus, type OutgoingMessage, type SendOutcome, type SharedMailbox,
   type DeliveryRecord, type MailCard, type ReportedDelivery, type MailCardCheck, type MailDelivery, type MailPreview,
 } from "@open-workspace/mail-contracts";
+import { signatureChanged, type SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { cleanHtml, fillPictures } from "./html.ts";
@@ -269,11 +270,11 @@ export function createMail(deps: {
     return [...own, ...shared];
   }
 
-  async function ownVacation(context: ExecutionContext, address: string) {
+  async function ownStalwartMailbox(context: ExecutionContext, address: string) {
     const rows = await repository.bindings(context.workspace, context.actor.id);
     const own = rows.some(row => row.address === address && row.provider === "stalwart" && row.state === "active" && !row.via && (!row.kind || row.kind === "personal"));
     if (!own || await settings.mode(context.workspace) === "off") {
-      throw new WorkspaceError("forbidden", "Vacation replies require your own active Stalwart mailbox.");
+      throw new WorkspaceError("forbidden", "Settings require your own active Stalwart mailbox.");
     }
     await deps.regions?.check(context, "stalwart");
   }
@@ -986,18 +987,17 @@ export function createMail(deps: {
 
     // --- E2: folders, labels, archive and the Trash ------------------------------------------------------------
 
-    /** Each folder and label with how many messages it holds and how many are unread, as Gmail's navigation shows them. */
     async vacationGet(context: ExecutionContext, mailbox: string) {
       const address = mailbox.trim().toLowerCase();
-      await ownVacation(context, address);
+      await ownStalwartMailbox(context, address);
       const client = await provider.client(context.workspace);
       const reply = await (await client.vacation(address)).get();
-      await ownVacation(context, address);
+      await ownStalwartMailbox(context, address);
       return reply;
     },
     async vacationUpdate(context: ExecutionContext, input: VacationUpdate) {
       const address = input.mailbox.trim().toLowerCase();
-      const authorize = () => ownVacation(context, address);
+      const authorize = () => ownStalwartMailbox(context, address);
       await authorize();
       const client = await provider.client(context.workspace);
       const reply = await (await client.vacation(address)).update(input, authorize);
@@ -1005,6 +1005,26 @@ export function createMail(deps: {
       await authorize();
       return reply;
     },
+    async signatureGet(context: ExecutionContext, mailbox: string) {
+      const address = mailbox.trim().toLowerCase();
+      const authorize = () => ownStalwartMailbox(context, address);
+      await authorize();
+      const client = await provider.client(context.workspace);
+      const signature = await (await client.signature(address)).get();
+      await authorize();
+      return signature;
+    },
+    async signatureUpdate(context: ExecutionContext, input: SignatureUpdate) {
+      const address = input.mailbox.trim().toLowerCase();
+      const authorize = () => ownStalwartMailbox(context, address);
+      await authorize();
+      const client = await provider.client(context.workspace);
+      const signature = await (await client.signature(address)).set(input.expectedState, input.text, authorize);
+      await deps.events?.publish(context, signatureChanged.type, { mailbox: address }, { subject: address });
+      await authorize();
+      return signature;
+    },
+    /** Each folder and label with how many messages it holds and how many are unread, as Gmail's navigation shows them. */
     async folders(context: ExecutionContext, input: { mailbox: string }): Promise<MailFolderList & { mailbox: string }> {
       const { mailbox, access } = await use(context, input.mailbox);
       const found = providerFor(mailbox.provider);

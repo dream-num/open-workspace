@@ -78,13 +78,31 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     await expect(hedyPage.getByRole("table", { name: "Organizations" }).getByRole("row", { name: new RegExp(name) })).toBeVisible();
     const made = (await call<Summary[]>(hedyPage, "organization.organization.list")).find((each) => each.name === name)!;
 
+    // The inviter already has the native document open in the organization the partner is about to enter.
+    await workIn(hedyPage, made.id);
+    const shared = await call<{ id: string }>(hedyPage, "office.document.create", { kind: "doc", name: "Partner field notes" });
+    await call(hedyPage, "drive.access.grant", { id: shared.id, subject: { kind: "members" }, role: "viewer" });
+    await call(hedyPage, "organization.invitation.create", { email: "ada@example.com", role: "owner", destination: { type: "drive.file", id: shared.id } });
+    const address = `${PAGE}/#/file/${encodeURIComponent(shared.id)}`;
+    await hedyPage.goto(address);
+    await expect(hedyPage.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
     // Ada's account menu names her organization and has Hedy's invitation. She joins, and works there.
     await adaPage.reload();
     await account(adaPage, "Ada Lovelace").click();
     await expect(adaPage.locator(".account-organization")).toHaveText("My organization");
     const invitation = adaPage.getByRole("group", { name: `Invitation to ${name}` });
     await expect(invitation).toContainText(`Hedy Lamarr invited you to join ${name}.`);
+    await test.info().attach("join-partner-arrival", { body: JSON.stringify(await invitation.getByRole("button", { name: "Join" }).boundingBox()), contentType: "application/json" });
+    await test.info().attach("before-partner-arrival", { body: await invitation.screenshot(), contentType: "image/png" });
+    await adaPage.evaluate(() => window.addEventListener("hashchange", () => sessionStorage.setItem("partner-previous-page", location.hash), { once: true }));
     await invitation.getByRole("button", { name: "Join" }).click();
+    await expect(adaPage).toHaveURL(address);
+    await expect(adaPage).toHaveTitle(/Partner field notes/);
+    await expect(adaPage.locator("canvas:visible").first()).toBeVisible({ timeout: 60_000 });
+    expect(await adaPage.evaluate(() => sessionStorage.getItem("partner-previous-page"))).toBeNull();
+    await test.info().attach("after-partner-arrival", { body: await adaPage.screenshot(), contentType: "image/png" });
+    await workIn(hedyPage, "default");
+    await adaPage.goto(`${PAGE}/#/`);
     await expect.poll(async () => (await session(adaPage)).principal.workspace).toEqual({ id: made.id, name, role: "owner" });
     await expect(account(adaPage, "Ada Lovelace")).toBeVisible();
     expect((await session(adaPage)).principal.scopes).not.toContain("admin");
@@ -147,11 +165,15 @@ test("a deployment's administrator makes an organization, and its owner runs it 
     expect((await adaPage.request.put(api(`files/${doc.id}/content`), { data: { content: { body: "Notes" }, preview: "Notes" } })).ok()).toBe(true);
     expect(await adaPage.request.get(api(`files/${doc.id}/content`)).then((response) => response.json())).toEqual({ body: "Notes" });
 
+    await call(adaPage, "organization.invitation.create", { email: "katherine@example.com", destination: { type: "drive.file", id: doc.id } });
     // Katherine's page shows the invitation once it is there. She joins, as a member who administers nothing.
     await katherinePage.reload();
     const hers = katherinePage.getByRole("group", { name: `Invitation to ${name}` });
     await expect(hers).toContainText(`Ada Lovelace invited you to join ${name}.`);
     await hers.getByRole("button", { name: "Join" }).click();
+    await expect(katherinePage).toHaveURL(`${PAGE}/#/`);
+    const refused = await katherinePage.request.post(api("capabilities/office.doc.read"), { data: { id: doc.id } });
+    expect(refused.status()).toBe(404);
     await expect(account(katherinePage, "Katherine Johnson")).toBeVisible();
     expect((await katherinePage.request.get(api("files"))).status()).toBe(200);
     expect((await session(katherinePage)).principal.workspace).toEqual({ id: made.id, name, role: "member" });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
 import type { InvitationAnswer, PendingInvitation } from "@open-workspace/core/organization";
 import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMethod } from "@open-workspace/core/api";
@@ -109,7 +110,7 @@ export async function switchWorkspace(workspace: string) {
 export function invitationRoute(answer: InvitationAnswer | null, workspace: string) {
   const destination = answer?.workspace?.id === workspace ? answer.destination : undefined;
   if (!destination || typeof destination.id !== "string" || !destination.id) return "/";
-  if (destination.type === "drive.file") return documentRoute(destination.id);
+  if (destination.type === FILE_RESOURCE_TYPE) return documentRoute(destination.id);
   if (destination.type === "chat.conversation") return conversationRoute(destination.id);
   return "/";
 }

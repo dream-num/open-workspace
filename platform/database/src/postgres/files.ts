@@ -1,4 +1,4 @@
-import type { FilesRepository } from "@open-workspace/drive-server/repository";
+import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
@@ -19,6 +19,12 @@ const put = `
 
 export function postgresFiles(database: PostgresDatabase): FilesRepository {
   return repositoryOf<FilesRepository>(database, {
+    async firstDayPair(on, workspace, user) {
+      return (await on.query<FirstDayPair>("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = $1 AND user_id = $2", [workspace, user])).rows[0];
+    },
+    async claimFirstDayPair(on, workspace, user, { guide, checklist }) {
+      return (await on.query("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) VALUES ($1, $2, $3, $4) ON CONFLICT (workspace_id, user_id) DO NOTHING", [workspace, user, guide, checklist])).rowCount === 1;
+    },
     async createTeamDrive(on, workspace, id, creator) {
       await on.query("INSERT INTO team_drives (workspace_id, drive_id) VALUES ($1, $2)", [workspace, id]);
       await on.query("INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES ($1, $2, $3, 'manager')", [workspace, id, creator]);
@@ -72,7 +78,7 @@ export function postgresFiles(database: PostgresDatabase): FilesRepository {
       return ((await on.query("UPDATE files SET owner = $1 WHERE workspace_id = $2 AND id = $3", [owner, workspace, id])).rowCount ?? 0) > 0;
     },
     async taken(on, ids) {
-      const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1)", [ids])).rows.map((row) => row.id));
+      const found = new Set((await on.query<{ id: string }>("SELECT id FROM files WHERE id = ANY($1) UNION ALL SELECT guide FROM drive_first_day_files WHERE guide = ANY($1) UNION ALL SELECT checklist FROM drive_first_day_files WHERE checklist = ANY($1)", [ids])).rows.map((row) => row.id));
       return ids.filter((id) => found.has(id));
     },
     // The content goes with its entry by the constraint between them.

@@ -71,7 +71,12 @@ export interface StoredDraft {
   keptAt: number;
 }
 
+export interface FirstDayPair { guide: string; checklist: string }
+
 export interface FilesRepository {
+  firstDayPair(workspace: string, user: string): Promise<FirstDayPair | undefined>;
+  /** The first pair for this person wins. File deletion does not release its ids for adoption. */
+  claimFirstDayPair(workspace: string, user: string, pair: FirstDayPair): Promise<boolean>;
   /** Registers a newly created project and appoints its first manager in the same transaction. */
   createTeamDrive(workspace: string, id: string, creator: string): Promise<void>;
   /** Each Drive of the organization, with the queried user's role and removal state. */

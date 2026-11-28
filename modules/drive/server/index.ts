@@ -26,7 +26,7 @@ import type { ConfigDefinition } from "@open-workspace/core/configuration";
 import { WHOLE_FILE, type ProgramRoute, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { DOCUMENT_REVIEW, reviewHeld } from "@open-workspace/server-core/document-review";
-import { callerOf, DOCUMENTS, type Caller } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, FIRST_DAY_FILES, type Caller } from "@open-workspace/server-core/documents";
 import { HANDOVERS, handovers } from "@open-workspace/server-core/handovers";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { DRIVE_SOURCES } from "@open-workspace/drive-contracts";
@@ -36,6 +36,7 @@ import { driveAccessRequests } from "./requests.ts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
+import { firstDayFiles } from "./first-day.ts";
 import { documentsOf, type Announce } from "./documents.ts";
 import { planChange, prepareMove } from "./moves.ts";
 import { CREATE_TEAM_DRIVE, putNewFile } from "./projects.ts";
@@ -106,7 +107,7 @@ const settings: ConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW], provides: [DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [EVENTS, AUTHORIZATION, MEMBERSHIPS, SERVICE_ACCOUNTS, PASSAGE_SOURCES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW], provides: [DOCUMENTS, FIRST_DAY_FILES, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS],
     configuration: settings, events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -178,10 +179,12 @@ export const files: ServerModule = {
     const heldForReview = async (caller: Caller, id: string) => {
       if (caller.context && await services.find(DOCUMENT_REVIEW)?.holds(caller.context, id)) throw reviewHeld();
     };
-    services.provide(DOCUMENTS, documentsOf(repository, announce, access, {
+    const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, {
       blobs, release, heldForReview,
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
-    }));
+    });
+    services.provide(DOCUMENTS, documentStore(repository));
+    services.provide(FIRST_DAY_FILES, firstDayFiles(repository, documentStore, memberships));
     services.provide(CREATE_TEAM_DRIVE, (caller, name) => create(caller, { id: randomUUID(), kind: "project", name, parentId: null }));
     // Once an hour, the bytes nothing names and the uploads given up on go (DRV-09). Every machine sweeps; what one
     // removes the others find gone.

@@ -1,4 +1,4 @@
-import type { FilesRepository } from "@open-workspace/drive-server/repository";
+import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import { teamDriveMember, teamDriveRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
@@ -20,7 +20,7 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       preview = excluded.preview, media_type = excluded.media_type, size = excluded.size
     WHERE files.workspace_id = excluded.workspace_id
   `);
-  const taken = database.prepare("SELECT 1 FROM files WHERE id = ?");
+  const taken = database.prepare("SELECT 1 FROM files WHERE id = ?1 UNION ALL SELECT 1 FROM drive_first_day_files WHERE guide = ?1 OR checklist = ?1");
   const setOwner = database.prepare("UPDATE files SET owner = ? WHERE workspace_id = ? AND id = ?");
   const remove = database.prepare("DELETE FROM files WHERE workspace_id = ? AND id = ?");
   const marks = database.prepare("SELECT file_id, starred, opened_at FROM file_marks WHERE workspace_id = ? AND user_id = ?");
@@ -37,6 +37,13 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     WHERE file_contents.workspace_id = excluded.workspace_id
   `);
   return repositoryOf<FilesRepository>(database, {
+    firstDayPair(workspace, user) {
+      return database.prepare("SELECT guide, checklist FROM drive_first_day_files WHERE workspace_id = ? AND user_id = ?").get(workspace, user) as FirstDayPair | undefined;
+    },
+    claimFirstDayPair(workspace, user, { guide, checklist }) {
+      const result = database.prepare("INSERT INTO drive_first_day_files (workspace_id, user_id, guide, checklist) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, user_id) DO NOTHING").run(workspace, user, guide, checklist);
+      return result.changes === 1;
+    },
     createTeamDrive(workspace, id, creator) {
       database.prepare("INSERT INTO team_drives (workspace_id, drive_id) VALUES (?, ?)").run(workspace, id);
       database.prepare("INSERT INTO team_drive_members (workspace_id, drive_id, user_id, role) VALUES (?, ?, ?, 'manager')").run(workspace, id, creator);

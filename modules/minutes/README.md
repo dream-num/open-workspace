@@ -8,6 +8,6 @@ Technical design and package boundaries are in [DESIGN.md](DESIGN.md). Delivery 
 | --- | --- |
 | Work packages | R1, R7 |
 | Requirements | [RTC-001 and RTC-060](../../docs/requirements-rtc-meet.md) |
-| Today | The installation includes a planned server module. The host can list its name and state. |
+| Today | A person can request a private draft from a finished transcript, read the resulting points and play the supporting speech. Authorized editors can correct a point, retain its citations and download the draft as Markdown. The organization enables a structured text model for this use. |
 
 Selecting Meeting minutes installs Transcription and AI models. Minutes refer to the transcript as evidence.

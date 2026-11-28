@@ -305,3 +305,8 @@ audio.mr-player { background: transparent; }
 .meet-noise input { width: 18px; height: 18px; }
 .meet-noise span { display: block; font-size: 13px; }
 .mc-menu .meet-noise { padding: 0 16px; }
+
+.mr-transcript { margin-block-start: 24px; }
+.mr-transcript ol { list-style: none; padding: 0; }
+.mr-transcript li { margin-block: 16px; }
+.mr-transcript li p { margin-block-start: 4px; white-space: pre-wrap; }

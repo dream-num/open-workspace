@@ -113,6 +113,18 @@ R5, 2026-11-25. Not measured: no Google account was opened for this package, so 
 | Not allowed | The button disabled, its title and a line under it giving the reason: the organization's setting, not a host, no recorder, no media service, end-to-end encrypted media | Google hides recording where it is not allowed |
 | A meeting's recordings | In Meeting details, under "Recordings": each recording one may open, its start, its state, a note for a partial one, and an audio player that reads through the workspace | Google links recordings from the Calendar event and plays them in Drive's player, with video |
 
+### Recorded microphone transcript
+
+At a 1440 × 900 desktop viewport, the transcript occupies the recording player's 960 px content column. It shows a request button until the person requests recognition. Each recognized passage has a microphone identifier and a button showing its position on the recording timeline. The button plays the corresponding source track at that point; the displayed language comes from recognition. Reopening a finished transcript makes no new model request. The production browser scenario, `tests/meeting-transcript.spec.ts`, captures the reader and checks access through the signed-in Drive file on SQLite and PostgreSQL. A side-by-side measurement of Google's post-meeting transcript reader is still outstanding.
+
+### Cited meeting minutes
+
+A signed-in person opens a recording, generates its transcript and then chooses **Generate meeting minutes**. At 1440 × 900, production Chrome measured the minutes region at 960 px on SQLite and PostgreSQL. Its topic, decision, disagreement and proposed-action entries include time buttons. Choosing a time plays the cited microphone track at the original passage. The browser scenario reopens the draft and checks that generating it made one text model call. Its desktop capture is attached by [the browser test](../../tests/meeting-minutes.spec.ts).
+
+An editor can revise one point and download the current draft as Markdown. In production desktop Chrome on both databases, the downloaded file retained the cited recording interval and showed typed markup as literal text. Reopening the recording showed the saved edit.
+
+Google Meet saves the notes in a Google document and can share it according to the organizer's settings. The workspace currently displays a private structured draft on the recording page. A visual measurement of Google's post-meeting notes document remains open. [Google Meet's notes guide](https://support.google.com/meet/answer/14754931?hl=en)
+
 ## Attendance reports
 
 [Google Meet's organizer guide](https://support.google.com/meet/answer/10090454) places attendance tracking in Host controls and describes each person's arrival, exit and total attendance. Workspace follows that control placement. Its organizer opens the report from the meeting's entry under Meetings and downloads a CSV. Google documents delivery by email. Its guide does not give panel or table dimensions.

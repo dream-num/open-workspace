@@ -79,9 +79,31 @@ export function manifestProblems(modules: Pick<ServerModule, "manifest">[]): str
     for (const use of new Set((manifest.models ?? []).map((declared) => declared.id))) {
       if (own(use) && !grouped.has(use)) problems.push(`${manifest.id}: the use ${use} belongs to none of its AI features.`);
     }
+    // Its steps of the first set-up (FR1): its own ids, done by capabilities, after steps that exist somewhere.
+    const steps = new Set<string>();
+    for (const step of manifest.setup ?? []) {
+      if (!MODEL_USE_ID.test(step.id)) problems.push(`${manifest.id} declares the set-up step ${step.id}, which is not <module>.<name>.`);
+      else if (!own(step.id)) problems.push(`${manifest.id} declares the set-up step ${step.id}, which does not start with its id.`);
+      else if (steps.has(step.id)) problems.push(`${manifest.id} declares the set-up step ${step.id} twice.`);
+      steps.add(step.id);
+      if (!Number.isFinite(step.order)) problems.push(`${manifest.id}: the set-up step ${step.id} needs an order.`);
+      if (!step.title?.trim() || !step.description?.trim()) problems.push(`${manifest.id}: the set-up step ${step.id} says what it decides in its title and its description.`);
+      if (!step.capabilities?.length) problems.push(`${manifest.id}: the set-up step ${step.id} names the capabilities that do it.`);
+      for (const kind of step.useKinds ?? []) {
+        if (!(modelKinds as readonly string[]).includes(kind)) problems.push(`${manifest.id}: the set-up step ${step.id} is shown for uses of the kind ${kind}, which is not one of ${modelKinds.join(", ")}.`);
+      }
+      if (step.required && step.after?.length) problems.push(`${manifest.id}: the set-up step ${step.id} is required, so it waits for no other step.`);
+    }
     // What a module declares for the knowledge graph (KNO-011), by the ontology's own rules.
     if (manifest.knowledge) problems.push(...declarationProblems(manifest.id, manifest.knowledge, manifest.events ?? []).map(problem => problem + "."));
     if (manifest.state === "planned" && manifest.provides?.length) problems.push(`${manifest.id} is planned and provides services, which nothing would start.`);
+  }
+  // A step waits only for steps some module declares, loaded or not (FR1).
+  const declared = new Set(modules.flatMap(({ manifest }) => (manifest.setup ?? []).map((step) => step.id)));
+  for (const { manifest } of modules) {
+    for (const step of manifest.setup ?? []) {
+      for (const before of step.after ?? []) if (!declared.has(before)) problems.push(`${manifest.id}: the set-up step ${step.id} waits for ${before}, which no module declares.`);
+    }
   }
   return problems;
 }

@@ -43,9 +43,19 @@ function serverLabels(root, selected, entries) {
       ? `  ...Object.fromEntries(${entry.export}.map(({ manifest }) => [manifest.id, ${value}])),`
       : `  [${entry.export}.manifest.id]: ${value},`);
   }
+  // The feature each server module belongs to, and the features this copy has, for the installer's choices (FR1).
+  const owners = entries.filter((entry) => entry.feature).map((entry) => entry.many
+    ? `  ...Object.fromEntries(${entry.export}.map(({ manifest }) => [manifest.id, ${JSON.stringify(entry.feature)}])),`
+    : `  [${entry.export}.manifest.id]: ${JSON.stringify(entry.feature)},`);
+  const catalog = loadFeatures(root).filter(({ id }) => selected.has(id))
+    .map(({ id, name, description, order, core, requires, planned, translations }) => ({ id, name, description, order, core, requires, planned, translations }));
   return [
     `const features: Record<string, { name: string; translations: Record<string, string> }> = ${JSON.stringify(features, null, 2)};`,
     "export const serviceLabels = { ...features,", ...rows, "};", "",
+    "/** The feature each server module belongs to; a module of none is the platform's. */",
+    "export const featureOf: Record<string, string> = {", ...owners, "};", "",
+    "/** The features this copy has, as their module.json files describe them. */",
+    `export const featureCatalog = ${JSON.stringify(catalog)};`, "",
   ];
 }
 

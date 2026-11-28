@@ -16,7 +16,8 @@ probe.listen(0, "127.0.0.1");
 await once(probe, "listening");
 const port = String(probe.address().port);
 await new Promise(resolve => probe.close(resolve));
-const address = "http://127.0.0.1:" + port;
+// The address the installer gives people: localhost, where passkeys work (FR1).
+const address = "http://localhost:" + port;
 const definition = join(root, "units", "open-workspace.service");
 const data = join(root, "service data");
 let child;
@@ -81,15 +82,20 @@ try {
   const previous = process.env.WORKSPACE_FIXTURE_SERVICE_PREVIOUS;
   await manageService("install", { package: previous ?? spec, port, data }, host);
   assert.deepEqual(actions, ["daemon-reload", "enable", "restart"]);
-  const notice = /Set up the first administrator: (http:\/\/[^\s]+)/u.exec(consoleOutput);
-  assert.ok(notice, "The new service must provide its local administrator link.");
+  const notice = /Set up the workspace: (http:\/\/[^\s]+)/u.exec(consoleOutput);
+  assert.ok(notice, "The new service must print its set-up link.");
   const link = new URL(notice[1]);
   assert.equal(link.origin, address);
-  const login = await fetch(address + link.pathname, { method: "POST", headers: { origin: address, "content-type": "application/json" },
-    body: JSON.stringify({ token: link.hash.slice(1) }) });
-  assert.equal(login.status, 204);
-  cookie = login.headers.get("set-cookie")?.split(";")[0];
+  // The set-up as a script does it (FR1): the link once, the administrator, the password.
+  const begun = await fetch(address + "/workspace-api/setup/begin", { method: "POST", headers: { origin: address, "content-type": "application/json" },
+    body: JSON.stringify({ token: link.hash.replace(/^#\/setup\//u, "") }) });
+  assert.equal(begun.status, 200);
+  cookie = begun.headers.getSetCookie().map(value => value.split(";")[0]).find(value => value.startsWith("ow_session="));
   assert.ok(cookie);
+  await invoke("identity.setup.administrator", { name: "Service administrator", email: "admin@example.com", organization: "Installed service" });
+  const chosen = await fetch(address + "/workspace-api/account/password", { method: "PUT", headers: { origin: address, "content-type": "application/json", cookie },
+    body: JSON.stringify({ password: "service lantern orchard river" }) });
+  assert.equal(chosen.status, 200);
   const owner = await principal(cookie);
   assert.equal(owner?.workspace?.role, "owner");
   assert.ok(owner.user.id);

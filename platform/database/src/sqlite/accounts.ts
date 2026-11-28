@@ -62,6 +62,8 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   const ownAccount = database.prepare("SELECT user_id, email FROM account_logins WHERE email = ?");
   const ownAccountOf = database.prepare("SELECT email FROM account_logins WHERE user_id = ?");
   const createOwnAccount = database.prepare("INSERT INTO account_logins (email, user_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
+  const readdressOwnAccount = database.prepare("UPDATE account_logins SET email = ? WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM account_logins WHERE email = ?)");
+  const removeAdministrator = database.prepare("DELETE FROM administrators WHERE email = ?");
   const identitiesOf = database.prepare("SELECT issuer, subject FROM user_identities WHERE user_id = ? ORDER BY issuer, subject");
   const removeUser = database.prepare("DELETE FROM users WHERE id = ?");
   const removeSessionsOf = database.prepare("DELETE FROM sessions WHERE user_id = ? AND id <> ?");
@@ -105,6 +107,8 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     },
     ownAccountOf: (userId) => (ownAccountOf.get(userId) as { email: string } | undefined)?.email,
     createOwnAccount: (email, userId, now) => createOwnAccount.run(email.trim().toLowerCase(), userId, now).changes > 0,
+    readdressOwnAccount: (userId, email) => readdressOwnAccount.run(email.trim().toLowerCase(), userId, email.trim().toLowerCase()).changes > 0,
+    removeAdministrator: (email) => void removeAdministrator.run(email.toLowerCase()),
     identitiesOf: (userId) => (identitiesOf.all(userId) as { issuer: string; subject: string }[]).map((row) => ({ issuer: row.issuer, subject: row.subject })),
     removeUser: (id) => void removeUser.run(id),
     removeSessionsOf: (userId, except = "") => void removeSessionsOf.run(userId, except),

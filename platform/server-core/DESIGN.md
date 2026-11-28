@@ -154,6 +154,32 @@ The API binds one `CHAT_PLATFORMS` registry per server. Each installed connector
 
 The API binds `OUTSIDE_TRANSPORT` to the webhook sender's guarded HTTPS connection for identity. It makes one request to a public address, limits each body to 64 KiB, and returns the status, response body and optional `retryAfterMs`. A redirect returns its status to the caller.
 
+## Set-up steps (FR1)
+
+The first run shows the steps of what was installed and no others (SET-002, [decision 0057](../../docs/decisions/0057-first-run-led-by-the-agent.md)). A step is declared where a module declares its settings, events and uses of models, so that a module installed later brings its step and no list is edited.
+
+**What a step is.** One thing an administrator decides in the first set-up, owned by one module, done by that module's capabilities. It is not a page: the page is the module's client's (platform/client-core, "The set-up pages"); a program does the same step by calling the capabilities the declaration names, in their order (SET-004).
+
+```ts
+// platform/core/src/setup.ts, named in ModuleManifest.setup
+interface SetupStepDeclaration {
+  id: string;               // "<module>.<name>", the module's id first: "models.connection"
+  order: number;            // where it stands among the steps: 10 the administrator, 20 models, 30 the agent, 40 features
+  title: string;            // English, for Admin's list and the terminal; the page has the module's messages
+  description: string;      // one sentence: what it decides and that it can wait
+  capabilities: string[];   // the capabilities that do it, in the order a program calls them
+  after?: string[];         // the steps that must be done before it can be: features after a model
+  required?: true;          // no "Later": only the administrator's
+  useKinds?: string[];      // shown only where a loaded module declares a use of a model of one of these kinds
+  meanwhile?: string;       // what is absent while it waits, said beside a step left for later
+}
+```
+
+The host checks the declarations with the others (`manifest.ts`): the id is the module's, unique, of the form `<module>.<name>`; at least one capability; `after` names declared steps; `useKinds` are model kinds. A step whose `after` names a step of a module that is not loaded is shown without that condition.
+
+**Its state** is the organization's, kept by the admin module, which provides `SETUP` (`platform/server-core/src/setup.ts`): `todo`, `done`, `later` or `dismissed`, with who changed it and when. A module tells that its step is done in one of two ways: it calls `setup.done(context, step)` where its capability finished it, or it registers `SETUP_PROBES.derive(step, (workspace) => boolean)`, which the server binds before any module starts, when "done" is a fact of its own data, as the first administrator's account is. A derived fact wins over a stored `todo` or `later`; a dismissed step stays dismissed. Nothing starts because a step is done: a step's capabilities do what they do, and its state only says so (SET-003, decision 0054). `SETUP` is looked up when used, so a module that starts before Admin can name it.
+
+**A set-up session** (`principalSetup` in `src/setup-session.ts`): Identity marks the principal of a session the set-up link started until an administrator can sign in. `contextFor` gives it the organization being set up, `setup: true` and the server-only session reference so Identity can check it during the write; the registry admits only `setupSessionCapabilities` for such a context, and lists only those; `allow` and `signedIn` refuse it on every route. A capability that acts for the step, as the administrator's does when it names the organization, calls on with a context of its own.
 ## Connections the workers keep (BR6)
 
 Where a platform delivers only over a connection the receiver opens (BRG-061, [decision 0071](../../docs/decisions/0071-chat-bridges.md)), `keptConnections` (`src/kept-connections.ts`) holds such connections in the processes that run the worker. It knows no platform: a module adds a `KeptConnectionSource` that names the keys of the connections it wants and holds one when asked.

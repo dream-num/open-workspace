@@ -111,3 +111,27 @@ test("what a module declares for the knowledge graph is checked against the onto
     "chat: fact 2 (chat.message.edited) is fed by an event the module does not declare.",
   ]);
 });
+
+test("a module's set-up steps carry its name, say what they decide, name their capabilities and wait only for declared steps (FR1, SET-002)", () => {
+  const step = (id: string, extra: object = {}) => ({ id, order: 20, title: "A model", description: "Connect a model.", capabilities: ["models.setup.connect"], ...extra });
+  assert.deepEqual(manifestProblems([
+    module({ id: "identity", setup: [step("identity.administrator", { required: true })] }),
+    module({ id: "models", setup: [step("models.connection", { after: ["identity.administrator"] }), step("models.speech", { useKinds: ["transcription"] })] }),
+  ]), []);
+  assert.deepEqual(manifestProblems([
+    module({ id: "models", setup: [
+      step("models.connection"), step("models.connection"), step("drive.files"), step("models.Bad.step"),
+      step("models.speech", { useKinds: ["hearing"], title: " ", capabilities: [] }),
+      step("models.features", { after: ["copilot.agent"] }), step("models.main", { required: true, after: ["models.connection"] }),
+    ] }),
+  ]), [
+    "models declares the set-up step models.connection twice.",
+    "models declares the set-up step drive.files, which does not start with its id.",
+    "models declares the set-up step models.Bad.step, which is not <module>.<name>.",
+    "models: the set-up step models.speech says what it decides in its title and its description.",
+    "models: the set-up step models.speech names the capabilities that do it.",
+    "models: the set-up step models.speech is shown for uses of the kind hearing, which is not one of chat, fast, vision, embedding, speech, transcription, translation.",
+    "models: the set-up step models.main is required, so it waits for no other step.",
+    "models: the set-up step models.features waits for copilot.agent, which no module declares.",
+  ]);
+});

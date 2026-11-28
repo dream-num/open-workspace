@@ -1,7 +1,7 @@
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
-  administeredGroupDirectory, administratorRow, type AdministratorRow, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
+  administeredGroupDirectory, administratorRow, type AdministratorRow, destinationOf, domainRow, groupRow, invitationRow, memberRow, organizationRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow,
 } from "../schema/organization.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
@@ -31,9 +31,10 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
   const activeRoles = sql(`SELECT user_id AS userId, role FROM memberships
     WHERE workspace_id = ? AND state = 'active' AND user_id IN (SELECT value FROM json_each(?))`);
   const putMember = sql(`
-    INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at) VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO memberships (workspace_id, user_id, role, state, source, joined_at, invitation_destination) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state
   `);
+  const arrival = sql("SELECT invitation_destination FROM memberships WHERE workspace_id = ? AND user_id = ? AND state = 'active'");
   const removeMember = sql("DELETE FROM memberships WHERE workspace_id = ? AND user_id = ?");
   const setReading = sql("UPDATE memberships SET reading = ? WHERE workspace_id = ? AND user_id = ?");
   const owners = sql("SELECT COUNT(*) AS owners FROM memberships WHERE workspace_id = ? AND role = 'owner' AND state = 'active'");
@@ -46,9 +47,9 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     WHERE invitations.email = ? AND invitations.expires_at > ? ORDER BY invitations.created_at
   `);
   const putInvitation = sql(`
-    INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO invitations (id, workspace_id, email, role, invited_by, created_at, expires_at, destination) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, email) DO UPDATE SET id = excluded.id, role = excluded.role, invited_by = excluded.invited_by,
-      created_at = excluded.created_at, expires_at = excluded.expires_at, link_hash = NULL
+      created_at = excluded.created_at, expires_at = excluded.expires_at, destination = excluded.destination, link_hash = NULL
   `);
   const removeInvitation = sql("DELETE FROM invitations WHERE id = ?");
   const setInvitationLink = sql("UPDATE invitations SET link_hash = ? WHERE id = ?");
@@ -133,7 +134,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       return (rows as MemberRow[]).map(memberRow);
     },
     activeRoles: (workspace, userIds) => activeRoles.all(workspace, JSON.stringify(userIds)) as ActiveMemberRole[],
-    putMember: (workspace, userId, role: WorkspaceRole, state, source, now) => void putMember.run(workspace, userId, role, state, source, now),
+    putMember: (workspace, userId, role: WorkspaceRole, state, source, now, destination) => void putMember.run(workspace, userId, role, state, source, now, destination ? JSON.stringify(destination) : null),
+    arrival: (workspace, userId) => destinationOf((arrival.get(workspace, userId) as { invitation_destination: string | null } | undefined)?.invitation_destination ?? null),
     removeMember: (workspace, userId) => void removeMember.run(workspace, userId),
     setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,
@@ -143,8 +145,8 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       return row && invitationRow(row);
     },
     invitationsFor: (email, now) => (invitationsFor.all(email.toLowerCase(), now) as (InvitationRow & { workspace_name: string; invited_by_name: string })[])
-      .map((row): InvitationFor => ({ ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name })),
-    putInvitation: (entry: Invitation) => void putInvitation.run(entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt),
+      .map((row): InvitationFor => ({ ...invitationRow(row), ...(row.destination ? { destination: destinationOf(row.destination) } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name })),
+    putInvitation: (entry: Invitation, destination) => void putInvitation.run(entry.id, entry.workspace, entry.email.toLowerCase(), entry.role, entry.invitedBy, entry.createdAt, entry.expiresAt, destination ? JSON.stringify(destination) : null),
     removeInvitation: (id) => void removeInvitation.run(id),
     setInvitationLink: (id, linkHash) => void setInvitationLink.run(linkHash, id),
     invitationByLink(linkHash, now) {
@@ -155,7 +157,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     takeInvitationByLink(linkHash, now) {
       const row = invitationByLink.get(linkHash, now) as (InvitationRow & { workspace_name: string; invited_by_name: string }) | undefined;
       if (!row || removeInvitation.run(row.id).changes === 0) return undefined;
-      return { ...invitationRow(row), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
+      return { ...invitationRow(row), ...(row.destination ? { destination: destinationOf(row.destination) } : {}), workspaceName: row.workspace_name, invitedByName: row.invited_by_name };
     },
     domains: (workspace) => (domains.all(workspace) as DomainRow[]).map(domainRow),
     domain: (name) => {

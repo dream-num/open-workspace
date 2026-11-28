@@ -8,7 +8,7 @@ import { expect, type Page } from "@playwright/test";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 
 export const CORE = "admin,organization,authorization,region,localization";
-const WITH_AI = `${CORE},files,drive,office,exchange,covers,features,models,copilot,mail`;
+export const WITH_AI = `${CORE},files,drive,office,exchange,covers,features,models,copilot,mail`;
 const PASSWORD = "copper lantern orchard river";
 
 async function freePort() {
@@ -22,14 +22,14 @@ async function freePort() {
 }
 
 /** A workspace server nobody set up yet, serving the built page, and the link it printed. */
-export async function freshServer(modules = WITH_AI) {
+export async function freshServer(modules = WITH_AI, worker: "off" | "embedded" = "off") {
   const postgres = process.env.WORKSPACE_DATABASE === "postgres" ? await startTestPostgres(process.env.WORKSPACE_DATABASE_URL) : undefined;
   const data = await mkdtemp(join(tmpdir(), "workspace-setup-browser-"));
   const port = await freePort(), origin = `http://127.0.0.1:${port}`;
   const child: ChildProcess = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "apps/api/src/main.ts"], {
     env: {
       ...process.env, PORT: port, HOST: "127.0.0.1", WORKSPACE_DATA: data, WORKSPACE_URL: origin, WORKSPACE_AUTH: "accounts", WORKSPACE_WEB_ROOT: "dist",
-      WORKSPACE_MODULES: modules, WORKSPACE_WORKER: "off", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
+      WORKSPACE_MODULES: modules, WORKSPACE_WORKER: worker, WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_EXCHANGE_UNIT_RUNTIME: "in-process",
       ...(postgres && { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await postgres.database() }),
     },
     stdio: ["ignore", "pipe", "inherit"],

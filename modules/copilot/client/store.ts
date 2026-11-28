@@ -26,7 +26,7 @@ const messageOf = (error: unknown) => error instanceof Error ? error.message : S
 /** What the person has open now, as the envelope the server checks. */
 export async function captureContext(setup = false): Promise<ContextEnvelope> {
   const workspaceId = (await whoIsHere())?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.randomUUID(), workspaceId, capturedAt: Date.now(), ...(setup ? { moduleId: "admin", surfaceId: "#/setup", providerId: SETUP_CONTEXT, resources: [] } : describeSurface()) };
+  return { schemaVersion: CONTEXT_PROTOCOL, contextId: crypto.getRandomValues(new Uint32Array(4)).join("-"), workspaceId, capturedAt: Date.now(), ...(setup ? { moduleId: "admin", surfaceId: "#/setup", providerId: SETUP_CONTEXT, resources: [] } : describeSurface()) };
 }
 
 /** A turn as it was kept, for a conversation opened from the history: its calls, then its answer. */

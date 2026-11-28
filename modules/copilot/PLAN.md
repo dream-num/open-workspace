@@ -169,7 +169,7 @@ Left for G10: the support matrix's line for Copilot's languages of time, and mor
 
 - [x] Show the current identity and face in the set-up when Copilot is installed. Keep it through the checklist capability or leave the step for later. Exercise both database adapters, HTTP, MCP, the CLI and the browser.
 - [ ] Hold the three-exchange introduction, offer the face controls, proactive mode, skills and the organization's limits.
-- [ ] Offer the optional set-up conversation with Admin's settings and a confirmation for each proposed change (SUT-07).
+- [x] Offer the optional set-up conversation with organization settings and a confirmation for each proposed change. SUT-07 runs through the API on both databases and in Chrome in `tests/setup-conversation.spec.ts`.
 
 ## Every step
 

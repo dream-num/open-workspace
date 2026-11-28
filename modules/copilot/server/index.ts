@@ -1,6 +1,6 @@
 import { CAPABILITY_ID } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { runEventsRoute, COPILOT_RUNS, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
+import { runEventsRoute, COPILOT_RUNS, COPILOT_FEATURE, COPILOT_SPEECH_USE, COPILOT_VOICE_USE } from "@open-workspace/copilot-contracts";
 import { agentRuleKeys, AUTONOMOUS_USE, TRIAGE_USE } from "@open-workspace/copilot-contracts";
 import { AGENT_RUNS } from "@open-workspace/server-core/agent-runs";
 import { AGENT_ACCOUNTS, FLOW_AGENTS } from "@open-workspace/server-core/agents";
@@ -147,7 +147,7 @@ export const copilot: ServerModule = {
     // names the inside agent's line its calls are metered in (AGP-073): a person talking with their agent, or the
     // agent working on its own.
     aiFeatures: [{
-      id: "copilot.assistant", name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
+      id: COPILOT_FEATURE, name: "Copilot", uses: [CHAT_USE], runs: "asked", proposed: true, meter: "conversation",
       description: "The assistant in the side panel: answers a person and acts for them, sending what they ask and what the workspace's tools give back for them.",
     }, {
       id: "copilot.dictation", name: "Voice input in Copilot", uses: [COPILOT_VOICE_USE], runs: "asked", meter: "conversation",

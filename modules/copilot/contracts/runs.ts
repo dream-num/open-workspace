@@ -35,6 +35,8 @@ export interface ContextResource {
 
 /** Copilot’s restricted setup surface, available only in an administrator’s own conversation. */
 export const SETUP_CONTEXT = "admin.setup";
+/** The organization feature whose confirmed model handles interactive conversations. */
+export const COPILOT_FEATURE = "copilot.assistant";
 
 /** An envelope as the server took it: what of it the caller may reach, and what Copilot sees. */
 export interface ResolvedContext {

@@ -40,6 +40,26 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  windows-install:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-install
+      - name: Install the packed server on Windows
+        shell: pwsh
+        run: |
+          $archive = Get-Item open-workspace-server-*.tgz
+          npm install --prefix 'installation path' --no-audit --no-fund -- $archive.FullName
+      - name: Check first setup, Office, Drive and restart with SQLite
+        shell: pwsh
+        run: node verify-install.mjs 'installation path/node_modules/@open-workspace/server/bin/open-workspace.mjs'
+
   install:
     needs: package
     runs-on: ubuntu-latest

@@ -93,8 +93,6 @@ export function liveChecklists(options: {
     },
   });
   return async (context: ExecutionContext) => {
-    // An app can read the current sample set without starting an unattended change as its owner.
-    if (context.actor.kind !== "person" || context.actor.agent || context.delegation || context.setup) return;
     const task = await tasks.enqueue(refresh, {}, context);
     return task.id;
   };

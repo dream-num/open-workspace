@@ -6,6 +6,7 @@ import { discordConnector } from "@open-workspace/connector-discord";
 import { applicationId, botToken, botUserId, channelId, dmChannelId, gatewayStandIn, guildId, otherGuildId, speakerId } from "@open-workspace/connector-discord/testing";
 import { chatTargetCapabilities } from "@open-workspace/core/chat-platform-targets";
 import { webhookAddresses } from "@open-workspace/connector-chat-webhooks/testing";
+import { SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { routes } from "@open-workspace/core/api";
 import { toolName } from "@open-workspace/core/capability";
@@ -51,6 +52,7 @@ interface Sent { method: string; path: string; body: Record<string, unknown> }
 function restStandIn() {
   const sent: Sent[] = [];
   let message = 0, canRead = true;
+  let limited = 0;
   let duringRead: (() => Promise<void>) | undefined;
   const flowPosts: string[] = [];
   const transport: GuardedOutsideTransport = async request => {
@@ -64,6 +66,7 @@ function restStandIn() {
     if (request.headers.authorization !== `Bot ${botToken}`) return { status: 401, body: JSON.stringify({ message: "401: Unauthorized", code: 0 }) };
     if (path === "/channels/" + channelId) return { status: 200, body: JSON.stringify({ id: channelId, guild_id: guildId, type: 0, name: "sales" }) };
     if (path === `/channels/${channelId}/permissions/member/${speakerId}`) {
+      if (limited > 0) { limited--; return { status: 429, retryAfterMs: 30, body: "{}" }; }
       if (duringRead) { const work = duringRead; duringRead = undefined; await work(); }
       return { status: 200, body: JSON.stringify({ permissions: canRead ? "1024" : "0" }) };
     }
@@ -81,7 +84,7 @@ function restStandIn() {
     const edited = /\/messages\/(\d+)$/.exec(path)?.[1];
     return { status: 200, body: JSON.stringify({ id: edited ?? String(1500000000000000000n + BigInt(++message)), channel_id: channelId }) };
   };
-  return { transport, sent, flowPosts, view: (value: boolean) => { canRead = value; },
+  return { transport, sent, flowPosts, rateLimitNext: () => { limited++; }, view: (value: boolean) => { canRead = value; },
     whileCheckingMember: (work: () => Promise<void>) => { duringRead = work; } };
 }
 
@@ -91,13 +94,14 @@ async function workspace(t: TestContext, variables: Record<string, string>, gate
   let tasks!: Tasks;
   let keeper!: KeptConnections;
   let events!: Events;
+  let secrets!: SecretStore;
   const observer: ServerModule = {
-    manifest: { id: "discordfixture", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS, KEPT_CONNECTIONS, EVENTS] },
-    start(_context, services) { tasks = services.get(TASKS); keeper = services.get(KEPT_CONNECTIONS); events = services.get(EVENTS); return {}; },
+    manifest: { id: "discordfixture", version: "0.1.0", platform: PLATFORM_API, requires: [TASKS, KEPT_CONNECTIONS, EVENTS, SECRETS] },
+    start(_context, services) { tasks = services.get(TASKS); keeper = services.get(KEPT_CONNECTIONS); events = services.get(EVENTS); secrets = services.get(SECRETS); return {}; },
   };
   const server = await accountsServer(t, { WORKSPACE_URL: page, ...variables }, [...installed, observer],
     { outsideTransport: transport, outsideSocket: gateway.socket, keptConnections: kept });
-  return { ...server, tasks: () => tasks, keeper: () => keeper, events: () => events };
+  return { ...server, tasks: () => tasks, keeper: () => keeper, events: () => events, secrets: () => secrets };
 }
 type Workspace = Awaited<ReturnType<typeof workspace>>;
 
@@ -195,6 +199,8 @@ for (const engine of engines) {
     async function drain() {
       await ws.events().dispatch(); await ws.tasks().tick();
     }
+    gateway.message({ id: "1600000000000000021", content: "quote", mentions: [] });
+    rest.rateLimitNext();
     const asked = "1600000000000000022";
     gateway.message({ id: asked, content: "<@" + botUserId + "> quote" });
     gateway.message({ id: asked, content: "<@" + botUserId + "> quote" });
@@ -202,6 +208,29 @@ for (const engine of engines) {
     assert.match(rest.flowPosts[0], /Approved quote/);
     const [entry] = await ws.database.work.outbox.list({ workspace: "default", type: ownMentionReceived, limit: 10 });
     assert.deepEqual(await verify(ownMentionCapabilities.match.id, { target: source.id, event: entry.id }), { matched: true });
+    const outcomes = async () => (await ws.tasks().list({ workspace: "default", limit: 200 })).filter(task => task.kind === "identity.platform.target.send");
+    async function changeBeforePost(message: string, change: () => void) {
+      let waiting = false, release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const store = ws.secrets(), read = store.read.bind(store);
+      const held = t.mock.method(store, "read", async (key: string) => {
+        const value = await read(key);
+        if (value === webhookAddresses.teams) { waiting = true; await gate; }
+        return value;
+      });
+      try {
+        gateway.message({ id: message, content: "<@" + botUserId + "> quote" });
+        await until(async () => { await drain(); return waiting; }, "the queued destination's credential");
+        change();
+      } finally { release(); held.mock.restore(); }
+    }
+    await changeBeforePost("1600000000000000023", rest.rateLimitNext);
+    await until(async () => { await drain(); return rest.flowPosts.length === 2; }, "the deferred permission check and one delivery");
+    assert.ok((await outcomes()).some(task => task.attempts === 2), "the native permission rate limit retried the same queued post");
+    await changeBeforePost("1600000000000000024", () => rest.view(false));
+    await until(async () => { await drain(); return (await outcomes()).some(task => (task.output as { why?: string })?.why === "not_allowed"); },
+      "confirmed loss of native channel access stops the queued delivery");
+    rest.view(true);
     rest.whileCheckingMember(async () => { await verify(ops.update.id, { id, credentials: { guildIds: otherGuildId } }); });
     assert.deepEqual(await verify(ownMentionCapabilities.match.id, { target: source.id, event: entry.id }), { matched: false });
     assert.deepEqual(await read(), [], "a formerly permitted server has no named source");
@@ -209,7 +238,7 @@ for (const engine of engines) {
     rest.whileCheckingMember(async () => { await verify("identity.platform.link.remove", { speaker }); });
     assert.deepEqual(await read(), [], "an unlink during Discord permission lookup suppresses the name");
     await drain();
-    assert.equal(rest.flowPosts.length, 1);
+    assert.equal(rest.flowPosts.length, 2);
     await ws.keeper().stop();
   });
 

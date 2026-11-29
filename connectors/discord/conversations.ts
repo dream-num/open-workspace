@@ -18,6 +18,7 @@ export const discordConversations: ChatConversations = {
   },
   describe: channel => get("/channels/" + encodeURIComponent(channel)),
   described(response, requested) {
+    if (response.status >= 500) return { failed: "unavailable" };
     if (response.status !== 200) return refusal(response);
     const channel = json(response);
     if (!channel || !snowflake(channel.id) || channel.id !== requested || !snowflake(channel.guild_id) ||
@@ -29,6 +30,7 @@ export const discordConversations: ChatConversations = {
     includes: (setting, guild) => guildsOf({ guildIds: setting }).includes(guild),
     member: (channel, user) => get("/channels/" + encodeURIComponent(channel) + "/permissions/member/" + encodeURIComponent(user)),
     checked(response) {
+      if (response.status >= 500) return { failed: "unavailable" };
       if (response.status !== 200) return refusal(response);
       const value = json(response)?.permissions;
       return { visible: typeof value === "string" && /^\d{1,32}$/.test(value) && (BigInt(value) & permissions.VIEW_CHANNEL) !== 0n };

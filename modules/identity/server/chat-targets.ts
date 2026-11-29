@@ -7,7 +7,7 @@ import {
   type AdministeredTarget, type ChatWebhook, type PlatformConversation, type TargetAudience, type TargetFailure, type TargetSent,
 } from "@open-workspace/core/chat-platform-targets";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError, isWorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { recipientPurposes, targetName, webhookAbilities, type ChatTarget, type TargetAbilities, type TargetDisplay } from "@open-workspace/core/recipient";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
@@ -201,7 +201,7 @@ export function chatTargets(chat: ChatTargetServices) {
 
   /** Sends a text to a target, as its connection allows, and says why it was not sent (BRG-004). */
   async function send(as: ExecutionContext, row: StoredTarget, text: string, authorize?: () => Promise<void>): Promise<TargetSent & { retryAfterMs?: number }> {
-    if (!abilities(row).post) return failure("not_allowed");
+    if (row.connection === "app" && platforms.get(row.platform)?.conversations?.can.post === false) return failure("not_allowed");
     if (row.connection === "webhook") {
       const webhook = platforms.webhook(row.platform);
       const kept = row.secrets[WEBHOOK_ADDRESS];
@@ -223,6 +223,7 @@ export function chatTargets(chat: ChatTargetServices) {
         response = await transport({ method: "POST", url: post.url, headers: post.headers, body: post.body, timeoutMs: ATTEMPT_TIMEOUT });
       } catch (error) {
         if (error instanceof WorkspaceError && error.code === "forbidden") return failure("not_allowed");
+        if (error instanceof RetryLater) return { ...failure("rate_limited"), retryAfterMs: error.afterMs };
         // The transport's words may repeat the address, which is a secret.
         return failure("unreachable");
       }
@@ -341,8 +342,18 @@ export function chatTargets(chat: ChatTargetServices) {
         const allowed = await chat.forward?.()?.resolve(caller, id, review);
         if (!allowed || allowed.text !== text) throw new WorkspaceError("forbidden", "The source no longer permits this delivery.");
       } : undefined;
-      const result: TargetSent & { retryAfterMs?: number } = files?.length && authorize
-        ? await sendFiles(context, row, text, files, authorize) : await send(context, row, text, authorize);
+      // This known pre-send failure may retry like a rate limit. A lost post must remain ambiguous.
+      const confirm = use.flow?.mention && authorize ? async () => {
+        try { await authorize(); }
+        catch (error) {
+          if (isWorkspaceError(error) && ["unavailable", "rate_limited"].includes(error.code)) {
+            throw new RetryLater("The source channel could not confirm access.", (error.toBody().retryAfter ?? 1) * 1000);
+          }
+          throw error;
+        }
+      } : authorize;
+      const result: TargetSent & { retryAfterMs?: number } = files?.length && confirm
+        ? await sendFiles(context, row, text, files, confirm) : await send(context, row, text, confirm);
       if (!result.sent && result.why === "rate_limited") {
         if (delivery) await saveCheckpoint({});
         throw new RetryLater(result.reason, result.retryAfterMs ?? 1000);

@@ -30,8 +30,13 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, visibleTarge
     if (!reader) return [];
     const links = (await chat.repository.links(as.workspace, as.actor.id)).filter(link => link.revokedAt === undefined);
     if (!links.length) return [];
+    const rows = targetId ? [await chat.targets.get(as.workspace, targetId)].filter(row => row !== undefined) : await chat.targets.list(as.workspace);
+    const ids = new Set(rows.flatMap(row => row.connection === "app" && row.installation ? [row.installation] : []));
+    if (!ids.size) return [];
+    const installations = targetId ? [await chat.repository.installation(as.workspace, [...ids][0])].filter(row => row !== undefined)
+      : (await chat.repository.installations(as.workspace)).filter(row => ids.has(row.id));
     const active = new Map<string, { installation: StoredInstallation; speakers: SignedSpeaker[] }>();
-    for (const installation of await chat.repository.installations(as.workspace)) {
+    for (const installation of installations) {
       if (!signsMentions(installation.platform)) continue;
       const speakers: SignedSpeaker[] = [];
       for (const { speaker } of links) {
@@ -42,7 +47,6 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, visibleTarge
       }
       if (speakers.length) active.set(installation.id, { installation, speakers });
     }
-    const rows = targetId ? [await chat.targets.get(as.workspace, targetId)].filter(row => row !== undefined) : await chat.targets.list(as.workspace);
     const candidates = new Map(rows.filter(row => row.connection === "app" && row.installation && row.conversation && active.has(row.installation)).map(row => [row.id, row]));
     const found = [];
     for (const target of await visibleTargets(reader, [...candidates.keys()])) {
@@ -81,6 +85,11 @@ export function mentionSourceCapabilities(chat: ChatTargetServices, visibleTarge
             if (!("failed" in permission || "kind" in permission) && permission.visible && await current(linked)) { admitted = true; break; }
           }
         } catch (error) {
+          // A signed occurrence retains its position while Discord is temporarily unavailable.
+          if (required && error instanceof RetryLater) {
+            throw new WorkspaceError("rate_limited", "The platform asked to check channel access later.", { retryable: true, retryAfter: Math.ceil(error.afterMs / 1000) });
+          }
+          if (required && isWorkspaceError(error) && ["rate_limited", "unavailable"].includes(error.code)) throw error;
           if (!isWorkspaceError(error) && !(error instanceof RetryLater)) throw error;
         }
         if (!admitted) continue;

@@ -171,9 +171,17 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
       if (!await handover.member(context.workspace, context.actor.id)) throw denied();
       return row;
     };
-    const staged = await repo.atomically(context.workspace, async store => {
+    const staged = await repo.atomically(context.workspace, read);
+    if (staged.flow) return { flow: staged.flow };
+    if (staged.version !== version) throw stale();
+    const candidate = staged.candidate?.manager === context.actor.id && staged.candidate.version === version ? staged.candidate
+      : { id: `chat-rule-${id}-${randomUUID()}`, manager: context.actor.id, version };
+    const flow = candidate.id;
+    // Only an admitted Flow creation can reserve the rule for its manager.
+    const reserve = () => repo.atomically(context.workspace, async store => {
       const row = await read(store);
-      if (row.flow) return row;
+      if (row.flow === flow) return;
+      if (row.flow) throw stale();
       if (row.version !== version) throw stale();
       const prior = row.candidate;
       if (prior && prior.version === version && prior.manager !== context.actor.id) {
@@ -181,16 +189,13 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
         if (member?.state === "active" && member.role === "manager" && await handover.member(context.workspace, prior.manager))
           throw new WorkspaceError("conflict", "Another manager is preparing the flow for this rule.");
       }
-      if (!prior || prior.version !== version || prior.manager !== context.actor.id) {
-        row.candidate = { id: `chat-rule-${id}-${randomUUID()}`, manager: context.actor.id, version };
-        await store.putForwardingRule(row);
-      }
-      return row;
+      if (prior?.id === flow) return;
+      if (prior?.manager === context.actor.id && prior.version === version) throw stale();
+      row.candidate = candidate;
+      await store.putForwardingRule(row);
     });
-    if (staged.flow) return { flow: staged.flow };
-    const flow = staged.candidate!.id;
     const prepared = await port.prepare(context, { rule: id, flow, conversation: staged.rule.source.conversation, recipient: staged.rule.recipients[0],
-      name: `${staged.sourceName} → ${staged.destinations[0].name}`, enabled: staged.rule.state === "active", enabledRevision });
+      name: `${staged.sourceName} → ${staged.destinations[0].name}`, enabled: staged.rule.state === "active", enabledRevision }, reserve);
     if (prepared === "needsActivation") return { flow, needsActivation: true };
     return repo.atomically(context.workspace, async store => {
       const live = await read(store);

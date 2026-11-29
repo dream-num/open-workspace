@@ -13,7 +13,7 @@ import type { startRunner } from "./runner.ts";
 export function forwardingFlows(flows: DocumentFlows, documents: Documents, registry: CapabilityRegistry, settings: Settings,
   events: Events, repository: AutomationRepository, runner: Pick<ReturnType<typeof startRunner>, "starting">): ForwardRuleFlows {
   return {
-    async prepare(context, input) {
+    async prepare(context, input, reserve) {
       if (!await settings.allowed(context.workspace)) throw new WorkspaceError("forbidden", "This organization has turned off making flows.");
       const definition: FlowDocument = {
         document: { dsl: flowDslVersion, namespace: context.workspace, name: "forward-message", version: "1.0.0", title: input.name },
@@ -27,6 +27,7 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
         const allowed = await registry.check("automation.flow.create", { definition, name: input.name }, context);
         if (allowed.refusal) throw new WorkspaceError("forbidden", allowed.refusal.message);
       }
+      await reserve();
       if (!await documents.entry(context.workspace, input.flow)) {
         // Completing a committed activation uses only its already-created file, never a second creation under a background actor.
         if (input.enabledRevision !== undefined) throw new WorkspaceError("not_found", "The staged flow is unavailable.");

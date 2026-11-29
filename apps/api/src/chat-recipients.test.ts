@@ -241,6 +241,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.notEqual(offered.body.result.isError, true, JSON.stringify(offered.body));
       const stage = JSON.parse(offered.body.result.content[0].text) as { flow: string; needsActivation: boolean };
       assert.equal(stage.needsActivation, true);
+      await call("chat.member.update", { conversation: parallel.id, user: "bob", role: "manager" });
+      assert.equal((await ws.capability("chat.forwardrule.customize", { rule: second.rule.id, expectedVersion: second.version }, member)).status, 409);
       const file = await call<FlowView>("automation.flow.get", { id: stage.flow });
       assert.equal(file.enabled, false);
       await call("chat.message.send", { conversation: parallel.id, text: "Legacy while awaiting human activation" }, member);
@@ -260,6 +262,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await call("chat.message.send", { conversation: parallel.id, text: "Approved in the manager's session" }, member);
       await drain();
       assert.deepEqual((await inbox()).slice(-2), ["Legacy while awaiting human activation", "Approved in the manager's session"]);
+      // Declining creation must leave the active rule available to another eligible manager.
+      const later = await make("Requests after policy change");
+      await call("chat.member.update", { conversation: later.id, user: "bob", role: "manager" });
+      const third = await call<{ rule: { id: string }; version: number }>("chat.forwardrule.create", { conversation: later.id, recipient: { kind: "conversation", id: target.id }, operation: "deny-initial-flow" });
+      const convert = { rule: third.rule.id, expectedVersion: third.version };
+      await call("admin.setting.change", { key: "automation.allowFlows", value: false, expectedVersion: 0 });
+      assert.equal((await ws.capability("chat.forwardrule.customize", convert, member)).status, 403);
+      await call("admin.setting.change", { key: "automation.allowFlows", value: true, expectedVersion: 1 });
+      const replacement = await call<{ flow: string }>("chat.forwardrule.customize", convert);
+      assert.ok(replacement.flow);
 
     });
 }

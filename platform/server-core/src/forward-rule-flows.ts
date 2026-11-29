@@ -4,7 +4,7 @@ import { token } from "./module.ts";
 
 /** Chat owns the cursor and source policy. Automation owns the private file, revisions and each run receipt. */
 export interface ForwardRuleFlows {
-  prepare(context: ExecutionContext, input: { flow: string; rule: string; conversation: string; recipient: RuleRecipient; name: string; enabled: boolean; enabledRevision?: number }): Promise<"ready" | "needsActivation">;
+  prepare(context: ExecutionContext, input: { flow: string; rule: string; conversation: string; recipient: RuleRecipient; name: string; enabled: boolean; enabledRevision?: number }, reserve: () => Promise<void>): Promise<"ready" | "needsActivation">;
   active(workspace: string, file: string, inRuleTransaction?: true): Promise<{ revision: number; actor: string } | undefined>;
   dispatch(workspace: string, flow: string, event: string): Promise<"waiting" | "done" | "failed">;
 }

@@ -329,6 +329,8 @@ export default {
   "flows.chat.conversation": "Chat conversation",
   "flows.chat.anyRoom": "Any conversation I can read",
   "flows.chat.self": "My conversation",
+  "flows.chat.pairedSlack": "Paired Slack channels",
+  "flows.chat.unavailableChannel": "Unavailable Slack channel",
   "flows.chat.sender": "Sent by",
   "flows.chat.contains": "Message contains",
   "flows.chat.mention": "Mentions this app",

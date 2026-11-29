@@ -647,6 +647,9 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
   const filter = definition.schedule && "on" in definition.schedule ? definition.schedule.on?.one?.with : undefined;
   const sender = (filter?.data as { sender?: string } | undefined)?.sender ?? "";
   const selected = room.value?.id === conversation ? room.value : undefined;
+  const pairs = useLoaded(() => selected?.kind === "space" && !selected.encrypted
+    ? api.pairedSlackChannels(conversation) : Promise.resolve(undefined), [conversation, selected?.kind, selected?.encrypted]);
+  const channels = pairs.value?.conversation === conversation ? pairs.value.channels : [];
   function change(nextRoom: string, nextSender: string, contains: string, mention: string) {
     const { chatMessage: _previous, ...metadata } = definition.document.metadata ?? {};
     if (contains || mention) metadata.chatMessage = { ...(contains && { contains }), ...(mention && { mention }) };
@@ -665,7 +668,10 @@ function ChatStarterFields({ definition, onChange }: Pick<PanelProps, "definitio
     <div className="fl-field"><label htmlFor={id + "-sender"}>{t("flows.chat.sender")}</label>
       <select id={id + "-sender"} disabled={!conversation} value={sender} onChange={e => change(conversation, e.target.value, settings.contains ?? "", settings.mention ?? "")}>
         <option value="">{t("flows.panel.any")}</option>
-        {sender && !selected?.people.some(p => p.id === sender) && <option value={sender}>{sender}</option>}
+        {sender && !selected?.people.some(p => p.id === sender) && !channels.some(channel => channel.id === sender) &&
+          <option value={sender}>{source?.slackPair ? t("flows.chat.unavailableChannel") : sender}</option>}
+        {channels.length > 0 && <optgroup label={t("flows.chat.pairedSlack")}>{channels.map(channel =>
+          <option key={channel.id} value={channel.id}>{channel.name}</option>)}</optgroup>}
         {selected?.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></div>
     <div className="fl-field"><label htmlFor={id + "-words"}>{t("flows.chat.contains")}</label>

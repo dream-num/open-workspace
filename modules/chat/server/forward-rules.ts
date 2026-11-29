@@ -48,12 +48,19 @@ export function chatForwardRules(chat: Chat, forward: ReturnType<typeof chatForw
     await events?.publish(context, forwardRuleChanged, { conversation: row.rule.source.conversation, rule: row.rule.id, version: publicView(row).version,
       state: row.removed ? "removed" : row.rule.state }, { id: `chat-forwardrule:${row.rule.id}:${publicView(row).version}`, subject: row.rule.source.conversation });
   }
-  async function list(context: ExecutionContext, source?: string, after = "", limit = 50) {
+  async function list(context: ExecutionContext, source?: string, after = "", limit = 50, rule?: string, incomingOnly = false) {
     if (source) await chat.within(context, source);
     else if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only an organization administrator may supervise forwarding rules.");
-    const rows = await repo.forwardingRules(context.workspace, source, after, limit + 1);
+    let rows: StoredForwardRule[];
+    if (rule) {
+      const found = await repo.forwardingRule(context.workspace, rule);
+      rows = found && !found.removed && found.rule.source.conversation === source && found.rule.id > after ? [found] : [];
+    } else {
+      rows = await repo.forwardingRules(context.workspace, source, after, limit + 1);
+    }
     const shown = rows.slice(0, limit);
-    const rules = await Promise.all(shown.map(async row => {
+    const visible = incomingOnly ? shown.filter(row => row.incoming && !row.flow && row.rule.state === "active") : shown;
+    const rules = await Promise.all(visible.map(async row => {
       const view = publicView(row);
       if (!source) return view;
       // An administrator supervising a private room sees its approved target name, never the membership of another room.

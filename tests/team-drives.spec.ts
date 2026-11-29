@@ -48,6 +48,37 @@ let accounts: Page[];
 test.beforeAll(async ({ browser }) => { accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper"); });
 test.afterAll(async () => { await closeAccounts(accounts ?? []); });
 
+test("a manager moves a folder between shared drives and its contents follow the destination membership (W15)", async () => {
+  const [recipient, manager, previousReader] = accounts;
+  const stamp = Date.now();
+  const source = await call<TeamDrive>(manager, "drive.drive.create", { name: `Source ${stamp}` });
+  const destination = await call<TeamDrive>(manager, "drive.drive.create", { name: `Destination ${stamp}` });
+  try {
+    for (const [reader, drive] of [[previousReader, source], [recipient, destination]] as const) {
+      const { principal } = await (await reader.request.get(api("session"))).json();
+      await call(manager, "drive.drive.member.add", { id: drive.id, userId: principal.user.id, role: "viewer" });
+    }
+    const name = `Research notes ${stamp}`;
+    const folder = await make(manager, "folder", name, source.id);
+    const document = await make(manager, "sheet", "Measurements", folder);
+    expect(await file(previousReader, document)).toMatchObject({ driveId: source.id, role: "viewer" });
+    expect((await recipient.request.get(api(`files/${document}`))).status()).toBe(404);
+
+    await visit(manager, `#/project/${source.id}`);
+    await manager.getByRole("radio", { name: "Grid layout" }).click();
+    await moveFolder(manager, name, destination.name);
+    await expect(manager.getByRole("gridcell", { name, exact: true })).toHaveCount(0);
+    await visit(recipient, `#/project/${destination.id}`);
+    await expect(recipient.getByText(name, { exact: true })).toBeVisible();
+    for (const id of [folder, document]) {
+      expect(await file(recipient, id)).toMatchObject({ id, driveId: destination.id, owner: { id: destination.id }, role: "viewer" });
+      expect((await previousReader.request.get(api(`files/${id}`))).status()).toBe(404);
+    }
+  } finally {
+    await remove(manager, source.id, destination.id);
+  }
+});
+
 test("guests can filter shared drives and cannot create one (W15)", async () => {
   const [hedy, , grace] = accounts;
   const { principal } = await (await grace.request.get(api("session"))).json();

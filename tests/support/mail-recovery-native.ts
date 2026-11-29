@@ -12,12 +12,14 @@ import { recipientInbox } from "../../apps/api/src/testing-mail-inbox.ts";
 import { accountsServer, PAGE } from "../../apps/api/src/testing.ts";
 import { addMailTest, releaseUrl, STALWART, startMailTest, waitForMailTest } from "../../apps/server/bin/mail.mjs";
 import { stalwartClient } from "../../modules/mail/server/providers/stalwart.ts";
+import { checkMailDatabase, copyMailDatabase, isolateOriginals, postgresMail } from "./postgres-mail-native.ts";
 import { startTestPostgres } from "../../platform/database/src/testing/postgres.ts";
 
 const archive = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL("../../apps/cli/src/main.ts", import.meta.url));
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test", team = "recovery@openworkspace.test";
+const absent = "nobody@openworkspace.test";
 const subject = "Signed packing list", text = "The packing slip is attached.", signature = "Case office";
 const base64 = Buffer.from([0, 13, 255, 4, 200, 9, 17]).toString("base64");
 
@@ -71,6 +73,49 @@ async function verifyCopies(t: TestContext, site: Site, viewer: Who, sender: Who
   assert.equal(file.name, "list.bin");
   assert.equal((await ok(site, viewer, "mail.attachment.get", { mailbox: team, message, attachment: file.blobId })).content, base64);
   assert.equal((await site.capability("mail.message.send", { mailbox: team, to: [alice], subject: "Read only", text: "blocked" }, viewer)).status, 403);
+  let messageId = "";
+  await t.waitFor(async () => {
+    const sent = await ok(site, sender, "mail.message.search", { mailbox: alice, folder: "sent", subject });
+    assert.equal(sent.messages.length, 1);
+    const receipt = await ok(site, sender, "mail.delivery.get", { mailbox: alice, message: sent.messages[0].id });
+    assert.equal(receipt.available, true);
+    assert.equal(receipt.user, "sender");
+    assert.deepEqual(Object.fromEntries(receipt.recipients.map((row: { recipient: string; status: string }) => [row.recipient, row.status])),
+      { [bob]: "delivered", [team]: "delivered", [absent]: "bounced" });
+    assert.ok(receipt.messageId);
+    messageId = receipt.messageId;
+  }, { timeout: 20_000, interval: 150 });
+  return messageId;
+}
+
+async function seedCopies(phase: TestContext, site: Site, origin: string, password: string) {
+  const admin = await site.person("admin", "owner"), sender = await site.person("sender", "member"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("admin@example.com", "admin");
+  await ok(site, admin, "mail.admin.binding.set", { user: "sender", address: alice, bound: true });
+  await ok(site, admin, "mail.admin.binding.set", { user: "viewer", address: bob, bound: true });
+  await ok(site, admin, "mail.shared.create", { address: team, name: "Recovery team" });
+  await ok(site, admin, "mail.shared.member.set", { mailbox: team, user: "viewer", read: true, sendAs: false, manage: false });
+  const before = await ok(site, sender, "mail.signature.get", { mailbox: alice });
+  await ok(site, sender, "mail.signature.update", { mailbox: alice, expectedState: before.state, text: signature });
+  const sent = await ok(site, sender, "mail.message.send", { mailbox: alice, to: [team, bob, absent], subject, text,
+    attachments: [{ name: "list.bin", type: "application/octet-stream", content: base64 }] });
+  const read = await recipientInbox(origin, bob, password);
+  await phase.waitFor(async () => assert.equal((await read()).filter(message => message.subject === subject).length, 1), { timeout: 10_000 });
+  const messageId = await verifyCopies(phase, site, viewer, sender);
+  assert.equal(messageId, sent.messageId);
+  return { viewer, read, messageId };
+}
+
+async function installTestMail(source: string) {
+  const asset = STALWART.assets[`${process.platform}-${process.arch}` as keyof typeof STALWART.assets];
+  return addMailTest({ data: source, log() {}, loadClient: async () => ({ stalwartClient }),
+    fetch: async (url: Parameters<typeof fetch>[0], opts?: RequestInit) => String(url) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(archive!)) : fetch(url, opts) });
+}
+
+async function workspaceCommand(environment: Record<string, string>, args: string[]) {
+  const { stdout } = await run(process.execPath, [cli, ...args], { env: { PATH: process.env.PATH, USER: process.env.USER, USERNAME: process.env.USERNAME, ...environment }, encoding: "utf8" });
+  return JSON.parse(stdout);
 }
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": recover live managed mail into an independent encrypted installation (MAT-05)", {
@@ -87,33 +132,15 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": recover l
   const staticEnvironment = { WORKSPACE_MODULES: "organization,authorization,admin,mail", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64"), WORKSPACE_DATABASE: engine };
   const environment = (directory: string, databaseUrl?: string) => ({ ...staticEnvironment,
     WORKSPACE_DATA: directory, ...(databaseUrl && { WORKSPACE_DATABASE_URL: databaseUrl }) });
-  const command = async (directory: string, databaseUrl: string | undefined, args: string[]) => {
-    const { stdout } = await run(process.execPath, [cli, ...args], { env: { PATH: process.env.PATH, USER: process.env.USER, USERNAME: process.env.USERNAME, ...environment(directory, databaseUrl) }, encoding: "utf8" });
-    return JSON.parse(stdout);
-  };
-  const asset = STALWART.assets[`${process.platform}-${process.arch}` as keyof typeof STALWART.assets];
-  const local = await addMailTest({ data: source, log() {}, loadClient: async () => ({ stalwartClient }),
-    fetch: async (url: Parameters<typeof fetch>[0], opts?: RequestInit) => String(url) === releaseUrl(STALWART.version, asset.file) ? new Response(await readFile(archive!)) : fetch(url, opts) });
+  const command = (directory: string, databaseUrl: string | undefined, args: string[]) => workspaceCommand(environment(directory, databaseUrl), args);
+  const local = await installTestMail(source);
   let oldCookie: Who | undefined;
   let restoreId = "";
   await t.test("snapshot while the source is serving and require a key before copying local mail", async phase => {
     const mail = await managed(phase, source, local);
     const site = await accountsServer(phase, { ...environment(source, sourceUrl), ...mail });
-    const admin = await site.person("admin", "owner"), sender = await site.person("sender", "member"), viewer = await site.person("viewer", "member");
+    const { viewer, read } = await seedCopies(phase, site, mail.WORKSPACE_MAIL_STALWART_URL, local.passwords.bob);
     oldCookie = viewer;
-    await site.database.accounts.addAdministrator("admin@example.com", Date.now());
-    await site.database.accounts.claimAdministrator("admin@example.com", "admin");
-    await ok(site, admin, "mail.admin.binding.set", { user: "sender", address: alice, bound: true });
-    await ok(site, admin, "mail.admin.binding.set", { user: "viewer", address: bob, bound: true });
-    await ok(site, admin, "mail.shared.create", { address: team, name: "Recovery team" });
-    await ok(site, admin, "mail.shared.member.set", { mailbox: team, user: "viewer", read: true, sendAs: false, manage: false });
-    const before = await ok(site, sender, "mail.signature.get", { mailbox: alice });
-    await ok(site, sender, "mail.signature.update", { mailbox: alice, expectedState: before.state, text: signature });
-    await ok(site, sender, "mail.message.send", { mailbox: alice, to: [team, bob], subject, text,
-      attachments: [{ name: "list.bin", type: "application/octet-stream", content: base64 }] });
-    const read = await recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, local.passwords.bob);
-    await phase.waitFor(async () => assert.equal((await read()).filter(message => message.subject === subject).length, 1), { timeout: 10_000 });
-    await verifyCopies(phase, site, viewer, sender);
     // Exercise the bootstrap written by earlier installations while the real server keeps its live database open.
     await writeFile(join(source, "mail", "config.json"), JSON.stringify({ "@type": "Sqlite", path: join(source, "mail/data/stalwart.sqlite3") }));
     const clear = join(root, "no-key");
@@ -161,5 +188,47 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": recover l
     assert.equal((await stat(join(target, "mail", "connection.json"))).mode & 0o777, 0o600);
     assert.equal((await stat(join(target, "mail"))).mode & 0o777, 0o700);
     await assert.rejects(access(source), { code: "ENOENT" });
+  });
+});
+
+test("restore a connected PostgreSQL mail server and its PostgreSQL workspace apart (MAT-05)", {
+  skip: !archive || !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 180_000,
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-postgres-mail-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const address = process.env.WORKSPACE_TEST_DATABASE_URL!;
+  checkMailDatabase(address);
+  const pg = await startTestPostgres(address);
+  t.after(() => pg.stop());
+  const originalMail = await pg.database(), restoredMail = await pg.database();
+  const shared = { WORKSPACE_MODULES: "organization,authorization,admin,mail", WORKSPACE_SECRET_KEY: randomBytes(32).toString("base64"), WORKSPACE_DATABASE: "postgres" };
+  const original = { ...shared, WORKSPACE_DATA: join(root, "workspace"), WORKSPACE_DATABASE_URL: await pg.database() };
+  const restored = { ...shared, WORKSPACE_DATA: join(root, "restored"), WORKSPACE_DATABASE_URL: await pg.database() };
+  assert.equal(new Set([originalMail, restoredMail, original.WORKSPACE_DATABASE_URL, restored.WORKSPACE_DATABASE_URL]).size, 4);
+  const seed = join(root, "seed"), local = await installTestMail(seed);
+  const provider = await postgresMail(root, seed, local, originalMail, restoredMail);
+  const key = join(root, "offline.key"), set = join(root, "workspace-backup");
+  await writeFile(key, randomBytes(32).toString("base64"), { mode: 0o600 });
+  let originalMessageId = "";
+  await t.test("deliver the original message to the company and its read-only shared mailbox", async phase => {
+    const mail = await provider.start(phase, provider.original);
+    const site = await accountsServer(phase, { ...original, ...mail });
+    originalMessageId = (await seedCopies(phase, site, mail.WORKSPACE_MAIL_STALWART_URL, local.passwords.bob)).messageId;
+  });
+
+  // With both source services stopped, the two snapshots describe the same point in time.
+  assert.equal((await workspaceCommand(original, ["backup", "--to", set, "--key-file", key])).encrypted, true);
+  await copyMailDatabase(originalMail, restoredMail, join(root, "provider.dump"));
+  const report = await workspaceCommand(restored, ["restore", set, "--key-file", key, "--apart", "--address", "https://restored.example.test"]);
+  assert.equal(report.state, "held");
+  await isolateOriginals(restoredMail, [originalMail, original.WORKSPACE_DATABASE_URL]);
+  await t.test("recover account login, original attachment bytes and separate sending permissions", async phase => {
+    const mail = await provider.start(phase, provider.recovered);
+    const site = await accountsServer(phase, { ...restored, ...mail });
+    await ok(site, await session(site, "admin"), "workspace.restore.release", { id: report.id });
+    assert.equal(await verifyCopies(phase, site, await session(site, "viewer"), await session(site, "sender")), originalMessageId);
+    const read = await recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, local.passwords.bob);
+    assert.equal((await read()).filter(message => message.subject === subject).length, 1);
+    await assert.rejects(recipientInbox(mail.WORKSPACE_MAIL_STALWART_URL, bob, randomBytes(24).toString("hex")), { actual: 401 });
   });
 });

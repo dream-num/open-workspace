@@ -44,4 +44,6 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - The connector declares two credentials, `signingSecret` and `botToken`, both secret. The signing secret is an input to verification alone. The bot token is what requests are sent with, and the caller adds it when it sends.
 
 
+**Forwarding-rule members (BR7).** An authorized source member can page through Slack’s user IDs when the installed app can read the saved internal channel. The workspace uses the existing channel permissions. A missing scope or an unconfirmed internal channel yields unknown membership. [Slack conversations.members](https://docs.slack.dev/reference/methods/conversations.members/)
+
 **Forwarded file copies (BR3).** A channel target can receive an uploaded Drive file through Slack's staged upload API when both the sender and the organization authorize it. A fresh permission check precedes sharing. Older installations need the new `files:write` scope. The native two-engine qualification includes actual binary bytes and withdrawal during staging.

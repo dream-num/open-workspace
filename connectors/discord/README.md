@@ -31,6 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Editing an answer, task states | Yes: a state is a message, and the next state edits it. |
 | Direct messages | `directMessages` is true: a message written to the bot is read without a mention and answered there. |
 | Links in an answer | `links` is true: each on a line of its own after the text, its label written literally. |
+| Named source for Flows | A linked person can select their own mentions in a company text or announcement channel. Identity checks the channel and the speaker’s current effective permission to view it. |
 | Files | `files` is false. |
 | A channel webhook as a target to send to | Not yet: it waits for BR2's targets. |
 

@@ -1,4 +1,4 @@
-import { forwardingRules, previewForward, sendForward, type ForwardInput, type ForwardSend } from "@open-workspace/chat-contracts";
+import { forwardingRules, previewForward, sendForward, setForwardDepartment, type ForwardInput, type ForwardSend } from "@open-workspace/chat-contracts";
 import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
@@ -164,7 +164,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       return own.state === "ready" && deps.calls ? deps.calls.available(context) : own;
     },
   });
-  const administrative = (definition: Omit<CapabilityDefinition, keyof typeof base | "requires" | "channels" | "leftOut" | "administrative">, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+  const administrative = (definition: Omit<CapabilityDefinition, keyof typeof base | "requires" | "channels" | "leftOut" | "administrative"> & { requires?: CapabilityDefinition["requires"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true, requires: { scopes: ["read"] }, ...definition },
     run: (input, context) => {
       if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators manage Chat.");
@@ -225,6 +225,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     query({ ...forwardingRules.preview, description: "Preview a space manager’s proposed forwarding rule for one actual readable message, including its linked files, or for supplied example text when no message is selected. It never creates or activates a rule.",
       acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }] },
       (input, context) => deps.rules.preview(context, String(input.conversation), input.recipient as RuleRecipient, String(input.example), input.message as string | undefined)),
+    query({ ...forwardingRules.members, description: "Read a page of members that the current app connection can identify behind this exact forwarding rule. An undisclosed or unavailable membership has no members field.",
+      acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }, { act: "read", resource: "chat.target", target: "target" }] },
+      (input, context) => deps.forward.ruleMembers(context, input as { conversation: string; rule: string; target: string; after?: string })),
     query({ ...forwardingRules.list, description: "Lists this conversation's automatic forwarding rules for its current members, with fixed destinations, direction and any reason forwarding stopped.",
       acts: [{ act: "read", resource: CONVERSATION, target: "conversation" }] },
       (input, context) => deps.rules.list(context, String(input.conversation), input.after as string | undefined, input.limit as number | undefined)),
@@ -550,7 +553,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "read", resource: "chat.conversation" }],
       description: "For the organization's administrators: the conversations of the organization with their kind, name and members with roles, never their messages; `after` pages on from an id.",
       input: object({ after: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 200 } }),
-      output: { type: "array", items: { type: "object", required: ["id", "kind", "name", "members"], properties: { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, allowsGuests: { type: "boolean" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" }, members: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, role: { type: "string" }, external: { type: "boolean" } } } } } } },
+      output: { type: "array", items: { type: "object", required: ["id", "kind", "name", "members"], properties: { id: { type: "string" }, kind: { type: "string" }, name: { type: "string" }, department: { type: "string" }, allowsGuests: { type: "boolean" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" }, members: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" }, role: { type: "string" }, external: { type: "boolean" } } } } } } },
     }, async (input, context) => {
       const found = await deps.repository.allConversations(context.workspace, Number(input.limit ?? 100), input.after as string | undefined);
       return Promise.all(found.map(async (entry) => {
@@ -558,11 +561,16 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         const people = await chat.people(context.workspace, members.map((member) => member.user));
         const roles = await chat.rolesOf(context.workspace, members.map((member) => member.user));
         return {
-          id: entry.id, kind: entry.kind, name: entry.name, allowsGuests: entry.allowsGuests, createdAt: entry.createdAt, lastActivityAt: entry.lastActivityAt,
+          id: entry.id, kind: entry.kind, name: entry.name, ...(entry.department && { department: entry.department }), allowsGuests: entry.allowsGuests, createdAt: entry.createdAt, lastActivityAt: entry.lastActivityAt,
           members: members.filter((member) => roles.has(member.user)).map((member) => ({ id: member.user, name: people.get(member.user)?.name ?? member.user, role: member.role, external: roles.get(member.user) === "guest" })),
         };
       }));
     }),
+    administrative({
+      ...setForwardDepartment, kind: "command", effect: "write", idempotent: true, audited: true, requires: { scopes: ["write"] },
+      acts: [{ act: "edit", resource: "chat.conversation", target: "conversation" }],
+      description: "Associate a group conversation or space with one organization department for outside forwarding. Supply its current department (null when unbound). Membership and message access stay independent.",
+    }, (input, context) => chat.setDepartment(context, id(input), input.department as string | null, input.expectedDepartment as string | null)),
     administrative({
       id: "chat.admin.member.remove", kind: "command", effect: "write", idempotent: true,
       acts: [{ act: "remove_member", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],

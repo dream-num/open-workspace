@@ -109,6 +109,35 @@ function scenario(title: string, exercise: (context: TestContext, variables: Rec
   }
 }
 
+scenario("a reviewed slide title reads only its original title and changes once at the saved revision", async (context, variables) => {
+  const { call, http, mcp } = await workspace(context, variables);
+  const { id } = await http("office.document.create", { kind: "slide", name: "Titles" });
+  const { slides } = await http("office.slide.add", { id, slides: [
+    { title: "The original title", body: "Keep my body", notes: "Keep my notes" }, { title: "Private neighbor title", body: "Other" },
+  ] });
+  const [active, other] = slides;
+  const unit = await call("POST", `/workspace-api/files/${id}/unit`, {});
+  const expectedRevision = unit.body.revision;
+  assert.ok(Number.isSafeInteger(expectedRevision));
+  const read = { id, slideId: active.id, titleRevision: expectedRevision };
+  assert.equal(await http("office.slide.read", read), "The original title");
+  assert.deepEqual(await mcp("office.slide.read", read), { refused: false, output: "The original title" });
+  assert.equal((await mcp("office.slide.read", { ...read, slideId: "1" })).refused, true);
+  assert.equal((await mcp("office.slide.change", { id, slide: "1", change: "set_title", text: "Wrong", expectedRevision })).refused, true);
+  const update = { id, slide: active.id, change: "set_title", expectedRevision };
+  const attempts = await Promise.all(["First proposal", "Second proposal"].map(text => call("POST", "/workspace-api/capabilities/office.slide.change", { ...update, text })));
+  assert.equal(attempts.filter(result => result.status === 200).length, 1);
+  assert.ok(attempts.some(result => result.status === 409 || result.status === 412), JSON.stringify(attempts));
+  const title = attempts.find(result => result.status === 200)!.body;
+  const current = await http("office.slide.read", { id });
+  assert.deepEqual(current.slides[1], other);
+  assert.deepEqual(current.slides[0], { ...active, elements: active.elements.map((element: { text?: string }) =>
+    element.text === "The original title" ? { ...element, text: title } : element) });
+  assert.equal((await mcp("office.slide.change", { ...update, text: "Stale" })).refused, true);
+  assert.equal((await mcp("office.slide.read", read)).refused, true);
+  assert.deepEqual((await http("office.slide.read", { id })).slides, current.slides);
+});
+
 scenario("a document passage is read at its saved revision over HTTP and MCP", async (context, variables) => {
   const { call, http, mcp } = await workspace(context, variables);
   const text = "Private opening\nLaunch 🚀\nFriday\nPrivate closing";

@@ -885,9 +885,12 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
       }
       const envId = randomUUID();
       const text = { partId: "text", type: "text/plain", ...(message.language ? { language: [message.language] } : {}) };
-      // An invitation goes as mail programs expect one: its text beside an iCalendar part with its iTIP method (RFC 6047).
-      const body = message.calendar
-        ? { bodyStructure: { type: "multipart/alternative", subParts: [text, { partId: "calendar", "header:Content-Type": `text/calendar; charset=UTF-8; method=${message.calendar.method}` }] } }
+      // A blob keeps the iTIP method in Content-Type. Stalwart chooses the headers of inline bodyValues itself.
+      const calendar = message.calendar && await upload(where, where.own, {
+        name: "invite.ics", type: `text/calendar; charset=UTF-8; method=${message.calendar.method}`, bytes: Buffer.from(message.calendar.content),
+      });
+      const body = calendar
+        ? { bodyStructure: { type: "multipart/alternative", subParts: [text, { blobId: calendar.blobId, "header:Content-Type": calendar.type }] } }
         : { textBody: [text] };
       const responses = await jmap(where, [
         ["Email/set", { accountId: where.own, create: { own: {
@@ -896,7 +899,7 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
           messageId: [`${randomUUID()}@${domainOf(sender)}`],
           // Sent by the workspace, not by a person: nobody's auto-reply answers it (RFC 3834).
           "header:Auto-Submitted:asText": "auto-generated",
-          bodyValues: { text: { value: message.text }, ...(message.calendar ? { calendar: { value: message.calendar.content } } : {}) }, ...body,
+          bodyValues: { text: { value: message.text } }, ...body,
         } } }, "e"],
         ["EmailSubmission/set", {
           accountId: where.own, create: { submission: {
@@ -952,20 +955,26 @@ export function stalwartClient(connection: StalwartConnection, options: { fetch?
    * instance holds the domain, with no password, so that only the master login reaches it (see submitOwn).
    */
   async function senderAccount(address: string) {
-    const there = (await registry()).find((entry) => entry.emailAddress?.toLowerCase() === address);
-    if (there) {
-      if ((there["@type"] ?? "User") !== "User") throw new WorkspaceError("precondition_failed", `${address} is a shared mailbox on the mail server, which sends nothing by itself. Choose another sender's address in Admin › Apps › Workspace mail.`);
-      return;
+    async function exists() {
+      const there = (await registry()).find(entry => entry.emailAddress?.toLowerCase() === address);
+      if (there && (there["@type"] ?? "User") !== "User") throw new WorkspaceError("precondition_failed", `${address} is a shared mailbox on the mail server, which sends nothing by itself. Choose another sender's address in Admin › Apps › Workspace mail.`);
+      return Boolean(there);
     }
+    if (await exists()) return;
     const at = address.lastIndexOf("@");
     const held = await stalwartDomains();
     const domain = held.find((entry) => entry.name === address.slice(at + 1));
     if (!domain) {
       throw new WorkspaceError("precondition_failed", `The mail server does not hold the domain of ${address}${held.length ? `; it holds ${held.map((entry) => entry.name).join(", ")}` : ""}. Set the sender's address at one of its domains in Admin › Apps › Workspace mail, or add the domain to the mail server.`);
     }
-    const made = result(await admin([["x:Account/set", { create: { sender: { "@type": "User", name: address.slice(0, at), domainId: domain.id, description: "Sends the workspace's own mail: invitations, notifications and notices." } } }, "c"]]), "c") as { notCreated?: Record<string, { type: string; description?: string }> };
-    const refused = made.notCreated?.sender;
-    if (refused && refused.type !== "alreadyExists") throw unavailable(`The mail server would not make ${address} to send the workspace's mail from: ${refused.description ?? refused.type}.`);
+    try {
+      const made = result(await admin([["x:Account/set", { create: { sender: { "@type": "User", name: address.slice(0, at), domainId: domain.id, description: "Sends the workspace's own mail: invitations, notifications and notices." } } }, "c"]]), "c") as { notCreated?: Record<string, { type: string; description?: string }> };
+      const refused = made.notCreated?.sender;
+      if (refused) throw unavailable(`The mail server would not make ${address} to send the workspace's mail from: ${refused.description ?? refused.type}.`);
+    } catch (error) {
+      // Two first deliveries may race to create the sender. Continue only if its ordinary mailbox now exists.
+      if (!await exists()) throw error;
+    }
   }
   async function stalwartDomains() {
     const list = result(await admin([["x:Domain/get", { ids: null, properties: ["name"] }, "d"]]), "d").list as { id: string; name: string }[];

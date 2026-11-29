@@ -1,4 +1,5 @@
 import type { PlatformRequest } from "@open-workspace/core/chat-platform";
+import { botToken, botUserId, channelId, guildId, speakerId } from "@open-workspace/connector-discord/testing";
 import { slackConnector, slackSupport } from "@open-workspace/connector-slack";
 import type { ChatPlatform } from "@open-workspace/server-core/chat-platforms";
 import type { GuardedOutsideTransport } from "@open-workspace/server-core/outside-transport";
@@ -11,9 +12,13 @@ export const browserChatPlatform: ChatPlatform = {
   platform: "test-chat", supports: slackSupport,
   conversations: {
     name: "Fixture Chat", can: { post: true, threadReply: false, edit: false, mentions: true, ordinaryMessages: false, directMessages: false, files: false },
+    members: {
+      list: (conversation, cursor) => request({ members: conversation, cursor }),
+      read: response => response.status === 200 ? JSON.parse(response.body) : { failed: "missing_permission" },
+    },
     link: () => undefined, accepts: conversation => conversation === "fixture-orders",
     describe: conversation => request({ describe: conversation }),
-    described: response => response.status === 200 && JSON.parse(response.body).name === "Orders" ? { name: "Orders" } : { failed: "not_in_conversation" },
+    described: response => response.status === 200 && JSON.parse(response.body).name === "Orders" ? { name: "Orders", internalRoster: true } : { failed: "not_in_conversation" },
   },
   installation(delivery) {
     const event = slackConnector("test-bot").read(delivery);
@@ -48,11 +53,28 @@ export const fixtureWebhooks = {
 
 export function chatFixtureTransport(outside: GuardedOutsideTransport): GuardedOutsideTransport {
   return incoming => {
+    // Only the synthetic Discord installation can reach these read-only fixture endpoints.
+    if (incoming.headers.authorization === "Bot " + botToken && incoming.url.startsWith("https://discord.com/api/v10/")) {
+      const path = new URL(incoming.url).pathname.slice("/api/v10".length);
+      const bodies: Record<string, object> = {
+        "/users/@me": { id: botUserId, bot: true },
+        ["/channels/" + channelId]: { id: channelId, guild_id: guildId, type: 0, name: "sales" },
+        [`/channels/${channelId}/permissions/member/${speakerId}`]: { permissions: "1024" },
+      };
+      const body = incoming.method === "GET" && bodies[path];
+      return Promise.resolve(body ? { status: 200, body: JSON.stringify(body) } : { status: 404, body: "{}" });
+    }
     const webhook = incoming.url.split("?")[0];
     if (webhook === fixtureWebhooks.accepting) return Promise.resolve({ status: 200, body: JSON.stringify({ id: "1" }) });
     if (webhook === fixtureWebhooks.removed) return Promise.resolve({ status: 404, body: JSON.stringify({ message: "Unknown Webhook", code: 10015 }) });
     if (incoming.url !== address) return outside(incoming);
-    if (JSON.parse(incoming.body).describe === "fixture-orders") return Promise.resolve({ status: 200, body: JSON.stringify({ name: "Orders" }) });
+    const query = JSON.parse(incoming.body);
+    if ((query.members || query.describe) && incoming.headers.authorization === "Bearer test-revoked") return Promise.resolve({ status: 403, body: "{}" });
+    if (query.members === "fixture-orders") {
+      const page = query.cursor === "second" ? { members: ["Grace"] } : { members: ["Ada"], next: "second" };
+      return Promise.resolve({ status: 200, body: JSON.stringify(page) });
+    }
+    if (query.describe === "fixture-orders") return Promise.resolve({ status: 200, body: JSON.stringify({ name: "Orders" }) });
     const body = incoming.headers.authorization === "Bearer test-revoked" ? { ok: false, error: "token_revoked" } :
       { ok: true, bot_id: "test-app-bot", user_id: "test-bot", ts: "123.45" };
     return Promise.resolve({ status: 200, body: JSON.stringify(body) });

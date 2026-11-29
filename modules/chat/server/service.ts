@@ -556,6 +556,37 @@ export function createChat(deps: ChatDeps) {
     rolesOf,
     people: peopleOf,
 
+    async permitsDepartment(workspace: string, id: string, allowed: string[]) {
+      if (!allowed.length) return false;
+      const room = await repository.conversation(workspace, id);
+      return Boolean(room && !room.deletedAt && room.department && allowed.includes(room.department)
+        && await memberships?.groupExists?.(workspace, room.department));
+    },
+
+    async setDepartment(context: ExecutionContext, id: string, department: string | null, expected: string | null) {
+      const workspace = context.workspace;
+      return repository.atomically(workspace, async store => {
+        const check = async () => {
+          const role = (await memberships?.roles?.(workspace, [context.actor.id]))?.get(context.actor.id);
+          if (!administers(role)) throw new WorkspaceError("forbidden", "Only an organization administrator can bind a conversation to a department.");
+          if (department && !await memberships?.groupExists?.(workspace, department)) {
+            throw new WorkspaceError("not_found", "This department is unavailable.");
+          }
+        };
+        if (memberships?.withTransactionReads) await memberships.withTransactionReads(check);
+        else await check();
+        const room = await store.conversation(workspace, id);
+        if (!room || room.deletedAt) throw notFound();
+        if (room.kind !== "group" && room.kind !== "space") throw new WorkspaceError("invalid_input", "Only a group conversation or a space can represent a department.");
+        if ((room.department ?? null) !== expected) throw new WorkspaceError("conflict", "The department changed. Reload the conversation before changing it.");
+        if (expected !== department) {
+          await store.setDepartment(workspace, id, department);
+          await publish(context, "chat.conversation.changed", { conversation: id, fields: ["department"] }, id);
+        }
+        return { conversation: id, department };
+      });
+    },
+
     /**
      * The conversations the caller reads now, as the index keeps them, most recent first: no message is read, so the
      * recipient picker may ask at every key it is typed (chat.recipient.search).

@@ -25,7 +25,7 @@ test("Slack's channels are read and listed by the app, without credentials in th
   assert.ok(described.kind === "request" && described.url === "https://slack.com/api/conversations.info?channel=C0123SALES" && !("authorization" in described.headers));
   const read = (channel: object) => slackConversations.described({ status: 200, body: JSON.stringify({ ok: true, channel }) });
   assert.deepEqual(read({ id: "C0123SALES", name: "sales" }), { name: "#sales", sharedOutside: false });
-  assert.deepEqual(read({ id: "C0123SALES", name: "sales", context_team_id: "T0TEAM", is_ext_shared: false }), { name: "#sales", workspace: "T0TEAM", sharedOutside: false });
+  assert.deepEqual(read({ id: "C0123SALES", name: "sales", context_team_id: "T0TEAM", is_ext_shared: false }), { name: "#sales", workspace: "T0TEAM", sharedOutside: false, internalRoster: true });
   assert.deepEqual(read({ id: "C0123SALES", name: "partners", context_team_id: "T0TEAM", is_ext_shared: true }), { name: "#partners", workspace: "T0TEAM", sharedOutside: true });
   assert.deepEqual(slackConversations.described({ status: 200, body: JSON.stringify({ ok: false, error: "channel_not_found" }) }), { failed: "not_in_conversation" });
   // An installation made before the manifest asked for channels:read is told it lacks a permission.
@@ -38,4 +38,19 @@ test("Slack's channels are read and listed by the app, without credentials in th
   assert.ok(next.kind === "request" && new URL(next.url).searchParams.get("cursor") === "next");
   assert.equal(slackConversations.can.post, true);
   assert.equal(slackConversations.can.directMessages, false);
+});
+
+test("a channel roster returns only Slack IDs with the existing channel scope", () => {
+  const roster = slackConversations.members!;
+  const req = roster.list("C0SALES", "page+2");
+  assert.ok(req.kind === "request");
+  const url = new URL(req.url);
+  assert.equal(url.origin + url.pathname, "https://slack.com/api/conversations.members");
+  assert.equal(url.searchParams.get("channel"), "C0SALES");
+  assert.equal(url.searchParams.get("cursor"), "page+2");
+  const read = (value: object) => roster.read({ status: 200, body: JSON.stringify(value) });
+  assert.deepEqual(read({ ok: true, members: ["U0ADA", "W0GRACE"], response_metadata: { next_cursor: "second" } }), { members: ["U0ADA", "W0GRACE"], next: "second" });
+  assert.deepEqual(read({ ok: true, members: [] }), { members: [] });
+  assert.deepEqual(read({ ok: false, error: "missing_scope" }), { failed: "missing_permission" });
+  assert.deepEqual(read({ ok: true, members: [{ token: "fixture" }] }), { failed: "unknown" });
 });

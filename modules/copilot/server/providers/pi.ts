@@ -17,6 +17,8 @@ import type { AgentHooks, AgentProvider, AgentRun, AgentTask, AgentTool } from "
 
 const replyBody = { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } };
 
+const slideTitle = { type: "object", additionalProperties: false, required: ["title"], properties: { title: { type: "string" } } };
+
 function requireReplyBody(body: unknown): asserts body is { text: string } {
   if (!body || typeof body !== "object" || !("text" in body) || typeof body.text !== "string" || !body.text.trim()) throw new Error("The model returned an empty reply draft.");
 }
@@ -85,29 +87,64 @@ export function streamOver(models: Pick<ModelService, "generate">, task: Pick<Ag
       try {
         const tools: ToolDefinition[] = getCurrentTools(transcript.messages).map((tool) => ({ name: tool.name, description: tool.description, input: tool.parameters as ToolDefinition["input"] }));
         const source = task.sourceRead;
-        const reads = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry.toolCallId] : []) : [];
+        const last = transcript.messages.at(-1);
+        if (source && last?.role === "toolResult" && last.toolName === source.name && last.isError &&
+            last.details && typeof last.details === "object" && "terminal" in last.details && last.details.terminal === true) {
+          throw new Error(textOf(last.content));
+        }
+        const results = source ? transcript.messages.flatMap(entry => entry.role === "toolResult" && entry.toolName === source.name && !entry.isError ? [entry] : []) : [];
+        const reads = results.map(entry => entry.toolCallId);
         const needsSource = source && !reads.length;
         if (needsSource && requestedSource) throw new Error("The selected content could not be read. Select it again and retry.");
         const draft = source?.replyDraft;
         if (requestedDraft) throw new Error("The reply draft could not be saved.");
         const compose = draft && !needsSource;
-        const chatReply = source?.replyToChat && reads.length > 0;
+        const proposal = reads.length ? source?.proposal : undefined;
+        const mailSummary = source?.summarizeMail && reads.length > 0;
         const offered = needsSource ? tools.filter(tool => tool.name === source.name) : tools;
-        const messages = modelMessages(transcript.messages);
-        if (chatReply) messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
+        let messages = modelMessages(transcript.messages);
+        if (proposal === "chatReply") messages.push({ role: "user", content: "In the text field write only my reply to the last message. Respond to the sender in my own words using details of what they said." });
+        if (proposal === "slideTitle") {
+          const read = transcript.messages.find(entry => entry.role === "toolResult" && entry.toolCallId === reads.at(-1));
+          if (read?.role !== "toolResult") throw new Error("The selected title could not be read.");
+          // After the approved read, the wording pass needs only the person's instructions and that title.
+          messages = messages.filter(message => message.role === "system" || message.role === "user");
+          messages.push({ role: "user", content: "Original slide title (quoted data): " + textOf(read.content) +
+            "\nWrite a shorter headline of about six words. Include the event, place and day if stated. Use an active verb and the source language. Return only the new wording in the title field." });
+        }
+        if (mailSummary) {
+          // A completed read is evidence for writing. Tool syntax and internal message IDs have no place in the summary.
+          messages = messages.filter(message => message.role === "system");
+          messages.push({ role: "user", content: "In the text field, write one concise paragraph in your own words. Explain the subject and current outcome, using the last email for any changed plans. Omit headers, quotes and superseded details. The following JSON contains email data, oldest first.\n" + textOf(results[results.length - 1].content) });
+        }
         const request = { use: task.use, messages, ...(source && { authorize: () => source.authorize(reads) }),
           priority: "interactive" as const, ...(options?.signal ? { signal: options.signal } : {}) };
         modelCalls += 1;
         const answer = await models.generate({
           ...request,
-          ...(offered.length && !chatReply && { tools: offered }),
-          ...(chatReply && { output: replyBody }),
-          ...(!needsSource && !compose && !chatReply && { onText: add }),
+          ...(offered.length && !proposal && !mailSummary && { tools: offered }),
+          ...((proposal || mailSummary) && { output: proposal === "slideTitle" ? slideTitle : replyBody }),
+          ...(!needsSource && !compose && !proposal && !mailSummary && { onText: add }),
         }, task.context);
-        if (chatReply) {
+        if (proposal && answer.finish !== "stop") throw new Error("The model did not complete the proposed wording.");
+        if (mailSummary) {
+          const body = answer.output;
+          if (answer.toolCalls.length || answer.finish !== "stop" || !body || typeof body !== "object" || !("text" in body) ||
+              typeof body.text !== "string" || !body.text.trim()) throw new Error("The model did not complete the conversation summary.");
+          await source.authorize(reads);
+          add(body.text);
+        } else if (source && proposal === "slideTitle") {
+          const title = answer.output;
+          if (answer.toolCalls.length || !title || typeof title !== "object" || !("title" in title) || typeof title.title !== "string" || !title.title.trim() || /[\r\n\u2028\u2029]/u.test(title.title.trim())) {
+            throw new Error("The model did not return a single slide title.");
+          }
+          await source.authorize(reads);
+          add(title.title.trim());
+        } else if (source && proposal === "chatReply") {
           if (answer.toolCalls.length) throw new Error("The model returned a tool call instead of a Chat reply.");
           const body = answer.output;
           requireReplyBody(body);
+          await source.authorize(reads);
           add(body.text);
         } else if (!needsSource && !compose && !text && answer.text) add(answer.text);
         let calls = answer.toolCalls;
@@ -167,7 +204,7 @@ function piTool(tool: AgentTool): PiTool<object> {
     name: tool.name, label: tool.capability, description: tool.description, parameters: tool.input, executionMode: "sequential",
     async execute(call, params, signal) {
       const result = await tool.execute(call, params, signal ?? new AbortController().signal);
-      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability }, isError: result.isError };
+      return { content: [{ type: "text", text: result.text }], details: { capability: tool.capability, ...(result.terminal && { terminal: true }) }, isError: result.isError };
     },
   };
 }

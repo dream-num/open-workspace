@@ -3,7 +3,7 @@ import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mail
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
-import { MAILBOX_RESOURCE, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
+import { MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -410,6 +410,18 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     }, (input, context) => accounts.endAll(context, input as never)),
   ];
 
+  const writingQuery = {
+    ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["write"] },
+    acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox" }, { act: "spend", resource: "models.use", reaches: ["outside"] }],
+    output: { type: "object", required: ["text", "notices"], properties: { text: { type: "string" }, notices: { type: "array", items: { type: "string" } } } },
+  } satisfies Omit<CapabilityDefinition, "id" | "description" | "input">;
+  const writingAccess = {
+    availability: mail.writingAvailable,
+    resources: (input: Input, context: ExecutionContext) => ({ targets: [
+      { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+      { workspace: context.workspace, type: "models.use", id: MAIL_WRITING_USE },
+    ], uses: [] }),
+  };
   return [
     ...migrations, ...connected,
     {
@@ -602,20 +614,25 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
     {
       definition: {
-        ...base, kind: "query", effect: "none", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.suggest",
-        acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox" }, { act: "spend", resource: "models.use", reaches: ["outside"] }],
+        ...writingQuery, id: "mail.draft.suggest",
         description: "Proposes plain-text email wording from the writer's instructions alone for a mailbox they may send as. It does not read messages, change a draft or send mail. Review the answer before applying it.",
         input: { type: "object", required: ["mailbox", "prompt"], additionalProperties: false, properties: {
           mailbox: mailboxField, prompt: { type: "string", minLength: 1, maxLength: MAIL_WRITING_PROMPT_LIMIT, description: "The instructions to send to the organization's writing model." },
         } },
-        output: { type: "object", required: ["text", "notices"], properties: { text: { type: "string" }, notices: { type: "array", items: { type: "string" } } } },
       },
-      availability: mail.writingAvailable,
-      resources: (input, context) => ({ targets: [
-        { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
-        { workspace: context.workspace, type: "models.use", id: MAIL_WRITING_USE },
-      ], uses: [] }),
-      run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => mail.suggestDraft(context, String(input.mailbox), String(input.prompt), signal),
+      ...writingAccess,
+      run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => mail.suggestDraft(context, { mailbox: String(input.mailbox), prompt: String(input.prompt) }, signal),
+    },
+    {
+      definition: {
+        ...writingQuery, id: "mail.draft.proofread",
+        description: "Suggests corrections to the complete plain-text body supplied by its writer for a mailbox they may send as. Review the result before editing the draft. No message is fetched, saved or sent.",
+        input: { type: "object", required: ["mailbox", "body"], additionalProperties: false, properties: {
+          mailbox: mailboxField, body: { type: "string", minLength: 1, maxLength: MAIL_PROOFREAD_BODY_LIMIT, description: "The complete current body to proofread, without separate headers or attachments." },
+        } },
+      },
+      ...writingAccess,
+      run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => mail.suggestDraft(context, { mailbox: String(input.mailbox), body: String(input.body) }, signal),
     },
     {
       definition: {

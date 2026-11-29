@@ -23,10 +23,15 @@ export async function recipientInbox(url: string, address: string, password: str
   const folder = folders.list.find(box => box.role === "inbox");
   assert.ok(folder);
   return async () => {
-    type Message = { subject: string; from: { email: string }[]; to: { email: string }[]; bodyValues: Record<string, { value: string }> };
+    type Part = { partId: string | null; type: string; language?: string[] | null; "header:Content-Type"?: string; subParts?: Part[] };
+    type Message = {
+      subject: string; from: { email: string }[]; to: { email: string }[];
+      bodyStructure: Part; bodyValues: Record<string, { value: string }>;
+    };
     const messages = await get<{ list: Message[] }>([["Email/query", { accountId, filter: { inMailbox: folder.id } }, "found"],
       ["Email/get", { accountId, "#ids": { resultOf: "found", name: "Email/query", path: "/ids" },
-        properties: ["subject", "from", "to", "bodyValues"], fetchTextBodyValues: true }, "messages"]], "Email/get");
+        properties: ["subject", "from", "to", "bodyStructure", "bodyValues"],
+        bodyProperties: ["partId", "type", "language", "header:Content-Type"], fetchAllBodyValues: true }, "messages"]], "Email/get");
     return messages.list;
   };
 }

@@ -12,6 +12,8 @@ import { setTimeout as pause } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 import { build } from "vite";
 import { accountsServer } from "../../apps/api/src/testing.ts";
+import { permittedProtocol } from "./meet-network-path.ts";
+import { videoDelta } from "./meet-video-sample.ts";
 import { openSignaling } from "../../modules/meet/client/call/signaling.ts";
 import { createMediasoupEngine } from "../../services/media/mediasoup.ts";
 import { createMediaService } from "../../services/media/registry.ts";
@@ -55,6 +57,11 @@ function microphoneWav() {
 test("distinct signed-in people join one Meet room and receive the same patterned media across native workers", { timeout: 25 * 60_000 }, async t => {
   const people = Number(process.env.MEET_PEOPLE ?? "8"), workersCount = 2;
   assert.ok(Number.isInteger(people) && people >= 4 && people <= 500);
+  const selection = process.env.MEET_MEDIA_PROFILE ?? "audio";
+  assert.ok(["audio", "camera"].includes(selection), "Select the audio or camera capacity profile");
+  const camera = selection === "camera";
+  const route = process.env.MEET_RECEIVER_ROUTE ?? "strict-udp";
+  assert.ok(["strict-udp", "service", "udp-only"].includes(route), "Select a supported native network profile");
   // Remote browsers run on dedicated hosts. Their control channels are authenticated tunnels terminating on loopback.
   const controls = (process.env.MEET_RECEIVER_PORTS || "").split(",").filter(Boolean).map(Number);
   const listenIp = process.env.MEET_MEDIA_LAN_IP || "127.0.0.1";
@@ -143,8 +150,8 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     clients.set(person, channel);
     const { routerRtpCapabilities } = await channel.request("session.open", { grant: join.grant });
     const page = pages[groupOf(person)];
-    if (person === 0) producer = await page.evaluate(caps => meetingFixture.publish(caps), routerRtpCapabilities);
-    else receiverPorts.set(person, await page.evaluate(([id, caps, track]) => meetingFixture.listen(id, caps, track), [person, routerRtpCapabilities, producer]));
+    if (person === 0) producer = await page.evaluate(([caps, video, route]) => meetingFixture.publish(caps, video, route), [routerRtpCapabilities, camera, route]);
+    else receiverPorts.set(person, await page.evaluate(([id, caps, track, route]) => meetingFixture.listen(id, caps, track, route), [person, routerRtpCapabilities, producer, route]));
     entered.push(Math.round(performance.now() - begin));
     progress.join++;
   }
@@ -163,15 +170,16 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   const ports = [...new Set(receiverPorts.values())].sort((a, b) => a - b);
   assert.equal(ports.length, 2, "real ICE candidates came from both native workers");
   const joinMs = Math.round(performance.now() - starting), describe = await media.handle("node.describe", {});
-  assert.equal(describe.rooms, 1); assert.equal(describe.consumers, people, "one consumer per listener and one sender-side pipe");
+  assert.equal(describe.rooms, 1); assert.equal(describe.consumers, people * (camera ? 2 : 1), "each source has one consumer per listener and one sender-side pipe");
   const full = await request(people, "meet.session.join", { code: meeting.code });
   assert.equal(full.status, 409);
   assert.match(full.body.message, /meeting is full/i);
   progress.phase = "measuring";
   const sample = async () => (await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.sample())))).flat();
-  const pathsAt = async boundary => (await Promise.all(pages.slice(1).map(page => page.evaluate(
+  const pathsAt = async boundary => (await Promise.all(pages.map(page => page.evaluate(
     ([ip, point]) => meetingFixture.mediaPaths(ip, point), [listenIp, boundary])))).flat();
   const initialPaths = new Map((controls.length ? await pathsAt("before") : []).map(path => [path.person, path]));
+  if (camera) await Promise.all(pages.map(page => page.evaluate(() => meetingFixture.waitForCameraReports())));
   const before = new Map((await sample()).map(row => [row.person, row]));
   const sourceBefore = await pages[0].evaluate(() => meetingFixture.publisherSample());
   const firstWorkers = workers(), measured = performance.now();
@@ -182,15 +190,26 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   // Read ICE after the measured window. A failed receiver must still produce evidence and leave the room.
   const paths = await pathsAt(controls.length ? "after" : undefined);
   const pathByPerson = new Map(paths.map(path => [path.person, path]));
-  const receipts = after.map(row => {
-    const initial = before.get(row.person), path = pathByPerson.get(row.person), opening = initialPaths.get(row.person);
-    return { person: row.person, browser: hostOf(row.person), page: groupOf(row.person),
-      offeredPortIndex: ports.indexOf(receiverPorts.get(row.person)), selectedPortIndex: ports.indexOf(path?.port),
+  function pathReceipt(person, port) {
+    const path = pathByPerson.get(person), opening = initialPaths.get(person);
+    return { offeredPortIndex: ports.indexOf(port), selectedPortIndex: ports.indexOf(path?.port),
       ...(controls.length && { openingPairState: opening?.pairState, openingConnection: opening?.connection,
-        openingMatched: opening?.protocol === "udp" && opening.matchesAddress && opening.port === receiverPorts.get(row.person), samePair: path?.samePair }),
-      connectionBefore: initial.connection, connectionAfter: row.connection, pairState: path?.pairState ?? "unavailable",
-      protocol: path?.protocol ?? "unavailable", matchesMediaAddress: path?.matchesAddress ?? false,
-      packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones };
+        openingMatched: opening?.matchesOffer === true && permittedProtocol(route, opening.protocol) && opening.port === port,
+        samePair: path?.samePair }),
+      pairState: path?.pairState ?? "unavailable", protocol: path?.protocol ?? "unavailable",
+      matchesMediaAddress: path?.matchesAddress ?? false, matchesOffer: path?.matchesOffer ?? false };
+  }
+  const receipts = after.map(row => {
+    const initial = before.get(row.person);
+    let video;
+    if (camera) {
+      const { frames, ...counts } = videoDelta(initial.camera, row.camera);
+      video = { ...counts, framesDecoded: frames, width: row.camera.width, height: row.camera.height, codec: row.camera.codec, playing: row.camera.playing };
+    }
+    return { person: row.person, browser: hostOf(row.person), page: groupOf(row.person),
+      ...pathReceipt(row.person, receiverPorts.get(row.person)), connectionBefore: initial.connection, connectionAfter: row.connection,
+      packets: row.packets - initial.packets, bytes: row.bytes - initial.bytes, twoTones: row.twoTones,
+      ...(video && { camera: video }) };
   });
   progress.phase = "leaving";
   const stopped = performance.now();
@@ -200,9 +219,14 @@ test("distinct signed-in people join one Meet room and receive the same patterne
     progress.leave++;
   }
   progress.phase = "finished";
+  const publisherPath = { ...pathReceipt(0, producer.port), connectionBefore: sourceBefore.connection, connectionAfter: sourceAfter.connection };
   const report = { people, extraJoinStatus: full.status, senders: 1, receivers: receipts.length, callEpoch: epoch, left: progress.leave, joinMs, leaveMs: Math.round(performance.now() - stopped),
-    publisher: { before: sourceBefore, after: sourceAfter },
-    profile: "One two-tone Opus publisher, one selected audio track per receiver, " + (controls.length ? "private LAN" : "loopback") + " UDP",
+    publisher: { before: sourceBefore, after: sourceAfter, path: publisherPath }, routeProfile: route,
+    profile: (camera ? "One microphone and camera publisher, both tracks selected by every receiver, " : "One two-tone Opus publisher, one selected audio track per receiver, ")
+      + (controls.length ? "private LAN" : "loopback") + (route === "service" ? " service offer (UDP preferred, TCP fallback)" : " UDP"),
+    ...(camera && { cameraReceivers: receipts.filter(row => row.camera.continuous && row.camera.framesDecoded > 0 && row.camera.playing).length,
+      cameraRtpBitsPerSecond: receipts.every(row => row.camera.bytes !== null)
+        ? Math.round(receipts.reduce((sum, row) => sum + row.camera.bytes, 0) * 8000 / elapsed) : null }),
     node: process.version, browser: sourceBrowser.version(),
     receiverBrowsers: receiverBrowsers.map((browser, index) => ({ version: browser.version(), receivers: receipts.filter(r => hostOf(r.person) === index).length })),
     hardware: { cpu: cpus()[0].model, cores: availableParallelism(), ramBytes: totalmem() }, workerCount: endWorkers.length, mediaPorts: ports.length,
@@ -214,13 +238,22 @@ test("distinct signed-in people join one Meet room and receive the same patterne
   t.diagnostic(JSON.stringify(summary));
   assert.equal(progress.closedBeforeMeasure, 0, "every admitted person stays connected throughout the sample");
   if (controls.length) {
-    assert.equal(pathByPerson.size, people - 1);
-    assert.ok(receipts.every(row => row.openingPairState === "succeeded" && row.openingConnection === "connected" && row.openingMatched && row.samePair
-      && row.connectionBefore === "connected" && row.connectionAfter === "connected" && row.pairState === "succeeded" && row.protocol === "udp"
-      && row.matchesMediaAddress && row.selectedPortIndex === row.offeredPortIndex),
-      "Every receiver must use its assigned native worker on the private media interface over a connected UDP candidate pair");
+    assert.equal(pathByPerson.size, people);
+    assert.ok([publisherPath, ...receipts].every(row => row.openingPairState === "succeeded" && row.openingConnection === "connected" && row.openingMatched && row.samePair
+      && row.connectionBefore === "connected" && row.connectionAfter === "connected" && row.pairState === "succeeded" && permittedProtocol(route, row.protocol)
+      && row.matchesMediaAddress && row.matchesOffer && row.offeredPortIndex >= 0 && row.selectedPortIndex === row.offeredPortIndex),
+      "Every endpoint must keep its connected candidate pair on the actual service offer, assigned native worker port and selected network profile");
   }
   assert.ok(sourceAfter.bytes > sourceBefore.bytes && sourceAfter.packets > sourceBefore.packets, "the publishing browser sent new RTP during the final window");
+  if (camera) {
+    const source = videoDelta(sourceBefore.camera, sourceAfter.camera);
+    assert.ok(sourceAfter.camera.trackState === "live" && source.continuous && (source.frames ?? 0) > 0
+      && (source.packets ?? 0) > 0 && (source.bytes ?? 0) > 0,
+      "the camera captured, encoded and sent fresh video during the same window");
+    assert.ok(receipts.every(row => row.camera.continuous && row.camera.framesDecoded > 0 && row.camera.sampleMs > 0 && row.camera.packets > 0 && row.camera.bytes > 0
+      && row.camera.width > 0 && row.camera.height > 0 && row.camera.playing),
+      "every receiver must play a native camera tile and receive and decode fresh video in the common window");
+  }
   assert.equal(receipts.length, people - 1);
   assert.ok(receipts.every(row => row.packets > 0 && row.bytes > 0 && row.twoTones), "each person decoded both source frequencies and received fresh RTP during the same final window");
 });

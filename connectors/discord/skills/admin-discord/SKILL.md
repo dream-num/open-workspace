@@ -10,6 +10,10 @@ metadata:
 
 Open Workspace {{version}}. Use this when an administrator wants people to mention the workspace's bot in the company's Discord server, or write to it directly, and be answered there as their own Workspace Agent working with their own access. One application of Discord's Developer Portal is one installation of one organization, and its Application ID is the installation's id. Discord does not deliver to an address of the workspace: it delivers over its Gateway, a connection the workspace's workers open and keep open, one worker holding it at a time, so the workspace needs no public address for Discord. Nothing in Discord grants access here: a Discord account counts only once its person linked it to their workspace account.
 
+## Use a company channel in a personal Flow
+
+In Admin’s Chat platforms page, open **Add conversation from an app** and paste the Discord link to a text or announcement channel in one of this installation’s server IDs. The app checks the actual channel through Discord. A program uses `capability:identity.platform.target.create` with the Discord installation, an app connection and the same link. In Flows, **I mention the app in a connected conversation** lists that channel for a linked member who can currently view it. Discord supplies the effective channel permission. A delayed check retries and a withdrawn permission stops delivery. This starter uses the existing Gateway intents.
+
 ## Rules
 
 1. **Never ask for a secret, and never repeat one.** Do not ask the administrator to type a password, a token, a key or a client secret into this conversation, and never pass one to a capability yourself. Send them to the Admin field that takes it, named below, and go on once the state says it is set. A capability whose answer shows a secret once is the administrator's to run, in Admin or in their own terminal; if one reaches you anyway, do not repeat it.

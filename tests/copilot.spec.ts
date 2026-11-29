@@ -289,7 +289,8 @@ for (const kind of ["doc", "smartdoc", "slide"] as const) {
     await expect(side.locator(".cp-text")).toHaveText(result);
     const { requests, first, context } = await officeModelContext();
     const reads = [{ tool: read, input: { id: file.id } }, ...(kind === "slide" && context.selection?.slide
-      ? [{ tool: read, input: { id: file.id, slideId: context.selection.slide } }] : [])];
+      ? [{ tool: read, input: { id: file.id, slideId: context.selection.slide } },
+          { tool: read, input: { id: file.id, slideId: context.selection.slide, titleRevision: expect.any(Number) } }] : [])];
     expect(context).toMatchObject({ provider: `office.${kind}`, readOnDemand: reads });
     expect(JSON.stringify(first.messages)).not.toContain(original);
     expect(requests.some(entry => entry.messages?.some(message => message.role === "tool" && message.content.includes(original)))).toBe(true);

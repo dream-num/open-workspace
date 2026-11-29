@@ -112,6 +112,8 @@ export interface DescribedConversation {
   workspace?: string;
   /** It is shared with another company (Slack Connect), which a target may not be (requirements-chat-bridges, section 7). */
   sharedOutside?: boolean;
+  /** The platform explicitly identifies the roster as internal to its tenant. Required before reading member identities. */
+  internalRoster?: boolean;
 }
 export type PlatformConversations = { conversations: PlatformConversation[]; next?: string };
 
@@ -136,17 +138,29 @@ export interface ChatConversations {
   /** Whether this app can post the exact reviewed text, including a file upload's accompanying comment. */
   fits?(text: string): boolean;
   files?: ConversationFiles;
+  /** One page of the authenticated app's visible conversation members. No unrequested profile lookup. */
+  members?: {
+    list(conversation: string, cursor?: string): PlatformRequest;
+    read(response: PlatformResponse): { members: string[]; next?: string } | PlatformFailure;
+  };
   /** The platform's name, as people know it. */
   readonly name: string;
   /** What a target reached through this app can do, only what the connector implements and verified (BRG-003, AGP-090). */
   readonly can: Readonly<TargetAbilities>;
   /** The conversation a pasted link names, or nothing when it is not one of this platform's conversation links. */
   link(url: string): ConversationLink | undefined;
-  /** Whether an id is one of a conversation the app may post to as a target, such as a Slack channel's (not a person's). */
+  /** Whether the id can identify one of this app's named conversations. */
   accepts(conversation: string): boolean;
   /** The request to read a conversation, which every app target is read with before it is added. */
   describe(conversation: string): PlatformRequest;
-  described(response: PlatformResponse): DescribedConversation | PlatformFailure;
+  described(response: PlatformResponse, requested?: string): DescribedConversation | PlatformFailure;
+  /** A source governed by several explicitly configured company workspaces and the linked speaker's channel permission. */
+  mentionAccess?: {
+    workspaceSetting: string;
+    includes(setting: string, workspace: string): boolean;
+    member(conversation: string, speaker: string): PlatformRequest;
+    checked(response: PlatformResponse): { visible: boolean } | PlatformFailure;
+  };
   /** Where the app may list conversations: the request for one page of them. */
   list?(cursor?: string): PlatformRequest;
   listed?(response: PlatformResponse): PlatformConversations | PlatformFailure;

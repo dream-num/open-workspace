@@ -203,6 +203,8 @@ CREATE TABLE chat_forward_rules (
 CREATE INDEX chat_forward_rules_source ON chat_forward_rules(workspace_id, conversation_id, removed, id);
 `;
 
+const forwardDepartment = "ALTER TABLE chat_conversations ADD COLUMN department_id TEXT REFERENCES workspace_groups(id) ON DELETE SET NULL;";
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -213,6 +215,7 @@ export const chatMigrations: Migration[] = [
   { id: 239, name: "chat: remember the latest task state sequence", sqlite: stateSequence, postgres: stateSequence },
   { id: 288, name: "chat: record retry-safe forwards and their original message", sqlite: forwardReceipts, postgres: forwardReceipts },
   { id: 294, name: "chat: track a conversation’s one-way forwarding rules and positions", sqlite: forwardingRules, postgres: forwardingRules },
+  { id: 296, name: "chat: bind a conversation to a forwarding department", sqlite: forwardDepartment, postgres: forwardDepartment },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -230,6 +233,7 @@ const flag = (value: boolean) => value ? 1 : 0;
 
 const conversationRow = (row: Row): StoredConversation => ({
   workspace: String(row.workspace_id), id: String(row.id), kind: row.kind as StoredConversation["kind"], name: String(row.name),
+  ...(row.department_id != null ? { department: String(row.department_id) } : {}),
   ...(row.description !== null ? { description: String(row.description) } : {}), ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
   ...(row.encrypted !== null ? { encrypted: Boolean(Number(row.encrypted)) } : {}),
   allowsGuests: Boolean(Number(row.allows_guests)), discoverable: Boolean(Number(row.discoverable)), settings: JSON.parse(String(row.settings)) as SpaceSettings,
@@ -327,6 +331,9 @@ export const chatStatements: ChatStatements = {
         version = excluded.version, encrypted = excluded.encrypted`,
     entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
     entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted);
+  },
+  *setDepartment(workspace, id, department) {
+    yield q("UPDATE chat_conversations SET department_id = ? WHERE workspace_id = ? AND id = ?", department, workspace, id);
   },
   *discoverable(workspace) {
     return (yield q(`SELECT * FROM chat_conversations WHERE workspace_id = ? AND kind = 'space' AND discoverable = 1 AND allows_guests = 0 AND deleted_at IS NULL

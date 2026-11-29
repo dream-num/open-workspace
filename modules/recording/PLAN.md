@@ -7,6 +7,6 @@
 
 In the [native recording scenario](../../tests/meeting-organizer-transcript.spec.ts), three desktop Chrome sessions join one scheduled meeting. One co-host starts the capture and another stops it. On SQLite and PostgreSQL, both play the resulting audio in Drive, while only the organizer opens its private transcript. The speech fixture receives the digest of the stored microphone audio.
 
-R6 can read an intact, continuous microphone from a partial recording when its stored duration matches the original interval. A gap or missing microphone never shifts words onto another part of the meeting.
+R6 accepts an intact, continuous microphone from a partial recording when its stored duration matches the original interval. New multi-segment microphones retain the individually verified original Opus files alongside the joined playback file. This uses additional storage for those microphones. The recording manifest identifies each available object with its original track, segment index and time range. Joined-file playback remains available when individual capture intervals contain gaps. Missing, interrupted and unverifiable parts contribute no words.
 
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).

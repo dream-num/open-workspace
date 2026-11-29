@@ -9,5 +9,6 @@ The [work package](https://github.com/dream-num/open-workspace/issues/505) bring
 - [x] Registration with the Gateway as `keep`; AGP-AT-09 and BAT-09 over HTTP and MCP on SQLite and PostgreSQL, BAT-11 on PostgreSQL (`apps/api/src/chat-platform-discord.test.ts`).
 - [x] The runbook `admin-discord`.
 - [ ] A channel webhook as a send-only target, once BR2's targets are on the main line.
+- [x] BR8 personal mention source in company text and announcement channels, including native channel visibility, event receipt, queued retry and withdrawal on both workspace databases.
 - [ ] Run against a real Discord server, and settle each point under [Open](DESIGN.md#open).
 - [ ] Files in an answer.

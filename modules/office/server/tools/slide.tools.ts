@@ -2,7 +2,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { capability, command, id, kinds, query } from "./define.ts";
 import type { ToolKit } from "./kit.ts";
 import type { UnitKind } from "./session.ts";
-import { addSlides, changeSlide, layouts, openPresentation, previewOf, readPresentation, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
+import { addSlides, changeSlide, layouts, openPresentation, previewOf, readPresentation, reviewSlideTitle, SlideError, slideChanges, type NewSlide, type Presentation, type SlideChange } from "./slides.ts";
 
 /* The tools for presentations (T1): what a person does in Slides' filmstrip and on a slide's placeholders. */
 
@@ -44,18 +44,23 @@ const presentationView = {
     },
   },
 };
+const revision = { type: "integer", minimum: 0, description: "The exact saved revision of the presentation." };
 const slide = { type: ["integer", "string"], description: "Use a slide ID from office.slide.read, or its position as an integer counted from 1. A string that matches an ID addresses that slide." };
 
 export function slideTools(kit: ToolKit): Capability[] {
   return [
-    capability<{ id: string; slideId?: string }>({
+    capability<{ id: string; slideId?: string; titleRevision?: number }>({
       ...query, id: "office.slide.read",
       acts: [{ act: "read", resource: "drive.file", target: "id" }],
-      description: "Reads a presentation: its slides in order, each with its layout, its speaker notes and what is on it, from back to front: placeholders with what they hold (title, body), text, shapes and pictures, each with its text and where it is. Answers with the presentation's name, the size of a slide and the slides. Give slideId to read only that native slide by its exact ID.",
-      input: { type: "object", required: ["id"], properties: { id, slideId: { type: "string", minLength: 1, description: "Exact native slide ID; positions are not accepted here." } } },
-      output: presentationView,
-    }, async ({ id: given, slideId }, context) => {
+      description: "Reads a presentation: its slides in order, each with its layout, its speaker notes and what is on it, from back to front: placeholders with what they hold (title, body), text, shapes and pictures, each with its text and where it is. Answers with the presentation's name, the size of a slide and the slides. Give slideId to read only that native slide. With titleRevision, return just its plain-text title at the stated revision.",
+      input: { type: "object", required: ["id"], properties: { id, titleRevision: revision, slideId: { type: "string", minLength: 1, description: "Exact native slide ID; positions are not accepted here." } } },
+      output: { oneOf: [presentationView, { type: "string" }] },
+    }, async ({ id: given, slideId, titleRevision }, context) => {
       const file = await kit.fileOf(context, given, "slide");
+      if (titleRevision !== undefined) {
+        if (!slideId) throw new SlideError("A reviewed title needs the native slide ID.");
+        return kit.read(context, file, presentations, (_api, deck) => reviewSlideTitle(deck, slideId), titleRevision);
+      }
       return kit.read(context, file, presentations, (_api, presentation) => readPresentation(presentation, slideId));
     }),
     capability<{ id: string; slides: NewSlide[]; at?: number }>({
@@ -86,22 +91,26 @@ export function slideTools(kit: ToolKit): Capability[] {
       const file = await kit.fileOf(context, given, "slide");
       return kit.change(context, "office.slide.add", file, presentations, (api, presentation) => addSlides(api, presentation, slides, at));
     }),
-    capability<{ id: string; change: SlideChange; slide: string | number; element?: string; text?: string; to?: number }>({
+    capability<{ id: string; change: SlideChange; slide: string | number; expectedRevision?: number; element?: string; text?: string; to?: number }>({
       ...command, id: "office.slide.change", idempotent: false,
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Changes one slide of a presentation: set_title, set_body or set_notes puts text in its title, its body or its speaker notes; set_text puts text in one element office.slide.read names; move puts the slide at the number `to`; duplicate adds a copy after it; delete removes it; delete_element removes one element from it. Answers with the presentation afterwards.",
+      description: "Changes one slide of a presentation: set_title, set_body or set_notes puts text in its title, its body or its speaker notes; set_text puts text in one element office.slide.read names; move puts the slide at the number `to`; duplicate adds a copy after it; delete removes it; delete_element removes one element from it. With expectedRevision, set_title requires the exact native slide ID and returns the accepted title. Other changes return the presentation.",
       input: {
         type: "object", required: ["id", "change", "slide"],
         properties: {
-          id, change: { type: "string", enum: [...slideChanges] }, slide,
+          expectedRevision: revision, id, change: { type: "string", enum: [...slideChanges] }, slide,
           element: { type: "string", description: "For set_text and delete_element: the element's id." },
           text: { type: "string", description: "For set_title, set_body, set_notes and set_text. A body's lines are its bullets." },
           to: { type: "integer", minimum: 1, description: "For move: the number the slide takes, counted from 1." },
         },
       },
-      output: presentationView,
-    }, async ({ id: given, change, slide: which, element, text, to }, context) => {
+      output: { oneOf: [presentationView, { type: "string" }] },
+    }, async ({ id: given, change, slide: which, element, text, to, expectedRevision }, context) => {
       const file = await kit.fileOf(context, given, "slide");
+      if (expectedRevision !== undefined) {
+        if (change !== "set_title" || typeof which !== "string" || typeof text !== "string") throw new SlideError("A reviewed change requires set_title, a native slide ID and replacement text.");
+        return kit.change(context, "office.slide.change", file, presentations, (_api, deck) => reviewSlideTitle(deck, which, text), expectedRevision);
+      }
       return kit.change(context, "office.slide.change", file, presentations, (_api, presentation) => changeSlide(presentation, change, { slide: which, element, text, to }));
     }),
   ];

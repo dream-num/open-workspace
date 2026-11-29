@@ -179,7 +179,7 @@ async function ownsListener(pid, port) {
   }
 }
 
-function waitForOwnedMail(child, connection, fetcher = globalThis.fetch) {
+export function waitForOwnedMail(child, connection, fetcher = globalThis.fetch) {
   return waitForMailTest(child, connection, async (url, init) => {
     if (!await ownsListener(child.pid, connection.port)) throw new Error("The managed mail process does not own its listener yet.");
     return fetcher(url, init);

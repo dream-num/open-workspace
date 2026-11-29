@@ -147,5 +147,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const changes = (await until(adaHears, "mail.draft.changed")).map((event) => (event.data as { state: string }).state);
     assert.ok(changes.includes("saved"));
     assert.ok(!graceHears.some((event) => event.type === "mail.draft.changed"), "Grace hears nothing of Ada's drafts");
+
+    // A program preparing a reply can leave its subject and recipients to the selected message.
+    const reply = await tool<{ draft: { id: string } }>("mail_draft_save", { mailbox: BOB, reply: inbox[0].id, text: "Ready for review" }, grace);
+    const reopened = await ok<{ draft: { to: string[]; subject: string; text: string } }>("mail.draft.get", { mailbox: BOB, draft: reply.draft.id }, grace);
+    assert.deepEqual([reopened.draft.to, reopened.draft.subject, reopened.draft.text], [[ALICE], "Re: Kickoff", "Ready for review"]);
+    assert.equal((await ok<{ total: number }>("mail.message.search", { mailbox: BOB, folder: "sent" }, grace)).total, 0);
+    assert.equal(await refusedTool("mail_draft_save", { mailbox: BOB, reply: inbox[0].id, text: "Private" }, ada), true);
+    await ok("mail.draft.discard", { mailbox: BOB, draft: reply.draft.id }, grace);
   });
 }

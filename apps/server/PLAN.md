@@ -20,4 +20,4 @@ Track tested steps and release decisions in [#51](https://github.com/dream-num/o
 - [x] Prepare one private IPv4 identity, renew its server certificate under the enrolled authority, and expose the accounts server on that address over HTTPS. See the [installation guide](../../docs/guides/installation.md#https-on-a-private-ipv4-address).
 - [ ] Qualify OS-managed enrollment, a phone profile and DNS-based renewal on the supported targets.
 
-A private Linux x64 image rehearsal uses the Verify workflow's `private_image` input. It retains the image archive and its source, image ID and checksums for two days, then loads the archive on a fresh host with registry access disabled for the container and checks its Drive data after replacement.
+A private Linux x64 image rehearsal uses the Verify workflow's `private_image` input. It retains the image archive and its source, image configuration digest and checksums for two days, then loads the archive on a fresh host with registry access disabled for the container and checks its Drive data after replacement.

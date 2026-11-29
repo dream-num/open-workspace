@@ -55,7 +55,7 @@ export function sqliteCalendar(database: SqliteDatabase): CalendarRepository {
     },
     booking: (workspace, id) => {
       const row = sql("SELECT data FROM calendar_guest_bookings WHERE workspace_id=? AND id=?").get(workspace, id);
-      return row && JSON.parse(String(row.data));
+      return row && JSON.parse((row as { data: string }).data);
     },
     managedBooking: hash => {
       const row = sql("SELECT data FROM calendar_guest_bookings WHERE manage_hash=?").get(hash);

@@ -67,7 +67,7 @@ export function memoryCalendar(): CalendarRepository {
       const b = [...state.bookings.values()].find(b => b.publicId === publicId && b.requestId === request);
       return b && copy(b);
     },
-    async booking(workspace, id) { const b = [...state.bookings.values()].find(b => b.workspace === workspace && b.id === id); return b && copy(b); },
+    async booking(workspace, id) { const b = state.bookings.get(key(workspace, id)); return b && copy(b); },
     async managedBooking(hash) { const b = [...state.bookings.values()].find(b => b.manageHash === hash); return b && copy(b); },
     async bookingsIn(workspace, calendar, from, to) {
       return [...state.bookings.values()].filter(b => b.workspace === workspace && b.calendar === calendar && !b.cancelled && Date.parse(b.start) < to && Date.parse(b.end) > from).map(copy);

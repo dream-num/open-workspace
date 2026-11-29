@@ -45,7 +45,7 @@ export interface GuestBookingInput { requestId: string; expectedVersion: number;
 export interface GuestBookingReceipt extends AppointmentSlot { title: string; timeZone: TimeZoneId }
 export interface ManagedBooking extends GuestBookingReceipt { cancelled: boolean }
 
-const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema =>
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema & { type: "object" } =>
   ({ type: "object", properties, required, additionalProperties: false });
 const whole = (minimum: number, maximum?: number): JsonSchema =>
   ({ type: "integer", minimum, ...(maximum === undefined ? {} : { maximum }) });

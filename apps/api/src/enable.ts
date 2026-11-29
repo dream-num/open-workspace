@@ -10,7 +10,7 @@ import { openBlobStores, localBlobStores, s3BlobStores } from "@open-workspace/c
 import { moveBytes } from "@open-workspace/connector-storage/move";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
 import { openPostgres } from "@open-workspace/database/postgres/database";
-import { moveToPostgres } from "@open-workspace/database/tools/move";
+import { collaborationMoveProblem, moveToPostgres } from "@open-workspace/database/tools/move";
 import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { createClusterService } from "@open-workspace/server-core/cluster";
@@ -123,19 +123,6 @@ const targetConfig = (config: Config, environment: Record<string, string>) =>
 
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-/** The Univer Server SDK's collaborative documents kept in the data directory, which no tool moves yet. */
-function documentsHere(data: string) {
-  const file = join(data, "collaboration.sqlite");
-  if (!existsSync(file)) return 0;
-  const sdk = new DatabaseSync(file, { readOnly: true });
-  try {
-    if (!sdk.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'collaboration_units'").get()) return 0;
-    return Number((sdk.prepare("SELECT COUNT(*) AS units FROM collaboration_units").get() as { units: number }).units);
-  } finally {
-    sdk.close();
-  }
-}
-
 /** The cluster this installation is, as its SQLite database keeps it: what a database moved before is recognized by. */
 function clusterHere(data: string) {
   const file = join(data, "workspace.sqlite");
@@ -180,6 +167,10 @@ export async function checkTarget(config: Config, environment: Record<string, st
     checks.push({ store: "settings", ok: false, detail: reason(error) });
   }
 
+  if (config.database !== "postgres") {
+    const problem = collaborationMoveProblem(config.data);
+    if (problem) return [...checks, { store: "documents", ok: false, detail: problem }];
+  }
   if (target?.databaseUrl) {
     try {
       if (config.database === "postgres") checks.push({ store: "database", ok: true, detail: "This installation is on PostgreSQL already; its data stays where it is." });
@@ -218,10 +209,7 @@ export async function checkTarget(config: Config, environment: Record<string, st
     }
   }
   if (config.database !== "postgres") {
-    const units = documentsHere(config.data);
-    checks.push(units
-      ? { store: "documents", ok: false, detail: `The Univer Server SDK keeps ${units} collaborative document${units === 1 ? "" : "s"} on this machine, which cannot be moved yet: nothing would be moved.` }
-      : { store: "documents", ok: true, detail: "Nothing kept on this machine stands in the way of the move." });
+    checks.push({ store: "documents", ok: true, detail: "Nothing kept on this machine stands in the way of the move." });
   }
   return checks;
 }

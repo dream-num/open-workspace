@@ -210,6 +210,40 @@ test("CL-13: a populated local Office sheet remains editable when conversion can
   assert.deepEqual((await app.capability("office.sheet.read", { id, range: "A1:B2" }, owner)).body.values, [["Before conversion", 37], [null, 41]]);
 });
 
+test("CL-13: a local SDK file alone stops cluster check and conversion and leaves the source available", async t => {
+  const pg = await startTestPostgres();
+  t.after(() => pg.stop());
+  const { app, data, olga } = await alone(t, MODULES + ",files,drive,exchange,office");
+  const sdk = await app.database.collaboration();
+  const target = { database: await pg.database(), objects: objects("sdk-attachment"), bus: valkey!.url };
+  const check = () => app.capability("workspace.cluster.enable", { ...target, check: true }, olga);
+  const empty = await check();
+  assert.equal(empty.status, 200);
+  assert.ok((empty.body as EnableReport).checks.every(item => item.ok));
+
+  const port = await app.server.app.listen({ host: "127.0.0.1", port: 0 });
+  const form = new FormData();
+  form.set("file", new Blob(["A private pending import"]), "brief.txt");
+  const upload = await fetch(port + "/universer-api/stream/file/upload?source=1&assign=olga", { method: "POST", headers: olga, body: form });
+  assert.equal(upload.status, 200);
+  const { FileId } = await upload.json() as { FileId: string };
+  assert.ok(FileId);
+  const ctx = { userID: "olga", customData: {}, request: { fileID: FileId } };
+  const file = await sdk.files.get(FileId, ctx);
+  assert.equal(file?.name, "brief.txt");
+  const checked = await check();
+  assert.equal(checked.status, 200);
+  assert.deepEqual((checked.body as EnableReport).checks.filter(item => !item.ok).map(item => item.store), ["documents"]);
+  assert.match((checked.body as EnableReport).checks.find(item => item.store === "documents")!.detail, /contains SDK data/);
+  assert.equal((await app.capability("workspace.cluster.enable", target, olga)).status, 412);
+  assert.equal(existsSync(pendingPath(data)), false);
+  assert.equal(readNodeFile(data), undefined);
+  assert.deepEqual(await sdk.files.get(FileId, ctx), file);
+  const download = await fetch(port + "/universer-api/file/" + FileId + "/download", { headers: olga });
+  assert.equal(download.status, 200);
+  assert.equal(await download.text(), "A private pending import");
+});
+
 test("on the command line, with the server stopped, the move is made at once; a server that runs is not moved under it", async (t) => {
   const pg = await startTestPostgres();
   t.after(() => pg.stop());

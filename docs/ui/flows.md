@@ -229,3 +229,7 @@ Built with WA4 on 2026-11-25: the starter "When my agent decides", the step "Ask
 | What the agent decided | Under the starter's panel, a list headed "What your agent decided": each decision in words with its time, the reasons as a hint line, when it runs and how many sources it read; 8 px between entries, a 1 px line of `outline-variant` under each | The panel's hint lines above; the interface pack's tokens |
 | Ask my agent | A card named so, as every step's; in its panel, the task and the tools as the form made from its schema, and "Shape of the answer" as a JSON text area with its hint | The step cards and the connections' JSON field above |
 
+
+## Incoming Chat messages
+
+The Chat starter puts the conversation, sender, words and app mention in the existing step panel. The [production browser case](../../tests/flows-chat-source.spec.ts) measured the conversation selector and the text field at 528 × 48 CSS pixels in a 1440 × 900 viewport on both databases. The Workspace Studio step panel recorded above uses 526 × 48 fields. The sender and mention choices follow the selected conversation.

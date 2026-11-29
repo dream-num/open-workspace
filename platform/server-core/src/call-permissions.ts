@@ -141,6 +141,7 @@ export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcr
 
 /** Reads the literal Markdown export of an exact authorized draft for the Office editor. */
 export interface MeetingMinutesSource {
-  read(context: ExecutionContext, request: MinutesDocumentRequest): Promise<string>;
+  /** Automatic publication rechecks the original organizer and current policy at the point the file is stored. */
+  read(context: ExecutionContext, request: MinutesDocumentRequest, automatic?: boolean): Promise<string>;
 }
 export const MEETING_MINUTES_SOURCE = token<MeetingMinutesSource>("minutes.source", "exact, authorized meeting minutes for a native document");

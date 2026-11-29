@@ -6,3 +6,5 @@
 | R7 | Private, structured minutes and playback of verified citations work through the recording reader. Each point supports revision-checked edits and the draft can be exported as Markdown or copied into a private editable Smart Doc with the same headings, recording times and citations. Cited relative deadlines use the retained recording zone, and an editor can confirm or clear the action’s date and owner. Opening an older transcript also opens the minutes and native Doc bound to that version. Generating from a correction makes a separate private draft. RAT-27 covers an explicitly enabled transcript-to-minutes flow and a separately enabled minutes-to-Doc and notification flow on both databases, including resuming the last step and keeping an edited Doc. |
 
 RAT-36 covers installation with and without this feature. See the [requirements and acceptance scenarios](../../docs/requirements-rtc-meet.md).
+
+Organization-controlled meeting minutes use the organizer’s retained grant for the model and private Smart Doc. The recording, speech and minutes queues can complete in separate worker processes.

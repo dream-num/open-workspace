@@ -12,7 +12,11 @@ export function postgresRecordings(database: PostgresDatabase): RecordingReposit
   const many = async (on: On, sql: string, values: unknown[]) => (await on.query<RecordingRow>(sql, values)).rows.map(recordingOf);
   return repositoryOf<RecordingRepository>(database, {
     get(on, workspace, id) { return one(on, "SELECT * FROM recording_recordings WHERE workspace_id=$1 AND id=$2", [workspace, id]); },
-    async add(on, recording) {
+    async add(on, recording, oncePerCall) {
+      if (oncePerCall) {
+        const prior = await one(on, "SELECT * FROM recording_recordings WHERE workspace_id=$1 AND call_id=$2 LIMIT 1", [recording.workspace, recording.call]);
+        if (prior) return prior;
+      }
       await on.query(`INSERT INTO recording_recordings (${recordingColumns}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`, recordingValues(recording));
       return (await one(on, "SELECT * FROM recording_recordings WHERE workspace_id=$1 AND id=$2", [recording.workspace, recording.id]))
         ?? (await one(on, `SELECT * FROM recording_recordings WHERE workspace_id=$1 AND call_id=$2 AND ${inProgressSql}`, [recording.workspace, recording.call]))!;

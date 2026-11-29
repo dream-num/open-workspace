@@ -18,6 +18,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { device, mediaStandIn, opus, signalingClient, track, vp8 } from "./rtc-media.testing.ts";
 import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 import { installed } from "./server.ts";
+import { configureMinutes } from "./minutes.testing.ts";
 import { configureSpeech } from "./transcription.testing.ts";
 
 /*
@@ -133,6 +134,84 @@ async function recording(t: TestContext, engine: "sqlite" | "postgres", variable
   const events = (type: string) => app.database.work.outbox.list({ workspace: "default", type, limit: 100 });
   return { app, media, recorder, tasks, authorization, models: models as ModelService | undefined, who, start, enter, eventually, capability, status, view, reaches, events, reopen, repository: app.database.recordings };
 }
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": automatic Meet capture files the cited Smart Doc only for the organizer", async t => {
+  const { app, who, enter, capability, eventually, status, repository, models } = await recording(t, engine, {
+    WORKSPACE_RECORDING_TRANSCRIPTION: "ready", WORKSPACE_MODULES: "organization,authorization,admin,files,drive,office,rtc,meet,recording,recfixture,models,transcription,minutes",
+  }, true);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub();
+  t.after(() => model.close());
+  const admin = await app.person("admin", "owner");
+  await app.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await app.database.accounts.claimAdministrator("admin@example.com", "admin");
+  const ok = async (key: string, data: object, as: Headers = admin) => {
+    const result = await capability(key, data, as);
+    assert.equal(result.status, 200, key + ": " + JSON.stringify(result.body));
+    return result.body;
+  };
+  await configureMinutes((id, args) => capability(id, args, admin), model);
+  const settings = ["recording.autoStart", "minutes.automatic"];
+  const { meeting } = await ok("meet.meeting.create", { title: "Review", cohosts: ["bob"], invitees: ["cho"] }, who.ada);
+  const join = async (headers: Headers, mode?: "listen") => (await ok("meet.session.join", { code: meeting.code, mode }, headers)).join as JoinAnswer;
+  const guest = await join(who.cho);
+  const call = guest.call.id;
+  assert.equal((await status(call, who.cho)).recording, undefined);
+  for (const key of settings) await ok("admin.setting.change", { key, value: true, expectedVersion: 0 });
+  await join(who.cho, "listen");
+  assert.equal((await status(call, who.cho)).recording, undefined);
+  const cohost = await join(who.bob);
+  const device = await enter(who.bob, call, cohost);
+  await device.publish("microphone");
+  const started = (await status(call, who.bob)).recording;
+  assert.equal(started?.startedBy.id, "bob");
+  const id = started!.id;
+  const row = await eventually(() => repository.get("default", id), r => !!r?.tracks.some(track => track.state === "receiving"), "capture receives the microphone");
+  const citation = row!.tracks[0].id + ":0";
+  const item = { kind: "topic", text: "Review the budget", segments: [citation], due: null };
+  const scripted = await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [item] }) }] }) });
+  assert.ok(scripted.ok);
+  await join(who.ada);
+  await ok("recording.recording.stop", { call }, who.ada);
+  await join(who.bob, "listen");
+  assert.equal((await repository.ofCalls("default", [call], 5)).length, 1);
+  const filed = await eventually(() => repository.get("default", id), r => !!r?.drive, "recording filed");
+  const speech = await eventually(() => ok("transcription.transcript.find", { recording: id, sourceRevision: filed!.revision }, who.ada), r => !!r.transcript, "organizer's transcript found");
+  const draft = await eventually(() => ok("minutes.summary.find", { transcript: speech.transcript }, who.ada), r => !!r.summary, "private summary submitted");
+  const summary = await eventually(() => ok("minutes.summary.get", draft, who.ada), r => !!r.documentRef, "organizer's Smart Doc saved", 45_000);
+  assert.equal(summary.structuredResult[0].evidence[0].segmentId, citation);
+  const file = summary.documentRef.id;
+  const content = await ok("office.doc.read", { id: file }, who.ada);
+  assert.ok(String(content).includes(citation));
+  assert.notEqual((await capability("office.doc.read", { id: file }, who.bob)).status, 200);
+  assert.notEqual((await capability("minutes.summary.get", draft, who.bob)).status, 200);
+
+  // If policy changes after model selection, no transcript passages leave the workspace for the second call.
+  assert.ok(models);
+  const generate = models.generate.bind(models);
+  let revoked = false;
+  t.mock.method(models, "generate", async (input: Parameters<typeof generate>[0], context: ExecutionContext) => {
+    await ok("admin.setting.change", { key: "minutes.automatic", value: false, expectedVersion: 1 });
+    revoked = true;
+    return generate(input, context);
+  });
+  const before = (await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string }[]).filter(r => r.path === "/v1/chat/completions").length;
+  const later = (await ok("meet.meeting.create", { title: "Second review" }, who.ada)).meeting;
+  const second = (await ok("meet.session.join", { code: later.code }, who.ada)).join as JoinAnswer;
+  const next = (await status(second.call.id, who.ada)).recording!.id;
+  await (await enter(who.ada, second.call.id, second)).publish("microphone");
+  await eventually(() => repository.get("default", next), r => !!r?.tracks.some(track => track.state === "receiving"), "second capture receives the microphone");
+  await ok("rtc.call.end", { call: second.call.id }, who.ada);
+  const ended = await eventually(() => repository.get("default", next), r => !!r?.drive, "ending the meeting finalizes its recording");
+  const source = await eventually(() => ok("transcription.transcript.find", { recording: next, sourceRevision: ended!.revision }, who.ada), r => !!r.transcript, "second transcript");
+  const another = await eventually(() => ok("minutes.summary.find", source, who.ada), r => !!r.summary, "second summary submitted");
+  const refused = await eventually(() => ok("minutes.summary.get", another, who.ada), r => r.state === "failed", "automatic minutes respect the policy change");
+  assert.ok(revoked);
+  assert.equal(refused.documentRef, undefined);
+  const after = (await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string }[]).filter(r => r.path === "/v1/chat/completions").length;
+  assert.equal(after, before);
+});
 
 for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: recording started twice is one recording, everyone sees it, a late track reaches the recorder once it is ready, and an arbitrary exit is refused (RAT-19, RAT-18's label)`, async (t) => {
   const { app, media, recorder, who, start, enter, eventually, capability, status, reaches, repository } = await recording(t, engine);

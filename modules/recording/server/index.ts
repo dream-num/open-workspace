@@ -2,10 +2,10 @@ import { isWorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CALL_EXITS } from "@open-workspace/server-core/call-exits";
-import { ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, RTC_PERMISSIONS } from "@open-workspace/server-core/call-permissions";
+import { ARTIFACT_PERMISSIONS, MEETING_CAPTURE, RECORDING_SPEECH_SOURCE, RTC_PERMISSIONS } from "@open-workspace/server-core/call-permissions";
 import { CALL_EVENTS, CALL_SCHEDULES, CALLS } from "@open-workspace/server-core/calls";
-import { contextFor } from "@open-workspace/server-core/capabilities";
-import { CONFIGURATION } from "@open-workspace/server-core/config/service";
+import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
+import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -42,8 +42,8 @@ const statusOf: Record<string, number> = { not_found: 404, forbidden: 403, unaut
 
 export const recording: ServerModule = {
   manifest: { id: "recording", version: "0.2.0", platform: PLATFORM_API, configuration: recordingSettings, events: recordingEvents,
-    requires: [RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
-    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY], provides: [ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
+    requires: [CAPABILITIES, RTC_PERMISSIONS, AUTHORIZATION, CONFIGURATION, AUDIT_LOG, MEMBERSHIPS, RECORDING_REPOSITORY, EVENTS, TASKS],
+    optional: [CALLS, CALL_EXITS, BLOB_STORAGE, DOCUMENTS, NOTIFICATIONS, CALL_EVENTS, REGION_POLICY], provides: [MEETING_CAPTURE, ARTIFACT_PERMISSIONS, RECORDING_SPEECH_SOURCE, CALL_SCHEDULES] },
   start(server, services) {
     const { app } = server;
     const configuration = services.get(CONFIGURATION), authorization = services.get(AUTHORIZATION), tasks = services.get(TASKS);
@@ -68,6 +68,12 @@ export const recording: ServerModule = {
       ...(calendar ? { calendar } : {}), residency,
       log: (error, message) => app.log.error(error, message),
     });
+    const registry = services.get(CAPABILITIES);
+    services.provide(MEETING_CAPTURE, { async hostJoined(context, call) {
+      if (!await configuration.value<boolean>("recording.autoStart", placesOf(context.workspace))) return;
+      await registry.execute("recording.recording.start", { call, mode: "tracks", oncePerCall: true },
+        { ...context, idempotencyKey: undefined });
+    } });
     services.provide(RECORDING_SPEECH_SOURCE, {
       ...recordingSpeechSource(services.get(RECORDING_REPOSITORY), permissions, stores?.area("recording")), automatic: recordings.automatic,
     });

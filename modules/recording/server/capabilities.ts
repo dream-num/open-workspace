@@ -42,16 +42,16 @@ export function recordingCapabilities(recordings: Recordings, permissions: Artif
     },
     run: ({ call }, context) => recordings.status(context, call),
   };
-  const start: Capability<{ call: string; mode?: "audio" | "tracks" }> = {
+  const start: Capability<{ call: string; mode?: "audio" | "tracks"; oncePerCall?: boolean }> = {
     definition: {
       ...writes, id: "recording.recording.start", module: "recording", version: 1, effect: "write", idempotent: true,
       acts: [{ act: "record", resource: "rtc.call", target: "call", reaches: ["people", "outside"] }],
       description: "Starts recording a call you host, where your organization allows recording and a recorder is configured. `audio` (the default) records each person's microphone and shared-screen audio as separate tracks on one timeline; `tracks` also records each camera and screen as its own video track. Starting a call that is being recorded answers that recording. Everyone in the call sees that it is recorded. Without Drive the recording is yours, and nobody else may read it until you share it. With Drive, once finished it is saved as Google Meet saves one: in the meeting organizer's Meet Recordings folder in Drive, owned by the organizer, and shared as viewers with the invited members of the organizer's organization when it started within the meeting's scheduled time; you keep access to it as its starter.",
-      input: input({ call: callId, mode: { enum: ["audio", "tracks"], description: "What is recorded; a composed video is not offered yet." } }, ["call"]),
+      input: input({ call: callId, mode: { enum: ["audio", "tracks"], description: "What is recorded; a composed video is not offered yet." }, oncePerCall: { type: "boolean", description: "Only start if the call has never been recorded, even if the previous recording was stopped or deleted." } }, ["call"]),
       output: callRecordingStatusSchema,
     },
     availability,
-    run: ({ call, mode }, context) => recordings.start(context, { call, ...(mode ? { mode } : {}) }),
+    run: (input, context) => recordings.start(context, input),
   };
   const stop: Capability<{ call: string }> = {
     definition: {

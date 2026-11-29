@@ -12,7 +12,7 @@ import { waitForTask } from "./queue.ts";
 const name = "Meeting minutes";
 export function minutesDocumentTool(files: MinutesDocuments, source: () => MeetingMinutesSource | undefined, registry: CapabilityRegistry, tasks: Tasks, license: string): Capability<MinutesDocumentRequest> {
   const { id } = minutesDocumentCommand;
-  async function read(context: ExecutionContext, request: MinutesDocumentRequest) {
+  async function read(context: ExecutionContext, request: MinutesDocumentRequest, automatic = false) {
     const current = source();
     if (!current) throw new WorkspaceError("unavailable", "Meeting minutes is unavailable.");
     const allowed = await registry.check("office.document.create", { kind: "smartdoc", name }, context);
@@ -22,7 +22,7 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
       throw new WorkspaceError("not_found", exportable.refusal.message, { ...exportable.refusal, detail: { fields: ["summary"] } });
     }
     if (exportable.refusal) throw new WorkspaceError(exportable.refusal.code, exportable.refusal.message, exportable.refusal);
-    return current.read(context, request);
+    return current.read(context, request, automatic);
   }
   async function visible(context: ExecutionContext, file?: string) {
     if (!file || (await registry.check("office.doc.read", { id: file }, context)).refusal)
@@ -30,14 +30,14 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
     return { file };
   }
   tasks.define({ kind: id, queue: "office-headless", description: "Create a personal editable document from the authorized minutes revision.",
-    async run(input: MinutesDocumentRequest & { channel: ExecutionContext["channel"] }, run) {
+    async run(input: MinutesDocumentRequest & { channel: ExecutionContext["channel"]; automatic?: boolean }, run) {
       const context = { ...run.context, channel: input.channel }, request = { summary: input.summary, expectedRevision: input.expectedRevision };
       const caller = callerOf(context);
       async function verify() {
         run.signal.throwIfAborted();
         const owned = await tasks.ownedTask(run.task.id, context, "write");
         if (owned?.state !== "running" || owned.kind !== id) throw new WorkspaceError("forbidden", "This document task no longer has the required grant.");
-        return read(context, request);
+        return read(context, request, input.automatic);
       }
       const markdown = await verify();
       const file = { id: randomUUID(), name, kind: "smartdoc" as const };
@@ -61,7 +61,9 @@ export function minutesDocumentTool(files: MinutesDocuments, source: () => Meeti
       await read(context, request);
       const existing = await files.find(callerOf(context), request);
       if (existing.created) return visible(context, existing.file);
-      const task = await tasks.enqueue(id, { ...request, channel: context.channel }, context);
+      const parent = context.taskId && await tasks.ownedTask(context.taskId, context, "write");
+      const automatic = !!parent && parent.kind === "minutes.summary.file" && parent.state === "running";
+      const task = await tasks.enqueue(id, { ...request, channel: context.channel, ...(automatic && { automatic: true }) }, context);
       const ended = await waitForTask(tasks, task.id);
       if (ended.state === "failed") throw new WorkspaceError(errorCodes.find(code => code === ended.error?.code) ?? "unavailable", "The private minutes document could not be created.");
       await read(context, request);

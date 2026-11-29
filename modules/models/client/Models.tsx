@@ -18,7 +18,7 @@ import "./models.css";
  * A key is typed once and only ever said to be set or not.
  */
 
-interface Preset { id: string; name: string; address?: string; key: "required" | "optional"; description: string }
+interface Preset { private?: boolean; id: string; name: string; address?: string; key: "required" | "optional"; description: string }
 interface Limits { concurrency: number; requestsPerMinute?: number; timeoutMs: number }
 interface Connection {
   id: string; name: string; preset: string; address?: string; keySet: boolean; region?: string; private: boolean; limits: Limits; enabled: boolean;
@@ -226,7 +226,7 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
   const [address, setAddress] = useState("");
   const [key, setKey] = useState("");
   const [region, setRegion] = useState("");
-  const [own, setOwn] = useState(false);
+  const [own, setOwn] = useState(presets[0]?.private ?? false);
   const chosen = presets.find((each) => each.id === preset);
   const missing = !chosen || (!chosen.address && !address.trim()) || (chosen.key === "required" && !key.trim());
   return <FormDialog title={t("models.connections.add")} action={t("models.connections.addAction")} disabled={missing} onClose={onClose}
@@ -236,7 +236,10 @@ function AddConnection({ presets, onClose, onDone }: { presets: Preset[]; onClos
     }).then(onDone)}>
     <p>{t("models.connections.addLead")}</p>
     <label className="md-field">{t("models.connections.kind")}
-      <select value={preset} onChange={(event) => setPreset(event.target.value)}>{presets.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}</select></label>
+      <select value={preset} onChange={(event) => {
+        setPreset(event.target.value);
+        setOwn(presets.find((entry) => entry.id === event.target.value)?.private ?? false);
+      }}>{presets.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}</select></label>
     {chosen && <p className="md-hint">{chosen.description}</p>}
     <label className="md-field">{t("models.name")}<input value={name} placeholder={chosen?.name} onChange={(event) => setName(event.target.value)}/></label>
     <label className="md-field">{t("models.connections.address")}

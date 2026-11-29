@@ -1,19 +1,23 @@
-name: Qualify a bounded private audience across two physical hosts
+name: Qualify the next private two-host room after a signed result
 on:
   workflow_dispatch:
     inputs:
       stages:
-        description: Stop after this attended sequence (two remote audience members)
+        description: One room size immediately above the prior successful room
         required: true
         type: choice
-        default: '8'
-        options: ['8', '8,32', '8,32,64', '76']
+        default: '96'
+        options: ['96', '120', '150', '180', '220', '270', '330', '400', '500']
+      previous_run:
+        description: Successful run ID for the immediately preceding private room
+        required: true
+        type: string
 permissions:
   actions: read
   contents: read
 jobs:
   mac:
-    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-bounded-lan' }}
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-bounded-continuation' }}
     runs-on: [self-hosted, macOS, ARM64, ow-mac]
     timeout-minutes: 88
     steps:
@@ -33,6 +37,7 @@ jobs:
           sparse-checkout: |
             .github/scripts/private-meet-telemetry.ts
             .github/scripts/private-meet-bounded-stage.ts
+            .github/scripts/private-meet-previous-stage.ts
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
@@ -166,28 +171,16 @@ jobs:
           path: ${{ env.MEET_PRIVATE_STATE }}/accepted/ready
           retention-days: 1
       - name: Check the prior signed room and give ordinary CI priority
-        if: inputs.stages == '76'
         shell: bash
         env:
+          MEET_PREVIOUS_RUN: ${{ inputs.previous_run }}
+          MEET_PRIVATE_STAGE: ${{ inputs.stages }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?per_page=50" | python3 -c 'import json,sys; assert all(r["status"]=="completed" for r in json.load(sys.stdin)["workflow_runs"]), "A protected CI run is active"'
-          prior="$HOME/Library/Caches/open-workspace/acceptance/828-bounded-d16bdc82/46301025496"
-          cd "$prior"
-          echo '579cb076cd1b7825531b177c0d090ce2694b1fbc6395c5fe435b234c7aaf399d  private-director.zip' | shasum -a 256 -c -
-          public=$(unzip -p private-director.zip offer.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["hostKey"])')
-          printf 'director-46301025496-1 %s\n' "$public" > "$MEET_PRIVATE_STATE/prior-signer"
-          cd meet-private-full
-          ssh-keygen -Y verify -f "$MEET_PRIVATE_STATE/prior-signer" -I director-46301025496-1 -n ows-private-meet-receipt -s receipt-digests.txt.sig < receipt-digests.txt
-          shasum -a 256 -c receipt-digests.txt
-          python3 - <<'BASELINE'
-          import json,pathlib
-          p=pathlib.Path('.')
-          assert (p/'run.txt').read_text().strip()=='46301025496-1' and (p/'source.txt').read_text().strip()=='d16bdc823974d08d868a6423c812d49bef0c6f03'
-          r=json.loads((p/'bounded-64.json').read_text())
-          assert r['people']==r['left']==64 and r['audience']=={'leon_mac':60,'win-univer':2} and r['cameraTiles']==126 and r['minimumDecodedFrames']>=1 and r['extraJoinStatus']==409
-          BASELINE
+          mkdir -m 700 "$MEET_PRIVATE_STATE/previous"
+          node "$GITHUB_WORKSPACE/meet-private-tools/.github/scripts/private-meet-previous-stage.ts" "$MEET_PREVIOUS_RUN" "$MEET_PRIVATE_STAGE" "$MEET_PRIVATE_STATE/previous"
       - name: Materialize the verified source from the private offline bundle
         shell: bash
         run: |
@@ -269,7 +262,6 @@ jobs:
           import json,os,pathlib,signal,subprocess,sys,time
           state=pathlib.Path(sys.argv[1]); report=pathlib.Path(sys.argv[3])
           import re,shutil,urllib.request
-          extension=os.environ['MEET_PRIVATE_STAGES']=='76'
           guard={'startDiskGiB':2.2,'stopDiskGiB':2.0,'normalPressureLevel':1,'minMemoryFreePercent':65,'maxSwapGrowthMiB':128,'startIdlePercent':50,'stopIdlePercent':35,'consecutiveLowCpuSamples':2}
           remote=int((state/'forward-port').read_text())
           def pressure():
@@ -277,22 +269,16 @@ jobs:
            level=int(subprocess.check_output(['/usr/sbin/sysctl','-n','kern.memorystatus_vm_pressure_level'],text=True))
            swap=subprocess.check_output(['/usr/sbin/sysctl','-n','vm.swapusage'],text=True)
            used=float(re.search(r'used = ([0-9.]+)M',swap).group(1))
-           cpu={}
-           if extension:
-            row=subprocess.check_output(['/usr/sbin/iostat','-c','2','-w','1','-n','0'],text=True,timeout=4).splitlines()[-1].split()
-            idle=float(row[2]); assert 0<=idle<=100
-            cpu={'systemIdlePercent':idle}
-           return {**cpu,'diskFreeGiB':round(shutil.disk_usage(state).free/2**30,3),'memoryFreePercent':free,'pressureLevel':level,'swapUsedMiB':used}
+           row=subprocess.check_output(['/usr/sbin/iostat','-c','2','-w','1','-n','0'],text=True,timeout=4).splitlines()[-1].split()
+           idle=float(row[2]); assert 0<=idle<=100
+           return {'systemIdlePercent':idle,'diskFreeGiB':round(shutil.disk_usage(state).free/2**30,3),'memoryFreePercent':free,'pressureLevel':level,'swapUsedMiB':used}
           def unsafe(m):
-           if extension:
-            return m['diskFreeGiB']<guard['stopDiskGiB'] or m['pressureLevel']!=guard['normalPressureLevel'] or m['memoryFreePercent']<guard['minMemoryFreePercent'] or m['swapUsedMiB']>initial['swapUsedMiB']+guard['maxSwapGrowthMiB']
-           return m['diskFreeGiB']<1.25 or m['pressureLevel']>=4 or m['memoryFreePercent']<8
+           return m['diskFreeGiB']<guard['stopDiskGiB'] or m['pressureLevel']!=guard['normalPressureLevel'] or m['memoryFreePercent']<guard['minMemoryFreePercent'] or m['swapUsedMiB']>initial['swapUsedMiB']+guard['maxSwapGrowthMiB']
           initial=pressure(); (report/'director-initial.json').write_text(json.dumps(initial))
           assert initial['diskFreeGiB']>=1.8 and not unsafe(initial), 'The Mac is below its available room for this rehearsal.'
-          (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['leon_mac','win-univer'],'remoteAudience':2,'supportedRoomSizes':[8,32,64,76],'workers':4,'consumersPerWorker':500,'diskFloorGiB':1.25,'memoryPressureFloorPercent':8}))
-          supported=[8,32,64]
-          stages=[int(n) for n in os.environ['MEET_PRIVATE_STAGES'].split(',')]
-          assert stages and (stages==supported[:len(stages)] or stages==[76])
+          (report/'topology.json').write_text(json.dumps({'director':'leon_mac','publishers':'leon_mac','receiverBrowserOrder':['leon_mac','win-univer'],'remoteAudience':2,'supportedRoomSizes':[96,120,150,180,220,270,330,400,500],'workers':4,'consumersPerWorker':500,'diskFloorGiB':guard['stopDiskGiB'],'memoryPressureFloorPercent':guard['minMemoryFreePercent']}))
+          stages=[int(os.environ['MEET_PRIVATE_STAGES'])]
+          assert stages[0] in (96,120,150,180,220,270,330,400,500)
           binary='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
           assert os.access(binary,os.X_OK), 'The separate local receiver needs installed Chrome'
           profile=state/'local-receiver'
@@ -318,11 +304,10 @@ jobs:
             verifier=pathlib.Path(os.environ['GITHUB_WORKSPACE'])/'meet-private-tools/.github/scripts/private-meet-bounded-stage.ts'
             for size in stages:
              host=pressure()
-             if extension:
-              idle=[host,pressure(),pressure()]
-              (report/'extension-budget.json').write_text(json.dumps({'limits':guard,'priorRun':'46301025496-1','idle':idle}))
-              if any(m['diskFreeGiB']<guard['startDiskGiB'] or unsafe(m) or m['systemIdlePercent']<guard['startIdlePercent'] for m in idle):
-               raise RuntimeError('Insufficient idle Mac reserve for the standalone 76-person room.')
+             idle=[host,pressure(),pressure()]
+             (report/'extension-budget.json').write_text(json.dumps({'limits':guard,'priorRun':(state/'previous/run.txt').read_text().strip(),'idle':idle}))
+             if any(m['diskFreeGiB']<guard['startDiskGiB'] or unsafe(m) or m['systemIdlePercent']<guard['startIdlePercent'] for m in idle):
+              raise RuntimeError('Insufficient idle Mac reserve for the selected room.')
              low_cpu=0
              if host['diskFreeGiB']<1.8 or unsafe(host) or (state/'telemetry-ready.lost').exists():
               (report/'stop.json').write_text(json.dumps({'stage':size,'beforeStage':True,'host':host}))
@@ -333,7 +318,7 @@ jobs:
              proc=subprocess.Popen(['node','--test','tests/perf/meet-media-room.mts'],env=env,start_new_session=True)
              while proc.poll() is None:
               host=pressure()
-              low_cpu=low_cpu+1 if extension and host['systemIdlePercent']<guard['stopIdlePercent'] else 0
+              low_cpu=low_cpu+1 if host['systemIdlePercent']<guard['stopIdlePercent'] else 0
               if (state/'telemetry-ready.lost').exists() or time.time()-journal.stat().st_mtime>14 or unsafe(host) or low_cpu>=guard['consecutiveLowCpuSamples']:
                with (report/'stop.json').open('w') as out: json.dump({'stage':size,'host':host,'consecutiveLowCpuSamples':low_cpu,'remoteLost':(state/'telemetry-ready.lost').exists(),'sinceRemoteJournalSeconds':time.time()-journal.stat().st_mtime},out)
                os.killpg(proc.pid,signal.SIGTERM)
@@ -361,7 +346,7 @@ jobs:
               time.sleep(4)  # Preserve the post-failure reachability and browser state on the director.
               raise subprocess.CalledProcessError(proc.returncode,proc.args)
              last=pressure()
-             if unsafe(last) or (extension and last['systemIdlePercent']<guard['stopIdlePercent']) or (state/'telemetry-ready.lost').exists() or time.time()-journal.stat().st_mtime>14:
+             if unsafe(last) or last['systemIdlePercent']<guard['stopIdlePercent'] or (state/'telemetry-ready.lost').exists() or time.time()-journal.stat().st_mtime>14:
               (report/'stop.json').write_text(json.dumps({'stage':size,'afterStage':True,'host':last}))
               raise RuntimeError('Fresh capacity and host receipts are required at the end of each stage.')
              subprocess.run(['node',str(verifier),str(report),str(size),*versions],check=True)
@@ -421,7 +406,7 @@ jobs:
           fi
           rm -rf "$MEET_PRIVATE_STATE"
   linux:
-    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-bounded-lan' }}
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true && github.ref_name == 'wp/private-meet-bounded-continuation' }}
     runs-on: [self-hosted, Linux, X64, ow-linux, ow-meet-win-univer]
     timeout-minutes: 88
     steps:
@@ -441,6 +426,7 @@ jobs:
           sparse-checkout: |
             .github/scripts/private-meet-telemetry.ts
             .github/scripts/private-meet-bounded-stage.ts
+            .github/scripts/private-meet-previous-stage.ts
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:

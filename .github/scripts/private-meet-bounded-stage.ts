@@ -3,9 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+export const continuationSizes = [76, 96, 120, 150, 180, 220, 270, 330, 400, 500];
+
 /** Confirm the observed browsers, people and selected network path before a larger private stage. */
 export function checkBoundedStage(dir: string, people: number, versions: string[]) {
-  assert.ok([8, 32, 64, 76].includes(people));
+  assert.ok([8, 32, 64, ...continuationSizes].includes(people));
   const file = join(dir, `meet-capacity-service-${people}.json`);
   const room = JSON.parse(readFileSync(file, "utf8"));
   const progress = JSON.parse(readFileSync(file + ".progress.json", "utf8"));

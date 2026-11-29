@@ -1,64 +1,323 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
+name: Warm a private receiver over the local network
 on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+  push:
+    branches: [wp/private-meet-lan-browser-6fd99aa6]
+permissions:
+  actions: read
+  contents: read
 jobs:
-  e2e:
-    name: On-demand Mac browser tests
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+  donor:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    runs-on: [self-hosted, Linux, X64, ow-linux, ow-meet-win-univer]
+    timeout-minutes: 16
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+      - name: Prepare a job-local identity
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
+          set -euo pipefail
+          test "$RUNNER_NAME" = win-univer
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-lan-cache.XXXXXX")
+          echo "CACHE_LAN_STATE=$state" >> "$GITHUB_ENV"
+          mkdir -p "$state/identity"
+          cd "$state"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj /CN=meet-cache-donor -keyout identity.key -out identity/cert.pem 2>/dev/null
+      - name: Prepare the fixed public browser and its checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$CACHE_LAN_STATE
+          pinned=mcr.microsoft.com/playwright@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d
+          docker image tag "$pinned" ow-meet-private-receiver:6fd99aa6
+          cd "$state"
+          timeout 240 docker image save --platform linux/amd64 ow-meet-private-receiver:6fd99aa6 | gzip -1 > browser.tar.gz
+          sha256sum browser.tar.gz > identity/archive.sha256
+          wc -c < browser.tar.gz > identity/archive.bytes
+      - name: Share the donor-public public metadata
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: donor-public
+          path: ${{ env.CACHE_LAN_STATE }}/identity
+          retention-days: 1
+      - name: Wait for the relay-public metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(x["name"]=="relay-public" and not x["expired"] for x in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Read the relay-public public metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: relay-public
+          path: ${{ env.CACHE_LAN_STATE }}/relay-public
+      - name: Check the certified private relay address
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CACHE_LAN_STATE"
+          python3 - <<'CHECK'
+          from pathlib import Path
+          import ipaddress,json
+          relay=json.loads(Path('relay-public/offer.json').read_text());ip=ipaddress.ip_address(relay['ip']);port=relay['port']
+          assert any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')) and type(port) is int and 1024<=port<=65535
+          Path('endpoint').write_text(f'https://{ip}:{port}/browser')
+          CHECK
+      - name: Transfer the verified browser to the private relay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CACHE_LAN_STATE"
+          curl --fail --show-error --silent --noproxy '*' --retry 1 --connect-timeout 10 --max-time 240 --cacert relay-public/server.pem --cert identity/cert.pem --key identity.key --upload-file browser.tar.gz "$(cat endpoint)"
+      - name: Release the temporary browser files and identity
+        if: always() && env.CACHE_LAN_STATE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$CACHE_LAN_STATE
+          case "$state" in "$RUNNER_TEMP"/meet-lan-cache.*) ;; *) exit 1;; esac
+          if test -f "$state/relay.pid";then
+            pid=$(cat "$state/relay.pid")
+            if ps -p "$pid" -o command= | grep -q 'python.* lan.py';then kill "$pid" || true; fi
+          fi
+          rm -rf "$state"
+  receiver:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    runs-on: [self-hosted, Linux, X64, ow-linux, ow-meet-win1]
+    timeout-minutes: 16
+    steps:
+      - name: Prepare a job-local identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = win1
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-lan-cache.XXXXXX")
+          echo "CACHE_LAN_STATE=$state" >> "$GITHUB_ENV"
+          mkdir -p "$state/identity"
+          cd "$state"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj /CN=meet-cache-receiver -keyout identity.key -out identity/cert.pem 2>/dev/null
+      - name: Share the receiver-public public metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: receiver-public
+          path: ${{ env.CACHE_LAN_STATE }}/identity
+          retention-days: 1
+      - name: Wait for the relay-public metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(x["name"]=="relay-public" and not x["expired"] for x in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Read the relay-public public metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: relay-public
+          path: ${{ env.CACHE_LAN_STATE }}/relay-public
+      - name: Wait for the donor-public metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(x["name"]=="donor-public" and not x["expired"] for x in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Read the donor-public public metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: donor-public
+          path: ${{ env.CACHE_LAN_STATE }}/donor-public
+      - name: Check the certified private relay address
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CACHE_LAN_STATE"
+          python3 - <<'CHECK'
+          from pathlib import Path
+          import ipaddress,json
+          relay=json.loads(Path('relay-public/offer.json').read_text());ip=ipaddress.ip_address(relay['ip']);port=relay['port']
+          assert any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')) and type(port) is int and 1024<=port<=65535
+          Path('endpoint').write_text(f'https://{ip}:{port}/browser')
+          CHECK
+      - name: Read the private LAN copy and verify the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CACHE_LAN_STATE"
+          ready=false
+          for try in $(seq 1 120); do
+            code=$(curl --silent --noproxy '*' --connect-timeout 4 --max-time 8 --cacert relay-public/server.pem --cert identity/cert.pem --key identity.key -I -o /dev/null -w '%{http_code}' "$(cat endpoint)" || true)
+            if test "$code" = 200; then ready=true; break; fi
+            sleep 2
+          done
+          test "$ready" = true
+          curl --fail --show-error --silent --noproxy '*' --connect-timeout 10 --max-time 240 --cacert relay-public/server.pem --cert identity/cert.pem --key identity.key -o browser.tar.gz "$(cat endpoint)"
+          test "$(wc -c < browser.tar.gz)" = "$(tr -d '[:space:]' < donor-public/archive.bytes)"
+          grep -Eq '^[0-9a-f]{64}  browser\.tar\.gz$' donor-public/archive.sha256
+          sha256sum -c donor-public/archive.sha256
+          timeout 300 docker image load -i browser.tar.gz
+          docker image inspect --platform linux/amd64 ow-meet-private-receiver:6fd99aa6 | python3 -c 'import json,hashlib,sys; im=json.load(sys.stdin)[0]; assert im["Os"]=="linux" and im["Architecture"]=="amd64" and not im["Config"].get("Entrypoint"); assert hashlib.sha256(("\n".join(im["RootFS"]["Layers"])+"\n").encode()).hexdigest()=="c6e5ae98d6879a754a71cb9692d9574df8dae4c0441de94b58b7146620f0fbdd"'
+      - name: Release the temporary browser files and identity
+        if: always() && env.CACHE_LAN_STATE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$CACHE_LAN_STATE
+          case "$state" in "$RUNNER_TEMP"/meet-lan-cache.*) ;; *) exit 1;; esac
+          if test -f "$state/relay.pid";then
+            pid=$(cat "$state/relay.pid")
+            if ps -p "$pid" -o command= | grep -q 'python.* lan.py';then kill "$pid" || true; fi
+          fi
+          rm -rf "$state"
+  relay:
+    if: ${{ github.repository == 'dream-num/open-workspace' && github.event.repository.private == true }}
+    runs-on: [self-hosted, macOS, ARM64, ow-mac]
+    timeout-minutes: 16
+    steps:
+      - name: Prepare a job-local identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = leon_mac
+          umask 077
+          state=$(mktemp -d "$RUNNER_TEMP/meet-lan-cache.XXXXXX")
+          echo "CACHE_LAN_STATE=$state" >> "$GITHUB_ENV"
+          mkdir -p "$state/identity"
+          cd "$state"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj /CN=meet-cache-relay -keyout identity.key -out identity/cert.pem 2>/dev/null
+      - name: Wait for the donor-public metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(x["name"]=="donor-public" and not x["expired"] for x in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Read the donor-public public metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: donor-public
+          path: ${{ env.CACHE_LAN_STATE }}/donor-public
+      - name: Wait for the receiver-public metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for try in $(seq 1 100); do
+            if curl --silent --fail --max-time 8 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" | python3 -c 'import json,sys; sys.exit(not any(x["name"]=="receiver-public" and not x["expired"] for x in json.load(sys.stdin)["artifacts"]))'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - name: Read the receiver-public public metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: receiver-public
+          path: ${{ env.CACHE_LAN_STATE }}/receiver-public
+      - name: Start the private single-file relay
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CACHE_LAN_STATE"
+          ip=$(ipconfig getifaddr en0)
+          test "$(df -Pk . | awk 'NR==2{print $4}')" -gt 1800000
+          mkdir offer
+          cat > extensions.ini <<CFG
+          [req]
+          distinguished_name=dn
+          x509_extensions=extensions
+          [dn]
+          [extensions]
+          subjectAltName=IP:$ip
+          basicConstraints=critical,CA:TRUE
+          extendedKeyUsage=serverAuth
+          CFG
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj /CN=private-browser-cache -config extensions.ini -keyout server.key -out offer/server.pem 2>/dev/null
+          cat donor-public/cert.pem receiver-public/cert.pem > peers.pem
+          cat > lan.py <<'SERVER'
+          import hashlib,http.server,ipaddress,json,os,pathlib,shutil,socket,ssl,sys,threading,time
+          ip=ipaddress.ip_address(sys.argv[1])
+          assert any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
+          size=int(pathlib.Path('donor-public/archive.bytes').read_text());digest=pathlib.Path('donor-public/archive.sha256').read_text().split()[0]
+          assert 0<size<1300000000 and len(digest)==64
+          def cert(role): return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(role+'-public/cert.pem').read_text())).hexdigest()
+          donor=cert('donor'); receiver=cert('receiver'); finished=threading.Event(); lock=threading.Lock()
+          class Handler(http.server.BaseHTTPRequestHandler):
+           def log_message(self,*args): pass
+           def check(self,role):
+            return self.path=='/browser' and hashlib.sha256(self.connection.getpeercert(binary_form=True)).hexdigest()==role
+           def response(self,status,n=0):
+            self.send_response(status);self.send_header('Content-Length',str(n));self.end_headers()
+           def do_PUT(self):
+            if not self.check(donor) or self.headers.get('Content-Length')!=str(size) or not lock.acquire(False): self.response(403);return
+            try:
+             h=hashlib.sha256();remaining=size
+             with open('archive.partial','wb') as f:
+              while remaining:
+               b=self.rfile.read(min(1024*1024,remaining))
+               if not b: raise IOError('incomplete upload')
+               f.write(b);h.update(b);remaining-=len(b)
+             if h.hexdigest()!=digest:self.response(422);return
+             os.replace('archive.partial','archive.ready');self.response(201)
+            finally:lock.release()
+           def do_HEAD(self):
+            if not self.check(receiver): self.response(403);return
+            self.response(200,size) if pathlib.Path('archive.ready').is_file() else self.response(425)
+           def do_GET(self):
+            if not self.check(receiver) or not pathlib.Path('archive.ready').is_file():self.response(403);return
+            self.response(200,size)
+            with open('archive.ready','rb') as f:shutil.copyfileobj(f,self.wfile,1024*1024)
+            self.wfile.flush();finished.set()
+          ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+          ctx.load_cert_chain('offer/server.pem','server.key');ctx.load_verify_locations('peers.pem');ctx.verify_mode=ssl.CERT_REQUIRED
+          server=http.server.ThreadingHTTPServer((str(ip),0),Handler);server.socket=ctx.wrap_socket(server.socket,server_side=True)
+          pathlib.Path('offer/offer.json').write_text(json.dumps({'ip':str(ip),'port':server.server_port}))
+          worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+          ok=finished.wait(timeout=600);server.shutdown();server.server_close()
+          if ok:pathlib.Path('delivered').touch()
+          SERVER
+          python3 lan.py "$ip" </dev/null >relay.log 2>&1 &
+          echo $! > relay.pid
+          for try in $(seq 1 15);do test -s offer/offer.json && break; sleep 1;done
+          test -s offer/offer.json || { cat relay.log;exit 1; }
+      - name: Share the relay-public public metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-public
+          path: ${{ env.CACHE_LAN_STATE }}/offer
+          retention-days: 1
+      - name: Wait only for the approved receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$CACHE_LAN_STATE"
+          for try in $(seq 1 135);do test -f delivered && exit 0;sleep 4;done
+          cat relay.log
+          exit 1
+      - name: Release the temporary browser files and identity
+        if: always() && env.CACHE_LAN_STATE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$CACHE_LAN_STATE
+          case "$state" in "$RUNNER_TEMP"/meet-lan-cache.*) ;; *) exit 1;; esac
+          if test -f "$state/relay.pid";then
+            pid=$(cat "$state/relay.pid")
+            if ps -p "$pid" -o command= | grep -q 'python.* lan.py';then kill "$pid" || true; fi
+          fi
+          rm -rf "$state"

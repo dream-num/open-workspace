@@ -10,6 +10,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
   const server = await freshServer(WITH_AI, "embedded");
   let mail: Awaited<ReturnType<typeof firstDayInbox>> | undefined;
   let model: Awaited<ReturnType<typeof startModelStub>> | undefined;
+  let duringHistoryCall: ((prompt: string) => Promise<void>) | undefined;
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
@@ -21,7 +22,7 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
       return result;
     };
     await expect.poll(async () => (await (await page.request.get(server.origin + "/workspace-api/session")).json()).principal?.user?.name).toBe("Ada Lovelace");
-    model = await startModelStub();
+    model = await startModelStub({ onChat: async (prompt: string) => duringHistoryCall?.(prompt) });
     const connection = await call("models.connection.create", { preset: "openai-compatible", name: "Mail conversation model", address: model.url, key: STUB_KEY });
     await call("models.connection.test", { id: connection.id });
     await call("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
@@ -220,6 +221,105 @@ test("COP-03: summarize only the open mail conversation and review a reply in Dr
     expect(refusedRun.isError).toBe(true);
     expect(refusedRun.content[0].text).toContain("Open a readable mail conversation");
     expect(await requests()).toEqual(beforeRevocation);
+
+    await test.step("ask about archived mail, then open its exact source with the other mailbox excluded", async () => {
+      await call("mail.message.send", { mailbox: bob, to: [alice], subject: "Cedar delivery", text: "The crates ship on 3 June." });
+      await expect.poll(async () => (await search("inbox")).map(row => row.subject)).toContain("Cedar delivery");
+      const archived = (await search("inbox")).find(row => row.subject === "Cedar delivery")!;
+      const sibling = "Only the other mailbox uses juniper-3457.";
+      await call("mail.message.send", { mailbox: bob, to: [bob], subject: "Bob Cedar details", text: sibling });
+      const siblingRows = async () => (await call("mail.message.search", { mailbox: bob, folder: "inbox", subject: "Bob Cedar details" })).messages;
+      await expect.poll(async () => (await siblingRows()).length).toBe(1);
+
+      await call("mail.message.move", { mailbox: alice, messages: [archived.id], to: "archive" });
+      expect((await search("inbox")).map(row => row.id)).not.toContain(archived.id);
+      await page.goto(server.origin + "/#/mail/" + encodeURIComponent(alice) + "/inbox");
+      if (!await side.isVisible()) await page.getByRole("button", { name: "Ask Copilot" }).click();
+      await side.getByText("Ask about earlier mail", { exact: true }).click();
+      const history = side.locator("details").filter({ hasText: "Ask about earlier mail" });
+      await history.getByRole("textbox").fill("When does Cedar ship?");
+      await page.request.post(control + "reset");
+      await script([{ text: JSON.stringify({ term: "Cedar" }) }, { text: JSON.stringify({ source: 1, excerpt: "on 3 June" }) }]);
+      await history.getByRole("button", { name: "Find an answer" }).click();
+      const citation = history.getByRole("link", { name: "Open email: Cedar delivery" });
+      await expect(citation).toHaveAttribute("href", "#/mail/" + encodeURIComponent(alice) + "/all/" + encodeURIComponent(archived.id));
+      await expect(history.getByText("on 3 June", { exact: true })).toBeVisible();
+      const historyCalls = await requests();
+      expect(historyCalls).toHaveLength(2);
+      const modelInputs = JSON.stringify(historyCalls.map(row => row.messages));
+      for (const privateValue of [sibling, "Bob Cedar details", bob]) expect(modelInputs).not.toContain(privateValue);
+      const sourceData = historyCalls[1].messages.find(message => message.role === "user")!.content;
+      expect(JSON.parse(sourceData as string)).toEqual({ question: "When does Cedar ship?",
+        messages: [{ source: 1, subject: "Cedar delivery", text: "The crates ship on 3 June." }] });
+      const screenshot = info.outputPath("mail-history-answer.png");
+      await side.screenshot({ path: screenshot });
+      await info.attach("Mailbox answer and source", { path: screenshot, contentType: "image/png" });
+      await citation.click();
+      await expect(page.getByRole("heading", { name: "Cedar delivery" })).toBeVisible();
+      await expect(page).toHaveURL(new RegExp("/all/" + encodeURIComponent(archived.id) + "$"));
+      // A real response still in flight for Alice must not appear after the mailbox selector changes to Bob.
+      let waiting = false;
+      const resume = Promise.withResolvers<void>();
+      duringHistoryCall = async prompt => { if (prompt.includes('"messages"')) { waiting = true; await resume.promise; } };
+      await script([{ text: JSON.stringify({ term: "Cedar" }) }, { text: JSON.stringify({ source: 1, excerpt: "on 3 June" }) }]);
+      try {
+        const summary = history.locator("summary");
+        if (!await history.getByRole("textbox").isVisible()) await summary.click();
+        await history.getByRole("textbox").fill("When does Cedar ship?");
+        const response = page.waitForResponse(row => row.url().endsWith("/copilot.mail.answer"));
+        await history.getByRole("button", { name: "Find an answer" }).click();
+        await expect.poll(() => waiting).toBe(true);
+        await page.getByRole("button", { name: "Mailbox: " + alice }).click();
+        await page.getByRole("menuitemradio", { name: new RegExp(bob) }).click();
+        await expect(page).toHaveURL(new RegExp("/mail/" + encodeURIComponent(bob) + "/inbox$"));
+        resume.resolve();
+        expect(await (await response).json()).toEqual({ found: true, excerpt: "on 3 June", source: { mailbox: alice, message: archived.id, subject: "Cedar delivery" } });
+        await expect(history.getByRole("link", { name: "Open email: Cedar delivery" })).toHaveCount(0);
+        await history.locator("summary").click();
+        await expect(history.getByRole("textbox", { name: "Question about " + bob })).toHaveValue("");
+        await expect(history).not.toContainText("on 3 June");
+      } finally { resume.resolve(); duringHistoryCall = undefined; }
+      // A message moved to Trash is still readable through its direct link.
+      for (const trashAt of [1, 2]) {
+        await page.request.post(control + "reset");
+        await call("mail.message.move", { mailbox: alice, messages: [archived.id], to: "inbox" });
+        let calls = 0;
+        duringHistoryCall = async () => {
+          if (++calls === trashAt) await call("mail.message.move", { mailbox: alice, messages: [archived.id], to: "trash" });
+        };
+        await script([{ text: JSON.stringify({ term: "Cedar" }) }, { text: JSON.stringify({ source: 1, excerpt: "on 3 June" }) }]);
+        const moved = await mcp("copilot_mail_answer", { mailbox: alice, question: "When does Cedar ship?" });
+        duringHistoryCall = undefined;
+        if (trashAt === 1) expect(JSON.parse(moved.content[0].text)).toEqual({ found: false });
+        else expect(moved.isError).toBe(true);
+        expect(JSON.stringify(moved)).not.toContain("on 3 June");
+        expect((await call("mail.thread.get", { mailbox: alice, message: archived.id })).messages[0].text).toContain("on 3 June");
+        expect(calls).toBe(trashAt);
+      }
+      await page.request.post(control + "reset");
+      await script([{ text: JSON.stringify({ term: "absent-without-matches" }) }]);
+      const missing = await mcp("copilot_mail_answer", { mailbox: alice, question: "When does the submarine arrive?" });
+      expect(missing.isError).not.toBe(true);
+      expect(JSON.parse(missing.content[0].text)).toEqual({ found: false });
+    });
+
+    await test.step("revoking shared access during either model leg yields no answer or metadata", async () => {
+      for (const revokeAt of [1, 2]) {
+        await call("mail.shared.member.set", { ...membership, read: true });
+        await page.request.post(control + "reset");
+        let calls = 0;
+        duringHistoryCall = async () => {
+          if (++calls === revokeAt) await call("mail.shared.member.set", { ...membership, read: false });
+        };
+        await script([{ text: JSON.stringify({ term: "Shared" }) }, { text: JSON.stringify({ source: 1, excerpt: "Only members may read this." }) }]);
+        const denied = await mcp("copilot_mail_answer", { mailbox: shared, question: "What did the team say?" });
+        duringHistoryCall = undefined;
+        expect(denied.isError).toBe(true);
+        const error = JSON.stringify(denied);
+        for (const secret of ["Only members may read this.", "Shared question", sharedTarget.message]) expect(error).not.toContain(secret);
+        expect(calls).toBe(revokeAt);
+      }
+    });
   } finally {
     try { await server.stop(); } finally {
       try { await mail?.stop(); } finally { await model?.close(); }

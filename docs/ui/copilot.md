@@ -194,3 +194,9 @@ Google Chat documents a conversation summary and a separate summary action under
 Google Docs lets a writer preview, accept, discard and refresh a summary block. Workspace offers these actions from the existing editor side panel and inserts the accepted paragraph into the native main body at the selected paragraph. A refreshed proposal leaves the accepted wording intact until the author accepts it. If an editor edits, removes or merges the accepted paragraph, refresh stops. [Google Docs desktop workflow](https://support.google.com/docs/answer/15628121)
 
 At 1440 × 900 CSS pixels, the Docs panel measured 412 × 840 px and **Accept summary** measured 378 × 40 px. The Smart Docs panel measured 360 × 900 px and its button measured 327 × 38 px. The browser scenario captures the proposal and accepted body for both formats. [Desktop summary scenario](../../tests/doc-inline-summary.spec.ts)
+
+## Asking about earlier mail
+
+Gmail's desktop assistant lets the reader ask about earlier messages and open the email supporting the answer. [Google's Gmail assistant guide](https://support.google.com/mail/answer/14355636)
+
+In Mail, **Ask about earlier mail** opens inside the existing Copilot panel. The label names the selected mailbox. **Find an answer** searches its All Mail and displays an excerpt with a link that opens the cited conversation. The ordinary composer remains available below it. At 1440×900 the desktop check uses the shared 360 px panel, 16 px side margins and 14 px source-control text. The Mail control uses the existing source disclosure and suggestion button.

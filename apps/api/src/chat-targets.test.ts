@@ -708,8 +708,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       stand.afterSlot(async () => { assert.equal((await bind(null, "sales")).status, 200); });
       await flush();
       assert.equal(((await tasks.get(postFile.deliveries[0].task!))?.output as { why: string }).why, "not_allowed");
-      assert.deepEqual(stand.uploads, [], "a slot returned after revocation receives no attachment bytes");
-      assert.deepEqual(stand.sharedFiles, []);
+      assert.equal(stand.uploads.length, 0, "a slot returned after revocation receives no attachment bytes");
+      assert.equal(stand.sharedFiles.length, 0);
       await ok("admin.setting.change", { key: "chat.forward.outsideScope", value: "all", expectedVersion: 3 });
       const ready = await inspect();
       assert.deepEqual(ready.destinations.map(view => view.files[0].mode), ["copy", "link"]);

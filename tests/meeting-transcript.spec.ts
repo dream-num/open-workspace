@@ -28,7 +28,8 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     };
     await configureSpeech(capability, stub);
     const response = { text: "A short meeting.", language: "en", duration: 0.12,
-      segments: [{ type: "transcript.text.segment", id: "0", start: 0.01, end: 0.08, text: "A short meeting.", speaker: "private-provider-label" }] };
+      segments: [{ id: 0, seek: 0, start: 0.01, end: 0.08, text: "A short meeting.", speaker: "private-provider-label", marks: ["overlap", "uncertainSpeaker"],
+        tokens: [17], temperature: 0, avg_logprob: 0, compression_ratio: 1, no_speech_prob: 0 }] };
     expect((await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: response }] } })).ok()).toBe(true);
     // The fixture persisted the finished recorder output while setup was open. A fresh document reads the Drive catalog.
     await page.goto("about:blank");
@@ -45,6 +46,14 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect(panel.getByText("Estimated voice 1")).toBeVisible();
     await expect(panel.getByText("private-provider-label")).toHaveCount(0);
     await expect(panel.getByText("A short meeting.")).toHaveAttribute("lang", "en");
+    await expect(panel.getByText("Overlapping speech", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Uncertain speaker attribution")).toBeVisible();
+    await expect(panel.getByText("Inaudible passage")).toHaveCount(0);
+    const source = panel.getByText("Original recognition from whisper-1");
+    await source.click();
+    await expect(panel.getByText("Whisper average token log probability (avg_logprob) 0")).toBeVisible();
+    await expect(panel.getByText("Whisper probability of no speech (no_speech_prob) 0")).toBeVisible();
+    await test.info().attach("original-speech-evidence", { body: await panel.screenshot(), contentType: "image/png" });
     const downloaded = page.waitForEvent("download");
     await panel.getByRole("button", { name: "Download subtitles" }).click();
     const file = await downloaded;

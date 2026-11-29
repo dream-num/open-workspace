@@ -23,6 +23,11 @@ test("the worksheet assistant asks for a smaller range when it cannot read all t
     const first = "The confirmed allocation is 17 kits.";
     const last = "A later row revises the allocation.";
     const control = "http://127.0.0.1:" + model.port + "/stub/";
+    const calls = async () => ((await (await page.request.get(control + "requests")).json()) as { path: string }[]).filter(request => request.path === "/v1/chat/completions");
+    const script = async () => {
+      await page.request.post(control + "reset");
+      await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text: "An initial guess." }, { text: first }] } });
+    };
     for (const limit of ["text", "rows"]) {
       const { id } = await call("office.document.create", { kind: "sheet", name: "Stock review", rows: [[first, ...(limit === "text" ? ["Inventory ".repeat(1800), last] : [])]] });
       if (limit === "rows") await call("office.sheet.write", { id, cell: "U1000", rows: [[last]] });
@@ -33,21 +38,30 @@ test("the worksheet assistant asks for a smaller range when it cannot read all t
       const side = page.getByRole("complementary", { name: "Ask Copilot" });
       const restart = side.getByRole("button", { name: "New conversation" });
       if (await restart.isVisible()) await restart.click();
-      const script = async () => {
-        await page.request.post(control + "reset");
-        await page.request.post(control + "script", { data: { model: "gpt-4.1", responses: [{ text: "An initial guess." }, { text: first }] } });
-      };
       await script();
       await side.getByRole("listitem").filter({ hasText: "Summarize this sheet" }).click();
       await expect(side.locator(".cp-turn").last()).toHaveAttribute("data-state", "failed");
       await expect(side.getByRole("alert")).toContainText("smaller range");
       await expect(side.locator(".cp-text")).toHaveCount(0);
-      const calls = async () => ((await (await page.request.get(control + "requests")).json()) as { path: string }[]).filter(request => request.path === "/v1/chat/completions");
       const refused = await calls();
       expect(refused).toHaveLength(1);
       expect(JSON.stringify(refused)).not.toContain(first);
       expect(JSON.stringify(refused)).not.toContain(last);
-      if (limit === "text") await info.attach("worksheet-range-refusal", { body: await side.screenshot(), contentType: "image/png" });
+      const runId = await side.locator(".cp-turn").last().getAttribute("data-run");
+      const receipt = await page.request.post(site.origin + "/workspace-api/mcp?toolsets=all", {
+        headers: { accept: "application/json, text/event-stream" },
+        data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "copilot_run_read", arguments: { id: runId } } },
+      });
+      expect(receipt.ok()).toBe(true);
+      const result = (await receipt.json()).result;
+      expect(result.isError).not.toBe(true);
+      expect(JSON.parse(result.content[0].text).run).toMatchObject({ state: "failed", answer: "", error: expect.stringContaining("smaller range") });
+      if (limit === "text") {
+        const path = info.outputPath((site.databaseUrl ? "postgres" : "sqlite") + "-worksheet-limit.png");
+        await side.screenshot({ path });
+        await info.attach("worksheet-range-refusal", { path, contentType: "image/png" });
+        await info.attach("range-limit-layout", { body: JSON.stringify({ panel: await side.boundingBox(), alert: await side.getByRole("alert").boundingBox() }), contentType: "application/json" });
+      }
 
       await restart.click();
       await script();

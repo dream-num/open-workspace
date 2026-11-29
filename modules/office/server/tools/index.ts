@@ -1,6 +1,8 @@
 import { MEETING_MINUTES_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { minutesDocumentTool } from "./minutes-document.ts";
 import { randomUUID } from "node:crypto";
+import { summarySource, writeSummary } from "./doc-summary.ts";
+import type { IDocumentData } from "@univerjs/core";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contentRevision, fileEntrySchema, type WorkspaceFile } from "@open-workspace/core/files";
@@ -22,7 +24,7 @@ import { baseTools } from "./base.tools.ts";
 import { boardTools } from "./board.tools.ts";
 import { officeEvents } from "./events.ts";
 import { exportTools } from "./export.tools.ts";
-import { capability, command, id, kinds, present, query, type OfficeKind } from "./define.ts";
+import { capability, command, id, kinds, present, query, ToolInputError, type OfficeKind } from "./define.ts";
 import { appendText, emptySmartDocument, isModern, newDocument, newSmartDocument, openDocument, previewOf as docPreview, replaceContent, requireRangeRevision, revisePassage, selectedText, textOf, type DocumentRange } from "./docs.ts";
 import { keepResources, withUniver } from "./headless.ts";
 import type { ToolKit } from "./kit.ts";
@@ -57,6 +59,12 @@ import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, w
  * meanwhile. People who have the document open see the change as it is confirmed (AT-08). Without collaboration the
  * change is saved to Drive conditionally, as before.
  */
+
+const nativeDocs: UnitKind<ReturnType<typeof openDocument>> = {
+  type: kinds.doc, open: (api, file, snapshot) => openDocument(api, file.id, file.name, snapshot),
+  save: document => document.save(), preview: document => docPreview(document.save()),
+};
+const summaryRevision = { type: "integer", minimum: 0, description: "The acknowledged native document revision for the inline summary." };
 
 /** A spreadsheet, as the tools open and keep it. */
 const workbooks: UnitKind<Workbook> = {
@@ -198,15 +206,20 @@ export const office: ServerModule = {
         output: { type: "object", properties: { sheets: sheetView.properties.sheets }, required: ["sheets"] },
       }, ({ id: given, sheet: name, change, at, count, name: title }, context) => inWorkbook(context, given, "office.sheet.reshape",
         (api, workbook) => reshape(api, workbook, present(name), change, { at, count, name: present(title) }))),
-      capability<{ id: string; range?: DocumentRange }>({
+      capability<{ id: string; range?: DocumentRange; summaryRevision?: number }>({
         ...query, id: "office.doc.read",
         acts: [{ act: "read", resource: "drive.file", target: "id" }],
-        description: "Reads a doc or smart doc. With an editor selection, returns only its plain text at the given revision. Without one, returns the whole document, a paragraph per line, headings starting with #, and lists and tables as lines.",
-        input: { type: "object", required: ["id"], properties: { id, range: documentRange } },
+        description: "Reads a doc or smart doc. With an editor selection, returns only its plain text at the given revision. Without one, returns the whole document, a paragraph per line, headings starting with #, and lists and tables as lines. With summaryRevision, returns the main body at that revision, excluding the previously accepted inline summary.",
+        input: { type: "object", required: ["id"], properties: { id, range: documentRange, summaryRevision } },
         output: { type: "string" },
-      }, async ({ id: given, range }, context) => {
+      }, async ({ id: given, range, summaryRevision }, context) => {
         const file = await fileOf(context, given, "doc", "smartdoc");
         const { snapshot, revision } = await (collaboration ?? documents).read(callerOf(context), file.id);
+        if (summaryRevision !== undefined) {
+          if (range) throw new ToolInputError("Choose either a passage or a document summary.");
+          if (summaryRevision !== revision) throw new WorkspaceError("precondition_failed", "The document changed. Request a new summary.");
+          return summarySource((snapshot ?? {}) as IDocumentData);
+        }
         if (range) {
           requireRangeRevision(range, revision);
           return selectedText(snapshot, range);
@@ -215,16 +228,22 @@ export const office: ServerModule = {
         // A file nobody has written in yet says so, whether or not an editor has opened it on the service.
         return text || (file.savedAt === undefined ? `${file.name} is empty: nothing has been written in it yet.` : `${file.name} is empty.`);
       }),
-      capability<{ id: string; text: string; mode?: "append" | "replace" | "selection"; range?: DocumentRange }>({
+      capability<{ id: string; text: string; mode?: "append" | "replace" | "selection" | "summary"; range?: DocumentRange; summaryRevision?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.write", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. With an editor range, rewrites only that passage at its saved revision and returns only the replacement. Other modes answer with the whole document text.",
+        description: "Writes text into a doc or a smart doc. mode \"append\" adds paragraphs at the end, one per line, where a line that starts with # is a heading. mode \"replace\" puts the text in place of everything in the document: for a smart doc the text is Markdown (headings, lists, tables, links, quotes, code), for a doc it is paragraphs as in append. With an editor range, rewrites only that passage at its saved revision and returns only the replacement. With summary mode and summaryRevision, insert or refresh one reviewed native summary paragraph. beforeParagraph selects the insertion point. Other modes answer with the whole document text.",
         input: {
           type: "object", required: ["id", "text"],
-          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace", "selection"], description: "Defaults to selection with a range, otherwise append." }, range: documentRange },
+          properties: { id, text: { type: "string", description: "The text to write." }, mode: { type: "string", enum: ["append", "replace", "selection", "summary"], description: "Defaults to selection with a range, otherwise append." }, range: documentRange, summaryRevision, beforeParagraph: { type: "string", minLength: 1 } },
         },
         output: { type: "string" },
-      }, async ({ id: given, text: content, range, mode = range ? "selection" : "append" }, context) => {
+      }, async ({ id: given, text: content, range, summaryRevision, beforeParagraph, mode = range ? "selection" : "append" }, context) => {
+        if (mode === "summary") {
+          if (range || summaryRevision === undefined) throw new ToolInputError("A summary needs the saved document revision.");
+          const file = await fileOf(context, given, "doc", "smartdoc");
+          return kit.change(context, "office.doc.write", file, nativeDocs, (api, doc) => writeSummary(api, doc, content, beforeParagraph), summaryRevision);
+        }
+        if (summaryRevision !== undefined || beforeParagraph !== undefined) throw new ToolInputError("Summary options require summary mode.");
         if ((mode === "selection") !== Boolean(range)) throw new WorkspaceError("invalid_input", "Selection mode requires a range. Other modes do not accept a range.");
         const written = present(range ? content.replace(/\r\n?/g, "\n") : content);
         if (written === undefined) throw new WorkspaceError("invalid_input", "There is no text to write.");

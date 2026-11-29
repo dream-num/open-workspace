@@ -3,7 +3,7 @@ import { deliveryStatuses, mailAbilities, mailConditions, mailConnectKinds, mail
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
-import { MAIL_WRITING_PROMPT_LIMIT } from "@open-workspace/mail-contracts";
+import { MAILBOX_RESOURCE, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -611,6 +611,10 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         output: { type: "object", required: ["text", "notices"], properties: { text: { type: "string" }, notices: { type: "array", items: { type: "string" } } } },
       },
       availability: mail.writingAvailable,
+      resources: (input, context) => ({ targets: [
+        { workspace: context.workspace, type: MAILBOX_RESOURCE, id: String(input.mailbox).trim().toLowerCase() },
+        { workspace: context.workspace, type: "models.use", id: MAIL_WRITING_USE },
+      ], uses: [] }),
       run: (input: Input, context: ExecutionContext, signal?: AbortSignal) => mail.suggestDraft(context, String(input.mailbox), String(input.prompt), signal),
     },
     {

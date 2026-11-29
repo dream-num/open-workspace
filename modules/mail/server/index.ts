@@ -84,8 +84,9 @@ export const mail: ServerModule = {
     });
     imap = imapProvider(accounts.credentials);
     microsoft = microsoftProvider(accounts.credentials);
+    const registry = services.find(CAPABILITIES);
     const service = createMail({
-      settings, provider, repository, events, audit, accounts, origin, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
+      settings, provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions,
       providers: { gmail: gmailProvider(accounts.credentials), microsoft, imap },
       ...(memberships ? { people: (workspace: string, ids: string[]) => memberships.people(workspace, ids) } : {}),
     });
@@ -126,7 +127,6 @@ export const mail: ServerModule = {
           ? { owner: asked.actor.id, parents: [], boundary: { id, role: "viewer" } } : { owner: "", parents: [], boundary: { id, hidden: true } }]));
       },
     });
-    const registry = services.find(CAPABILITIES);
 
     // The organization's own mail server for the workspace's own mail (K3): whoever sends it chooses this way when the
     // organization's administrators did, and hands each message here. Mail names the port as optional, so it starts

@@ -24,7 +24,7 @@ import { gmailReasons } from "./providers/gmail.ts";
 import { imapReasons } from "./providers/imap.ts";
 import { microsoftReasons } from "./providers/microsoft.ts";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
-import { holdToConfirmed } from "@open-workspace/server-core/capabilities";
+import { holdToConfirmed, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { StalwartClient, stalwartProvider } from "./providers/stalwart.ts";
 import type { MailBindingRecord, MailDeliverySearch, MailRepository, MailSendRecord } from "./repository.ts";
@@ -135,6 +135,7 @@ function labelName(name: string) {
 export function createMail(deps: {
   settings: MailSettings;
   models?: Pick<ModelService, "generate" | "available">;
+  registry?: Pick<CapabilityRegistry, "check">;
   provider: ReturnType<typeof stalwartProvider>;
   /** E3: the providers of the mailboxes people connect themselves, and those connections. */
   providers?: Partial<Record<Exclude<MailProviderKind, "stalwart">, MailProvider>>;
@@ -716,7 +717,11 @@ export function createMail(deps: {
     status,
     writingAvailable,
     async suggestDraft(context: ExecutionContext, mailbox: string, prompt: string, signal?: AbortSignal) {
-      const authorize = async () => { await use(context, mailbox, "sendAs"); };
+      const authorize = async () => {
+        const admission = await deps.registry?.check("mail.draft.suggest", { mailbox, prompt }, context);
+        if (!admission || admission.refusal) throw new WorkspaceError("forbidden", "The permission to request writing for this mailbox changed.");
+        await use(context, mailbox, "sendAs");
+      };
       await authorize();
       if (!prompt.trim()) throw new WorkspaceError("invalid_input", "Describe the email to write.");
       if (!deps.models) throw new WorkspaceError("not_configured", "Install AI models and enable writing in Mail.");

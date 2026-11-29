@@ -178,6 +178,32 @@ test("COP-03: read only the selected Chat and review a personal draft before sen
     for (const excluded of [source, unrelated, unfollowed, "Read topic before the unread summary"]) expect(assistantInput).not.toContain(excluded);
     expect(await counts()).toEqual(markers);
     expect(page.url()).toMatch(/#\/chat$/);
+    await test.step("Summarize the selected conversation with attached Docs and Smart Docs", async () => {
+      const delivery = await call("office.document.create", { kind: "doc", name: "Delivery notes", text: "Unload at the west gate, reference 4311." });
+      const capacity = await call("office.document.create", { kind: "smartdoc", name: "Capacity", text: "Reserve three carts, reference 7782." });
+      await call("chat.message.send", { conversation: room.id, text: "Monday delivery meeting", files: [delivery.id, capacity.id] });
+      await panel.getByRole("button", { name: "Close" }).click();
+      await navigate(room.id);
+      await expect(page.getByRole("log", { name: "Messages" })).toContainText("Monday delivery meeting");
+      await page.getByRole("button", { name: "Ask Copilot" }).click();
+      const selected = panel.getByText("Summarize with attached Docs", { exact: true });
+      await expect(selected).toBeVisible();
+      await selected.scrollIntoViewIfNeeded();
+      await info.attach("desktop-chat-attachment-shortcut", { body: await panel.screenshot(), contentType: "image/png" });
+      await info.attach("desktop-chat-attachment-geometry", { body: JSON.stringify({ panel: await panel.boundingBox(), shortcut: await selected.boundingBox() }), contentType: "application/json" });
+      await page.request.post(control + "reset");
+      const answer = "For the Monday delivery, unload at the west gate and reserve three carts.";
+      await script([{ text: JSON.stringify({ text: answer }) }]);
+      await selected.click();
+      await expect(panel.locator(".cp-text").last()).toHaveText(answer);
+      const [request, ...extra] = await requests();
+      expect(extra).toEqual([]);
+      expect(request.tools).toEqual([]);
+      const content = JSON.stringify(request.messages);
+      for (const passage of ["Monday delivery meeting", "reference 4311", "reference 7782"]) expect(content).toContain(passage);
+      expect(content).not.toContain(unrelated);
+      await info.attach("desktop-chat-attachment-answer", { body: await panel.screenshot(), contentType: "image/png" });
+    });
     await call("chat.member.remove", { conversation: room.id, user: bob });
     expect((await mcp(member, "copilot_run_start", { prompt: "Read it again", chatAction: "summarizeChat", context: envelope })).isError).toBe(true);
   } finally {

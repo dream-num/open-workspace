@@ -1,5 +1,6 @@
 // Copilot's messages in Simplified Chinese.
 export default {
+  "copilot.suggest.summarizeChatWithDocuments": "连同附加文档一起总结",
   "copilot.suggest.summarizeUnreadChat": "总结未读消息",
   "copilot.sight.unreadChat": "可按你的要求读取所选聊天中的未读消息",
   "copilot.admin.copilot.setup.name": "设置助手",

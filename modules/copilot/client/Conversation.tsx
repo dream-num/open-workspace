@@ -192,7 +192,7 @@ function suggestionsFor(resolved: ResolvedContext | null | undefined) {
     return ["summarizeUnreadChat"];
   if (resolved?.providerId === providerId("chat", "conversation") && resolved.contentRefs.some(ref => ref.capability === capability("chat.message.list"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;
-    return view?.canDraftReply ? ["summarizeChat", "draftChatReply"] : ["summarizeChat"];
+    return view?.canDraftReply ? ["summarizeChat", "summarizeChatWithDocuments", "draftChatReply"] : ["summarizeChat", "summarizeChatWithDocuments"];
   }
   if (resolved?.providerId === providerId("mail", "thread") && resolved.contentRefs.some(ref => ref.capability === capability("mail.thread.get"))) {
     const view = resolved.viewState as { canDraftReply?: boolean } | undefined;

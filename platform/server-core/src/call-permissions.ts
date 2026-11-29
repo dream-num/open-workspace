@@ -110,7 +110,7 @@ export const RECORDING_SPEECH_SOURCE = token<RecordingSpeechSource>("recording.s
 
 /** The current private transcript, as its ordinary reader can open it, including the underlying recording check. */
 export interface MeetingTranscriptSource {
-  read(context: ExecutionContext, id: string): Promise<{ transcript: Transcript; call: string; clock?: RecordingClock }>;
+  read(context: ExecutionContext, id: string, revision?: number): Promise<{ transcript: Transcript; call: string; clock?: RecordingClock }>;
 }
 export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcription.source", "readable transcript with original recording timestamps");
 

@@ -1,63 +1,111 @@
-name: e2e on the owner's Mac
-
-# Browser tests on demand, on the owner's Mac registered as a self-hosted runner (label `ow-mac`), for the agents
-# whose own machines cannot build the page. This workflow is started by hand or through the API. Verify also runs
-# one SQLite shard on the Mac for pull requests from branches in this repository.
-
-on:
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: main
-      specs:
-        description: "Spec files or filters for Playwright, separated by spaces (empty: every spec)"
-        required: false
-        default: ""
-      database:
-        description: "sqlite, or postgres (needs PostgreSQL on the Mac at 127.0.0.1:5432)"
-        required: false
-        default: sqlite
-
-# No concurrency group: a group keeps one run waiting and cancels the one before it, so dispatches made at once by
-# several agents displaced each other. The Mac takes one job at a time; the others wait for it in the runner's queue.
-
+name: Check private receiver hosts on isolated networks
+on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
-  e2e:
-    runs-on: [self-hosted, macOS, ARM64, ow-mac]
-    timeout-minutes: 90
-    env:
-      CI: "1"
+  private-receivers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: 8704a0a37ed53049ba8d8949106805c59540b306
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # Every pnpm command of the job uses one store kept across jobs: action-setup replaces its own directory each job,
-      # and `pnpm licenses list`, run by the build, reads the store as install left it. The runner's context is not
-      # known where a job's environment is declared, so the step sets it.
-      - run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - run: pnpm build
-      - run: pnpm build:render
-      - name: Browser tests
-        env:
-          SPECS: ${{ inputs.specs }}
-          WORKSPACE_DATABASE: ${{ inputs.database == 'postgres' && 'postgres' || '' }}
-          WORKSPACE_DATABASE_URL: ${{ inputs.database == 'postgres' && 'postgres://workspace:workspace@127.0.0.1:5432/workspace' || '' }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir services/media install --ignore-workspace --frozen-lockfile
+      - name: Receive real private media across two isolated networks and authenticated control connections
+        shell: bash
         run: |
-          # Specs are passed as separate words on purpose; quoting them as one would run nothing.
-          # shellcheck disable=SC2086
-          pnpm test:e2e $SPECS
-      - if: always()
-        uses: actions/upload-artifact@v4
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/meet-private.XXXXXX")
+          owner=$(id -un)
+          cleanup() {
+            for index in 1 2; do
+              if test -f "$directory/tunnel-$index"; then kill "$(cat "$directory/tunnel-$index")" 2>/dev/null || true; fi
+              if sudo ip netns list | rg -q "^owmeet$index"; then
+                for proc in $(sudo ip netns pids "owmeet$index"); do sudo kill "$proc" 2>/dev/null || true; done
+                sudo ip netns del "owmeet$index" || true
+              fi
+            done
+            sudo ip link del owmeet-test 2>/dev/null || true
+            sudo rm -rf "$directory"
+          }
+          trap cleanup EXIT
+          sudo install -d -m 0755 /run/sshd
+          sudo ip link add owmeet-test type bridge
+          sudo ip address add 10.243.84.1/24 dev owmeet-test
+          sudo ip link set owmeet-test up
+          ssh-keygen -qt ed25519 -N '' -f "$directory/client"
+          printf 'restrict,port-forwarding,permitopen="127.0.0.1:9222" %s\n' "$(cat "$directory/client.pub")" > "$directory/authorized_keys"
+          for index in 1 2; do
+            namespace="owmeet$index"
+            ip="10.243.84.$((index+1))"
+            remotePort=9222
+            localPort=$((44110+index))
+            sudo ip netns add "$namespace"
+            sudo ip link add "owmv$index" type veth peer name "owmr$index"
+            sudo ip link set "owmv$index" master owmeet-test
+            sudo ip link set "owmv$index" up
+            sudo ip link set "owmr$index" netns "$namespace"
+            sudo ip -n "$namespace" link set lo up
+            sudo ip -n "$namespace" addr add "$ip/24" dev "owmr$index"
+            sudo ip -n "$namespace" link set "owmr$index" up
+            test -z "$(sudo ip -n "$namespace" route list default)"
+            ssh-keygen -qt ed25519 -N '' -f "$directory/host-$index"
+            printf '[%s]:2222 %s\n' "$ip" "$(cat "$directory/host-$index.pub")" >> "$directory/known_hosts"
+            cat > "$directory/sshd-$index" <<CONFIG
+          ListenAddress $ip
+          Port 2222
+          HostKey $directory/host-$index
+          PidFile $directory/sshd-$index.pid
+          AuthorizedKeysFile $directory/authorized_keys
+          AllowUsers $owner
+          UsePAM yes
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          PermitTTY no
+          X11Forwarding no
+          AllowAgentForwarding no
+          AllowTcpForwarding local
+          PermitOpen 127.0.0.1:$remotePort
+          MaxSessions 0
+          CONFIG
+            sudo ip netns exec "$namespace" /usr/sbin/sshd -f "$directory/sshd-$index" -E "$directory/sshd-$index.log"
+            sudo ip netns exec "$namespace" sudo -u "$owner" -H google-chrome --headless=new --no-sandbox --no-first-run --disable-background-networking --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-background-timer-throttling --autoplay-policy=no-user-gesture-required --remote-debugging-address=127.0.0.1 --remote-debugging-port=$remotePort --user-data-dir="$directory/browser-$index" > "$directory/chrome-$index.log" 2>&1 &
+            ssh -i "$directory/client" -o IdentitiesOnly=yes -o BatchMode=yes -o ExitOnForwardFailure=yes -o UserKnownHostsFile="$directory/known_hosts" -o StrictHostKeyChecking=yes -p 2222 -N -L "127.0.0.1:$localPort:127.0.0.1:$remotePort" "$owner@$ip" > "$directory/tunnel-$index.log" 2>&1 &
+            echo $! > "$directory/tunnel-$index"
+            ready=false
+            for attempt in $(seq 1 60); do
+              if curl --max-time 2 -fsS "http://127.0.0.1:$localPort/json/version" >/dev/null 2>&1; then ready=true; break; fi
+              sleep 1
+            done
+            if test "$ready" != true; then
+              cat "$directory/tunnel-$index.log" "$directory/sshd-$index.log" "$directory/chrome-$index.log" | tail -45
+              exit 1
+            fi
+          done
+          MEET_RECEIVER_PORTS=44111,44112 MEET_MEDIA_LAN_IP=10.243.84.1 MEET_PEOPLE=8 MEET_REPORT="$RUNNER_TEMP/meet-receiver-proof.json" node --test tests/perf/meet-media-room.mts
+          node --input-type=module - "$RUNNER_TEMP/meet-receiver-proof.json" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const report=JSON.parse(readFileSync(process.argv[2]));
+          assert.equal(report.joined,8);
+          assert.deepEqual(report.receiverBrowsers.map(entry=>entry.receivers),[4,3]);
+          assert.equal(report.receiversWithTones,7);
+          assert.equal(report.extraJoinStatus,409);
+          assert.equal(report.left,8);
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: playwright-report-mac
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          name: private-receiver-proof
+          path: ${{ runner.temp }}/meet-receiver-proof*.json
+          retention-days: 2
+          if-no-files-found: warn

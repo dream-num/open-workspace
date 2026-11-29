@@ -119,6 +119,11 @@ for (const engine of engines) {
     assert.equal((await call(ops.update.id, { id, credentials: {} })).status, 400);
     assert.equal((await call(ops.update.id, { id, signingSecret: testSecret })).status, 400);
     assert.equal((await call(ops.update.id, { id, botUserId })).status, 400);
+    assert.equal(installation.privateChannelMessages, undefined);
+    const enabled = await call(ops.update.id, { id, privateChannelMessages: true });
+    assert.equal(enabled.status, 200);
+    assert.deepEqual(enabled.body.manifest.settings.event_subscriptions.bot_events, ["app_mention", "message.groups"]);
+    assert.equal((await mcp(ops.update.id, { id, privateChannelMessages: false })).privateChannelMessages, undefined);
     const configured = await call(ops.update.id, { id, credentials: { botToken: fakeToken } });
     assert.equal(configured.body.botUserId, botUserId);
     assert.equal(configured.body.state, "pending");

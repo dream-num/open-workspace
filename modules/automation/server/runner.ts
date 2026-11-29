@@ -1,6 +1,8 @@
+import { chatPlatformEvents, ownMentionReceived } from "@open-workspace/core/chat-platform-installations";
+import { needsPersonalActivation, ownMentionSource } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
-import { FLOW_PERSONAL_EVENT_METADATA, flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
+import { flowEvents, type FlowDocument, type FlowRunError, type FlowStepWait, type FlowTask, type FlowTasks } from "@open-workspace/automation-contracts";
 import { evaluate, expressionBody, ExpressionError, isExpression, parse, resolve, type Scope } from "@open-workspace/automation-contracts/expression";
 import { taskPointer } from "@open-workspace/automation-contracts/tree";
 import { dslError, durableEvents, durationParts, type FlowCaughtError, type FlowStepAwait } from "@open-workspace/automation-contracts/durable";
@@ -363,8 +365,9 @@ export function startRunner(options: RunnerOptions) {
       // A manual or sample input may resemble an event. Only the actual recorded event carries source authority.
       const first = Array.isArray(workflowInput) ? workflowInput[0] as EventEnvelope | undefined : undefined;
       const trigger = run.event && first?.id === run.event && first.workspace === run.workspace ? first : undefined;
-      const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject } }) };
-      const personalEvent = run.mode === "live" && run.event && definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+      const mentionTarget = trigger?.type === ownMentionReceived ? ownMentionSource(definition)?.target : undefined;
+      const flowStep = { file: run.flow, ...(trigger && { event: { type: trigger.type, subject: trigger.subject, ...(mentionTarget && { mentionTarget, personalActivation: run.personalActivation }) } }) };
+      const personalEvent = run.mode === "live" && run.event && needsPersonalActivation(definition);
       const state = { context: {} as Record<string, unknown> };
       const last = task.attempts >= task.maxAttempts;
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
@@ -413,6 +416,8 @@ export function startRunner(options: RunnerOptions) {
               throw new Stop("failed", fail("precondition_failed", "The personal flow is no longer enabled for this event."));
             }
           }
+          if (trigger?.type === ownMentionReceived && !await options.acceptsChat?.(runContext(run), definition, trigger))
+            throw new Stop("failed", fail("forbidden", "This linked mention is no longer available to the flow."));
           const [name, task] = entryOf(list[index]);
           const pointer = taskPointer(at, index, name);
           const flow = await one(name, task, pointer, variables, iteration);
@@ -767,6 +772,7 @@ export function startRunner(options: RunnerOptions) {
   /** Hands an event to the flows kept as files it starts, as their owners (EVT-06: loops and pace are stopped). */
   async function starting(event: EventEnvelope, migratedOnly = false, ruleFlow?: string) {
     // The ordered Chat cursor alone offers a converted rule's event to its specific, persisted Flow.
+    if (event.type === chatPlatformEvents.mention.type) return;
     if (event.type === "chat.forwardrule.message" && (!ruleFlow || (event.data as { flow?: string }).flow !== ruleFlow)) return;
     if ((await options.blocked(event.workspace)).includes(event.type.split(".")[0])) return;
     let position: string | undefined;
@@ -779,7 +785,7 @@ export function startRunner(options: RunnerOptions) {
       const revision = await repository.revision(flow.workspace, flow.id, flow.activeRevision);
       const filter = (revision?.definition.schedule as { on?: { one?: { with?: Record<string, unknown> } } } | undefined)?.on?.one?.with;
       if (!revision || !filter || !matchesFilter(filter, event)) continue;
-      const personal = revision.definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+      const personal = needsPersonalActivation(revision.definition);
       if (personal) {
         if (event.actorkind !== "person" || (flow.enabledBy.kind ?? "person") !== "person"
           || flow.enabledBy.id !== event.actorid || !flow.personalActivation) continue;
@@ -790,7 +796,7 @@ export function startRunner(options: RunnerOptions) {
       if (startsOnTable(revision.definition)) continue;
       // A flow on its agent's judgment is started by its watch once the agent decides (WA4; judgment.ts).
       if (startsOnAgent(revision.definition)) continue;
-      if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message") {
+      if (event.type === "chat.message.created" || event.type === "chat.forwardrule.message" || event.type === ownMentionReceived) {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
         if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;

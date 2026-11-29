@@ -1,8 +1,10 @@
+import { chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
+import { needsPersonalActivation } from "@open-workspace/automation-contracts/chat";
 import { workflowSchemaError } from "./schema.ts";
 import { randomUUID } from "node:crypto";
 import { Ajv } from "ajv";
 import {
-  FLOW_PERSONAL_EVENT_METADATA, checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
+  checkFlowRun, flowDslVersion, flowEvents, flowFunctionName, flowOperations, type AdminFlow, type FlowDocument, type FlowFinding, type FlowFunction,
   type FlowRevisionEntry, type FlowRunStep, type FlowRunSummary, type FlowRunView, type FlowView,
 } from "@open-workspace/automation-contracts";
 import { TABLE_RECORD_ADDED } from "@open-workspace/automation-contracts/tables";
@@ -207,7 +209,7 @@ export function documentCapabilities(options: DocumentOptions) {
     if (context.channel === "mcp" || context.actor.kind !== "person" || context.delegation) throw new WorkspaceError("forbidden", "A person must turn the flow on from their own session.");
     const { flow, file } = await editable(context, id);
     const definition = await at(context, flow, revision);
-    const personal = definition.document.metadata?.[FLOW_PERSONAL_EVENT_METADATA] === true;
+    const personal = needsPersonalActivation(definition);
     if (personal && serviceAccount) throw new WorkspaceError("invalid_input", "A personal event flow must run as the person turning it on.");
     const runAs = await principal(context, serviceAccount);
     const { findings } = await verify(runAs.asked, definition, id);
@@ -504,7 +506,7 @@ export function flowCapabilities(flows: DocumentFlows, options: Pick<DocumentOpt
     }, async (_input, context) => {
       const blocked = new Set(await options.settings.blocked(context.workspace));
       // Automation's own events are of flows, not starters, apart from a record added to a table (F4).
-      return options.events.definitions().filter((event) => !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
+      return options.events.definitions().filter((event) => event.type !== chatPlatformEvents.mention.type && !event.type.startsWith("workspace.") && (!event.type.startsWith("automation.") || event.type === TABLE_RECORD_ADDED) && !blocked.has(event.type.split(".")[0]))
         .map((event) => ({ type: event.type, module: event.type.split(".")[0], description: event.description, ...(event.resource ? { resource: event.resource } : {}), data: event.data }));
     }),
     capability<Record<string, never>>({

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { createHomeserver } from "./support/matrix-homeserver.mjs";
@@ -62,4 +62,46 @@ test("BRG-040: a chosen conversation starts its flow only for matching messages"
   } finally {
     try { await server.stop(); } finally { await matrix.close(); }
   }
+});
+
+test("BRG-040: pick a linked platform conversation and see the mentions-only scope", async ({ page }, info) => {
+  const server = await freshServer(CORE + ",files,drive,automation,chat", "embedded", { WORKSPACE_TESTING: "1" });
+  const post = (path: string, data: object, headers?: Record<string, string>) => page.request.post(server.origin + path, { data, headers });
+  const call = async (id: string, data: object) => {
+    const response = await post("/workspace-api/capabilities/" + id, data);
+    expect(response.status(), id + " " + (response.ok() ? "" : await response.text())).toBe(200);
+    return response.json();
+  };
+  try {
+    await page.goto(server.link);
+    await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toHaveCount(0);
+    const account = await call("identity.platform.installation.create", { platform: "test-chat", installation: "linked-team", appName: "Fixture bot" });
+    const installation = account.installation.id;
+    await call("identity.platform.installation.update", { id: installation, credentials: { signingSecret: "fixture-signing", botToken: "fixture-token" } });
+    const source = await call("identity.platform.target.create", { platform: "test-chat", connection: "app", installation, conversationId: "fixture-orders" });
+    const token = randomBytes(32).toString("base64url"), hash = createHash("sha256").update(token).digest("hex");
+    expect((await post("/workspace-api/testing/chat-platform-link", { hash, installation })).status()).toBe(200);
+    await page.goto(server.origin + "/#/platform-link/" + token);
+    const consent = page.getByRole("main");
+    await consent.getByRole("checkbox", { name: "Reply in conversations where you mention Fixture bot", exact: true }).check();
+    await consent.getByRole("combobox", { name: "Duration" }).selectOption("P7D");
+    await consent.getByRole("button", { name: "Allow replying in conversations where you mention Fixture bot for 7 days", exact: true }).click();
+    await expect(consent.getByRole("status")).toContainText("Your chat account is linked");
+    const flow = await call("automation.flow.create", { definition: { document: { dsl: "1.0.0", name: "mentions", namespace: "default", version: "1.0.0" },
+      do: [{ check: { call: "identity.platform.mentionsource.list:1@default", with: {} } }] } });
+    await page.goto(server.origin + "/#/flows/f/" + flow.id);
+    await page.locator(".fl-starter .fl-card").click();
+    await page.locator("#fl-starter").selectOption({ label: "I mention the app in a connected conversation" });
+    const choice = page.getByLabel("Connected conversation", { exact: true });
+    await expect(choice.getByRole("option", { name: /Fixture Chat.*Orders/ })).toHaveCount(1);
+    await choice.selectOption(source.id);
+    await expect(page.getByText("Only your own verified mentions", { exact: false })).toBeVisible();
+    await page.getByLabel("Message contains").fill("approved");
+    await expect.poll(async () => (await call("automation.flow.get", { id: flow.id })).definition.document.metadata?.ownMention).toEqual({ target: source.id, contains: "approved" });
+    const size = await choice.boundingBox();
+    expect(size!.width).toBeGreaterThan(100);
+    await info.attach("named-platform-source", { body: await page.locator(".fl-panel-form").screenshot(), contentType: "image/png" });
+    await info.attach("source-control", { body: JSON.stringify(size), contentType: "application/json" });
+  } finally { await server.stop(); }
 });

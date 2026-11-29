@@ -53,7 +53,7 @@ export function forwardingFlows(flows: DocumentFlows, documents: Documents, regi
       const read = () => repository.documentFlow(workspace, file, "share");
       const flow = await (inRuleTransaction && repository.withTransactionReads ? repository.withTransactionReads(read) : read());
       if (flow?.enabled && flow.activeRevision && flow.enabledBy && flow.enabledBy.kind !== "service")
-        return { revision: flow.activeRevision, actor: flow.enabledBy.id };
+        return { revision: flow.activeRevision, actor: flow.enabledBy.id, ...(flow.personalActivation && { personalActivation: flow.personalActivation }) };
     },
     async dispatch(workspace, flow, id) {
       const event = await events.get(id);

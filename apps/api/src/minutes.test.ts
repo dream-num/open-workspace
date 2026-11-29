@@ -124,7 +124,21 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": generated
     assert.equal((await app.capability("minutes.summary.get", { summary }, viewer)).status, 200);
     assert.equal((await app.capability("minutes.summary.export", { summary }, viewer)).status, 403);
     assert.equal((await app.capability("minutes.summary.edit", { summary, expectedRevision: edited.revision, item: 0, text: "replacement" }, viewer)).status, 403);
+    const revised = await ok("transcription.transcript.edit", { transcript, expectedRevision: source.revision, segmentId: "mic-1:0", text: "Bring updated figures." });
+    assert.deepEqual(await ok("minutes.summary.find", { transcript, revision: source.revision }), { summary });
+    assert.deepEqual(await ok("minutes.summary.find", { transcript }), { canGenerate: true });
+    assert.equal((await call("minutes.summary.generate", { transcript, expectedRevision: source.revision })).status, 409);
+    assert.equal((await ok("minutes.summary.get", { summary })).structuredResult[0].text, winner);
+    assert.equal((await ok("minutes.summary.export", { summary })).markdown.includes(winner.split(" ")[0]), true);
+    await control("script", { model: "gpt-4.1", responses: [{ text: JSON.stringify({ items: [{ kind: "topic", text: "Updated figures", segments: ["mic-1:0"], due: null }] }) }] });
+    const next = await ok("minutes.summary.generate", { transcript, expectedRevision: revised.revision });
+    assert.notEqual(next.summary, summary);
+    const newer = await terminal("minutes.summary.get", { summary: next.summary });
+    assert.equal(newer.state, "ready");
+    assert.deepEqual(newer.structuredResult[0].evidence, [{ ...evidence[0], transcriptRevision: revised.revision }]);
+    assert.deepEqual((await ok("minutes.summary.get", { summary })).structuredResult[0].evidence, evidence);
     await ok("recording.recording.delete", { recording });
+    assert.notEqual((await call("minutes.summary.get", { summary: next.summary })).status, 200);
     assert.notEqual((await call("minutes.summary.export", { summary })).status, 200);
     assert.notEqual((await call("minutes.summary.get", { summary })).status, 200);
   }

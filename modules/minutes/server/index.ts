@@ -37,13 +37,13 @@ export const minutes: ServerModule = {
     const native = services.find(MINUTES_DOCUMENTS);
     tasks.defineQueue({ name: "minutes", concurrency: 2, timeoutMs: 10 * 60_000, maxWaiting: 1000, maxWaitingPerOrganization: 50, organizationShare: 1, breaker: { failures: 5, cooldownMs: 60_000 } });
     tasks.define({ kind, queue: "minutes", description: "Draft private, cited meeting minutes from an authorized transcript revision.", run: ({ summary }: { summary: string }, run) => service.process(summary, run) });
-    const generate: Capability<{ transcript: string }> = {
+    const generate: Capability<{ transcript: string; expectedRevision?: number }> = {
       definition: { ...common, id: "minutes.summary.generate", requires: { scopes: ["write"] }, kind: "command", effect: "write", openWorld: true,
         acts: [{ act: "create", resource: "transcription.transcript", target: "transcript", reaches: ["outside"] }],
         description: "Generate private meeting minutes from a finished transcript you may derive from; the workspace's model receives its passages and IDs, without audio. Topic, decision, disagreement and action drafts cite the source revision and times. Repeating a request returns the same minutes.",
-        input: object({ transcript: id }), output: object({ summary: id }) },
+        input: object({ transcript: id, expectedRevision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id }) },
       retainResult: false, availability: ctx => models.available(use, ctx),
-      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, run: ({ transcript }, ctx) => service.generate(ctx, transcript),
+      check: async ({ transcript }, ctx) => { await service.authorizeGeneration(ctx, transcript); return []; }, run: ({ transcript, expectedRevision }, ctx) => service.generate(ctx, transcript, expectedRevision),
     };
     const get: Capability<{ summary: string }> = {
       definition: { ...read, id: "minutes.summary.get", acts: [{ act: "read", resource: "minutes.summary", target: "summary" }],
@@ -84,12 +84,13 @@ export const minutes: ServerModule = {
       check: async ({ summary }, ctx) => { await permissions.artifact(ctx, { workspace: ctx.workspace, type: "minutes.summary", id: summary }, "minutes.export"); return []; },
       run: ({ summary }, ctx) => service.exportText(ctx, summary),
     };
-    const find: Capability<{ transcript: string }> = {
+    const find: Capability<{ transcript: string; revision?: number }> = {
       definition: { ...read, id: "minutes.summary.find", acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
-        description: "Find the id of your private minutes for the current readable transcript revision. If none exist, canGenerate reports whether you may request them now.", input: object({ transcript: id }), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
-      async run({ transcript }, ctx) {
-        const found = await service.find(ctx, transcript);
-        if (found.summary) return found;
+        description: "Find your private minutes for a readable transcript revision, defaulting to the latest. Only the current revision can generate a new draft.", input: object({ transcript: id, revision: { type: "integer", minimum: 1 } }, ["transcript"]), output: object({ summary: id, canGenerate: { type: "boolean" } }, []) },
+      async run({ transcript, revision }, ctx) {
+        const found = await service.find(ctx, transcript, revision);
+        if (found.summary) return { summary: found.summary };
+        if (found.historical) return { canGenerate: false };
         const allowed = await registry.check("minutes.summary.generate", { transcript }, ctx);
         return { canGenerate: !allowed.refusal };
       },

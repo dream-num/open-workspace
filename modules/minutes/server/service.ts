@@ -68,7 +68,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     await permissions.artifact(context, ref(context.workspace, id), "minutes.read");
     const row = await store.get(context.workspace, id);
     if (!row) throw missing();
-    const { transcript } = await reader.read(context, row.transcriptRef.id);
+    const { transcript } = await reader.read(context, row.transcriptRef.id, row.sourceRevision);
     if (transcript.revision !== row.sourceRevision) throw changed();
     let state = row.state;
     if (state !== "ready") {
@@ -78,19 +78,20 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     }
     return { id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, structuredResult: row.structuredResult, revision: row.revision, state };
   }
-  async function find(context: ExecutionContext, id: string) {
-    const { transcript } = await reader.read(context, id);
+  async function find(context: ExecutionContext, id: string, revision?: number) {
+    const { transcript } = await reader.read(context, id, revision);
     const row = await store.forSource(context.workspace, context.actor.id, id, transcript.revision);
-    return row ? { summary: row.id } : {};
+    return row ? { summary: row.id } : { historical: transcript.latestRevision !== undefined && transcript.revision !== transcript.latestRevision };
   }
   async function authorizeGeneration(context: ExecutionContext, id: string) {
     await permissions.artifact(context, transcriptRef(context.workspace, id), "minutes.generate");
   }
-  async function generate(context: ExecutionContext, id: string) {
+  async function generate(context: ExecutionContext, id: string, expectedRevision?: number) {
     const resource = transcriptRef(context.workspace, id);
     await authorizeGeneration(context, id);
     const { transcript, call } = await reader.read(context, id);
     if (transcript.state !== "ready") throw new WorkspaceError("conflict", "Finish the source transcript before generating minutes.");
+    if (expectedRevision !== undefined && transcript.revision !== expectedRevision) throw changed();
     const summary = randomUUID();
     const row: MeetingSummaryRecord = { workspace: context.workspace, owner: context.actor.id, call, task: summary, id: summary, sourceRevision: transcript.revision,
       transcriptRef: resource, state: "queued", revision: 1, structuredResult: [] };
@@ -112,7 +113,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       await permissions.artifact(context, ref(context.workspace, id), "minutes.edit");
       const row = await repository.get(context.workspace, id);
       if (!row) throw missing();
-      const { transcript } = await reader.read(context, row.transcriptRef.id);
+      const { transcript } = await reader.read(context, row.transcriptRef.id, row.sourceRevision);
       if (transcript.revision !== row.sourceRevision) throw changed();
       if (row.state !== "ready" || row.revision !== expectedRevision) throw new WorkspaceError("conflict", "Reopen the current minutes before editing this point.");
       if (!row.structuredResult[item]) throw new WorkspaceError("invalid_input", "This point does not exist in these minutes.");

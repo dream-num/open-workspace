@@ -205,10 +205,10 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Mail assistant panel | [Google](https://support.google.com/mail/answer/14355636) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Draft mail from a prompt | [Google](https://support.google.com/mail/answer/13955415) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Context-sensitive reply proposals | [Google](https://support.google.com/mail/answer/15464729) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Summarize an email conversation | [Google](https://support.google.com/mail/answer/16561387) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Mail assistant panel | [Google](https://support.google.com/mail/answer/14355636) | Mail / Copilot | copilot.context.resolve, copilot.run.start | mail-conversation.spec.ts :: COP-03: summarize only the open mail conversation and review a reply in Drafts | partial | Mail contributes the readable thread and opens the company-configured assistant on demand. A local protocol fixture exercises the model calls. Provider-specific response quality remains unmeasured. |
+| Draft mail from a prompt | [Google](https://support.google.com/mail/answer/13955415) | Mail / Copilot | copilot.run.start, mail.draft.save | mail-conversation.spec.ts :: COP-03: summarize only the open mail conversation and review a reply in Drafts | partial | The reply shortcut creates a new provider-backed draft for review. Qualify free-standing composition and the selected production model. |
+| Context-sensitive reply proposals | [Google](https://support.google.com/mail/answer/15464729) | Mail / Copilot | mail.thread.get, mail.draft.save | mail-conversation.spec.ts :: COP-03: summarize only the open mail conversation and review a reply in Drafts | partial | A selected thread can supply context for one editable reply draft. Inline reply variants and their quality remain unqualified. |
+| Summarize an email conversation | [Google](https://support.google.com/mail/answer/16561387) | Mail / Copilot | copilot.run.start, mail.thread.get | mail-conversation.spec.ts :: COP-03: summarize only the open mail conversation and review a reply in Drafts | partial | The model may read the selected thread on request. Another thread is refused. A controlled response verifies the integration; production-model summary quality is unmeasured. |
 | Suggest meeting times in email | [Google](https://support.google.com/mail/answer/13469141#suggest_times_gemini) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Salesforce context for email assistance | [Google](https://support.google.com/mail/answer/15976055) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Proofread outgoing mail | [Google](https://support.google.com/mail/answer/16887555) | Mail / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
@@ -223,8 +223,8 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Chat assistant panel | [Google](https://support.google.com/chat/answer/15345722) | Chat / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Summarize a conversation | [Google](https://support.google.com/chat/answer/12918975) | Chat / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Chat assistant panel | [Google](https://support.google.com/chat/answer/15345722) | Chat / Copilot | copilot.context.resolve, copilot.run.start, chat.message.list | chat-assistant.spec.ts :: COP-03: read only the selected Chat and review a personal draft before sending | done | The desktop panel follows the checked Chat conversation or selected thread and inserts a reviewed reply into its author's unsent composer. An organization-selected model provides the answer. |
+| Summarize a conversation | [Google](https://support.google.com/chat/answer/12918975) | Chat / Copilot | copilot.run.start, chat.message.list | chat-assistant.spec.ts :: COP-03: read only the selected Chat and review a personal draft before sending | partial | The open conversation can be summarized on demand. The provider fixture verified private source selection. Automatic Home and unread-only summaries require separate acceptance. |
 | Summarize conversations and attached files together | [Google](https://support.google.com/chat/answer/15345722) | Chat / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Translate incoming messages automatically | [Google](https://support.google.com/chat/answer/15711193) | Translation / Chat | translation.automatic.set | chat.spec.ts :: CAT-44 and CAT-45: with automatic translation on, another's message shows in the reader's language; a reader who left it off, the list and the sender see it as written | done | Readers can independently enable automatic translation of incoming messages. |
 
@@ -244,18 +244,18 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Document assistant panel | [Google](https://support.google.com/docs/answer/14206696) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: the assistant reads the open doc on demand before answering (COP-03, COP-09) | partial | The configured model can read the open document and append a requested summary. Selected passages can also be summarized without copying adjacent text. The author can review and apply wording to just the selection. Cross-file references still need qualification. |
+| Draft or revise prose on request | [Google](https://support.google.com/docs/answer/13951448) | Office / Copilot | copilot.run.start, office.doc.read, office.doc.write | copilot.spec.ts :: the Docs rewrite shortcut refuses broader model requests and applies the reviewed words only on a click | done | Desktop authors review and insert a new draft or apply a suggestion to a selected passage. The shortcut gives the configured model only the selected read. A person applies the visible text through the revision-checked write. |
 | Create an image in a document | [Google](https://support.google.com/docs/answer/15559738) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create audio from a document | [Google](https://support.google.com/docs/answer/16386234) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Create a document from instructions | [Google](https://support.google.com/docs/answer/15541387) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Condense a document | [Google](https://support.google.com/docs/answer/15628121) | Office / Copilot | copilot.run.start, office.doc.read | copilot.spec.ts :: the assistant summarizes the selected Docs passage without reading its neighbours (COP-03, COP-09) | partial | The configured model can summarize a selected passage in the side panel. Inserting and refreshing an inline summary block remain open. |
 
 ### AI features — Sheets
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Spreadsheet assistant panel | [Google](https://support.google.com/docs/answer/14356410) | Office / Copilot | copilot.run.start, office.sheet.read, office.sheet.write | copilot.spec.ts :: in a sheet Copilot sees the file and the selection, and its reads and writes are shown as they happen (COP-03, COP-09) | partial | The assistant reads a range and writes a working total formula. The explanation and summary shortcuts read only the selected cells or current tab, with no edit tool or other worksheet inventory. Chart generation and broader data analysis remain to be qualified. |
 | Call a model from a cell | [Google](https://support.google.com/docs/answer/15877199) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Predict values while filling a range | [Google](https://support.google.com/docs?p=gemini-enhanced-smart-fill) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 
@@ -263,10 +263,10 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Presentation assistant panel | [Google](https://support.google.com/docs/answer/14355071) | Office / Copilot | copilot.run.start, office.slide.read | copilot.spec.ts :: the assistant reads the open slide on demand before answering (COP-03, COP-09) | partial | The assistant reads the open deck to answer a question. The selected-slide shortcut reads only the active slide and its notes by native ID. Generating slides from an in-app prompt remains to be qualified. |
 | Create an illustration in a slide | [Google](https://support.google.com/docs/answer/13951829) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Isolate an image subject | [Google](https://support.google.com/docs/answer/14665097) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
-| Revise the wording on a slide | [Google](https://support.google.com/docs/answer/16488002) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
+| Revise the wording on a slide | [Google](https://support.google.com/docs/answer/16488002) | Office / Copilot | copilot.run.start, office.slide.read, office.slide.change | copilot.spec.ts :: a request to rewrite this slide keeps the other slide intact (COP-03, COP-09) | partial | Desktop Chrome targets the active slide by ID and preserves its identical neighbor. The provider is scripted in this test. Other wording operations and model output quality are unqualified. |
 | Draft or modify individual slides | [Google](https://support.google.com/docs/answer/16961475) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 | Generate a whole presentation | [Google](https://support.google.com/docs/answer/17111393) | Office / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 

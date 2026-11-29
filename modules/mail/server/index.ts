@@ -1,6 +1,6 @@
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
-import { mailEvents } from "@open-workspace/mail-contracts";
+import { MAILBOX_RESOURCE, mailEvents } from "@open-workspace/mail-contracts";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
@@ -30,7 +30,7 @@ import { microsoftProvider } from "./providers/microsoft.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
 import { MAIL_REPOSITORY } from "./repository.ts";
 import { mailRegions } from "./residency.ts";
-import { createMail, MAILBOX_RESOURCE } from "./service.ts";
+import { createMail } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
 
 /*

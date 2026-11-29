@@ -80,14 +80,15 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       surface: () => {
         const active = workbook.getActiveSheet();
         const name = active.getSheetName();
+        const sheetId = active.getSheetId();
         const range = workbook.getActiveRange()?.getA1Notation();
         return {
           providerId: providerId("office", "sheet"),
-          selection: { sheet: name, ...(range ? { range } : {}) },
+          selection: { sheet: name, sheetId, ...(range ? { range } : {}) },
           viewState: { sheets: workbook.getSheets().map((each) => each.getSheetName()), activeSheet: name },
           contentRefs: [
-            ...(range ? [capability("office.sheet.read", { id: file.id, sheet: name, range }, "The selected cells")] : []),
-            capability("office.sheet.read", { id: file.id, sheet: name }, "Everything on the open sheet"),
+            ...(range ? [capability("office.sheet.read", { id: file.id, sheet: name, sheetId, range }, "The selected cells")] : []),
+            capability("office.sheet.read", { id: file.id, sheet: name, sheetId }, "Everything on the open sheet"),
           ],
         };
       },

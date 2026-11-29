@@ -48,6 +48,7 @@ import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
 import { editorTheme } from "./theme";
+import { capability, providerId } from "@open-workspace/client-core/surface";
 import type { EditorSession, MountEditor } from "./session";
 import { phoneFor, registerForPhone } from "./phone";
 
@@ -261,6 +262,17 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     return {
       api, commands: commandBridge(univer),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
+      surface: () => {
+        const active = deck.getActiveSlide();
+        return {
+          providerId: providerId("office", "slide"),
+          ...(active ? { selection: { slide: active.getId() } } : {}),
+          contentRefs: [
+            capability("office.slide.read", { id: file.id }, "The slides and speaker notes of the open presentation"),
+            ...(active ? [capability("office.slide.read", { id: file.id, slideId: active.getId() }, "The active slide and its speaker notes")] : []),
+          ],
+        };
+      },
       save: () => deck.save(), dispose: () => univer.dispose(), prepareSave,
       exchange: {
         imports: ["pptx", "ppt"],

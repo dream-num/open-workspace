@@ -905,8 +905,11 @@ export function createChat(deps: ChatDeps) {
       return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null };
     },
 
-    async messages(context: ExecutionContext, input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
+    async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
+      if ((input.forAssistant || context.actor.agent) && conversation.encrypted) {
+        throw new WorkspaceError("forbidden", "An end-to-end encrypted conversation cannot be read by an assistant.");
+      }
       const limit = Math.min(Math.max(input.limit ?? PAGE, 1), 200);
       const thread = input.thread ?? "";
       let root: ChatMessage | undefined;

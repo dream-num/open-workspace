@@ -7,6 +7,9 @@ import type { EventDefinition } from "@open-workspace/core/event";
  * keeps bindings, the state of sends, delivery metadata and audit events, never a copy of a mail store.
  */
 
+/** A mailbox whose current readers Mail resolves for the workspace. */
+export const MAILBOX_RESOURCE = "mail.mailbox";
+
 /** The demonstration domain of the local test (MAIL-011). `.test` is reserved and never reaches the internet (RFC 2606). */
 export const MAIL_TEST_DOMAIN = "openworkspace.test";
 /** The two people the local test makes, in the order Web Mail opens them: Alice's inbox first. */

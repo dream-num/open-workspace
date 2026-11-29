@@ -138,6 +138,7 @@ export function postgresOutbox(database: PostgresDatabase): OutboxRepository {
       await lockResource(on, "outbox", id);
       return (await envelopes(on, "SELECT envelope FROM outbox WHERE id = $1", [id]))[0];
     },
+    async position(on, workspace, id) { return (await on.query<{ position: string }>("SELECT seq::text AS position FROM outbox WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]?.position; },
     async purge(on, before) { await on.query("DELETE FROM outbox WHERE dispatched_at IS NOT NULL AND dispatched_at < $1", [before]); },
     list(on, { workspace, type, before, limit }) {
       const where = ["workspace_id = $1"];

@@ -14,6 +14,7 @@ import { attend, chooseReading, read, stopReading, useReading } from "./speech";
 import { AgentIntro } from "./AgentIntro";
 import { captureContext, conversationStore, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
+import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
 import { TimeNote } from "./TimeNote";
 
@@ -211,6 +212,10 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
   const conversation = useConversation();
   const available = useAvailability();
   const active = useActiveContext(!setupStore);
+  const [sources, setSources] = useState<{ generation: number; ids: string[] }>();
+  const documents = sources?.generation === active.generation ? sources.ids : [];
+  const editor = active.resolved;
+  const currentDoc = editor?.providerId === "office.doc" || editor?.providerId === "office.smartdoc" ? editor.resources[0]?.ref.id : undefined;
   const [draft, setDraft] = useState("");
   // Whether the draft holds words the person said and kept to review: sent after editing, it is still a spoken prompt.
   const [dictated, setDictated] = useState(false);
@@ -239,7 +244,12 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
     setTidying(false);
     setDraft("");
     setDictated(false);
-    void say(text, input, action, action ? active.generation : undefined);
+    if (!action && !going && currentDoc && documents.length) {
+      void say(text, input, "referenceDocuments", active.generation, documents);
+      setSources(undefined);
+    } else {
+      void say(text, input, action, action ? active.generation : undefined);
+    }
     field.current?.focus();
     return true;
   };
@@ -334,6 +344,8 @@ export function Conversation({ wide = false, onAgent, setupStore }: { wide?: boo
       <p className="cp-tidy-said" role="status">{t("copilot.tidy.proposal")} <q>{proposal.said}</q></p>
       <button type="button" className="cp-tidy-undo" onClick={undoTidy}>{t("copilot.tidy.undo")}</button>
     </div>}
+    {currentDoc && !blocked && !going && <DocumentSources key={currentDoc} current={currentDoc} selected={documents}
+      onChange={ids => setSources({ generation: active.generation, ids })}/>}
     <SkillMenu mention={mention} onPick={write}/>
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>

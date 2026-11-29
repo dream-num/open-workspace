@@ -106,6 +106,10 @@
 .cp-composer .ow-voice-words:empty { display: none; }
 .cp-composer .ow-voice-meter, .cp-composer .ow-voice-time { align-self: center; }
 .cp-composer .ow-voice-time { margin-inline-end: auto; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-doc-sources { flex: 0 0 auto; margin: 0 16px; color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-doc-sources summary { cursor: pointer; width: fit-content; padding: 4px 0; }
+.cp-doc-sources > div { max-height: 160px; overflow: auto; }
+.cp-doc-sources label { display: flex; align-items: center; gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }
 .cp-notice { margin: 0; padding: 0 16px 8px; text-align: center; color: #747775; font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body); }
 
 .cp-profile { display: flex; flex-direction: column; gap: 16px; font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }

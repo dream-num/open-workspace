@@ -1130,3 +1130,58 @@ copilotScenario("Drive's selected document summary validates the exact source ov
   assert.equal(missingOffice.status, 403);
   assert.equal((await asked()).length, exchanges.length);
 });
+
+copilotScenario("Docs reads the chosen source documents and withholds the answer when a source is withdrawn", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  const asViewer = { capability: (id: string, input: object = {}) => site.capability(id, input, viewer) };
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  let withdraw: (() => Promise<void>) | undefined;
+  const model = await startModelStub({ key: KEY, onChat: () => withdraw?.() });
+  t.after(() => model.close());
+  await connect({ capability: cap }, model.url);
+  const { id } = (await cap("office.document.create", { kind: "doc", name: "Agenda", text: "Warehouse Thursday 5421" })).body;
+  const { id: other } = (await cap("office.document.create", { kind: "smartdoc", name: "Order", text: "Dispatch reference 8619" })).body;
+  const { id: privateId } = (await cap("office.document.create", { kind: "doc", name: "Personal", text: "Unselected private number 3094" })).body;
+  const subject = { kind: "user", id: "viewer" };
+  const forSources = (...ids: string[]) => ({ prompt: "Compare the two files.", docAction: "referenceDocuments",
+    context: envelope("office", "office.doc", ids.map(fileRef), { surfaceId: "doc:" + id }) });
+  assert.equal((await cap("drive.access.grant", { id, role: "viewer", subject })).status, 200);
+  assert.equal((await asViewer.capability("copilot.run.start", forSources(id, other))).status, 403);
+  assert.equal((await cap("drive.access.grant", { id: other, role: "viewer", subject })).status, 200);
+  const program = await site.app("Document researcher", owner);
+  const invoke = async (data: object) => {
+    const call = () => site.mcp("tools/call", { name: "copilot_run_start", arguments: data }, program.headers);
+    const first = (await call()).body.result;
+    return await site.confirm(first.structuredContent, owner) ? (await call()).body.result : first;
+  };
+  assert.equal((await invoke(forSources(id, other, "missing-file"))).isError, true);
+  assert.equal((await asViewer.capability("copilot.run.start", forSources(id, other, privateId))).status, 403);
+  assert.deepEqual(await asked(model.port), []);
+  const text = "Thursday's dispatch uses reference 8619.";
+  await script([{ text }], "gpt-4.1", model.port);
+  const accepted = await invoke(forSources(id, other));
+  assert.ok(!accepted.isError, accepted.content[0]?.text);
+  const finished = await until({ capability: cap }, JSON.parse(accepted.content[0].text).id, ended);
+  assert.deepEqual([finished.state, finished.answer], ["done", text]);
+  const exchanges = await asked(model.port);
+  assert.equal(exchanges.length, 1, "reading selected files needs no model call");
+  const sent = JSON.stringify(exchanges[0].messages);
+  assert.match(sent, /Warehouse Thursday 5421/);
+  assert.match(sent, /Dispatch reference 8619/);
+  assert.doesNotMatch(sent, /Unselected private number 3094/);
+  let revoked = false;
+  withdraw = async () => {
+    assert.equal((await cap("drive.access.revoke", { id: other, subject })).status, 200);
+    revoked = true;
+  };
+  await script([{ text }], "gpt-4.1", model.port);
+  const during = await asViewer.capability("copilot.run.start", forSources(id, other));
+  assert.equal(during.status, 200);
+  const withheld = await until(asViewer, during.body.id, ended);
+  assert.equal(revoked, true);
+  assert.deepEqual([withheld.state, withheld.answer], ["failed", ""]);
+});

@@ -4,7 +4,7 @@ import { createPrivateKey, generateKeyPairSync, X509Certificate } from "node:cry
 import { once } from "node:events";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { certificate, newSerial } from "../platform/server-core/src/tls/certificate.ts";
@@ -13,9 +13,12 @@ import { initializeLanHttps, renewLanHttps } from "../platform/server-core/src/t
 if (process.argv[2] !== "--disposable") throw new Error("This test changes system trust. Use --disposable on a fresh test machine.");
 const run = promisify(execFile);
 const directory = await mkdtemp(join(tmpdir(), "workspace-desktop-trust-"));
-const address = "192.168.42.7";
 const marker = "Enrolled workspace";
 const windows = process.platform === "win32", mac = process.platform === "darwin";
+const lan = Object.values(networkInterfaces()).flat().find(entry => entry?.family === "IPv4" && !entry.internal &&
+  /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(entry.address));
+const address = windows ? lan?.address : "192.168.42.7";
+assert.ok(address, "Windows Chrome needs an assigned private test interface");
 
 try {
   const { directory: issued } = await initializeLanHttps(directory, address);
@@ -25,7 +28,7 @@ try {
   if (windows) await writeFile(source, root.raw);
   const issuer = await read("issuer.pem"), signer = createPrivateKey(await read("issuer-key.pem"));
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const curl = windows ? join(system, "curl.exe") : "/usr/bin/curl";
+  const chrome = join(process.env.ProgramFiles ?? "C:\\Program Files", "Google/Chrome/Application/chrome.exe");
   const certutil = join(system, "certutil.exe");
   const redHat = process.platform === "linux" && await readFile("/etc/os-release", "utf8").then(text => /^ID="?fedora"?$/m.test(text));
   const anchors = redHat ? "/etc/pki/ca-trust/source/anchors" : "/usr/local/share/ca-certificates";
@@ -49,17 +52,30 @@ try {
   }
   async function probe(pem: string, name: string, allowed: boolean) {
     const server = createServer({ cert: pem, key: pem }, (_request, response) => response.end(marker));
-    server.listen(0, "127.0.0.1");
+    server.listen(0, windows && name !== "other.invalid" ? name : "127.0.0.1");
     await once(server, "listening");
     try {
       const target = server.address();
       assert.ok(target && typeof target === "object");
       const host = name.includes(":") ? "[" + name + "]" : name;
       const port = target.port;
+      // Schannel curl cannot validate literal IP SANs on some Windows builds. Exercise Chrome with LocalMachine trust.
+      if (windows) {
+        const profile = await mkdtemp(join(directory, "chrome-"));
+        const result = await run(chrome, ["--headless", "--dump-dom", "--disable-gpu", "--no-first-run", "--no-proxy-server",
+          "--user-data-dir=" + profile, "--host-resolver-rules=MAP other.invalid 127.0.0.1", "https://" + host + ":" + port + "/"],
+          { timeout: 45000, maxBuffer: 4 * 1024 * 1024 });
+        if (allowed) assert.ok(result.stdout.includes(marker), "Chrome must load the enrolled workspace");
+        else {
+          assert.ok(!result.stdout.includes(marker));
+          assert.match(result.stdout, /ERR_CERT_[A-Z_]+/, "Chrome must show a certificate error");
+        }
+        return;
+      }
       const args = ["--disable", "--noproxy", "*", "--silent", "--show-error", "--max-time", "10",
         "--connect-to", host + ":" + port + ":127.0.0.1:" + port, "https://" + host + ":" + port + "/"];
-      if (allowed) assert.equal((await run(curl, args)).stdout, marker);
-      else await assert.rejects(run(curl, args), (err: Error & { code?: number; stderr?: string }) =>
+      if (allowed) assert.equal((await run("/usr/bin/curl", args)).stdout, marker);
+      else await assert.rejects(run("/usr/bin/curl", args), (err: Error & { code?: number; stderr?: string }) =>
         err.code === 60 || err.code === 35 && /CERT_|0x800[bB]01|SEC_E_/i.test(err.stderr ?? ""));
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   }
@@ -71,7 +87,7 @@ try {
     await probe(original, address, true);
     console.log("System client accepted the enrolled private IPv4 address.");
     const key = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    for (const name of ["192.168.42.8", "other.invalid", "::1"]) {
+    for (const name of [windows ? "127.0.0.1" : "192.168.42.8", "other.invalid", "::1"]) {
       const leaf = certificate({
         serial: newSerial(), subject: { common: name, organization: "Test" },
         issuer: { common: "OWS issuer " + address, organization: "Open Workspace local HTTPS" },

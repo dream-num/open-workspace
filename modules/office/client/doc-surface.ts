@@ -7,10 +7,11 @@ export function documentSurface(
 ): EditorSurface {
   const provider = providerId("office", kind);
   if (!range || range.startOffset === range.endOffset) {
-    return { providerId: provider, ...(beforeParagraph && { viewState: { beforeParagraph } }), contentRefs: [
-      capability("office.doc.read", { id }, "The text of the open document"),
-      ...(savedUnitRevision !== undefined && !range?.segmentId ? [capability("office.doc.read", { id, summaryRevision: savedUnitRevision }, "The document body without its previous summary")] : []),
-    ] };
+    return { providerId: provider, contentRefs: [capability("office.doc.read", { id }, "The text of the open document")],
+      ...(savedUnitRevision !== undefined && !range?.segmentId && { viewState: { inlineSummary: {
+        revision: savedUnitRevision, ...(beforeParagraph && { beforeParagraph }),
+      } } }),
+    };
   }
   const selection = { start: range.startOffset, end: range.endOffset, ...(range.segmentId ? { segment: range.segmentId } : {}) };
   const contentRefs = savedUnitRevision === undefined ? [] : [

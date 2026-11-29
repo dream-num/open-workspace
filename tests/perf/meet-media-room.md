@@ -63,3 +63,27 @@ The workload source was `9dbce98166a5ed6485a616aa311fed5003747e44` with mediasou
 ### Two simultaneous camera publishers
 
 Select `MEET_MEDIA_PROFILE=two-cameras` for the opt-in qualification. Two distinct signed-in presenters each send microphone and camera tracks and receive the other presenter. Each audience endpoint decodes the first presenter's microphone and both camera feeds. The workload checks the producer identity of each tile, then measures new packets, bytes and decoded frames from that tile within the common sample. For 500 people this is 998 video tiles. The same admission, leave and private-network checks apply to this profile.
+
+In the [two-host private LAN run](https://github.com/dream-num/open-workspace/actions/runs/46273033470), two publishers sent separate VP8 videos. The audience split evenly between the Mac and the 27-processor WSL machine. The Mac also ran both presenters, the API and two native media workers. The workload ran at `6fd99aa6030ef231e3e854f4ce9f41a84749db91` with Node v24.22.3, macOS Chrome 158.0.8127.89 and Linux Chromium 145.0.7632.6.
+
+| People | Joined / left | Verified video tiles | Fresh frames per tile | Video RTP payload | Measurement |
+| ---: | ---: | ---: | --- | ---: | ---: |
+| 32 | 32 / 32 | 62 / 62 | 101–102 at 480 × 270 | 10.49 Mbit/s | 5.012 s |
+| 100 | 100 / 100 | 198 / 198 | 101–103 at 640 × 360 | 53.80 Mbit/s | 5.040 s |
+
+Every receiver decoded both test audio tones in the measurement window. Both stages refused the additional participant with HTTP 409. At 100 people the two native workers used 21% and 20% of one CPU. All 100 joined in 6.537 seconds and left in 1.744 seconds.
+
+In the attempted 500-person stage, 330 people completed media setup before another receiver received a media-unavailable error. At the 326-person checkpoint the first listener was still playing and decoding both cameras. No signaling connection had closed. The director reported 135 MiB free and a load average of 20.5 on 11 cores. The stage ended before the common measurement, the extra admission and the departures.
+
+The [three-host repeat](https://github.com/dream-num/open-workspace/actions/runs/46281773122/job/141405356028) used the same workload commit, browsers and mediasoup 3.32.2. The 11-core, 36 GiB M3 Pro ran both presenters, the API and two media workers. Two WSL hosts with 19 and 27 logical processors and 21.5 GiB each split the audience equally. Each Linux browser container had a 12 GiB memory limit, 2 GiB of shared memory and a limit of 2,500 tasks.
+
+| People | Joined / left | Audience per Linux host | Verified video tiles | Fresh frames per tile | Video RTP payload | Measurement |
+| ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 32 | 32 / 32 | 15 | 62 / 62 | 101–102 at 480 × 270 | 10.67 Mbit/s | 5.032 s |
+| 100 | 100 / 100 | 49 | 198 / 198 | 101–103 at 640 × 360 | 51.30 Mbit/s | 5.039 s |
+
+All receivers decoded both audio tones over UDP on the private LAN. Both stages refused the extra admission with HTTP 409. At 100 people admission took 6.390 s and departure took 1.255 s. The two workers used 22% and 21% of one CPU during the common sample. The [director archive](https://github.com/dream-num/open-workspace/actions/runs/46281773122/artifacts/15318748559) contains both complete reports and progress from the 500-person attempt. The SHA-256 of the 100-person JSON is `1d35d56e5e647a2272b98c22b10d29f74206bfefa392d14d6bd88ac1fd24b07b`.
+
+At 500, 228 people completed media setup before a browser page, context or browser closed while another receiver was connecting. There had been zero signaling disconnects. At the last checkpoint (198 joins), the first audience member was playing both cameras at 1280 × 720 with both audio tones. The director reported 154 MiB free and a load average of 5.4. The [27-processor receiver's samples](https://github.com/dream-num/open-workspace/actions/runs/46281773122/artifacts/15319121214) reached 9.217 GiB and 449 tasks inside the container, with 10.7 GiB still available to WSL. The 19-processor runner went offline before uploading its samples. The observed error does not distinguish a renderer exit, a broken browser control connection or a host or container resource limit.
+
+Qualification for 500 people with two cameras remains open in [#828](https://github.com/dream-num/open-workspace/issues/828). A repeat needs receiver telemetry that survives loss of either host. Capture each container's memory-limit and task-limit events, shared-memory use, browser exit and control connection status on the director. Stage intermediate room sizes before another 500-person attempt, keeping both presenters, both worker ports, all 998 fresh tiles and the common sample. WAN qualification is separate.

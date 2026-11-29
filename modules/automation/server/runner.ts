@@ -765,6 +765,7 @@ export function startRunner(options: RunnerOptions) {
         if (flow.enabledBy.kind === "service" && (!options.standing || await options.standing(flow.workspace, flow.enabledBy))) continue;
         const reader = runContext({ workspace: flow.workspace, actor: flow.enabledBy, correlationId: event.correlationid, event: event.id });
         if (!await options.acceptsChat?.(reader, revision.definition, event)) continue;
+        if (flow.enabledBy.kind === "service" && await options.standing?.(flow.workspace, flow.enabledBy)) continue;
       }
       const limits = await options.limits(flow.workspace);
       const at = now();

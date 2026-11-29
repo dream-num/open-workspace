@@ -62,15 +62,25 @@ test("a Chat event cannot start an old revision or actor after its source read",
     document: { dsl: flowDslVersion, namespace: "default", name: "chat", version: "1.0.0" }, schedule: { on: { one: { with: { type: event.type } } } }, do: [],
   } });
   let change: Partial<typeof flow> = {};
+  let serviceActive = true;
   const runner = startRunner({ repository, tasks, events, registry: createRegistry(), blocked: async () => [],
     limits: async () => ({ runsPerDay: 30, steps: 50, loop: 20, aiSteps: 0, pauseAfterFailedRuns: 0, pauseAfterFailingDays: 0 }),
-    acceptsChat: async () => { await repository.putDocumentFlow({ ...flow, ...change }); return true; },
+    standing: async () => serviceActive ? undefined : "The service account was disabled.",
+    acceptsChat: async (reader) => {
+      if (reader.actor.kind === "service") serviceActive = false;
+      else await repository.putDocumentFlow({ ...flow, ...change });
+      return true;
+    },
   });
   for (change of [{ enabled: false }, { activeRevision: 2 }, { enabledBy: { id: "bea", name: "Bea" } }]) {
     await repository.putDocumentFlow(flow);
     await runner.starting(event);
     assert.deepEqual(await repository.documentRuns(flow.workspace, { flow: flow.id, limit: 10 }), []);
   }
+  await repository.putDocumentFlow({ ...flow, enabledBy: { ...owner, kind: "service" } });
+  await runner.starting(event);
+  assert.equal(serviceActive, false);
+  assert.deepEqual(await repository.documentRuns(flow.workspace, { flow: flow.id, limit: 10 }), []);
   assert.equal(enqueue.mock.callCount(), 0);
 });
 

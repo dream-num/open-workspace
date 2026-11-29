@@ -20,7 +20,7 @@ import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
-import { driveFiling } from "./drive.ts";
+import { driveFiling, stableId } from "./drive.ts";
 import { RecorderError, recorderClient, type RecorderClient } from "./recorder-client.ts";
 import { inProgress, type DriveFiling, type RecordingCursor, type RecordingRecord, type RecordingRepository, type StoredObject, type TrackRecord } from "./repository.ts";
 import type { RecordingResidency } from "./residency.ts";
@@ -286,7 +286,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (recording.state === "requested") {
       if (!client) return fail(recording, "Recording needs a recorder service, and none is configured.");
       try {
-        const session = await client.call("session.open", { operationId: "open:" + recording.id, recordingId: recording.id, workspace, mode: recording.mode });
+        const session = await client.call("session.open", { operationId: stableId("recorder.open", recording.id), recordingId: recording.id, workspace, mode: recording.mode });
         // Every time the recorder gives counts from the moment it opened the session; that moment, by this clock, is the timeline's start.
         const startedAt = now() - Math.max(0, session.elapsedMs);
         const next: RecordingRecord = { ...recording, state: "starting", startedAt, revision: recording.revision + 1, updatedAt: now(),
@@ -383,7 +383,7 @@ export function createRecordings(options: RecordingServiceOptions) {
   /** Gives one track its exit (RTC-038): an address from the recorder, checked, an exit there, the recorder ready, then media. */
   async function connect(recording: RecordingRecord, track: TrackRecord, client: RecorderClient): Promise<Partial<TrackRecord> & { state: TrackRecord["state"] }> {
     if (!exits) throw new WorkspaceError("not_configured", "Calls are not installed.");
-    const { target } = await client.call("track.add", { operationId: "add:" + track.exitOperation, recordingId: recording.id, trackId: track.id, kind: track.kind });
+    const { target } = await client.call("track.add", { operationId: stableId("recorder.add", recording.id, track.id), recordingId: recording.id, trackId: track.id, kind: track.kind });
     // The address comes from the recorder and from nobody else, and only one this deployment allows is used (RAT-19).
     const allowed = await configuration.value<string[]>("recording.exitAddresses") ?? [];
     if (!exitAddressAllowed(target.ip, allowed)) {
@@ -450,7 +450,7 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (!client) throw new RetryLater("Waiting for the recorder to be configured again.", 60_000, { unavailable: true });
     let final;
     try {
-      final = await client.call("session.finalize", { operationId: "finalize:" + id, recordingId: id }, { signal });
+      final = await client.call("session.finalize", { operationId: stableId("recorder.finalize", id), recordingId: id }, { signal });
     } catch (error) {
       if (error instanceof RecorderError && error.code === "unreachable") throw new RetryLater("Waiting for the recorder to answer.", 30_000, { unavailable: true });
       if (error instanceof RecorderError && error.code === "not_found") return conclude(recording, undefined, [], "The recorder no longer has this recording's files.");

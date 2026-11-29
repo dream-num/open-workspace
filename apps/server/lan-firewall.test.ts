@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { firewalldLeases, lanInterface, listenerRules } from "./bin/lan-firewall.mjs";
+import { pfLeases } from "./bin/firewall-pf.mjs";
+import { nativeLeases } from "./bin/firewall-leases.mjs";
 import { localServiceSecret } from "./bin/local-service.mjs";
 
 const ip = "192.168.64.23";
@@ -93,4 +95,56 @@ test("firewalld renews only the acquired runtime rules, and preserves pre-existi
   sources = "192.168.32.0/24";
   await assert.rejects(leases.sync([tcp]), /exclusive/);
   assert.deepEqual([...rules], [permanent, concurrent]);
+});
+
+test("a PF lease whose expiration won cannot readmit the LAN during a delayed publication", async () => {
+  const tcp = { ...lan, protocol: "tcp", ports: "18443" };
+  let now = 1000, rules = false, captured = false, admitted = false;
+  const leases = pfLeases({ staging: tmpdir(), now: () => now, unique: () => "private-lease", async run(path: string, args: string[], options?: { input: string }) {
+    const ok = { status: 0, stdout: "", stderr: "" };
+    if (args[0] === "-s") return { ...ok, stdout: "Status: Enabled" };
+    if (args[0] === "-sr") return { ...ok, stdout: 'anchor "open-workspace/*" all' };
+    if (args.includes("-sr")) return ok;
+    if (args.includes("-f")) {
+      assert.match(options!.input, /table <ows_lan> \{ \}/);
+      assert.match(options!.input, /from <ows_lan>/);
+      assert.ok(!options!.input.includes(lan.subnet));
+      rules = true;
+    } else if (path.endsWith("launchctl") && args[0] === "bootstrap") {
+      assert.ok(rules);
+      assert.equal(args[1], "system");
+      const job = await readFile(args[2], "utf8");
+      assert.match(job, /-F rules/);
+      assert.match(job, /<key>UserName<\/key><string>root<\/string>/);
+      captured = true;
+    } else if (args.includes("add")) {
+      assert.ok(captured);
+      // The OS task fires while the publisher is suspended at the table operation.
+      now += 61_000;
+      rules = false;
+      admitted = rules;
+    } else if (args.includes("rules")) rules = false;
+    return ok;
+  } });
+  await assert.rejects(leases.sync([tcp]), /in time/);
+  assert.ok(captured);
+  assert.equal(admitted, false);
+  assert.equal(rules, false);
+});
+
+test("changed ports release the old lease before admitting their replacement", async () => {
+  const log: string[] = [];
+  let n = 0, now = 0;
+  const leases = nativeLeases({
+    async add(id: string) { log.push("add " + id); }, async remove(id: string) { log.push("remove " + id); },
+  }, { unique: () => String(++n), now: () => now });
+  const tcp = { ...lan, protocol: "tcp", ports: "18443" };
+  const udp = { ...lan, protocol: "udp", ports: "12443" };
+  await leases.sync([tcp, udp]);
+  await leases.sync([tcp, udp]);
+  now += 40_000;
+  await leases.sync([tcp, udp]);
+  await leases.sync([tcp]);
+  await leases.clear();
+  assert.deepEqual(log, ["add 1", "add 2", "remove 1", "remove 2", "add 3", "remove 3"]);
 });

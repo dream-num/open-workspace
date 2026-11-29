@@ -173,3 +173,10 @@ On SQLite and PostgreSQL, the private Qwen2.5-0.5B-Instruct Q4_K_M model correct
 Google Docs offers Sources → Add from Drive and allows several files in a question. In Workspace the Sources disclosure sits above the existing composer. Searching and selecting documents uses the panel’s existing 14 px text, 20 px line height and 16 px side margins. Its labels remain keyboard accessible. The picker lists readable Docs and Smart Docs files. The open document is always included. A selection that exceeds the combined reading allowance is refused before a model call. [Google Docs source selection](https://support.google.com/docs/answer/14206696)
 
 Desktop Chrome qualification used the production build at 1440 × 900 CSS pixels on SQLite and PostgreSQL. Both native editors selected a file of the other document kind, showed two completed Office reads and displayed the resulting answer.
+
+
+## Chat and its attached documents
+
+In the open conversation or thread, **Summarize with attached Docs** appears among the existing Chat suggestions. At a 1440 × 900 px viewport the desktop panel measured 360 × 900 px and the suggestion measured 234.5 × 38 px. The desktop test captures the suggestion and its answer. [Desktop Chat scenario](../../tests/chat-assistant.spec.ts)
+
+Google Chat documents a conversation summary and a separate summary action under eligible shared files. Workspace offers a combined summary for native Docs and Smart Docs. Other attachment formats remain open in the Business Plus matrix. [Google Chat Help](https://support.google.com/chat/answer/15345722)

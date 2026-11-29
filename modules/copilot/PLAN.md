@@ -215,4 +215,6 @@ The two Sheets reading shortcuts limit the configured model to the active tab or
 
 - [x] Summarize the unread timeline and followed thread replies of one selected Chat Home conversation. Chat supplies the reader's unread subset to the existing bounded summary flow.
 
+- [x] Read one selected Chat timeline and its accessible native Docs and Smart Docs attachments for a combined summary, preserving read markers. The API tests change access and remove an attached message while the model is responding.
+
 The Docs panel's Sources control includes other readable Docs and Smart Docs files in a question (COP-03, COP-09). The selected documents are read through the ordinary Office capability, and access to every source is checked again before the answer. The HTTP, MCP and desktop cases are in [copilot.test.ts](../../apps/api/src/copilot.test.ts) and [copilot.spec.ts](../../tests/copilot.spec.ts).

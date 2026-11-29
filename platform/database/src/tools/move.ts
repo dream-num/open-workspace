@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import Database from "libsql";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
 import { inspectNativeMove, prepareNativeMove } from "./native-move.ts";
@@ -35,6 +34,7 @@ export async function moveToPostgres(options: { directory: string; url: string; 
   if (!existsSync(filename)) throw new MoveRefused(`There is no workspace.sqlite in ${options.directory}: set WORKSPACE_DATA to the data directory of the installation to move.`);
   const source = new Database(filename, { readonly: true });
   try {
+    source.exec("BEGIN");
     // The source has to be at the schema this release writes, so that its columns are the target's.
     const applied = (source.prepare("SELECT id FROM schema_migrations ORDER BY id").all() as { id: number }[]).map((row) => row.id);
     const expected = workspaceMigrations.map((step) => step.id).sort((left, right) => left - right);
@@ -44,13 +44,14 @@ export async function moveToPostgres(options: { directory: string; url: string; 
     const plan = inspectNativeMove(options.directory);
     if (plan.state === "refused") throw new MoveRefused(plan.reason);
 
-    const target = await openPostgres(options.url, workspaceMigrations, { max: 1 });
+    const target = await openPostgres(options.url, workspaceMigrations, { max: 2 });
     let native: Awaited<ReturnType<typeof prepareNativeMove>> | undefined;
     try {
-      if (plan.state === "transfer") native = await prepareNativeMove(options.directory, target, options.objects);
       const client = await target.pool.connect();
       try {
+        const tables: MoveReport["tables"] = [];
         await client.query("BEGIN");
+        await client.query(`LOCK TABLE ${workspaceTables.map(quote).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
         // The schema's steps make the first organization in every new database, and the one moved in takes its place.
         for (const table of workspaceTables.filter((name) => name !== "workspaces")) {
           const { rows } = await client.query<{ any: boolean }>(`SELECT EXISTS (SELECT 1 FROM ${quote(table)}) AS any`);
@@ -58,7 +59,17 @@ export async function moveToPostgres(options: { directory: string; url: string; 
         }
         const seeded = (await client.query<{ id: string }>("SELECT id FROM workspaces")).rows.map((row) => row.id);
         if (seeded.some((id) => id !== "default")) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
-        await native?.run(client);
+        if (plan.state === "transfer") {
+          native = await prepareNativeMove(options.directory, target, options.objects);
+          await native.run(client);
+        } else {
+          const sdkTables = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'collaboration' AND tablename <> 'schema_versions' ORDER BY tablename");
+          for (const { tablename } of sdkTables.rows) {
+            const name = "collaboration." + quote(tablename);
+            await client.query("LOCK TABLE " + name + " IN SHARE ROW EXCLUSIVE MODE");
+            if ((await client.query("SELECT 1 FROM " + name + " LIMIT 1")).rowCount) throw new MoveRefused("The PostgreSQL database already holds native collaboration data.");
+          }
+        }
         await client.query("DELETE FROM workspaces");
         for (const table of workspaceTables) {
           const columns = (source.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string }[]).map((column) => column.name);
@@ -70,6 +81,9 @@ export async function moveToPostgres(options: { directory: string; url: string; 
             const values = chunk.map((_, row) => `(${columns.map((_, column) => `$${row * columns.length + column + 1}`).join(", ")})`).join(", ");
             await client.query(`INSERT INTO ${quote(table)} (${columns.map(quote).join(", ")}) VALUES ${values}`, chunk.flat());
           }
+          const to = (await client.query<{ rows: number }>(`SELECT COUNT(*)::integer AS rows FROM ${quote(table)}`)).rows[0].rows;
+          if (rows.length !== to) throw new Error(`${table} has ${rows.length} rows in SQLite and ${to} in PostgreSQL.`);
+          tables.push({ table, rows: to });
         }
         // A history's numbers go on from the last one copied.
         await client.query("SELECT setval(pg_get_serial_sequence('config_history', 'id'), GREATEST((SELECT MAX(id) FROM config_history), 1))");
@@ -77,44 +91,17 @@ export async function moveToPostgres(options: { directory: string; url: string; 
           await client.query(`SELECT setval(pg_get_serial_sequence('${table}', 'seq'), GREATEST((SELECT MAX(seq) FROM ${table}), 1))`);
         }
         await client.query("COMMIT");
+        return { tables };
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
         throw error;
       } finally {
         client.release();
       }
-      // Counted again on both sides once the move is kept.
-      const tables: MoveReport["tables"] = [];
-      for (const table of workspaceTables) {
-        const from = (source.prepare(`SELECT COUNT(*) AS rows FROM ${quote(table)}`).get() as { rows: number }).rows;
-        const to = (await target.pool.query<{ rows: number }>(`SELECT COUNT(*)::integer AS rows FROM ${quote(table)}`)).rows[0].rows;
-        if (from !== to) throw new Error(`${table} has ${from} rows in SQLite and ${to} in PostgreSQL after the move.`);
-        tables.push({ table, rows: to });
-      }
-      return { tables };
     } finally {
       try { await native?.close(); } finally { await target.close(); }
     }
   } finally {
     source.close();
-  }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const url = process.env.WORKSPACE_DATABASE_URL?.trim();
-  const directory = resolve(process.env.WORKSPACE_DATA ?? ".data");
-  if (!url) {
-    console.error("Set WORKSPACE_DATABASE_URL to the empty PostgreSQL database to move into.");
-    process.exit(1);
-  }
-  try {
-    console.log(`Moving the workspace data in ${directory} to PostgreSQL. The server should be stopped.`);
-    const report = await moveToPostgres({ directory, url });
-    for (const { table, rows } of report.tables) console.log(`  ${table}: ${rows}`);
-    console.log("Done. Start the server with WORKSPACE_DATABASE=postgres, the same WORKSPACE_DATABASE_URL and the same WORKSPACE_DATA, which keeps the uploaded files.");
-  } catch (error) {
-    // The address may hold a password, so only the reason is printed.
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
   }
 }

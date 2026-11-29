@@ -14,6 +14,7 @@ import type { Mention } from "./text.ts";
 
 export type { Mention } from "./text.ts";
 export * from "./forward.ts";
+export * from "./forward-rules.ts";
 
 /**
  * Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and

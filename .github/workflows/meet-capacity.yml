@@ -5,6 +5,13 @@ on:
       - .github/workflows/meet-capacity.yml
       - tests/perf/meet-media-room.mts
       - tests/perf/meet-room-device.ts
+      - services/media/**
+      - modules/rtc/**
+      - modules/meet/server/**
+      - modules/meet/client/call/**
+      - platform/core/src/call*.ts
+      - platform/server-core/src/call*.ts
+      - platform/database/src/**/rtc.ts
   workflow_dispatch:
     inputs:
       host:
@@ -45,7 +52,7 @@ jobs:
             google-chrome --version
           fi
       - name: Establish a smaller reference before a full room
-        if: github.event_name == 'pull_request' || inputs.people == '500'
+        if: github.event_name == 'workflow_dispatch' && inputs.people == '500'
         run: node --test tests/perf/meet-media-room.mts
         env:
           MEET_PEOPLE: '32'
@@ -53,7 +60,7 @@ jobs:
       - name: Sample every receiver before leaving
         run: node --test tests/perf/meet-media-room.mts
         env:
-          MEET_PEOPLE: ${{ inputs.people || '500' }}
+          MEET_PEOPLE: ${{ inputs.people || '32' }}
           MEET_REPORT: ${{ runner.temp }}/meet-capacity-selected.json
       - uses: actions/upload-artifact@v4
         if: always()

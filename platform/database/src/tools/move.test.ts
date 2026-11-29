@@ -10,7 +10,9 @@ import { defaultCallPolicy } from "@open-workspace/core/call";
 import { postgresRtc } from "../postgres/rtc.ts";
 import { sqliteRtc } from "../sqlite/rtc.ts";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import * as postgresSDK from "@univerjs-pro/collaboration-database-postgres";
+import { postgresCollaboration } from "../postgres/collaboration.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTestDirectory } from "../testing/directory.ts";
@@ -526,13 +528,15 @@ test("a move goes only into an empty database, and leaves it as it was when it i
   await assert.rejects(moveToPostgres({ directory, url }), /already holds workspace data \(in files\)/);
 });
 
-test("collaborative documents the SDK keeps stop the move, before anything is written", async (context) => {
+const nativeTransfer = typeof Reflect.get(postgresSDK, "transferSQLiteCollaboration") === "function";
+
+test("an unversioned populated collaboration database stops the move before any rows are written", async (context) => {
   const { directory } = await seeded();
   const sdk = new Database(join(directory, "collaboration.sqlite"));
   sdk.exec("CREATE TABLE collaboration_units (unit_id TEXT PRIMARY KEY); INSERT INTO collaboration_units VALUES ('doc')");
   sdk.close();
   const url = await targetDatabase();
-  await assert.rejects(moveToPostgres({ directory, url }), /keeps 1 collaborative document here, which this command cannot move yet/);
+  await assert.rejects(moveToPostgres({ directory, url }), nativeTransfer ? /could not be inspected/ : /keeps 1 collaborative document here, which this command cannot move yet/);
   const target = await openPostgres(url, workspaceMigrations);
   context.after(() => target.close());
   assert.deepEqual(await postgresFiles(target).list("default", "u-ada"), []);
@@ -544,20 +548,20 @@ const nativeRecords = {
   async files(store: NativeStore) {
     await store.files.create({ fileID: "attachment", name: "brief", contentType: "text/plain", size: 3, source: 1,
       assign: "owner", blobKey: "attachment", createdAt: 1 }, nativeContext);
-    return () => store.files.get("attachment", nativeContext);
+    return (stored: NativeStore) => stored.files.get("attachment", nativeContext);
   },
   async comments(store: NativeStore) {
     await store.comments.createRoot({ unitID: "unit", threadID: "thread", authorUserID: "owner", content: "Keep me", mentions: [] }, nativeContext);
-    return async () => (await store.comments.listThreads(nativeContext.request, nativeContext))[0];
+    return async (stored: NativeStore) => (await stored.comments.listThreads(nativeContext.request, nativeContext))[0];
   },
   async history(store: NativeStore) {
     await store.history.appendRecord(nativeContext, { unitID: "unit", startRevision: 1, userID: "owner", createdAt: 1, origin: 0 },
       { expectedLatestStartRevision: null });
-    return () => store.history.getLatestRecord(nativeContext, "unit");
+    return (stored: NativeStore) => stored.history.getLatestRecord(nativeContext, "unit");
   },
   async worktrees(store: NativeStore) {
     await store.worktrees.createWorktree(nativeContext, { record: { worktreeID: "draft", sid: "owner", status: "draft" }, units: [] });
-    return () => store.worktrees.getWorktree(nativeContext, "draft");
+    return (stored: NativeStore) => stored.worktrees.getWorktree(nativeContext, "draft");
   },
 };
 
@@ -565,14 +569,29 @@ for (const [part, save] of Object.entries(nativeRecords)) {
   test(`the move preserves SDK-only ${part} when no native unit exists`, async () => {
     const { directory } = await seeded();
     const store = await sqliteCollaboration(directory);
-    try {
-      const read = await save(store), before = await read();
-      assert.ok(before);
-      assert.equal(await store.database.getUnit(nativeContext, "unit"), null);
-      // Opening the destination would fail differently; this refusal must happen before PostgreSQL is contacted.
+    const read = await save(store);
+    const before = await read(store);
+    assert.ok(before);
+    assert.equal(await store.database.getUnit(nativeContext, "unit"), null);
+    await store.close();
+    if (nativeTransfer) {
+      const url = await targetDatabase();
+      if (part === "files") {
+        await assert.rejects(moveToPostgres({ directory, url }), /attachment is missing/);
+        mkdirSync(join(directory, "files"), { recursive: true });
+        writeFileSync(join(directory, "files", "attachment"), "abc");
+      }
+      await moveToPostgres({ directory, url });
+      const target = await openPostgres(url, workspaceMigrations);
+      try {
+        const moved = await postgresCollaboration(target);
+        try { assert.deepEqual(await read(moved), before); } finally { await moved.close(); }
+      } finally { await target.close(); }
+    } else {
       await assert.rejects(moveToPostgres({ directory, url: "postgres://127.0.0.1:1/unopened" }), /contains SDK data that cannot be moved/);
-      assert.deepEqual(await read(), before);
-    } finally { await store.close(); }
+    }
+    const original = await sqliteCollaboration(directory);
+    try { assert.deepEqual(await read(original), before); } finally { await original.close(); }
   });
 }
 

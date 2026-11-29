@@ -513,23 +513,36 @@ jobs:
             test-results
           retention-days: 7
 
-  # Keep the required check's name stable and fail it if the build or any shard failed.
+  # GitHub can leave a skipped job's dynamic name unevaluated. Emit the required receipts even on docs-only PRs.
   e2e:
     name: ${{ needs.changes.outputs.required == 'true' && 'e2e' || 'additional e2e' }}
     needs: [changes, e2e-build, e2e-shard]
-    if: always() && needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true'
+    if: always() && (needs.changes.outputs.required == 'true' || (needs.changes.outputs.full == 'true' && needs.changes.outputs.code == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$BUILD" = success && test "$SHARDS" = success
+      - run: |
+          if [ "$CODE" = true ]; then test "$BUILD" = success && test "$SHARDS" = success; fi
         env:
+          CODE: ${{ needs.changes.outputs.code }}
           BUILD: ${{ needs.e2e-build.result }}
           SHARDS: ${{ needs.e2e-shard.result }}
 
-  # The container image (Dockerfile): it builds from the repository as committed, starts, says it is ready, and
-  # hands out the page beside its API on one port. Its layers are cached between runs.
   image:
     name: ${{ needs.changes.outputs.required == 'true' && 'image' || 'additional image' }}
+    needs: [changes, build-image]
+    if: always() && needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          if [ "$IMAGE" = true ]; then test "$BUILD" = success; fi
+        env:
+          IMAGE: ${{ needs.changes.outputs.image }}
+          BUILD: ${{ needs.build-image.result }}
+
+  # Build the container from the committed source and serve the page beside its API.
+  build-image:
     needs: changes
     if: needs.changes.outputs.full == 'true' && needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
@@ -632,7 +645,7 @@ jobs:
 
   offline-image:
     if: github.event_name == 'workflow_dispatch' && inputs.private_image && github.event.repository.private
-    needs: image
+    needs: build-image
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

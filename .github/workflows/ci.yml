@@ -2,7 +2,7 @@ name: Verify
 # Only this title is eligible as proof for an identical merge on main.
 run-name: >-
   ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft &&
-      (github.event.action != 'edited' || github.event.changes.base) && format('Verify main PR #{0}', github.event.number) ||
+      (github.event.action != 'edited' || github.event.changes.base) && format('Verify main PR #{0} on {1}', github.event.number, github.event.pull_request.base.sha) ||
       format('Verify {0} {1}', github.event_name, github.ref_name) }}
 
 # Pull requests and the main line run what every change needs; the slower checks (the end-to-end suite on
@@ -27,9 +27,9 @@ on:
 
 # A newer push to the same pull request cancels the run it makes stale; the main line's runs all finish.
 concurrency:
-  # An edit to the title or body leaves the active verification alone.
-  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base) && github.event.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Ready main edits wait for the current run. Draft and stacked metadata have no required checks.
+  group: verify-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)) && github.event.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
 permissions:
   contents: read
@@ -39,9 +39,8 @@ jobs:
   # what it is built from changed.
   changes:
     name: >-
-      ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft &&
-          (github.event.action != 'edited' || github.event.changes.base) && 'changes' || 'additional changes' }}
-    if: github.event.action != 'edited' || github.event.changes.base
+      ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft && 'changes' || 'additional changes' }}
+    if: github.event.action != 'edited' || github.event.changes.base || (github.base_ref == 'main' && !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -68,6 +67,9 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
+          METADATA: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base }}
+          PR_NUMBER: ${{ github.event.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PRIVATE_IMAGE: ${{ inputs.private_image && github.event.repository.private }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           REF: ${{ github.ref }}
@@ -79,18 +81,17 @@ jobs:
             echo "image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A merge into the main line whose tree is the tree of the pull request's head, which passed, was tested
-          # already: the same files are not tested again. The night's run still tests everything.
+          # A PR's title/body can replace a pending synchronize. Without proof, select the normal work below.
+          number=; head=
+          if [ "$METADATA" = true ]; then number="$PR_NUMBER"; head="$PR_HEAD"; fi
           if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
             merged=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" --jq ".[] | select(.base.ref == \"main\" and .merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\") | [.number, .head.sha] | @tsv" 2>/dev/null || true)
             read -r number head <<< "$merged"
-            if [[ "$number" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$head^{commit}" 2>/dev/null && [ "$(git rev-parse "$GITHUB_SHA^{tree}")" = "$(git rev-parse "$head^{tree}")" ]; then
-              passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&status=success" --jq "[.workflow_runs[] | select(.display_title == \"Verify main PR #$number\")] | length" 2>/dev/null || echo 0)
-              if [ "${passed:-0}" -gt 0 ]; then
-                echo "The pull request's head $head has this tree and passed: nothing to test again."
-                echo "code=false" >> "$GITHUB_OUTPUT"; echo "image=false" >> "$GITHUB_OUTPUT"; exit 0
-              fi
-            fi
+          fi
+          if [ -n "$number" ] && bash .github/scripts/verified-pr-tree.sh "$number" "$head" "$BASE"; then
+            echo "All five checks passed on this pull request and tree."
+            printf 'code=false\nimage=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; echo "booking_mail=true" >> "$GITHUB_OUTPUT"; echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; echo "native_recording=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -153,6 +154,8 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Verify the evidence required to reuse a tested pull request
+        run: node --test .github/scripts/verified-pr-tree.test.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - name: The optional media service runs on its own dependencies

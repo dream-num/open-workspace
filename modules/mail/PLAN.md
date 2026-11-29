@@ -80,6 +80,8 @@ Needs: E1 to E4.
 
 Proves: MAT-05.
 
+The private recovery drill uses the installed Stalwart test server, an encrypted workspace backup and a separate empty restore target. On SQLite and PostgreSQL workspaces it verifies an independent recipient login, an old message, original attachment bytes, the sender’s signature and a shared mailbox’s read-only membership after the original installation is removed. The managed mail store is SQLite in both cases. Production Stalwart on PostgreSQL and public exchanges with Gmail and Outlook remain open. See [the operations guide](../../docs/guides/operations.md).
+
 ## E8: Bringing old mail in
 
 Needs: E2, W14; E5 for the switch on the internet. [Decision 0046](../../docs/decisions/0046-old-mail-brought-in-with-vandelay.md).

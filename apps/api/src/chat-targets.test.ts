@@ -142,7 +142,7 @@ function platforms() {
       if (method === "conversations.info") {
         if (onChannelInfo && address.searchParams.get("channel") === "G0BOARD01") await onChannelInfo();
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
-        return answer(200, channel ? { ok: true, channel: { ...channel, is_im: false, is_mpim: false, is_private: channel.id === "G0BOARD01",
+        return answer(200, channel ? { ok: true, channel: { ...channel, is_im: false, is_mpim: false, is_private: channel.id.startsWith("G"),
           is_archived: false, is_member: inChannel, is_shared: sharedRoster, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
       }
       if (method === "conversations.members") {
@@ -211,6 +211,8 @@ function platforms() {
     return answer(200, { code: 0 });
   };
   return { transport, removed, posts, slackTexts, slackPosts, revisions, uploads, sharedFiles, rosterQueries,
+    addPrivateChannel(id: string, name: string) { channels.push({ id, name, context_team_id: "T0UNIVER", is_ext_shared: false }); },
+    removeRemoteCopy(ts: string) { deletedPosts.add(ts); },
     duringRevision(change: () => Promise<void>) { onRevision = change; },
     loseNextRevisionAnswer() { loseRevisionAnswer = true; },
     duringSecondChannelRead(effect: () => Promise<void>) {
@@ -518,6 +520,27 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await flush();
     assert.equal(reads(), 2, "remove the native root during Slack authorization immediately before the post");
     assert.equal(stand.slackPosts.length, beforeRemoval, "no bytes leave for the removed native thread");
+    const pairedRoom = await call("chat.conversation.create", { kind: "space", name: "Two private boards", people: ["native-reader"] });
+    stand.addPrivateChannel("G0FIRST", "first-board");
+    stand.addPrivateChannel("G0SECOND", "second-board");
+    const firstBoard = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "G0FIRST" });
+    const another = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "G0SECOND" });
+    for (const board of [firstBoard, another])
+      await call("chat.forwardrule.create", { ...pair, conversation: pairedRoom.id, operation: "pair-" + board.id, recipient: { kind: "target", id: board.id } });
+    const shared = await call("chat.message.send", { conversation: pairedRoom.id, text: "A post for both private boards" }, reader);
+    await flush();
+    const rules = await ws.database.chat.forwardingRules("default", pairedRoom.id, "", 10);
+    const copies = rules.map(row => stand.slackPosts.find(post => post.channel === row.incoming?.conversation && post.text.endsWith("A post for both private boards")));
+    assert.equal(copies.length, 2);
+    assert.ok(copies[0] && copies[1]);
+    stand.removeRemoteCopy(copies[0].ts);
+    await call("chat.message.edit", { conversation: pairedRoom.id, message: shared.id, text: "Still synchronized with the remaining board" }, reader);
+    await flush();
+    assert.ok(copies[1].text.endsWith("Still synchronized with the remaining board"));
+    assert.ok(!stand.revisions.some(entry => entry.ts === copies[0]!.ts));
+    const successful = (await ws.database.work.audit.list({ workspace: "default", capability: "chat.message.edit", resource: shared.id, limit: 10 }))
+      .filter(entry => entry.actor.kind === "system" && entry.operation?.ending === "sent");
+    assert.deepEqual(successful.map(entry => entry.operation?.recipients), [["outside:" + rules[1].rule.recipients[0].id]]);
     const logs = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.privateMessage.type, limit: 100 });
     assert.ok(logs.length >= 2);
     for (const logged of logs) assert.deepEqual(Object.keys(logged.data as object).sort(), ["delivery", "installation"]);

@@ -66,14 +66,16 @@ export const slackConversations: ChatConversations = {
     post: slackPairedPost,
     revise: slackPairedRevision,
     revised(response, conversation, message, removed) {
-      if (removed && response.status === 200) {
-        try {
-          const result = JSON.parse(response.body);
-          if (result?.ok === false && result.error === "message_not_found") return { sent: true };
-        } catch { /* Use the standard response parser for malformed answers. */ }
-      }
       const result = lookupData(response);
-      if ("failed" in result) return result;
+      if ("failed" in result) {
+        if (result.failed === "unknown" && response.status === 200) {
+          try {
+            const error = JSON.parse(response.body);
+            if (error?.ok === false && error.error === "message_not_found") return { sent: removed };
+          } catch { /* Keep malformed acknowledgements as unknown. */ }
+        }
+        return result;
+      }
       return result.data.channel === conversation && result.data.ts === message ? { sent: true } : { failed: "unknown" };
     },
     history: (channel, thread, cursor) => get(thread ? "conversations.replies" : "conversations.history", {

@@ -619,6 +619,7 @@ export function chatTargets(chat: ChatTargetServices) {
         if (["not_in_conversation", "missing_permission", "revoked"].includes(result.failed)) throw new WorkspaceError("forbidden", "The platform no longer permits this revision.");
         throw new WorkspaceError("unavailable", "The platform did not confirm the paired message revision.");
       }
+      if (!result.sent) return;
       const receipt = "paired-revision:" + digest(JSON.stringify([installation.id, channel, revision.rule, revision.native, revision.event]));
       await chat.audit?.add({ id: receipt, workspace: context.workspace, at: now(), channel: "automation", requestId: context.requestId,
         actor: { kind: "system", id: ruleActorId(revision.rule), name: "Automatic forwarding" }, outcome: "done",

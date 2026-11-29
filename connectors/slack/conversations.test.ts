@@ -99,5 +99,5 @@ test("a private revision addresses only the paired timestamp and treats repeated
   assert.deepEqual(api.revised(ack({ ok: true, channel: "GOTHER", ts }), channel, ts, false), { failed: "unknown" });
   const gone = ack({ ok: false, error: "message_not_found" });
   assert.deepEqual(api.revised(gone, channel, ts, true), { sent: true });
-  assert.deepEqual(api.revised(gone, channel, ts, false), { failed: "unknown" });
+  assert.deepEqual(api.revised(gone, channel, ts, false), { sent: false });
 });

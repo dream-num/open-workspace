@@ -25,7 +25,7 @@
     "license:sync": "node scripts/sync-license.mjs",
     "postgres": "node scripts/postgres.mjs",
     "storage:move": "node --env-file-if-exists=.env.local --experimental-strip-types connectors/storage/move.ts",
-    "db:move": "node --env-file-if-exists=.env.local --experimental-strip-types platform/database/src/tools/move.ts",
+    "db:move": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/move.ts",
     "admin:first": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/first-administrator.ts",
     "account:recover": "node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/recover-account.ts",
     "modules": "node scripts/modules.mjs",

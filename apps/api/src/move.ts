@@ -1,0 +1,18 @@
+import { openBlobStores } from "@open-workspace/connector-storage";
+import { moveToPostgres } from "@open-workspace/database/tools/move";
+import { readConfig } from "@open-workspace/server-core/config";
+
+try {
+  const config = readConfig();
+  if (!config.databaseUrl) throw new Error("Set WORKSPACE_DATABASE_URL to the empty PostgreSQL database to move into.");
+  const destination = openBlobStores(config.storage, config.data);
+  try {
+    console.log("Moving the stopped workspace to PostgreSQL.");
+    const report = await moveToPostgres({ directory: config.data, url: config.databaseUrl, objects: destination.objects });
+    for (const { table, rows } of report.tables) console.log(`  ${table}: ${rows}`);
+    console.log("Done. Start the server with WORKSPACE_DATABASE=postgres, the same database URL, data directory and file store.");
+  } finally { await destination.stores.close(); }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

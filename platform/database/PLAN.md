@@ -40,7 +40,7 @@ Needs: D1.2.
 
 1. `tools/move.ts`: copy table by table into an empty PostgreSQL, compare counts. Done, as `pnpm db:move`
 
-The move and the cluster preflight both inspect the local Office store first. The real SDK file, history, comment and worktree fixtures in [the move suite](src/tools/move.test.ts) each prevent conversion on their own. A fresh SDK schema can move. See [the native transfer boundary](DESIGN.md#native-office-data-during-database-conversion).
+The move and the cluster preflight both inspect the local Office store first. The real SDK file, history, comment and worktree fixtures in [the move suite](src/tools/move.test.ts) each prevent conversion with SDK 1.6.0. With a transfer-capable SDK each record is read back through PostgreSQL after conversion. A fresh SDK schema can move with either build. See [the native transfer boundary](DESIGN.md#native-office-data-during-database-conversion).
 
 Proves: A test that moves a seeded SQLite and reads it back: `tools/move.test.ts`.
 

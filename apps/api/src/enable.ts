@@ -9,8 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { openBlobStores, localBlobStores, s3BlobStores } from "@open-workspace/connector-storage";
 import { moveBytes } from "@open-workspace/connector-storage/move";
 import { openWorkspaceDatabase } from "@open-workspace/database/open";
-import { openPostgres } from "@open-workspace/database/postgres/database";
-import { collaborationMoveProblem, moveToPostgres } from "@open-workspace/database/tools/move";
+import { collaborationMoveProblem, databaseHolds, moveToPostgres } from "@open-workspace/database/tools/move";
 import { createRedisBus } from "@open-workspace/server-core/bus/redis";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { createClusterService } from "@open-workspace/server-core/cluster";
@@ -136,22 +135,6 @@ function clusterHere(data: string) {
   }
 }
 
-/** What the PostgreSQL database holds: nothing, this installation moved before, or another workspace. */
-async function databaseHolds(url: string, ours: string | undefined): Promise<"empty" | "ours" | "other"> {
-  const target = await openPostgres(url, [], { max: 1 });
-  try {
-    const exists = async (table: string) => (await target.pool.query<{ found: string | null }>("SELECT to_regclass($1) AS found", [`public.${table}`])).rows[0].found !== null;
-    if (await exists("cluster")) {
-      const id = (await target.pool.query<{ id: string }>("SELECT id FROM cluster LIMIT 1")).rows[0]?.id;
-      if (id) return id === ours ? "ours" : "other";
-    }
-    if (await exists("workspaces") && (await target.pool.query("SELECT 1 FROM workspaces WHERE id <> 'default' LIMIT 1")).rows.length) return "other";
-    return "empty";
-  } finally {
-    await target.close();
-  }
-}
-
 /** Whether every store a cluster needs answers, and nothing stands in the way of the move. Changes nothing. */
 export async function checkTarget(config: Config, environment: Record<string, string>): Promise<EnableCheck[]> {
   const checks: EnableCheck[] = [];
@@ -261,10 +244,15 @@ export async function enableCluster(config: Config, target: EnableTarget, option
   }
   // The data, in one transaction, unless an earlier run moved it already.
   if (config.database !== "postgres" && settings.databaseUrl) {
-    if (await databaseHolds(settings.databaseUrl, clusterHere(config.data)) === "empty") {
-      const report = await moveToPostgres({ directory: config.data, url: settings.databaseUrl });
-      moved.rows = report.tables.reduce((sum, table) => sum + table.rows, 0);
-      log(`Data: ${moved.rows} rows in ${report.tables.length} tables in PostgreSQL.`);
+    const holds = await databaseHolds(settings.databaseUrl, clusterHere(config.data));
+    if (holds === "other") throw new WorkspaceError("precondition_failed", "The PostgreSQL database now holds another workspace. The source installation was kept.");
+    if (holds === "empty") {
+      const destination = openBlobStores(settings.storage, config.data);
+      try {
+        const report = await moveToPostgres({ directory: config.data, url: settings.databaseUrl, objects: destination.objects });
+        moved.rows = report.tables.reduce((sum, table) => sum + table.rows, 0);
+        log(`Data: ${moved.rows} rows in ${report.tables.length} tables in PostgreSQL.`);
+      } finally { await destination.stores.close(); }
     } else log("Data: in PostgreSQL from an earlier run.");
   }
 

@@ -67,6 +67,8 @@ export interface TaskKind<Input = any, Output = unknown> {
   description: string;
   /** How many attempts it gets before it fails. Default 5. */
   maxAttempts?: number;
+  /** Explicitly retryable service refusals may wait beyond the usual attempt limit. */
+  waitForService?: boolean;
   run(input: Input, run: TaskRun): Promise<Output>;
 }
 
@@ -390,9 +392,10 @@ export function createTasks(options: TaskOptions): Tasks {
       return;
     }
     // A change that was made and could not be recorded is not made a second time: the step ends as failed and says so.
-    if (final.has(code) || (error instanceof Unrecorded && error.changed) || task.attempts >= task.maxAttempts) return end(task, "failed", { error: refusal });
+    const serviceWait = kinds.get(task.kind)?.waitForService && (unavailable || code === "rate_limited") && refusal.retryable === true;
+    if (final.has(code) || (error instanceof Unrecorded && error.changed) || (!serviceWait && task.attempts >= task.maxAttempts)) return end(task, "failed", { error: refusal });
     if (error instanceof RetryLater || code === "rate_limited" || unavailable) {
-      const pause = error instanceof RetryLater ? error.afterMs : backoff(task.attempts);
+      const pause = error instanceof RetryLater ? error.afterMs : refusal.retryAfter !== undefined ? refusal.retryAfter * 1000 : backoff(task.attempts);
       await repository.reschedule(task.id, task.leaseOwner!, { state: "waiting", runAfter: now() + pause, error: refusal, waitingFor: message });
       return;
     }

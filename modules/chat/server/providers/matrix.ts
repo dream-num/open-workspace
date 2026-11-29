@@ -146,9 +146,10 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
 
   /** A request as someone, logging in again once when the homeserver no longer knows their token. */
   async function call<T>(workspace: string, subject: string, method: string, path: string, body?: unknown, query?: Record<string, string>,
-    options: { prefix?: string; waitMs?: number; abortSignal?: AbortSignal } = {}): Promise<T> {
+    options: { prefix?: string; waitMs?: number; abortSignal?: AbortSignal; authorize?: () => Promise<void> } = {}): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const { http } = await session(workspace, subject);
+      if (options.authorize) await options.authorize();
       try {
         return await http.authedRequest<T>(method, path, query, body, {
           ...(options.prefix ? { prefix: options.prefix } : {}), abortSignal: within(options.waitMs ?? WAIT_MS, options.abortSignal),
@@ -375,7 +376,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       if (details.name !== undefined) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.name/`, { name: details.name });
       if (details.description !== undefined) await call(workspace, service(workspace), "PUT", `${room(roomId)}/state/m.room.topic/`, { topic: details.description });
     },
-    async send(workspace, roomId, sender, message, transaction) {
+    async send(workspace, roomId, sender, message, transaction, authorize) {
       const mentionIds = await Promise.all(mentionedPeople(message.mentions).map((user) => matrixId(workspace, person(workspace, user))));
       const subject = message.app ? service(workspace) : person(workspace, sender);
       const proof = message.picked && !message.app
@@ -383,7 +384,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       const audience = message.audience
         ? audienceProof((await settings(workspace)).jwtKey, workspace, roomId, await matrixId(workspace, subject), message.id, message.audience) : undefined;
       const answer = await call<{ event_id: string }>(workspace, subject, "PUT",
-        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, contentOf(message, mentionIds, proof, audience));
+        `${room(roomId)}/send/m.room.message/${encodeURIComponent(transaction)}`, contentOf(message, mentionIds, proof, audience), undefined, { authorize });
       // A concurrent retry can get the first writer's event id even when it sent different content.
       const written = (await provider.read(workspace, roomId, [answer.event_id])).get(answer.event_id);
       if (written?.type !== "message" || written.room !== roomId) throw new WorkspaceError("conflict", "The sent message is no longer available.");

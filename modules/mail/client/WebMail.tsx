@@ -385,6 +385,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const remembered = typeof localStorage === "undefined" ? undefined : localStorage.getItem(`${LAST_MAILBOX}.${me}`) ?? undefined;
   const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
   const current = mailboxes?.find((mailbox) => mailbox.address === address);
+  const draftMailbox = draft && mailboxes?.find((entry) => entry.address === draft.from);
   const query = useMemo(() => place.view === "search" ? parseSearch(place.query) : place.view === "label" ? { label: place.label } : { folder: place.view as MailFolder }, [place.view, place.query, place.label]);
 
   useEffect(() => () => { openingDraft.current++; }, [address]);
@@ -491,7 +492,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const compose = async (next?: Partial<Draft>) => {
     if (!current) return;
     const request = ++openingDraft.current;
-    const kept = composer.current || next ? undefined : drafts.get(current.address);
+    const kept = next || draft?.from === current.address ? undefined : drafts.get(current.address);
     if (composer.current && !await composer.current.saveAndClose()) return;
     if (request !== openingDraft.current) return;
     if (kept) { setDraft(kept); return; }
@@ -708,7 +709,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         </>}
       </main>
     </div>
-    {draft && current && draft.from === current.address && <Composer key={draft.send} ref={composer} draft={draft} mailbox={current} writing={status?.writing}
+    {draft && draftMailbox?.rights.sendAs && <Composer key={draft.send} ref={composer} draft={draft} mailbox={draftMailbox} visible={draft.from === address} writing={status?.writing}
       onChange={next => setDraft(current => current?.send === next.send ? next : current)}
       onClose={(keep, finished) => {
         if (keep) drafts.put(finished);

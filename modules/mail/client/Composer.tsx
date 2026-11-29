@@ -64,8 +64,8 @@ export interface ComposerHandle {
   saveAndClose(): Promise<boolean>;
 }
 
-export function Composer({ draft, mailbox, writing, ref, onChange, onClose, onSent, recipients }: {
-  draft: Draft; mailbox: Mailbox; writing?: Availability;
+export function Composer({ draft, mailbox, visible, writing, ref, onChange, onClose, onSent, recipients }: {
+  draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability;
   ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (outcome: SendOutcome) => void;
   recipients: (text: string) => string[];
 }) {
@@ -135,14 +135,14 @@ export function Composer({ draft, mailbox, writing, ref, onChange, onClose, onSe
   const asked = `${cards.map((card) => card.file).join(",")}|${everyone.join(",")}`;
   // Who may open each card, asked again a moment after the recipients or the cards change (MAIL-050).
   useEffect(() => {
-    if (!cards.length || !everyone.length) { setChecks({}); return; }
+    if (!visible || !cards.length || !everyone.length) { setChecks({}); return; }
     let current = true;
     const timer = window.setTimeout(() => {
       void Promise.all(cards.map(async (card) => [card.file, await mailApi.cardCheck(draft.from, card.file, everyone).catch((failure: unknown) => errorText(failure))] as const))
         .then((found) => { if (current) setChecks(Object.fromEntries(found)); });
     }, 400);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [asked, draft.from]);
+  }, [asked, draft.from, visible]);
   async function share(file: string) {
     const files = await listFiles();
     const found = files.find((entry) => entry.id === file);
@@ -236,6 +236,8 @@ export function Composer({ draft, mailbox, writing, ref, onChange, onClose, onSe
     }
   }
 
+  // Browser history can temporarily visit a different mailbox while this draft still has a provider write.
+  if (!visible) return null;
   return <section className={`ml-composer ${small ? "small" : ""}`} role="dialog" aria-label={title} aria-busy={closing || sending} inert={closing || sending}>
     <header className="ml-composer-bar">
       <h2>{title}</h2>

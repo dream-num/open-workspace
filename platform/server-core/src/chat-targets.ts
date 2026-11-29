@@ -111,7 +111,7 @@ export interface ChatForwardDispatch {
   /** Revalidates current membership, source, Drive links/copies, target audience and shown content. */
   resolve(context: ExecutionContext, target: string, review: ChatForwardReview): Promise<{ text: string; files?: ChatForwardFile[] } | undefined>;
   /** Re-read the flow file, source Chat policy and target immediately before delivering the selected text. */
-  allowFlow?(context: ExecutionContext, target: string, use: ChatTargetUse): Promise<boolean>;
+  allowFlow?(context: ExecutionContext, target: string, use: ChatTargetUse, text: string): Promise<boolean>;
   /** A durable terminal delivery lets an ordered rule advance. A lost answer stops the rule without posting twice. */
   finished?(context: ExecutionContext, target: string, review: ChatForwardReview, result: { sent: true } | { sent: false; why: string }): Promise<void>;
 }

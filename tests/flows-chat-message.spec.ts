@@ -80,6 +80,32 @@ test("BAT-06 and BAT-07: preview a quote for a real room and Me, then preview a 
     await info.attach("Preview controls in CSS pixels", { body: JSON.stringify({ apply, selector }), contentType: "application/json" });
     await rules.getByRole("button", { name: "Enable forwarding" }).click();
     await expect(rules).toContainText("Approved quotes → Japan sales");
+    const customize = rules.getByRole("button", { name: "Customize in Flows" });
+    const control = await customize.boundingBox();
+    expect(control!.height).toBeGreaterThanOrEqual(36);
+    await info.attach("Customize in Flows settings", { body: await rules.screenshot(), contentType: "image/png" });
+    await info.attach("Customize control in CSS pixels", { body: JSON.stringify(control), contentType: "application/json" });
+    await customize.click();
+    await expect(page).toHaveURL(/#\/flows\/f\/chat-rule-/);
+    const converted = decodeURIComponent(page.url().split("/").pop()!);
+    expect((await call("chat.forwardrule.list", { conversation: source.id })).rules.map((r: { flow?: string }) => r.flow)).toEqual([converted]);
+    await page.getByRole("button", { name: /Send message/ }).first().click();
+    const message = page.locator(".fl-field").filter({ has: page.getByText("Message text", { exact: true }) });
+    await message.getByRole("button", { name: /remove/i }).click();
+    const expression = '${ $context.forward.destinations[0].text | split("|") | .[0] + " / " + .[1] }';
+    await message.getByRole("textbox", { name: "Message text" }).fill(expression);
+    const incoming = "Grace|Q-481|private amount 6800";
+    await page.getByLabel("Example values for the input and previous steps (JSON)").fill(JSON.stringify({ steps: { forward: { destinations: [{ text: incoming }] } } }));
+    await page.getByRole("button", { name: "Preview message" }).click();
+    await expect(preview.getByText("Grace / Q-481", { exact: true })).toBeVisible();
+    await expect(preview).not.toContainText("6800");
+    await preview.getByRole("button", { name: "Use this message" }).click();
+    await expect.poll(async () => (await call("automation.flow.get", { id: converted })).definition.do[1].send.with.text).toBe(expression);
+    const latest = await call("automation.flow.get", { id: converted });
+    await call("automation.flow.turnon", { id: converted, revision: latest.draftRevision });
+    await call("chat.message.send", { conversation: source.id, text: incoming });
+    await expect.poll(async () => (await messages(sales.id)).map((m: { text: string }) => m.text)).toEqual(["Northwind Q-83", "Grace / Q-481"]);
+
   } finally {
     try { await server.stop(); } finally { await matrix.close(); }
   }

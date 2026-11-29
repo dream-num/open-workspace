@@ -27,8 +27,12 @@ export const installationValues = (r: StoredInstallation) => [r.id, r.workspace,
   JSON.stringify(r.credentials), r.state, r.createdBy, r.createdAt, r.updatedAt, r.appName, r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.tenant ?? null, r.privateChannelSince ?? null];
 export const updateValues = (r: StoredInstallation) => [r.installation, r.botUserId ?? null, JSON.stringify(r.credentials), r.state, r.updatedAt,
   r.verifiedAt ?? null, r.reason ?? null, r.revokedAt ?? null, r.tenant ?? null, r.privateChannelSince ?? null, r.workspace, r.id];
-export const deliveryValues = (r: StoredChatDelivery) => [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state, r.privateMessage ? JSON.stringify(r.privateMessage) : null,
-  r.privateMessage?.message.thread ? privateParentKey(r.privateMessage.rule, r.privateMessage.message.conversation, r.privateMessage.message.thread) : null];
+export function deliveryValues(r: StoredChatDelivery) {
+  const post = r.privateMessage;
+  const parent = post?.message.change ? post.message.message : post?.message.thread;
+  return [r.installationId, r.deliveryId, r.receivedAt, r.outcome, r.mention ? JSON.stringify(r.mention) : null, r.state,
+    post ? JSON.stringify(post) : null, post && parent ? privateParentKey(post.rule, post.message.conversation, parent) : null];
+}
 
 /** A signature that covers its time and not the body (DingTalk's) is taken once per installation, by its hash. */
 export function signatureStatements(slot: (index: number) => string) {

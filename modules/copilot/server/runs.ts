@@ -594,7 +594,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const requests = options.requests;
     if (!requests || live.stopping || signal?.aborted) return Promise.resolve(undefined);
     const question: RunAsk = {
-      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined ? {} : { input: tool.shown }),
+      id: ref.id, call, capability: tool.capability, effect: tool.effect, link: ref.link, ...(tool.shown === undefined || (live.bounded && tool.capability === "mail.draft.save") ? {} : { input: tool.shown }),
       question: tool.question ?? `May ${live.self?.name ?? "Copilot"} call ${tool.title ?? tool.capability}? ${because ? `${because} ` : ""}${firstSentence(tool.description)}`,
     };
     return new Promise((resolve) => {
@@ -793,7 +793,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             target: namesTarget(live.record.target, event.input), outcome: "running", at: now(),
           };
           live.record.steps.push(step);
-          emit(live, { type: "tool.started", call: event.call, capability: step.capability, title: step.title, effect: step.effect, input: event.input, target: step.target });
+          // The approval request keeps the proposed draft. The event log only shows a body after Mail accepts it.
+          const input = live.bounded && step.capability === "mail.draft.save" ? {} : event.input;
+          emit(live, { type: "tool.started", call: event.call, capability: step.capability, title: step.title, effect: step.effect, input, target: step.target });
           void save(live);
         } else {
           if (event.isError) forgetTaskReads(live.record);

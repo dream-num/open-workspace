@@ -71,7 +71,7 @@ async function payload(request) {
   return chunked ? unchunked(body) : body;
 }
 
-export async function startS3StandIn({ port = 0, buckets = ["workspace"], key = STAND_IN_KEY } = {}) {
+export async function startS3StandIn({ port = 0, buckets = ["workspace"], key = STAND_IN_KEY, beforeRequest } = {}) {
   /** bucket -> key -> { bytes, etag, contentType, modifiedAt } */
   const store = new Map(buckets.map((name) => [name, new Map()]));
   /** upload id -> { bucket, key, contentType, parts: Map<number, { bytes, etag }>, initiated } */
@@ -83,6 +83,7 @@ export async function startS3StandIn({ port = 0, buckets = ["workspace"], key = 
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://stand-in");
+      if (beforeRequest) await beforeRequest(request.method, url.pathname);
       if (url.pathname === "/_stand-in/requests") return reply(response, 200, JSON.stringify(requests), { "Content-Type": "application/json" });
       if (url.pathname === "/_stand-in/objects") return reply(response, 200, JSON.stringify(objects(url.searchParams.get("bucket") ?? buckets[0])), { "Content-Type": "application/json" });
       const [, bucketName, ...rest] = url.pathname.split("/");

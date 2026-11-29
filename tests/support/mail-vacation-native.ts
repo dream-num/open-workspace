@@ -57,6 +57,29 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
         assert.equal(accepted, true, "the workspace accepted the send before its reply was lost");
       });
     },
+    attachments(origin: string, cookie: string, subject: string, link: string) {
+      return signedInPage(origin, cookie, async page => {
+        const { expect } = await import("@playwright/test");
+        await page.goto(`${origin}/#/mail/${encodeURIComponent(bob)}/inbox`);
+        await page.getByRole("list", { name: "Messages" }).getByRole("link", { name: new RegExp(subject) }).click();
+        await page.getByRole("button", { name: "Open Help please.eml" }).click();
+        const original = page.getByRole("dialog", { name: "Help please" });
+        await expect(original.getByText("My sheet will not open.")).toBeVisible();
+        await expect(original.getByRole("button", { name: /screen.txt/ })).toBeVisible();
+        await original.getByRole("button", { name: "Close", exact: true }).click();
+        await page.getByRole("button", { name: "Open part.eml" }).click();
+        const rich = page.getByRole("dialog", { name: "Shipped part" });
+        const image = rich.frameLocator("iframe").getByAltText("Part label");
+        await expect(image).toBeVisible();
+        await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBe(1);
+        await rich.getByRole("button", { name: "Close", exact: true }).click();
+        const card = page.getByRole("group", { name: "Files in this message" }).getByRole("link", { name: /Support budget/ });
+        await expect(card).toHaveAttribute("href", link);
+        const popup = page.waitForEvent("popup");
+        await card.click();
+        await expect(await popup).toHaveURL(link);
+      });
+    },
     inspect(origin: string, cookie: string, mailbox: string, deferred: string, missing: string) {
       return signedInPage(origin, cookie, async page => {
         const { expect } = await import("@playwright/test");
@@ -147,7 +170,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared ma
       }
     });
     await t.test("writing rechecks a native shared mailbox and the original program grant", subtest => qualifyWritingAuthority(subtest, engine, url, local.secret));
-    await t.test("MAT-02, MAT-03: members use the native shared mailbox and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
+    await t.test("MAT-02, MAT-03, MAT-04: members use the native shared mailbox, read attachments and trace delivery outcomes", subtest => qualifySharedMailbox(subtest, engine, url, local.secret, temporary.address, web));
     assert.ok(temporary.attempts() >= 1, "the native queue tried the loopback receiving server");
     await qualifyVacation(t, engine, { url, secret: local.secret,
       web,

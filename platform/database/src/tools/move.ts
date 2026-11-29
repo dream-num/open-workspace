@@ -1,9 +1,10 @@
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
 import Database from "libsql";
+import pg from "pg";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
+import { inspectNativeMove, prepareNativeMove } from "./native-move.ts";
+import type { CollaborationObjects } from "../objects.ts";
 import { openPostgres } from "../postgres/database.ts";
 
 /*
@@ -12,8 +13,7 @@ import { openPostgres } from "../postgres/database.ts";
  * both sides. The source is only read. Uploaded bytes stay where they are, in the data directory, which the server
  * keeps using on PostgreSQL.
  *
- * Every populated native Office store needs a lossless SDK transfer. Only an absent or empty initialized
- * Office database can accompany the workspace table copy on this release.
+ * Populated native Office stores move in the same transaction when the installed SDK supports their format.
  *
  *   WORKSPACE_DATA=.data WORKSPACE_DATABASE_URL=postgres://… pnpm db:move
  */
@@ -26,56 +26,81 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** Both conversion entry points check the same native store before writing to any destination. */
 export function collaborationMoveProblem(directory: string): string | undefined {
-  const filename = resolve(directory, "collaboration.sqlite");
-  let sdk: DatabaseSync | undefined;
-  try {
-    if (!lstatSync(filename, { throwIfNoEntry: false })) return;
-    sdk = new DatabaseSync(filename, { readOnly: true });
-    // Discover and inspect the tables in one SQLite read snapshot. A new SDK table with data also blocks conversion.
-    sdk.exec("BEGIN");
-    const tables = sdk.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name <> 'collaboration_schema_versions' ORDER BY name").all();
-    if (tables.some(table => table.name === "collaboration_units")) {
-      const units = sdk.prepare("SELECT COUNT(*) AS units FROM collaboration_units").get()?.units;
-      if (units) return `The Univer Server SDK keeps ${units} collaborative document${units === 1 ? "" : "s"} here, which this command cannot move yet. Keep this installation on SQLite with a verified backup.`;
-    }
-    for (const table of tables) {
-      if (table.name !== "collaboration_units" && sdk.prepare(`SELECT 1 FROM ${quote(String(table.name))} LIMIT 1`).get()) {
-        return "The local Office collaboration store contains SDK data that cannot be moved to PostgreSQL. Keep this installation on SQLite with a verified backup.";
-      }
-    }
-  } catch {
-    return "The local Office collaboration store could not be inspected. Verify the SQLite backup before converting this installation.";
-  } finally {
-    sdk?.close();
+  const plan = inspectNativeMove(directory);
+  return plan.state === "refused" ? plan.reason : undefined;
+}
+
+async function requireEmptyTarget(client: pg.ClientBase, locks: "none" | "workspace" | "all"): Promise<void> {
+  const tables = await client.query<{ tablename: string; native: boolean }>(
+    "SELECT tablename, schemaname = 'collaboration' AS native FROM pg_tables WHERE (schemaname = current_schema() AND tablename <> 'schema_migrations') OR (schemaname = 'collaboration' AND tablename <> 'schema_versions') ORDER BY schemaname, tablename",
+  );
+  const seed = { id: "default", name: "My organization", join_policy: "anyone", created_by: "system", group_members: "organization" };
+  for (const { tablename, native } of tables.rows) {
+    const name = native ? "collaboration." + quote(tablename) : quote(tablename);
+    // The SDK will lock its own tables after initializing its adapters on the second connection.
+    if (locks === "all" || (locks === "workspace" && !native)) await client.query("LOCK TABLE " + name + " IN SHARE ROW EXCLUSIVE MODE");
+    const existing = !native && tablename === "workspaces"
+      ? await client.query("SELECT 1 FROM workspaces WHERE to_jsonb(workspaces) - 'created_at' <> $1::jsonb LIMIT 1", [seed])
+      : await client.query("SELECT 1 FROM " + name + " LIMIT 1");
+    if (existing.rowCount) throw new MoveRefused(`The PostgreSQL database already holds ${native ? "native collaboration" : "workspace"} data (in ${tablename}). Move into an empty database.`);
   }
 }
 
-export async function moveToPostgres(options: { directory: string; url: string }): Promise<MoveReport> {
+/** Read-only cluster preflight, including targets which have never held a workspace. */
+export async function databaseHolds(url: string, ours: string | undefined): Promise<"empty" | "ours" | "other"> {
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10_000 });
+  await client.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const cluster = await client.query("SELECT to_regclass('cluster') AS found");
+    if (cluster.rows[0].found) {
+      const id = (await client.query<{ id: string }>("SELECT id FROM cluster LIMIT 1")).rows[0]?.id;
+      if (id) return id === ours ? "ours" : "other";
+    }
+    await requireEmptyTarget(client, "none");
+    return "empty";
+  } catch (error) {
+    if (error instanceof MoveRefused) return "other";
+    throw error;
+  } finally {
+    await client.end();
+  }
+}
+
+export async function moveToPostgres(options: { directory: string; url: string; objects?: CollaborationObjects }): Promise<MoveReport> {
   const filename = resolve(options.directory, "workspace.sqlite");
   if (!existsSync(filename)) throw new MoveRefused(`There is no workspace.sqlite in ${options.directory}: set WORKSPACE_DATA to the data directory of the installation to move.`);
   const source = new Database(filename, { readonly: true });
   try {
+    source.exec("BEGIN");
     // The source has to be at the schema this release writes, so that its columns are the target's.
     const applied = (source.prepare("SELECT id FROM schema_migrations ORDER BY id").all() as { id: number }[]).map((row) => row.id);
     const expected = workspaceMigrations.map((step) => step.id).sort((left, right) => left - right);
     if (applied.join() !== expected.join()) {
       throw new MoveRefused("The SQLite database is not at this release's schema. Start the server of this release on it once, stop it, and move again.");
     }
-    const problem = collaborationMoveProblem(options.directory);
-    if (problem) throw new MoveRefused(problem);
+    const knownTables = new Set([...workspaceTables, "schema_migrations", "knowledge_fts"]);
+    const inventory = source.prepare("SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'view' AND name NOT GLOB 'sqlite_*'").all() as { name: string; type: string }[];
+    for (const { name, type } of inventory) {
+      // The external-content search index and its FTS shadows are rebuilt from knowledge_passages on PostgreSQL.
+      if (knownTables.has(name) || (type === "shadow" && name.startsWith("knowledge_fts_"))) continue;
+      if (source.prepare(`SELECT 1 FROM ${quote(name)} LIMIT 1`).get()) throw new MoveRefused(`The SQLite database contains data in an unsupported table (${name}).`);
+    }
+    const plan = inspectNativeMove(options.directory);
+    if (plan.state === "refused") throw new MoveRefused(plan.reason);
 
-    const target = await openPostgres(options.url, workspaceMigrations, { max: 1 });
+    const target = await openPostgres(options.url, workspaceMigrations, { max: 2, beforeMigrate: client => requireEmptyTarget(client, "all") });
+    let native: Awaited<ReturnType<typeof prepareNativeMove>> | undefined;
     try {
       const client = await target.pool.connect();
       try {
+        const tables: MoveReport["tables"] = [];
         await client.query("BEGIN");
-        // The schema's steps make the first organization in every new database, and the one moved in takes its place.
-        for (const table of workspaceTables.filter((name) => name !== "workspaces")) {
-          const { rows } = await client.query<{ any: boolean }>(`SELECT EXISTS (SELECT 1 FROM ${quote(table)}) AS any`);
-          if (rows[0].any) throw new MoveRefused(`The PostgreSQL database already holds workspace data (in ${table}). Move into an empty database.`);
+        await requireEmptyTarget(client, plan.state === "empty" ? "all" : "workspace");
+        if (plan.state === "transfer") {
+          native = await prepareNativeMove(options.directory, target, options.objects);
+          await native.run(client);
         }
-        const seeded = (await client.query<{ id: string }>("SELECT id FROM workspaces")).rows.map((row) => row.id);
-        if (seeded.some((id) => id !== "default")) throw new MoveRefused("The PostgreSQL database already holds workspace data (in workspaces). Move into an empty database.");
         await client.query("DELETE FROM workspaces");
         for (const table of workspaceTables) {
           const columns = (source.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string }[]).map((column) => column.name);
@@ -87,6 +112,9 @@ export async function moveToPostgres(options: { directory: string; url: string }
             const values = chunk.map((_, row) => `(${columns.map((_, column) => `$${row * columns.length + column + 1}`).join(", ")})`).join(", ");
             await client.query(`INSERT INTO ${quote(table)} (${columns.map(quote).join(", ")}) VALUES ${values}`, chunk.flat());
           }
+          const to = (await client.query<{ rows: number }>(`SELECT COUNT(*)::integer AS rows FROM ${quote(table)}`)).rows[0].rows;
+          if (rows.length !== to) throw new Error(`${table} has ${rows.length} rows in SQLite and ${to} in PostgreSQL.`);
+          tables.push({ table, rows: to });
         }
         // A history's numbers go on from the last one copied.
         await client.query("SELECT setval(pg_get_serial_sequence('config_history', 'id'), GREATEST((SELECT MAX(id) FROM config_history), 1))");
@@ -94,44 +122,17 @@ export async function moveToPostgres(options: { directory: string; url: string }
           await client.query(`SELECT setval(pg_get_serial_sequence('${table}', 'seq'), GREATEST((SELECT MAX(seq) FROM ${table}), 1))`);
         }
         await client.query("COMMIT");
+        return { tables };
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
         throw error;
       } finally {
         client.release();
       }
-      // Counted again on both sides once the move is kept.
-      const tables: MoveReport["tables"] = [];
-      for (const table of workspaceTables) {
-        const from = (source.prepare(`SELECT COUNT(*) AS rows FROM ${quote(table)}`).get() as { rows: number }).rows;
-        const to = (await target.pool.query<{ rows: number }>(`SELECT COUNT(*)::integer AS rows FROM ${quote(table)}`)).rows[0].rows;
-        if (from !== to) throw new Error(`${table} has ${from} rows in SQLite and ${to} in PostgreSQL after the move.`);
-        tables.push({ table, rows: to });
-      }
-      return { tables };
     } finally {
-      await target.close();
+      try { await native?.close(); } finally { await target.close(); }
     }
   } finally {
     source.close();
-  }
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const url = process.env.WORKSPACE_DATABASE_URL?.trim();
-  const directory = resolve(process.env.WORKSPACE_DATA ?? ".data");
-  if (!url) {
-    console.error("Set WORKSPACE_DATABASE_URL to the empty PostgreSQL database to move into.");
-    process.exit(1);
-  }
-  try {
-    console.log(`Moving the workspace data in ${directory} to PostgreSQL. The server should be stopped.`);
-    const report = await moveToPostgres({ directory, url });
-    for (const { table, rows } of report.tables) console.log(`  ${table}: ${rows}`);
-    console.log("Done. Start the server with WORKSPACE_DATABASE=postgres, the same WORKSPACE_DATABASE_URL and the same WORKSPACE_DATA, which keeps the uploaded files.");
-  } catch (error) {
-    // The address may hold a password, so only the reason is printed.
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
   }
 }

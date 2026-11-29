@@ -246,6 +246,8 @@ export interface ParticipantView {
   endpoints: EndpointView[];
   /** A raised hand, with when it was raised. */
   hand?: number;
+  /** Current roster revision of a raised hand, for a moderator acting on the observed queue. */
+  handRevision?: number;
   /** What a host stopped: the participant turns it on again themselves, if the rules let them (RTC-012). */
   stopped: { audio: boolean; video: boolean; screen: boolean };
   joinedAt?: number;
@@ -390,6 +392,7 @@ export const participantViewSchema = {
     role: { enum: [...participantRoles] }, admission: { enum: [...admissionStates] },
     endpoints: { type: "array", items: endpointViewSchema },
     hand: { type: "integer", description: "When the hand was raised, in milliseconds since 1970." },
+    handRevision: { type: "integer", minimum: 1, description: "The current participant revision for a raised hand. Submit it with rtc.hand.lower." },
     stopped: { type: "object", required: ["audio", "video", "screen"], description: "What a host stopped.", properties: { audio: { type: "boolean" }, video: { type: "boolean" }, screen: { type: "boolean" } } },
     joinedAt: integer,
   },

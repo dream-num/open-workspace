@@ -88,14 +88,15 @@ export async function sample(only?: number) {
   }));
 }
 
-/** Verify the actual path in the private multi-host profile. Never retain the receiver's local address in the report. */
-export async function mediaPaths() {
+/** Only retain whether the selected remote address matches the configured media interface. */
+export async function mediaPaths(expectedAddress: string) {
   return Promise.all([...listeners].map(async ([person, { transport }]) => {
     const stats = await transport.getStats();
     const selected = [...stats.values()].find(row => row.type === "transport" && row.selectedCandidatePairId);
     const pair = selected && stats.get(selected.selectedCandidatePairId);
     const remote = pair && stats.get(pair.remoteCandidateId);
-    return { person, connected: pair?.state === "succeeded", address: remote?.address, protocol: remote?.protocol };
+    return { person, pairState: pair?.state ?? "unavailable", protocol: remote?.protocol ?? "unavailable",
+      matchesAddress: Boolean(remote && remote.address === expectedAddress), port: remote?.port };
   }));
 }
 

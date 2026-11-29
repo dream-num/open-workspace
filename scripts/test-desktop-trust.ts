@@ -4,6 +4,7 @@ import { createPrivateKey, generateKeyPairSync, X509Certificate } from "node:cry
 import { once } from "node:events";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
+import { createRequire } from "node:module";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -28,7 +29,7 @@ try {
   if (windows) await writeFile(source, root.raw);
   const issuer = await read("issuer.pem"), signer = createPrivateKey(await read("issuer-key.pem"));
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-  const chrome = join(process.env.ProgramFiles ?? "C:\\Program Files", "Google/Chrome/Application/chrome.exe");
+
   const certutil = join(system, "certutil.exe");
   const redHat = process.platform === "linux" && await readFile("/etc/os-release", "utf8").then(text => /^ID="?fedora"?$/m.test(text));
   const anchors = redHat ? "/etc/pki/ca-trust/source/anchors" : "/usr/local/share/ca-certificates";
@@ -61,15 +62,15 @@ try {
       const port = target.port;
       // Schannel curl cannot validate literal IP SANs on some Windows builds. Exercise Chrome with LocalMachine trust.
       if (windows) {
-        const profile = await mkdtemp(join(directory, "chrome-"));
-        const result = await run(chrome, ["--headless", "--dump-dom", "--disable-gpu", "--no-first-run", "--no-proxy-server",
-          "--user-data-dir=" + profile, "--host-resolver-rules=MAP other.invalid 127.0.0.1", "https://" + host + ":" + port + "/"],
-          { timeout: 45000, maxBuffer: 4 * 1024 * 1024 });
-        if (allowed) assert.ok(result.stdout.includes(marker), "Chrome must load the enrolled workspace");
-        else {
-          assert.ok(!result.stdout.includes(marker));
-          assert.match(result.stdout, /ERR_CERT_[A-Z_]+/, "Chrome must show a certificate error");
-        }
+        const { chromium } = createRequire(join(process.env.RUNNER_TEMP ?? tmpdir(), "desktop-trust/package.json"))("playwright-core");
+        const browser = await chromium.launch({ channel: "chrome", headless: true,
+          args: ["--no-proxy-server", "--host-resolver-rules=MAP other.invalid 127.0.0.1"] });
+        try {
+          const page = await browser.newPage();
+          const navigation = page.goto("https://" + host + ":" + port + "/", { timeout: 15000 });
+          if (allowed) { await navigation; assert.equal(await page.locator("body").innerText(), marker); }
+          else await assert.rejects(navigation, /net::ERR_CERT_[A-Z_]+/);
+        } finally { await browser.close(); }
         return;
       }
       const args = ["--disable", "--noproxy", "*", "--silent", "--show-error", "--max-time", "10",

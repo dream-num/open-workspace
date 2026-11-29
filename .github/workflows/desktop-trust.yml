@@ -40,4 +40,9 @@ jobs:
             sudo "$(command -v node)" scripts/test-desktop-trust.ts --disposable
           fi
       - if: runner.os == 'Windows'
-        run: node scripts/test-desktop-trust.ts --disposable
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).devDependencies.'@playwright/test'
+          npm install --ignore-scripts --no-fund --no-audit --prefix "$env:RUNNER_TEMP/desktop-trust" "playwright-core@$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/test-desktop-trust.ts --disposable

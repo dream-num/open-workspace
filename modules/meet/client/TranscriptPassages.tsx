@@ -7,7 +7,7 @@ import { RecordingTime } from "./RecordingMinutes";
 import { TranscriptPassage } from "./TranscriptPassage";
 
 export function TranscriptPassages({ transcript, recording, play, refresh }: {
-  transcript: Transcript; recording: RecordingView; play(track: string, seconds: number): void; refresh(): void;
+  transcript: Transcript; recording: RecordingView; play(object: string, seconds: number): void; refresh(): void;
 }) {
   const t = useT();
   const [query, setQuery] = useState(""), [page, setPage] = useState<(TranscriptMatches & { query: string })>();

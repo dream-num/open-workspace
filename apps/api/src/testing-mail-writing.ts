@@ -7,7 +7,7 @@ import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 const alice = "alice@openworkspace.test", bob = "bob@openworkspace.test", shared = "writing@openworkspace.test";
 
 /** Hold one real provider reply while a person and a delegated program wait in its single W14 slot. */
-export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string) {
+export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string, proofread = false) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const site = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,admin,models,mail", WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
@@ -43,8 +43,9 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
   await ok("models.connection.test", { id: connection.id });
   await ok("models.default.set", { kind: "chat", model: { connection: connection.id, model: "gpt-4.1" } });
   await ok("models.feature.enable", { feature: "mail.writing", expectedVersion: 0 });
-  const feature = "mail.draft.suggest";
-  const suggest = (mailbox: string, prompt: string, who: Headers) => site.capability(feature, { mailbox, prompt }, who);
+  const feature = proofread ? "mail.draft.proofread" : "mail.draft.suggest";
+  const input = (mailbox: string, words: string) => proofread ? { mailbox, body: words } : { mailbox, prompt: words };
+  const suggest = (mailbox: string, prompt: string, who: Headers) => site.capability(feature, input(mailbox, prompt), who);
   const allow = (name: string) => site.app(name, ada, { items: [
     { ...kindGrant("mail.mailbox", "read"), resource: { kind: "mail.mailbox", id: alice } },
     { ...kindGrant("models.use", "spend"), resource: { kind: "models.use", id: "mail.compose" } },
@@ -57,7 +58,8 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
   };
   const first = await granted("Write an invitation.");
   assert.equal(first.status, 200, JSON.stringify(first.body));
-  assert.match(first.body.text, /Write an invitation/);
+  if (proofread) assert.equal(first.body.text, "stub");
+  else assert.match(first.body.text, /Write an invitation/);
   const visible = await ok("mail.mailbox.list", {}, grace);
   assert.deepEqual(visible.mailboxes.find((box: { address: string }) => box.address === shared)?.rights, { read: true, sendAs: false, manage: false });
   assert.equal((await suggest(shared, "Read-only proposal.", grace)).status, 403);
@@ -92,7 +94,7 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
     assert.deepEqual(heard, ["Write an invitation.", held]);
   } finally { release(); }
   await membership(true);
-  assert.ok((await ok(feature, { mailbox: shared, prompt: "Write a welcome." }, grace)).text);
+  assert.ok((await ok(feature, input(shared, "Write a welcome."), grace)).text);
   assert.deepEqual(heard, ["Write an invitation.", held, "Write a welcome."]);
   const history = await (await fetch("http://127.0.0.1:" + model.port + "/stub/requests")).json() as {
     path: string; messages: { role: string; content: string }[]; tools: string[];
@@ -104,6 +106,19 @@ export async function qualifyWritingAuthority(t: TestContext, engine: "sqlite" |
     assert.equal(request.messages[1]!.content, heard[index]);
     assert.deepEqual(request.tools, []);
     for (const mailbox of [alice, bob, shared]) assert.ok(!JSON.stringify(request.messages).includes(mailbox));
+  }
+  if (proofread) {
+    const scalar = "\u{1f4e7}";
+    assert.equal((await suggest(shared, scalar.repeat(4000), grace)).status, 200);
+    for (const body of [" ", "x".repeat(4001), scalar.repeat(4001)]) assert.equal((await suggest(shared, body, grace)).status, 400);
+    assert.equal((await site.capability(feature, { mailbox: shared, body: "Hello", bcc: [alice] }, grace)).status, 400);
+    const result = await site.mcp("tools/call", { name: "mail_draft_proofread", arguments: input(shared, "Check this body.") }, grace);
+    assert.equal(result.body.result.isError, undefined, JSON.stringify(result.body));
+    assert.equal(JSON.parse(result.body.result.content[0].text).text, "stub");
+    await membership(false);
+    const refused = await site.mcp("tools/call", { name: "mail_draft_proofread", arguments: input(shared, "Withdrawn.") }, grace);
+    assert.equal(refused.body.result.isError, true);
+    await membership(true);
   }
   const scripted = await fetch("http://127.0.0.1:" + model.port + "/stub/script", { method: "POST",
     headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "gpt-4.1", responses: [{ status: 400 }] }) });

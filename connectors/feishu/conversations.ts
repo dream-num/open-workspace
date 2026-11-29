@@ -42,6 +42,26 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
   return {
     name: platform === "feishu" ? "Feishu" : "Lark",
     can: { post: true, threadReply: feishuSupport.threads, edit: feishuSupport.editAnswer, mentions: true, ordinaryMessages: false, directMessages: false, files: feishuSupport.files },
+    members: {
+      list: (conversation, cursor) => get(`/open-apis/im/v1/chats/${encodeURIComponent(conversation)}/members`, {
+        member_id_type: "open_id", page_size: "100", ...(cursor && { page_token: cursor }),
+      }),
+      read(response) {
+        const result = answered(response, sendRefusals);
+        if ("failed" in result) return result;
+        const data = result.data.data as { items?: unknown; has_more?: unknown; page_token?: unknown } | undefined;
+        if (!Array.isArray(data?.items) || typeof data.has_more !== "boolean") return { failed: "unknown" };
+        const members: string[] = [];
+        for (const item of data.items) {
+          if (!item || typeof item.member_id !== "string" || !/^ou_[A-Za-z0-9]+$/.test(item.member_id) ||
+              item.member_id_type !== "open_id") return { failed: "unknown" };
+          const name = typeof item.name === "string" ? item.name.trim() : "";
+          members.push(name ? `${name} (${item.member_id})` : item.member_id);
+        }
+        if (!data.has_more) return { members };
+        return typeof data.page_token === "string" && data.page_token ? { members, next: data.page_token } : { failed: "unknown" };
+      },
+    },
     link: feishuLink(platform),
     accepts: conversation => chat.test(conversation),
     describe: conversation => get(`/open-apis/im/v1/chats/${encodeURIComponent(conversation)}`),
@@ -51,7 +71,7 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
       const data = result.data.data as Record<string, unknown> | undefined;
       const name = data?.name;
       // No workspace is said: the installation is the app (its App ID), and the bearer it reads with is its tenant's.
-      return typeof name === "string" && name.trim() ? { name } : { failed: "unknown" };
+      return typeof name === "string" && name.trim() ? { name, ...(data?.external === false && { internalRoster: true }) } : { failed: "unknown" };
     },
     list: cursor => get("/open-apis/im/v1/chats", { page_size: "100", ...(cursor ? { page_token: cursor } : {}) }),
     listed(response: PlatformResponse): PlatformConversations | PlatformFailure {

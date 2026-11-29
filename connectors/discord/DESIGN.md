@@ -113,6 +113,10 @@ The portal takes no file, so [`manifest`](manifest.ts) is what an administrator 
 - Ordinary messages for sync (BR9), which need the privileged MESSAGE_CONTENT intent.
 - Sharding: one connection serves an installation, which Discord requires to shard past 2,500 servers (close code 4011 ends it as `rejected`).
 
+## Named personal mentions in Flows
+
+An administrator adds a channel by pasting its Discord link. The app reads the named channel and checks its returned server against the company server IDs stored on the installation. Only guild text and announcement channels qualify. Identity asks Discord for the linked speaker’s effective permissions before it offers the name or matches a signed Gateway occurrence. Queued delivery checks again before issuing the recipient request. A temporary native rate limit defers that occurrence. Loss of channel access stops it. This uses the existing bot credential and Gateway intents. [Discord channel resource](https://docs.discord.com/developers/resources/channel)
+
 ## Open
 
 What the pages leave unsaid, with what is built until a real Discord server or the owner answers:

@@ -952,6 +952,38 @@ copilotScenario("SUT-05: a member cannot enter the administrator's introduction 
   assert.equal((await capability("copilot.session.read", { id: started.body.session }, member)).status, 404);
 });
 
+copilotScenario("only a current slide editor may request or apply a saved title proposal", async (t, db) => {
+  const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES + ",exchange", WORKSPACE_WORKER: "embedded" });
+  const owner = await site.person("owner", "owner"), viewer = await site.person("viewer", "member");
+  await site.database.accounts.addAdministrator("owner@example.com", Date.now());
+  await site.database.accounts.claimAdministrator("owner@example.com", "owner");
+  const cap = (id: string, input: object = {}) => site.capability(id, input, owner);
+  await connect({ capability: cap });
+  const deck = (await cap("office.document.create", { kind: "slide", name: "Public review" })).body.id;
+  const added = await cap("office.slide.add", { id: deck, slides: [{ title: "Private wording to review", notes: "Private speaker notes" }] });
+  assert.equal(added.status, 200);
+  const slide = added.body.slides[0].id;
+  const unit = await site.call("POST", `/workspace-api/files/${deck}/unit`, {}, owner);
+  assert.equal(unit.status, 200, JSON.stringify(unit.body));
+  const revision = unit.body.revision;
+  const read = { id: deck, slideId: slide, titleRevision: revision };
+  const surface = envelope("office", "office.slide", [fileRef(deck)], { surfaceId: `slide:${deck}`, selection: { slide },
+    contentRefs: [{ resource: fileRef(deck), capability: "office.slide.read", description: "Saved title", input: read }] });
+  const input = { slideAction: "suggestSlideTitle", prompt: "Suggest a title.", context: surface };
+  assert.equal((await cap("drive.access.grant", { id: deck, role: "viewer", subject: { kind: "user", id: "viewer" } })).status, 200);
+  assert.equal(JSON.parse((await site.capability("office.slide.read", read, viewer)).body), "Private wording to review");
+  assert.equal((await site.capability("copilot.run.start", input, viewer)).status, 403);
+  const update = { id: deck, slide, change: "set_title", expectedRevision: revision, text: "Unapproved wording" };
+  assert.equal((await site.capability("office.slide.change", update, viewer)).status, 403);
+  const program = await site.app("Slide reviewer", viewer, { items: [kindGrant("drive.file", "read", "edit")] });
+  const refused = (await site.mcp("tools/call", { name: "office_slide_change", arguments: update }, program.headers)).body.result;
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.code, "forbidden");
+  assert.equal((await cap("copilot.run.start", { ...input, context: { ...surface, surfaceId: "drive:selection" } })).status, 403);
+  assert.deepEqual(await asked(), []);
+  assert.equal(JSON.parse((await cap("office.slide.read", read)).body), "Private wording to review");
+});
+
 copilotScenario("Drive's selected document summary validates the exact source over HTTP and MCP before consulting a model", async (t, db) => {
   const site = await accountsServer(t, { ...db, WORKSPACE_TESTING: "1", WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded" });
   const owner = await site.person("owner", "owner"), reader = await site.person("reader", "member");

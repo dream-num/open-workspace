@@ -14,7 +14,7 @@ import "./chat.css";
  */
 
 interface Overview { provider: { configured: boolean; ready: boolean; reason?: string; server?: string; version?: string }; conversations: number; messages: number; lastBackup: number | null }
-interface Listed { id: string; kind: string; name: string; allowsGuests: boolean; createdAt: number; lastActivityAt: number; members: { id: string; name: string; role: string; external: boolean }[] }
+interface Listed { id: string; kind: string; name: string; department?: string; allowsGuests: boolean; createdAt: number; lastActivityAt: number; members: { id: string; name: string; role: string; external: boolean }[] }
 
 export default function AdminChat() {
   const t = useT();
@@ -55,7 +55,9 @@ export default function AdminChat() {
       <dt>{t("chat.adminHolds")}</dt><dd>{t("chat.adminCounts", { conversations: overview.conversations, messages: overview.messages })}</dd>
       <dt>{t("chat.adminBackup")}</dt><dd>{overview.lastBackup ? formatWhen(overview.lastBackup, locale) : t("chat.adminNoBackup")}</dd>
     </dl>}
-    <ForwardPolicy conversations={(conversations ?? []).map(room => ({ id: room.id, name: room.name || room.members.map(member => member.name).join(", ") || room.id }))}/>
+    <ForwardPolicy conversations={(conversations ?? []).map(room => ({ ...room, name: room.name || room.members.map(member => member.name).join(", ") || room.id }))}
+      onBind={(id, department) => setConversations(rooms => rooms?.map(room => room.id === id ? { ...room, department: department ?? undefined } : room))}
+      onConflict={() => void readConversations()}/>
     {more && <button type="button" className="text-button" disabled={loading} onClick={() => void readConversations(conversations?.at(-1)?.id)}>{t("chat.rules.moreConversations")}</button>}
     <AdminForwardRules/>
     <h2>{t("chat.adminConversations")}</h2>

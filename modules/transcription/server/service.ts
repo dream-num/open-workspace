@@ -28,7 +28,11 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
         Math.round(segment.end * 1000) > track.durationMs || Math.round(segment.start * 1000) >= Math.round(segment.end * 1000)) {
       throw new WorkspaceError("unsupported", "The speech model returned a timestamp outside the recorded track.");
     }
-    return { segmentId: track.track + ":" + index, sourceTrack: track.track, speaker: { endpointId: track.endpoint, ...(segment.speaker !== undefined && { label: String(segment.speaker) }) },
+    const part = track.segment;
+    const segmentId = part === undefined ? `${track.track}:${index}` : `${track.track}:${part}:${index}`;
+    // A recognizer's anonymous speaker numbers belong to the submitted object.
+    const label = segment.speaker === undefined ? undefined : part === undefined ? String(segment.speaker) : `${part + 1}.${segment.speaker}`;
+    return { segmentId, sourceTrack: track.track, ...(part !== undefined && { sourceSegment: part }), speaker: { endpointId: track.endpoint, ...(label && { label }) },
       startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language: segment.language ?? language };
   });
 }
@@ -125,14 +129,15 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
       });
     }
     for (const track of meeting.microphones) {
-      if (row.completedTracks.includes(track.track)) continue;
+      const checkpoint = track.segment === undefined ? track.track : JSON.stringify([track.track, track.segment]);
+      if (row.completedTracks.includes(checkpoint)) continue;
       await authorize();
-      const bytes = await source.read(serviceContext, recordingRef.id, sourceRevision, track.track, signal);
+      const bytes = await source.read(serviceContext, recordingRef.id, sourceRevision, track.track, signal, track.segment);
       const result = await models.transcribe({ use: speechUse, audio: { bytes, mediaType: "audio/ogg", durationMs: track.durationMs, authorize }, priority: "batch", signal }, context);
       const segments = [...row.segments, ...anchoredSpeech(track, result)].sort((a, b) => a.startMs - b.startMs || a.segmentId.localeCompare(b.segmentId));
       const languages = new Set(segments.map(segment => segment.language));
       row = await commit(row, { ...row, revision: row.revision + 1, state: "running", language: languages.size === 1 ? segments[0].language : languages.size ? "mul" : "und",
-        completedTracks: [...row.completedTracks, track.track], segments });
+        completedTracks: [...row.completedTracks, checkpoint], segments });
     }
     await commit(row, { ...row, revision: row.revision + 1, state: "ready" });
     return { transcript: id };

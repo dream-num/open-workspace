@@ -59,7 +59,9 @@ export const chatSettings: ConfigDefinition[] = [
   setting({ key: "chat.messages.perMinute", type: "integer", default: 60, minimum: 1, narrows: true, label: "Messages a minute",
     description: "How many messages one person may send in a minute (CHAT-015): 60, the Google Chat API's limit of writes a minute in a space." }),
   setting({ key: forwardPolicySettings.scope, type: "enum", options: ["none", "groups", "all"], default: "all", label: "Conversations that may send outside",
-    description: "Allow every source conversation, only spaces positively associated with approved organization groups, or none. Until a space has such an association, group-only mode refuses it." }),
+    description: "Allow all sources, only groups and spaces explicitly bound to selected departments, or none." }),
+  setting({ key: forwardPolicySettings.departments, type: "list", default: [], label: "Departments allowed to forward outside",
+    description: "Organization group IDs whose explicitly associated Chat conversations may send outside in selected-departments mode. An empty list permits none." }),
   setting({ key: forwardPolicySettings.guests, type: "boolean", default: true, label: "Allow forwarding from conversations with guests",
     description: "When off, even a member cannot forward outside from a conversation with a current guest. Guests themselves can never forward outside." }),
   setting({ key: forwardPolicySettings.destinations, type: "list", default: ["*"], label: "Outside destinations by source conversation",
@@ -97,7 +99,8 @@ export function chatSettingsOf(reader: SettingsReader) {
     async outsidePolicy(workspace: string, conversation: string) {
       const scope = await value<string>(workspace, forwardPolicySettings.scope);
       const destinations = await value<string[]>(workspace, forwardPolicySettings.destinations);
-      return { permits: (target: string) => scope === "all" && (destinations.includes("*") || destinations.includes(forwardDestinationKey(conversation, target))),
+      return { scope, departments: scope === "groups" ? await value<string[]>(workspace, forwardPolicySettings.departments) : [],
+        permits: (target: string) => destinations.includes("*") || destinations.includes(forwardDestinationKey(conversation, target)),
         guests: await value<boolean>(workspace, forwardPolicySettings.guests) };
     },
     async copyAllowed(workspace: string, target: string, size: number) {

@@ -81,6 +81,8 @@ export const ARTIFACT_PERMISSIONS = token<ArtifactPermissions>("recording.permis
 /** One recorder track on the call timeline. Identifies the endpoint, without assuming who spoke into that microphone. */
 export interface RecordedMicrophone {
   track: string;
+  /** Manifest index of the independently verified object when the track is processed in parts. */
+  segment?: number;
   endpoint: string;
   object: string;
   offsetMs: number;
@@ -112,7 +114,7 @@ export interface RecordingSpeechSource {
   /** Revalidates the worker's exact delegation and the revision before any model transfer. */
   authorize(context: ExecutionContext, recording: string, revision: number): Promise<void>;
   /** Returns only a recorded, verified microphone's Opus bytes, checked against the same delegation and revision. */
-  read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal): Promise<Uint8Array>;
+  read(context: ExecutionContext, recording: string, revision: number, track: string, signal: AbortSignal, segment?: number): Promise<Uint8Array>;
 }
 export const RECORDING_SPEECH_SOURCE = token<RecordingSpeechSource>("recording.speech-source", "authorized recorded microphones for speech recognition");
 

@@ -29,6 +29,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: writing checks the shared mailbox and program grant before disclosing a prompt or a proposal`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
     await qualifyWritingAuthority(t, engine, await launch(t), SECRET);
   });
+  test(`${engine}: proofreading rechecks the sender and delegated mailbox and model grants over HTTP and MCP`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async t => {
+    await qualifyWritingAuthority(t, engine, await launch(t), SECRET, true);
+  });
   test(`${engine}: members open a shared mailbox, reply as it by their rights, and lose it when taken off (MAT-02)`, { skip: engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL }, async (t) => {
     await qualifySharedMailbox(t, engine, await launch(t), SECRET);
   });

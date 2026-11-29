@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { minutesDocumentCommand, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
@@ -24,7 +26,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
   const [available, setAvailable] = useState(false), [id, setId] = useState<string>();
   const [nativeEditor, setNativeEditor] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
-  const [draft, setDraft] = useState<{ item: number; revision: number; text: string }>();
+  const [draft, setDraft] = useState<{ item: number; revision: number; text: string; assigneeId?: string | null; dueDate?: string | null }>();
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
   useEffect(() => {
     let live = true;
@@ -49,7 +51,7 @@ export function RecordingMinutes({ transcript, recording, play }: {
     if (!id || !draft || pending) return;
     setPending(true); setProblem(undefined);
     try {
-      await callCapability("minutes.summary.edit", { summary: id, expectedRevision: draft.revision, item: draft.item, text: draft.text });
+      await callCapability("minutes.summary.edit", { summary: id, expectedRevision: draft.revision, item: draft.item, text: draft.text, assigneeId: draft.assigneeId, dueDate: draft.dueDate });
       if (mounted.current) setDraft(undefined);
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) { setPending(false); read.refresh(); } }
@@ -84,9 +86,23 @@ export function RecordingMinutes({ transcript, recording, play }: {
       {minutes.state === "ready" && (minutes.structuredResult.length ? <ol>{minutes.structuredResult.map((item, index) =>
         <li key={index}><strong>{t(`meet.minutes.kind.${item.kind}`)}</strong><p>{item.text}</p>
           {item.edited && <span>{t("meet.minutes.edited")}</span>}
-          {item.kind === "action" && !item.assigneeId && !item.dueDate && <p>{t("meet.minutes.unconfirmed")}</p>}
+          {item.kind === "action" && <>
+            <p>{item.assigneeId ? <>{t("meet.minutes.owner")} <PersonName id={item.assigneeId}/></> : t("meet.minutes.noOwner")}</p>
+            <p>{item.dueDate ? <>{t("meet.minutes.dueDate")} <time dateTime={item.dueDate}>{item.dueDate}</time></> : t("meet.minutes.noDate")}</p>
+            {item.suggestedDue && !item.dueDate && <p>{t("meet.minutes.quotedDate", { phrase: item.suggestedDue.phrase })} {item.suggestedDue.date && <time dateTime={item.suggestedDue.date}>{item.suggestedDue.date}</time>}</p>}
+          </>}
           {minutes.you?.edit && (draft?.item === index ? <div>
             <label>{t("meet.minutes.editText")}<textarea value={draft.text} disabled={pending} onChange={event => setDraft({ ...draft, text: event.target.value })}/></label>
+            {item.kind === "action" && <>
+              <PeoplePicker kinds={["person"]} disabled={pending} label={t("meet.minutes.chooseOwner")} onPick={person => setDraft({ ...draft, assigneeId: person.id })}/>
+              {(draft.assigneeId === undefined ? item.assigneeId : draft.assigneeId) && <>
+                <PersonName id={(draft.assigneeId ?? item.assigneeId)!}/>
+                <button type="button" disabled={pending} onClick={() => setDraft({ ...draft, assigneeId: null })}>{t("meet.minutes.clearOwner")}</button>
+              </>}
+              <label>{t("meet.minutes.dueDate")}<input type="date" disabled={pending} value={(draft.dueDate === undefined ? item.dueDate : draft.dueDate) ?? ""}
+                onChange={event => setDraft({ ...draft, dueDate: event.target.value || null })}/></label>
+              {item.suggestedDue?.date && <button type="button" disabled={pending} onClick={() => setDraft({ ...draft, dueDate: item.suggestedDue!.date })}>{t("meet.minutes.useDate")}</button>}
+            </>}
             <button type="button" disabled={pending || !draft.text.trim() || draft.revision !== minutes.revision} onClick={() => void save()}>{t("meet.minutes.save")}</button>
             <button type="button" disabled={pending} onClick={() => { setDraft(undefined); setProblem(undefined); }}>{t("meet.minutes.cancel")}</button>
           </div> : <button type="button" disabled={pending || !!draft} onClick={() => setDraft({ item: index, text: item.text, revision: minutes.revision })}>{t("meet.minutes.edit")}</button>)}

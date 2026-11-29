@@ -10,7 +10,7 @@ function windowsLeases(run) {
   const powershell = win32.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   async function call(op, id, endpoints, expires) {
     const result = await run(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", script],
-      { input: JSON.stringify({ op, id, endpoints, expires }), timeout: 25_000 });
+      { input: JSON.stringify({ op, id, endpoints, expires }), timeout: 50_000 });
     if (result.status !== 0) throw new Error("The Windows firewall or its native lease-expiry task is unavailable.");
   }
   return nativeLeases({ add: (id, endpoints, expires) => call("add", id, endpoints, expires), remove: id => call("remove", id) });

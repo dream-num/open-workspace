@@ -43,6 +43,7 @@ try {
   const { localServiceSecret } = await runtime("bin/local-service.mjs");
   const { writeNodeFile } = await runtime("runtime/platform/server-core/src/cluster/node-file.js");
   const { selectFirewall } = await runtime("bin/firewall-host.mjs");
+  const { nativeCommand } = await runtime("bin/firewall-leases.mjs");
   const interfaces = networkInterfaces();
   const lans = Object.values(interfaces).flat().map(link => lanInterface(link.address, interfaces)).filter(Boolean);
   assert.ok(lans.length, "The hosted machine must have a private IPv4 interface");
@@ -92,7 +93,12 @@ try {
   const selected = await show();
   assert.deepEqual(selected, [{ ...lan, protocol: "tcp", ports: tcp }, { ...lan, protocol: "udp", ports: "24018-24020" }]);
   // Each adapter runs inside the installed monitor. A separate process exits abruptly for the final OS expiry check.
-  leases = await selectFirewall(probe.backend, { pfHook: probe.hook });
+  leases = await selectFirewall(probe.backend, { pfHook: probe.hook, async run(cmd, args, options) {
+    const result = await nativeCommand(cmd, args, options);
+    // Native tools may decline membership queries normally. Record their diagnostic on this disposable host.
+    if (result.status !== 0 && result.stderr) console.error(result.stderr.slice(0, 1600));
+    return result;
+  } });
   await leases.sync(selected);
   assert.deepEqual(await probe.ports(tcp), ["tcp", "udp"]);
   await services[0]();

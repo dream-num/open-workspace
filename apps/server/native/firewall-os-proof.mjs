@@ -57,7 +57,7 @@ export async function nativeFirewallProbe(lans, run) {
     const siblingRules = await pfctl("-a", sibling, "-sr");
     assert.ok(siblingRules);
     return { backend: "pf", hook: "system", lan, async ports(expected) {
-      const names = (await pfctl("-a", "com.apple", "-s", "Anchors")).split("\n").map(n => n.trim().split("/").at(-1)).filter(n => n.startsWith("open-workspace-lease-"));
+      const names = (await pfctl("-a", "com.apple", "-s", "Anchors")).split("\n").map(n => n.trim().split("/").at(-1)).filter(n => n.startsWith("ows-lan-"));
       const protocols = [];
       for (const n of names) {
         const anchor = "com.apple/" + n;
@@ -87,6 +87,11 @@ export async function nativeFirewallProbe(lans, run) {
   const profile = "$p=Get-NetConnectionProfile -InterfaceIndex (Get-NetIPAddress -AddressFamily IPv4 -IPAddress $env:OWS_PROOF_IP).InterfaceIndex; ";
   const category = await ps(profile + "$p.NetworkCategory.ToString()");
   if (category === "Public") await ps(profile + "$p | Set-NetConnectionProfile -NetworkCategory Private");
+  const activeProfile = category === "DomainAuthenticated" ? "Domain" : "Private";
+  const profileEnv = { OWS_PROOF_PROFILE: activeProfile };
+  const policy = await ps("(Get-NetFirewallProfile -PolicyStore PersistentStore -Name $env:OWS_PROOF_PROFILE).Enabled.ToString()", profileEnv);
+  const enable = await ps("(Get-NetFirewallProfile -PolicyStore ActiveStore -Name $env:OWS_PROOF_PROFILE).Enabled.ToString()", profileEnv) !== "True";
+  if (enable) await ps("Set-NetFirewallProfile -PolicyStore PersistentStore -Name $env:OWS_PROOF_PROFILE -Enabled True", profileEnv);
   const sentinel = "New-NetFirewallRule -Name $env:OWS_PROOF_MARKER -DisplayName $env:OWS_PROOF_MARKER -Direction Inbound -Action Block -Protocol TCP -LocalPort 28001 -RemoteAddress 192.0.2.1 -Enabled True | Out-Null";
   await ps(sentinel);
   return { backend: "windows", lan, async ports(expected) {
@@ -108,6 +113,9 @@ export async function nativeFirewallProbe(lans, run) {
     assert.equal(await ps("(Get-NetFirewallRule -Name $env:OWS_PROOF_MARKER -PolicyStore ActiveStore).Action.ToString()"), "Block");
   }, async close() {
     try { await ps("Remove-NetFirewallRule -Name $env:OWS_PROOF_MARKER"); }
-    finally { if (category === "Public") await ps(profile + "$p | Set-NetConnectionProfile -NetworkCategory Public"); }
+    finally {
+      try { if (enable) await ps("Set-NetFirewallProfile -PolicyStore PersistentStore -Name $env:OWS_PROOF_PROFILE -Enabled $env:OWS_PROOF_SETTING", { ...profileEnv, OWS_PROOF_SETTING: policy }); }
+      finally { if (category === "Public") await ps(profile + "$p | Set-NetConnectionProfile -NetworkCategory Public"); }
+    }
   } };
 }

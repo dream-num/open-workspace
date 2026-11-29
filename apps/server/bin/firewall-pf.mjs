@@ -6,7 +6,7 @@ const job = id => "org.open-workspace.firewall." + id;
 
 export function pfLeases({ run = nativeCommand, now = Date.now, unique, hook = "open-workspace" } = {}) {
   const parent = hook === "system" ? "com.apple" : "open-workspace";
-  const leaf = id => parent + "/open-workspace-lease-" + id;
+  const leaf = id => parent + "/ows-lan-" + id;
   async function add(id, endpoints, expires) {
     const info = await run(pfctl, ["-s", "info"]);
     if (info.status !== 0 || !/^Status: Enabled\b/m.test(info.stdout)) throw new Error("PF must already be active.");

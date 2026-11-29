@@ -158,10 +158,10 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
     execute: async () => ({ text: "Read the selected mail conversation.", isError: false }) };
   const read = { id: "selected", name: thread.name, input: {} };
   const part = (text: string) => JSON.stringify({ subject: "Pickup", messages: [{ from: "Ada", text }] });
-  for (const mode of ["complete", "revoked", "too few turns", "partial result", "invented excerpt", "invalid final index"]) {
+  for (const mode of ["complete", "revoked", "too few turns", "partial result", "invented excerpt", "unverified final quote"]) {
     const { models, asked } = scriptedModels([{ toolCalls: [read] }, { output: { context: "Origin on Monday.", latest: "Origin on Monday." } },
       { output: { context: "Moved to Friday.", latest: mode === "invented excerpt" ? "Unsaid." : "Moved to Friday." }, ...(mode === "partial result" && { finish: "length" }) },
-      { output: { context: 0, latest: mode === "invalid final index" ? 9 : 0 } }]);
+      { output: { context: "Origin on Monday.", latest: mode === "unverified final quote" ? "Missing." : "Moved to Friday." } }]);
     const { hooks, events } = recorder();
     const supplied: string[] = [];
     let transfers = 0;
@@ -179,7 +179,7 @@ test("authorized Mail parts are reduced once in order, within the real turn budg
     const result = await run.done;
     assert.equal(result.state, mode === "complete" ? "done" : "failed");
     assert.equal(result.answer, mode === "complete" ? "Origin on Monday. Moved to Friday." : "");
-    assert.equal(asked.length, mode === "complete" || mode === "invalid final index" ? 4 : mode === "partial result" || mode === "invented excerpt" ? 3 : mode === "revoked" ? 2 : 1);
+    assert.equal(asked.length, mode === "complete" || mode === "unverified final quote" ? 4 : mode === "partial result" || mode === "invented excerpt" ? 3 : mode === "revoked" ? 2 : 1);
     assert.doesNotMatch(JSON.stringify(events), /purchase evidence|schedule evidence|Unsaid/);
     if (mode !== "complete") assert.ok(!events.some(event => event.type === "text.delta"));
     if (mode === "complete") {
@@ -200,14 +200,20 @@ test("a substantive revision remains selectable when the final mail part only ac
     { context: "Acknowledged.", latest: "Acknowledged." }];
   const read = { id: "read", name: sheetRead.name, input: { id: "thread" } };
   const { models, asked } = scriptedModels([{ toolCalls: [read] },
-    ...excerpts.map(output => ({ output })), { output: { context: 0, latest: 1 } }]);
-  const parts = excerpts.map(note => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader", text: note.context + " " + note.latest }] }));
+    ...excerpts.map(output => ({ output })), { output: { context: "Cargo is blankets.", latest: "Pickup moved to Thursday." } }]);
+  const padding = "Repeated archive note.".repeat(2) + "\n";
+  const parts = excerpts.map((note, index) => JSON.stringify({ subject: "Pickup", messages: [{ from: "reader",
+    text: note.context + "\n" + (index === 0 ? padding.repeat(100) : "") + note.latest }] }));
   const run = piProvider(models).start({ system: "S", history: [], prompt: "Summarize", use: "copilot.chat", context, maxTurns: 5,
     sourceRead: { name: sheetRead.name, input: read.input, authorize: async () => {},
       summarizeMail: () => ({ parts, limit: 16_000 }) },
   }, [sheetRead], recorder().hooks);
   assert.equal((await run.done).answer, "Cargo is blankets. Pickup moved to Thursday.");
   assert.equal(asked.length, 5);
+  const first = JSON.parse(String(asked[1].messages.at(-1)!.content).split("\n").at(-1)!).messages[0];
+  assert.deepEqual(first.lines.map((row: { copies: number }) => row.copies), [1, 100, 1]);
+  const restored = first.lines.flatMap((row: { line: string; copies: number }) => Array(row.copies).fill(row.line)).join("\n");
+  assert.equal(restored, JSON.parse(parts[0]).messages[0].text);
   const reduction = asked.at(-1)!.messages.at(-1)!.content;
   assert.equal(typeof reduction, "string");
   const data = JSON.parse((reduction as string).split("\n").at(-1)!);

@@ -534,7 +534,8 @@ test("a move preserves unrecognized source data and a customized destination org
   try {
     source.exec("CREATE TABLE operator_extension (annotation TEXT); INSERT INTO operator_extension VALUES ('keep me')");
     await assert.rejects(moveToPostgres({ directory, url: "postgres://127.0.0.1:1/unopened" }), /unsupported table \(operator_extension\)/);
-    assert.deepEqual(source.prepare("SELECT annotation FROM operator_extension").get(), { annotation: "keep me" });
+    const row = source.prepare("SELECT annotation FROM operator_extension").get() as { annotation: string };
+    assert.equal(row.annotation, "keep me");
     source.exec("DELETE FROM operator_extension");
   } finally { source.close(); }
   const url = await targetDatabase();

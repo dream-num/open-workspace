@@ -55,7 +55,7 @@ On 2026-11-29 the production Drive list showed five synthetic file names in desk
 
 When the same tab reconnected, it requested the manifest a second time and loaded exactly one same-origin WOFF2 file. This used the Hebrew subset from the already installed Google Sans Variable 5.3.2; the browser locale selected Hebrew for that part of the test. No request went to another origin. The [GAT-32 Drive case](../../tests/text.spec.ts) ran against SQLite in 12.9 seconds and PostgreSQL in 14.2 seconds. It attaches Chrome's glyph report. The result applies to an already open Drive page on this OS and font installation. A fresh offline launch, other operating systems' font sets and language-specific typography require separate evidence.
 
-The nineteen-language inventory at `38109b9e` counts 5,286 registered application messages after the Office Help additions. English and Simplified Chinese cover all 5,286. Each of the other seventeen has 5,286 English fallbacks. Native editor coverage and the earlier 5,274-message baseline are recorded above.
+After the Office Help additions, `38109b9e` counted 5,286 registered application messages. After the first-day integration at `b24b62c1`, the official inventory passed with 5,300 source messages. English and Simplified Chinese cover all 5,300. Each of the other seventeen has 5,300 English fallbacks. Native editor coverage and the initial 5,274-message baseline are recorded above.
 
 ## Missing translated assets
 

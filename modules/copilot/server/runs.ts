@@ -148,7 +148,7 @@ interface Live {
   setup?: SetupSettings;
   identityVersion?: number;
   slideParagraphs?: string[][];
-  bounded?: ReturnType<typeof mailConversation> & Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument">>;
+  bounded?: ReturnType<typeof mailConversation> & Partial<Pick<ReturnType<typeof referencedDocuments>, "captureDocument"> & Pick<ReturnType<typeof selectedSlide>, "omitReadSummary">>;
   /** The business calendar its frame names, for reading what the person says while it works (G8). */
   calendar?: BusinessCalendarRules;
 }
@@ -810,7 +810,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const outcome = gate && !gate.allow ? gate.outcome : event.isError ? "failed" : "done";
           const reason = gate && !gate.allow ? gate.reason : event.isError ? clip(event.text, 300) : undefined;
           if (step) Object.assign(step, { outcome, endedAt: now(), ...(reason ? { reason } : {}) });
-          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !live.bounded?.captureDocument ? { summary: clip(event.text, 300) } : {}) });
+          emit(live, { type: "tool.ended", call: event.call, outcome, ...(reason ? { reason } : {}), ...(outcome === "done" && !live.bounded?.captureDocument && !live.bounded?.omitReadSummary ? { summary: clip(event.text, 300) } : {}) });
           void save(live);
         }
       },

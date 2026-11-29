@@ -50,6 +50,7 @@ export interface RecorderOptions {
   capacity: { sessions: number; tracks: number };
   log?(line: string): void;
   now?(): number;
+  prepareSpeechWindows?: typeof prepareSpeechWindows;
 }
 
 interface Run { startNumber: number; startedMs: number; ended?: "stopped" | "cut" }
@@ -66,6 +67,8 @@ interface Session {
 export function createRecorder(options: RecorderOptions) {
   const now = options.now ?? Date.now;
   const objectOf = recorderObjects(options.ffprobe);
+  const shutdown = new AbortController();
+  const prepare = options.prepareSpeechWindows ?? prepareSpeechWindows;
   const bootId = randomUUID();
   const sessions = new Map<string, Session>();
   const operations = new Map<string, { method: string; answer: unknown }>();
@@ -222,8 +225,8 @@ export function createRecorder(options: RecorderOptions) {
         }
       }
       const continuous = segments.length > 0 && segments.every((part, index) => part.state === "valid" && (index === 0 || part.startMs === segments[index - 1].endMs));
-      const speechWindows = track.prepareSpeech && continuous && output
-        ? await prepareSpeechWindows(options.ffmpeg, session.folder, output, objectOf).catch(() => undefined) : undefined;
+      const speechWindows = !shutdown.signal.aborted && track.prepareSpeech && track.interrupted === 0 && track.runs.length === 1 && continuous && output
+        ? await prepare(options.ffmpeg, session.folder, output, objectOf, shutdown.signal).catch(() => undefined) : undefined;
       tracks.push({ trackId: track.trackId, kind: track.kind, ...(speechWindows?.entries.length && { speechWindows }), ...(track.codec ? { codec: { mimeType: String(track.codec.mimeType), clockRate: Number(track.codec.clockRate),
         ...(typeof track.codec.channels === "number" ? { channels: track.codec.channels } : {}) } } : {}),
         ...(track.firstPacketMs !== undefined ? { firstPacketMs: track.firstPacketMs } : {}), segments, ...(output ? { output } : {}), ...(muxError ? { muxError } : {}) });
@@ -343,6 +346,7 @@ export function createRecorder(options: RecorderOptions) {
     bootId,
     isMethod: (method: string): method is RecorderRpcMethod => (recorderRpcMethods as readonly string[]).includes(method),
     async handle<Method extends RecorderRpcMethod>(method: Method, request: unknown): Promise<RecorderRpc[Method]["response"]> {
+      if (shutdown.signal.aborted) throw new RecorderRefusal("unavailable", "The recorder is shutting down.");
       if (!request || typeof request !== "object" || Array.isArray(request)) throw invalid("The request is an object.");
       return handlers[method](request as Record<string, unknown>);
     },
@@ -354,7 +358,13 @@ export function createRecorder(options: RecorderOptions) {
         track.speechWindows?.entries.some(window => window.object.name === name));
       return named && !name.includes("/") ? join(session.folder, name) : undefined;
     },
-    async close() { for (const session of sessions.values()) await stopAll(session); },
+    async close() {
+      shutdown.abort();
+      for (const session of sessions.values()) {
+        await stopAll(session);
+        await session.final?.catch(() => undefined);
+      }
+    },
   };
 }
 export type Recorder = ReturnType<typeof createRecorder>;

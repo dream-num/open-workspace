@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -264,9 +264,12 @@ for (const engine of ["sqlite", "postgres"] as const) if (!bilingual) test(engin
       assert.deepEqual(await pcm(entry.object.name, at - entry.startMs), originalSamples);
     }
   }
-  const fullSamples = (await run(ffmpeg, ["-v", "error", "-i", join(scratch, original.name), "-map", "0:a:0", "-f", "null", "-", "-progress", "pipe:1"])).stdout;
-  const processed = [...fullSamples.matchAll(/^out_time_us=(\d+)$/gm)].at(-1);
-  assert.ok(processed && Math.abs(Math.round(Number(processed[1]) / 1000) - prepared.durationMs) <= 1, "the final window ends at the original decoded sample count");
+  const decoder = spawn(ffmpeg, ["-v", "error", "-i", join(scratch, original.name), "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s24le", "pipe:1"], { stdio: ["ignore", "pipe", "ignore"] });
+  const closed = once(decoder, "close");
+  let sampleBytes = 0;
+  for await (const bytes of decoder.stdout) sampleBytes += bytes.length;
+  assert.equal((await closed)[0], 0);
+  assert.equal(Math.round(sampleBytes / (48 * 3)), prepared.durationMs, "the final window ends at the original decoded sample count");
   const source = await readFile(join(scratch, original.name));
   const { expected, received } = await fromQueue(t, engine, source, original.durationMs, await whisper(directory, ffmpeg, variant), parts, false, windows);
   const final = expected.filter(passage => /nightfall/i.test(passage.text));

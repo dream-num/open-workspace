@@ -96,6 +96,8 @@ A drill restores the latest backup into a separate environment, under another ad
 3. Start the server. Besides being held, a copy restored apart pauses every outside subscription (their owners would have to resume each one), and never writes the production journal, even with `WORKSPACE_JOURNAL` set.
 4. Check what you came to check: people and their files, shares, shared drives. Release the hold to let people of the drill sign in; outside subscriptions stay paused.
 
+   For an installation using the SQLite Office store, open a known sheet in the restored copy and check a saved value and its history. Reopen a comment and a draft worktree and download an existing attachment. A release test runs these commands against an encrypted set and compares native revisions, sheet blocks, comment generations, worktree membership and attachment bytes with the source at backup time. Later source edits stay in the original installation.
+
 ## 5. Why someone can or cannot open a file
 
 1. Open **Admin › Security › Why can or cannot** as one of the organization's administrators.

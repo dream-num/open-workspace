@@ -1,7 +1,30 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { firstDayInbox } from "./support/first-day-inbox";
 import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+
+const saveRoute = "**/workspace-api/capabilities/mail.draft.save";
+
+/** Holds the response after the provider has saved this exact text and allocated its actual draft ID. */
+async function holdSavedDraft(page: Page, text: string) {
+  const committed = Promise.withResolvers<string>();
+  const resume = Promise.withResolvers<void>();
+  const handler = async (route: Route) => {
+    if (route.request().postDataJSON().text !== text) return route.continue();
+    try {
+      const response = await route.fetch();
+      expect(response.status()).toBe(200);
+      committed.resolve((await response.json()).draft.id);
+      await resume.promise;
+      await route.fulfill({ response });
+    } catch (error) { committed.reject(error); throw error; }
+  };
+  await page.route(saveRoute, handler);
+  return { id: committed.promise, release: async () => {
+    resume.resolve();
+    await page.unroute(saveRoute, handler);
+  } };
+}
 
 test("a writer reviews proposed text for a new email and inserts it without sending", async ({ page }, info) => {
   test.setTimeout(120_000);
@@ -90,14 +113,67 @@ test("a writer reviews proposed text for a new email and inserts it without send
         expect(JSON.stringify(entry.messages.filter((message: { role: string }) => message.role !== "system"))).not.toContain(privateText);
       }
     }
+    const finalBody = proposal + "\n\nNew manual wording.";
+    const pendingClose = await holdSavedDraft(page, finalBody);
     await writing.getByRole("button", { name: "Insert into draft" }).click();
     await expect(body).toHaveValue(proposal + "\n\nNew manual wording.");
     await expect(dialog.getByRole("textbox", { name: "To", exact: true })).toHaveValue(bob);
     await expect(dialog.getByPlaceholder("Subject")).toHaveValue("Private subject XY-923");
-    await dialog.getByRole("button", { name: "Save & close" }).click();
-    await expect.poll(async () => (await folder("drafts")).filter(row => row.subject === "Private subject XY-923").length).toBe(1);
-    const saved = (await folder("drafts")).find(row => row.subject === "Private subject XY-923")!;
-    expect((await call("mail.draft.get", { mailbox: alice, draft: saved.id })).draft.text).toBe(proposal + "\n\nNew manual wording.");
+    let savedId: string;
+    try {
+      savedId = await pendingClose.id;
+      await dialog.getByRole("button", { name: "Save & close" }).click();
+      await expect(page.locator(".ml-composer")).toHaveAttribute("aria-busy", "true");
+    } finally { await pendingClose.release(); }
+    await expect(page.locator(".ml-composer")).toHaveCount(0);
+    expect((await folder("drafts")).filter(row => row.subject === "Private subject XY-923").map(row => row.id)).toEqual([savedId]);
+    expect((await call("mail.draft.get", { mailbox: alice, draft: savedId })).draft.text).toBe(finalBody);
+
+    await test.step("a refused save keeps the wording and the previous provider draft", async () => {
+      await compose.click();
+      await expect(body).toHaveValue(finalBody);
+      await body.fill("Keep this edit after a refused save.");
+      await page.route(saveRoute, route => route.fulfill({ status: 503, json: { code: "unavailable", message: "Draft store unavailable" } }));
+      try {
+        await dialog.getByRole("button", { name: "Save & close" }).click();
+        await expect(dialog.getByText("Draft not saved: Draft store unavailable", { exact: true })).toBeVisible();
+        await expect(body).toHaveValue("Keep this edit after a refused save.");
+        expect((await call("mail.draft.get", { mailbox: alice, draft: savedId })).draft.text).toBe(finalBody);
+      } finally { await page.unroute(saveRoute); }
+      await dialog.getByRole("button", { name: "Save & close" }).click();
+      await expect(page.locator(".ml-composer")).toHaveCount(0);
+      const drafts = (await folder("drafts")).filter(row => row.subject === "Private subject XY-923");
+      expect(drafts).toHaveLength(1);
+      expect((await call("mail.draft.get", { mailbox: alice, draft: drafts[0].id })).draft.text).toBe("Keep this edit after a refused save.");
+    });
+    await test.step("opening another draft joins the outgoing write; discard removes its actual saved copy", async () => {
+      const otherText = "A different provider draft.";
+      await call("mail.draft.save", { mailbox: alice, subject: "Second provider draft", text: otherText, to: [bob] });
+      await page.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: /Drafts/ }).click();
+      await compose.click();
+      const outgoing = "Keep this when the other draft opens.";
+      const opening = await holdSavedDraft(page, outgoing);
+      let outgoingId: string;
+      try {
+        await body.fill(outgoing);
+        outgoingId = await opening.id;
+        await page.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Second provider draft/ }).click();
+        await expect(page.locator(".ml-composer")).toHaveAttribute("aria-busy", "true");
+      } finally { await opening.release(); }
+      await expect(body).toHaveValue(otherText);
+      expect((await call("mail.draft.get", { mailbox: alice, draft: outgoingId })).draft.text).toBe(outgoing);
+
+      const discarded = "Discard this saved revision.";
+      const discarding = await holdSavedDraft(page, discarded);
+      try {
+        await body.fill(discarded);
+        await discarding.id;
+        await dialog.getByRole("button", { name: "Discard draft" }).click();
+        await expect(page.locator(".ml-composer")).toHaveAttribute("aria-busy", "true");
+      } finally { await discarding.release(); }
+      await expect(page.locator(".ml-composer")).toHaveCount(0);
+      expect((await folder("drafts")).map(row => row.id)).toEqual([outgoingId]);
+    });
     expect(await folder("sent")).toEqual(before);
   } finally {
     try { await model?.close(); } finally { try { await mail?.stop(); } finally { await site.stop(); } }

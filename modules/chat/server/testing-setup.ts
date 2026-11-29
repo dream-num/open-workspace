@@ -159,6 +159,10 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const ruleNotices: NotificationRequest[] = [];
   const deliveries = forwardRuleDeliveries(chat, forward, provider, () => options.targets, events, options.now, {
     async notify(_context, request) { ruleNotices.push(request); return { told: request.recipients }; },
+    async roles(_workspace, users) {
+      if (!insideTransaction()) throw new Error("A manager is checked inside the transaction that stops the rule.");
+      return new Map(users.flatMap(user => roles.has(user) ? [[user, roles.get(user)!] as const] : []));
+    },
   });
   const rules = chatForwardRules(chat, forward, events, options.now);
   registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls }));

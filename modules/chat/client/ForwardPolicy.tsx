@@ -18,7 +18,7 @@ async function read() {
   return { settings, targets };
 }
 
-export function ForwardPolicy({ conversations }: { conversations: { id: string; name: string; kind: string }[] }) {
+export function ForwardPolicy({ conversations }: { conversations: { id: string; name: string }[] }) {
   const t = useT();
   const [data, setData] = useState<Awaited<ReturnType<typeof read>>>();
   const [chosen, setChosen] = useState<string[]>([]);
@@ -57,8 +57,7 @@ export function ForwardPolicy({ conversations }: { conversations: { id: string; 
   const scope = data?.settings.find(item => item.key === forwardPolicySettings.scope);
   const guests = data?.settings.find(item => item.key === forwardPolicySettings.guests);
   const destinations = data?.settings.find(item => item.key === forwardPolicySettings.destinations);
-  const rooms = conversations.filter(room => room.kind === "space");
-  const selectedSource = source || rooms[0]?.id;
+  const selectedSource = source || conversations[0]?.id;
   return <section aria-label={t("chat.forward.policy")}>
     <h2>{t("chat.forward.policy")}</h2>
     {error && <p role="alert">{error}</p>}
@@ -72,7 +71,7 @@ export function ForwardPolicy({ conversations }: { conversations: { id: string; 
       <fieldset disabled={Boolean(destinations.effective.locked)}><legend>{t("chat.rules.perSource")}</legend>
         <label className="ch-check"><input type="checkbox" checked={routes.includes("*")} onChange={event => setRoutes(event.target.checked ? ["*"] : [])}/>{t("chat.rules.allTargets")}</label>
         {!routes.includes("*") && <><label>{t("chat.rules.source")}<select value={selectedSource ?? ""} onChange={event => setSource(event.target.value)}>
-          {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+          {conversations.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
         </select></label>{selectedSource && data.targets.map(target => {
           const key = forwardDestinationKey(selectedSource, target.id);
           return <label className="ch-check" key={target.id}><input type="checkbox" checked={routes.includes(key)} onChange={event => setRoutes(event.target.checked ? [...routes, key] : routes.filter(route => route !== key))}/>{targetName(target.display)}</label>;

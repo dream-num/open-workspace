@@ -53,7 +53,7 @@ function RuleRows({ rows, manager, admin, reload }: { rows: ForwardRuleView[]; m
   return <>{rows.length > 0 && <ul className="ch-members">{rows.map(entry => <li key={entry.rule.id}>
     <div><strong>{t("chat.rules.direction", { source: entry.sourceName, target: entry.destinations.map(dest => dest.name).join(", ") })}</strong>
       <p>{t(`chat.rules.state.${entry.rule.state}`)}{entry.rule.stopped && ` · ${t(`chat.rules.why.${entry.rule.stopped.why}`)}`}</p>
-      {entry.destinations.map(dest => <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members?.join(", ") || t("chat.rules.unknown") })}</p>)}
+      {entry.destinations.map(dest => <p key={dest.recipient.id}>{t("chat.rules.destinationMembers", { name: dest.name, people: dest.members ? dest.members.join(", ") || t("chat.rules.noMembers") : t("chat.rules.unknown") })}</p>)}
       {(manager || admin) && <div className="ch-dialog-actions">
         {entry.rule.state === "active" && <button type="button" className="text-button" disabled={busy} onClick={() => void change(entry, "pause")}>{t("chat.rules.pause")}</button>}
         {manager && entry.rule.state !== "active" && <button type="button" className="text-button" disabled={busy} onClick={() => void change(entry, "resume")}>{t("chat.rules.resume")}</button>}
@@ -79,7 +79,7 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
     let active = true;
     void chatApi.members(room.id).then(members => { if (active) setPeople(members.map(member => member.name)); }, error => { if (active) setProblem(errorText(error)); });
     return () => { active = false; };
-  }, [open, room.id]);
+  }, [open, room.id, room.memberCount]);
   async function enable() {
     const person = selection?.person;
     if (running.current || !selection || !person?.id || person.kind === "me") return;
@@ -90,16 +90,17 @@ export function ConversationRules({ room, open, onOpen, onClose }: { room: Conve
   }
   const destinations = rows.filter(row => row.rule.state === "active").flatMap(row => row.destinations.map(dest => dest.name));
   const stopped = manager && rows.some(row => row.rule.state === "stopped");
-  return <>{destinations.length > 0 && <button type="button" className="text-button" onClick={onOpen}>{t("chat.rules.header", { targets: [...new Set(destinations)].join(", ") })}</button>}
-    {stopped && <button type="button" className="text-button" onClick={onOpen}>{t("chat.rules.stoppedNotice")}</button>}
-    {open && <Dialog title={t("chat.rules.title")} onClose={onClose}>
+  const summary = t("chat.rules.header", { targets: [...new Set(destinations)].join(", ") });
+  return <>{destinations.length > 0 && <button type="button" className="ch-rule-status" title={summary} onClick={onOpen}>{summary}</button>}
+    {stopped && <button type="button" className="ch-rule-status" onClick={onOpen}>{t("chat.rules.stoppedNotice")}</button>}
+    {open && <Dialog title={t("chat.rules.title")} className="ch-forward-rules" onClose={onClose}>
       <p>{t("chat.rules.sourceMembers", { source: room.name, people: people?.join(", ") || t("chat.rules.unknown") })}</p>
       <RuleRows rows={rows} manager={manager} reload={reload}/>
-      {manager && <><RecipientPicker label={t("chat.rules.target")} purpose="rule" from={room.id} disabled={busy} chosen={selection ? [selection.person] : []}
+      {manager && <><RecipientPicker label={t("chat.rules.target")} placeholder={t("chat.rules.target")} purpose="rule" from={room.id} disabled={busy} chosen={selection ? [selection.person] : []}
         onPick={person => choose({ person, operation: messageId() })} onRemove={() => choose(undefined)}/>
         <button type="button" className="text-button" disabled={!selection || busy} onClick={() => void enable()}>{t("chat.rules.enable")}</button></>}
       {(problem || error) && <p role="alert" className="ch-error">{problem || error}</p>}
-      <div className="ch-dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.close")}</button></div>
+      <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.close")}</button></div>
     </Dialog>}
   </>;
 }

@@ -9,6 +9,7 @@ import type { ConfigValue } from "@open-workspace/core/configuration";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { memoryMail } from "./memory.ts";
 import { stalwartProvider } from "./providers/stalwart.ts";
+import { readMailEvents } from "./providers/jmap-events.ts";
 import { createMail } from "./service.ts";
 import { mailSettingsOf } from "./settings.ts";
 
@@ -201,7 +202,19 @@ test("folders and labels count their mail, labels are made, put on, taken off an
   assert.ok(!JSON.stringify(published.filter((event) => event.type !== "mail.message.sent")).includes("Three"));
 });
 
-test("JMAP watches its selected account, ignores unrelated events and polls after disconnection", async t => {
+test("JMAP preserves multibyte account names across chunks and accepts CR, LF and CRLF", async () => {
+  const account = "inbox-\u{1f4e7}";
+  const source = "event: state\rdata: " + JSON.stringify({ "@type": "StateChange", changed: { [account]: { Email: "2" } } }) + "\r\n\n";
+  const stream = new ReadableStream<Uint8Array>({ start(controller) {
+    for (const byte of Buffer.from(source)) controller.enqueue(Uint8Array.of(byte));
+    controller.close();
+  } });
+  let state = 0;
+  await readMailEvents(stream, account, () => state++, () => {});
+  assert.equal(state, 1);
+});
+
+for (const failure of ["disconnection", "an oversized unterminated line", "oversized unknown fields"]) test(`JMAP filters account state events and polls after ${failure}`, async t => {
   const url = await launch(t);
   let events: ReadableStreamDefaultController<Uint8Array> | undefined, bob = "", offline = false;
   let queries = 0;
@@ -235,10 +248,19 @@ test("JMAP watches its selected account, ignores unrelated events and polls afte
   await new Promise(resolve => setTimeout(resolve, 270));
   assert.equal(queries, before);
   assert.equal(arrived().length, 0);
-  emit("event: sta"); emit("te\r"); emit("\ndata: " + state({ [bob]: { Email: "2" } }) + "\r\n\r\n");
+  emit("event: sta"); emit("te\r");
+  const message = Buffer.from("\ndata: " + state({ ["other-\u{1f4e7}"]: { Email: "1" }, [bob]: { Email: "2" } }) + "\r\n\r\n");
+  const split = message.indexOf(Buffer.from("\u{1f4e7}")) + 1;
+  events!.enqueue(message.subarray(0, split));
+  events!.enqueue(message.subarray(split));
   await t.waitFor(() => assert.equal(arrived().length, 1));
   offline = true;
-  events!.close();
+  if (failure === "disconnection") events!.close();
+  else {
+    // Keep the connection open. Neither the last line nor the event ends before the reader must give up.
+    const chunk = failure === "an oversized unterminated line" ? "x".repeat(65_536) : "ignored: a value\n".repeat(4096);
+    for (let i = 0; i < 17; i++) emit(chunk);
+  }
   await mail.send(owner, { mailbox: ALICE, to: [BOB], subject: "Poll", text: "Second arrival" });
   await t.waitFor(() => assert.equal(arrived().length, 2));
 });

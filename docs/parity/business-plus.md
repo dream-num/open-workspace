@@ -295,7 +295,7 @@ This baseline compares the fully installed Open Workspace with [Google’s Busin
 
 | Google feature | Source | OWS part | Capabilities | Browser scenario | State | Evidence or remaining work |
 | --- | --- | --- | --- | --- | --- | --- |
-| File assistant panel | [Google](https://support.google.com/drive/answer/14356148) | Drive / Copilot | copilot.run.start, office.doc.read | drive-selected-document.spec.ts :: Drive summarizes one selected document without opening, changing or reading its neighbor | partial | From the file list, a reader can summarize one selected Doc or Smart Doc. The shortcut reads only that document with current access. Additional file formats, folders and multi-file answers remain open. |
+| File assistant panel | [Google](https://support.google.com/drive/answer/14356148) | Drive / Copilot | copilot.run.start, office.doc.read | drive-selected-document.spec.ts :: Drive summarizes one native document and answers questions about the documents selected together | partial | From the file list, a reader can summarize one Doc or Smart Doc or ask about 2 to 20 selected native documents together. Both actions check current permissions. Folders and additional file formats remain open. |
 | Ask questions about a PDF | [Google](https://support.google.com/drive/answer/15141241) | Drive / Copilot | — | — | missing | No matching app-specific acceptance evidence identified. |
 
 ### AI features — Gemini app

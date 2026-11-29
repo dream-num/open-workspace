@@ -477,12 +477,12 @@ jobs:
           mkdir "$dir"
           tag="open-workspace:$(git rev-parse --short=12 HEAD)"
           docker tag open-workspace "$tag"
-          docker image inspect "$tag" --format '{{.Id}}' > "$dir/IMAGE_ID"
           echo "$tag" > "$dir/TAG"
           git rev-parse HEAD > "$dir/SOURCE"
           docker image save "$tag" | gzip -1 > "$dir/open-workspace-linux-amd64.tar.gz"
           cd "$dir"
-          sha256sum open-workspace-linux-amd64.tar.gz IMAGE_ID SOURCE TAG > SHA256SUMS
+          tar -xOzf open-workspace-linux-amd64.tar.gz manifest.json | jq -er '.[0].Config' > IMAGE_CONFIG
+          sha256sum open-workspace-linux-amd64.tar.gz IMAGE_CONFIG SOURCE TAG > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && inputs.private_image && github.event.repository.private
         with:
@@ -511,7 +511,9 @@ jobs:
           tag=$(cat TAG)
           if docker image inspect "$tag" > /dev/null 2>&1; then exit 1; fi
           docker image load --input open-workspace-linux-amd64.tar.gz
-          test "$(docker image inspect "$tag" --format '{{.Id}}')" = "$(cat IMAGE_ID)"
+          # Loading may assign a different manifest index ID. Re-export the runtime image and compare its configuration digest.
+          docker image save "$tag" | tar -xO manifest.json | jq -er '.[0].Config' > loaded-config
+          diff IMAGE_CONFIG loaded-config
           docker volume create offline-workspace
           start() {
             docker run -d --pull=never --network=none --init --name offline-workspace --volume offline-workspace:/data "$tag"

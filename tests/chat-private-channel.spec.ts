@@ -66,14 +66,20 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await rules.screenshot({ path: screenshot });
     await info.attach("Paired private channel", { path: screenshot, contentType: "image/png" });
     await rules.getByRole("button", { name: "Close" }).click();
-    const time = Date.now(), at = String(Math.floor(time / 1000));
-    const body = JSON.stringify({ type: "event_callback", team_id: "TBR9TEAM", event_id: "EvBR9", is_ext_shared_channel: false, event: {
-      type: "message", channel_type: "group", channel: "GBR9BOARD", ts: (time / 1000).toFixed(6), user: "UBR9VISITOR", text: "The private shipment arrives on Friday." } });
-    const signature = "v0=" + createHmac("sha256", secret).update("v0:" + at + ":" + body).digest("hex");
-    const response = await page.request.post(origin + new URL(made.requestUrl).pathname, { data: body,
-      headers: { "content-type": "application/json", "x-slack-request-timestamp": at, "x-slack-signature": signature } });
-    expect(response.status()).toBe(200);
-    const post = page.locator(".ch-message").filter({ hasText: "The private shipment arrives on Friday." });
+    const parent = (Date.now() / 1000).toFixed(6);
+    async function deliver(event: string, ts: string, text: string, thread?: string) {
+      const at = String(Math.floor(Date.now() / 1000));
+      const body = JSON.stringify({ type: "event_callback", team_id: "TBR9TEAM", event_id: event, is_ext_shared_channel: false, event: {
+        type: "message", channel_type: "group", channel: "GBR9BOARD", ts, user: "UBR9VISITOR", text, ...(thread && { thread_ts: thread }) } });
+      const signature = "v0=" + createHmac("sha256", secret).update("v0:" + at + ":" + body).digest("hex");
+      const response = await page.request.post(origin + new URL(made.requestUrl).pathname, { data: body,
+        headers: { "content-type": "application/json", "x-slack-request-timestamp": at, "x-slack-signature": signature } });
+      expect(response.status()).toBe(200);
+    }
+    const child = (Date.now() / 1000 + 0.001).toFixed(6);
+    await deliver("EvBR9Reply", child, "Please use the east entrance.", parent);
+    await deliver("EvBR9", parent, "The private shipment arrives on Friday.");
+    const post = page.getByRole("log", { name: "Messages", exact: true }).getByRole("article").filter({ hasText: "The private shipment arrives on Friday." });
     await expect(post.getByText("Alex Stone (Slack)", { exact: true })).toBeVisible();
     await expect(post.getByRole("link", { name: /Alex Stone/ })).toHaveCount(0);
     const author = post.getByText("Alex Stone (Slack)", { exact: true });
@@ -85,6 +91,16 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     const messageImage = info.outputPath("original-slack-author.png");
     await post.screenshot({ path: messageImage });
     await info.attach("Original Slack author", { path: messageImage, contentType: "image/png" });
+    await post.getByRole("link", { name: /1 reply/ }).click();
+    const thread = page.getByRole("complementary", { name: "Thread" });
+    await expect(thread.getByText("Please use the east entrance.", { exact: true })).toBeVisible();
+    const draft = thread.getByRole("textbox", { name: "Reply in thread", exact: true });
+    await draft.fill("We will meet you there.");
+    await draft.press("Enter");
+    await expect(thread.getByText("We will meet you there.", { exact: true })).toBeVisible();
+    await info.attach("Paired private thread", { body: await thread.screenshot(), contentType: "image/png" });
+    await thread.getByRole("link", { name: "Close thread" }).click();
+    await expect(post.getByRole("link", { name: /2 replies/ })).toBeVisible();
     await post.hover();
     await post.getByRole("button", { name: "More options" }).click();
     await post.getByRole("button", { name: "Forward", exact: true }).click();

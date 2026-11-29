@@ -114,6 +114,8 @@ export interface PlatformCredentialRequest {
 export type PlatformBearer = { bearer: string; expiresIn: number } | PlatformFailure;
 
 export interface PlatformPrivateMessage {
+  /** The original provider message at the root of this reply. */
+  thread?: string;
   installation: string;
   conversation: string;
   message: string;

@@ -35,6 +35,7 @@ import { platformReplyGrants } from "./chat-platform-deliveries.ts";
 import { platformGrantServices, registerPlatformGrants } from "./chat-platform-grants.ts";
 import { platformAgentRunServices, registerPlatformAgentRuns } from "./chat-platform-agent-runs.ts";
 import { platformScheduleServices, registeredPlatformScheduleEvents, registerPlatformSchedules } from "./chat-platform-schedules.ts";
+import { recordPrivatePair } from "./chat-private-pairs.ts";
 import { chatPlatformReceiver, serveChatPlatformEvents } from "./chat-platform-receiver.ts";
 import { keptChatConnections } from "./chat-platform-connections.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -225,7 +226,13 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           const post = stored?.privateMessage;
           if (!post || row.updatedAt !== post.installationRevision || row.installation !== post.message.installation) return;
           const inbox = reach.inbox();
-          if (inbox) await inbox.receive(event.workspace, { installation, conversation: post.message.conversation }, post, post.message);
+          if (!inbox) return;
+          const { conversation, message: outside, thread } = post.message;
+          const root = thread ? await repository.pairByOutside(installation, conversation, post.rule, thread) : undefined;
+          const native = await inbox.receive(event.workspace, { installation, conversation }, post, post.message, root);
+          if (native) await recordPrivatePair(repository, events, { workspace: event.workspace, actor: SYSTEM_ACTOR, channel: "automation",
+            scopes: [], requestId: event.requestid, correlationId: event.correlationid, causationId: event.id },
+            { installation, conversation, rule: post.rule, outside, native }, !thread);
         } });
         serveChatPlatformEvents(context, chat, sendPrivate, chat.configuration, services.find(LOCALIZATION), reach);
         // Platforms that deliver over a connection the receiver opens are received by the workers (BRG-061).

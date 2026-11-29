@@ -82,7 +82,14 @@ export interface PlatformLinkAddress {
   expiresAt: number;
 }
 
+export interface PlatformMessagePair { installation: string; conversation: string; rule: string; outside: string; native: string }
+export const privateParentKey = (rule: string, conversation: string, outside: string) => JSON.stringify([rule, conversation, outside]);
+
 export interface ChatPlatformRepository {
+  pairByOutside(installation: string, conversation: string, rule: string, outside: string): Promise<string | undefined>;
+  pairByNative(installation: string, conversation: string, rule: string, native: string): Promise<string | undefined>;
+  addPair(pair: PlatformMessagePair): Promise<boolean>;
+  privateReplies(installation: string, parent: string, after: string): Promise<string[]>;
   /** Creates or relinks a revoked speaker. An active link cannot be replaced. */
   createLink(organization: string, speaker: PlatformSpeaker, account: string, now: number): Promise<boolean>;
   links(organization: string, account?: string): Promise<PlatformLink[]>;

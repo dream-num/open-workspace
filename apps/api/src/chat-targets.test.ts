@@ -61,13 +61,16 @@ function platforms() {
   const removed = new Set<string>();
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   const slackTexts: string[] = [];
+  const slackPosts: { channel: string; thread_ts?: string; text: string; ts: string }[] = [];
   const uploads: Buffer[] = [];
   const sharedFiles: { files: { id: string; title: string }[]; initial_comment: string }[] = [];
+  let slackLimit = false;
   let onSlot: (() => Promise<void>) | undefined;
   let onUpload: (() => Promise<void>) | undefined;
   let inChannel = true, scoped = true;
   let onRoster: (() => Promise<void>) | undefined;
   let sharedRoster = false, boardAuthor = true;
+  let onChannelInfo: (() => Promise<void>) | undefined;
   let onAuthor: (() => void) | undefined;
   let externalGroup: boolean | undefined = false;
   const rosterQueries: string[] = [];
@@ -126,6 +129,7 @@ function platforms() {
       if (method === "auth.test") return answer(200, { ok: true, user_id: "U0BOT", bot_id: "B0BOT" });
       if (!scoped && method.startsWith("conversations.")) return answer(200, { ok: false, error: "missing_scope", needed: "channels:read" });
       if (method === "conversations.info") {
+        if (onChannelInfo && address.searchParams.get("channel") === "G0BOARD01") await onChannelInfo();
         const channel = channels.find(item => item.id === address.searchParams.get("channel"));
         return answer(200, channel ? { ok: true, channel: { ...channel, is_im: false, is_mpim: false, is_private: channel.id === "G0BOARD01",
           is_archived: false, is_member: inChannel, is_shared: sharedRoster, is_ext_shared: channel.is_ext_shared || sharedRoster } } : { ok: false, error: "channel_not_found" });
@@ -144,8 +148,13 @@ function platforms() {
       }
       if (method === "conversations.list") return answer(200, { ok: true, channels });
       if (method === "chat.postMessage") {
-        if (inChannel) slackTexts.push(JSON.parse(body).text);
-        return answer(200, inChannel ? { ok: true, ts: "1800000000.000100" } : { ok: false, error: "not_in_channel" });
+        if (slackLimit) { slackLimit = false; return { status: 429, body: JSON.stringify({ ok: false, error: "ratelimited" }), retryAfterMs: 1000 }; }
+        if (!inChannel) return answer(200, { ok: false, error: "not_in_channel" });
+        const payload = JSON.parse(body);
+        const ts = Math.floor(Date.now() / 1000) + "." + String((Date.now() % 1000) * 1000 + slackPosts.length % 1000).padStart(6, "0");
+        slackTexts.push(payload.text);
+        slackPosts.push({ ...payload, ts });
+        return answer(200, { ok: true, ts });
       }
       return answer(404);
     }
@@ -164,7 +173,13 @@ function platforms() {
     }
     return answer(200, { code: 0 });
   };
-  return { transport, removed, posts, slackTexts, uploads, sharedFiles, rosterQueries,
+  return { transport, removed, posts, slackTexts, slackPosts, uploads, sharedFiles, rosterQueries,
+    duringSecondChannelRead(effect: () => Promise<void>) {
+      let count = 0;
+      onChannelInfo = async () => { if (++count === 2) { onChannelInfo = undefined; await effect(); } };
+      return () => count;
+    },
+    limitNextPost() { slackLimit = true; },
     removeBoardAuthorBeforeMatrixPost() {
       let reads = 0;
       onAuthor = () => {
@@ -211,6 +226,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const same = await call(ops.create.id, { platform: "slack", connection: "app", installation: id, conversationId: "C0SUPPORT" });
     const different = await call(ops.create.id, { platform: "teams", connection: "webhook", address: webhookAddresses.teams, conversation: "Blank" });
     const room = await call("chat.conversation.create", { kind: "space", name: "Private board", people: ["native-reader"] });
+    const earlierNative = await call("chat.message.send", { conversation: room.id, text: "Native topic predating the pairing" }, reader);
     const pair = { conversation: room.id, recipient: { kind: "target", id: source.id }, operation: "pair-the-board-channel", receivePrivateText: true };
     assert.equal((await ws.capability("chat.forwardrule.create", pair, owner)).status, 403);
     await call(installations.update.id, { id, privateChannelMessages: true });
@@ -218,10 +234,13 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ws.capability("chat.forwardrule.create", { ...pair, recipient: { kind: "target", id: same.id } }, owner)).status, 403);
     const rule = await call("chat.forwardrule.create", pair);
     assert.equal(rule.receivePrivateText, true);
+    await call("chat.message.send", { conversation: room.id, thread: earlierNative.id, text: "An unrelated old thread" }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.length, 0, "a reply to an unpaired historical root stays inside the workspace");
     const words = "The blue cedar shipment leaves Friday.";
-    const incoming = async (delivery: string, ts: string, text = words, secret = testSecret) => {
+    const incoming = async (delivery: string, ts: string, text = words, secret = testSecret, thread?: string) => {
       const body = JSON.stringify({ type: "event_callback", event_id: delivery, team_id: "T0UNIVER", is_ext_shared_channel: false,
-        event: { type: "message", channel_type: "group", channel: "G0BOARD01", user: "UOUTSIDE", ts, text } });
+        event: { type: "message", channel_type: "group", channel: "G0BOARD01", user: "UOUTSIDE", ts, text, ...(thread && { thread_ts: thread }) } });
       const sig = signed(body, String(Math.floor(Date.now() / 1000)), secret);
       return (await ws.call("POST", new URL(made.requestUrl).pathname, body, { "content-type": "application/json", ...sig.headers as Headers })).status;
     };
@@ -285,6 +304,54 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const resent = await mcp("chat.message.forward", { ...olderInput, preview: olderPreview.preview, operation: "forward-older-copy" }, other);
     const recovered = await call("chat.message.get", { conversation: next.id, message: resent.deliveries[0].message });
     assert.deepEqual(recovered.forwarded, copied.forwarded);
+    // A signed reply may be delivered before its root. It never becomes a main-timeline post.
+    const pastRoot = stamp();
+    const childTs = Math.floor(Date.now() / 1000 + 1) + ".000010";
+    const child = () => incoming("early-child", childTs, "Early private reply", testSecret, pastRoot);
+    assert.equal(await child(), 200);
+    await flush();
+    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "Early private reply"));
+    await incoming("later-root", pastRoot, "Parent for the early reply");
+    await flush();
+    const root = (await history()).messages.find((item: { text: string }) => item.text === "Parent for the early reply");
+    assert.ok(root);
+    const replies = async (parent: string) => (await mcp("chat.message.list", { conversation: room.id, thread: parent })).messages as { text: string; id: string }[];
+    assert.deepEqual((await replies(root.id)).map(item => item.text), ["Early private reply"]);
+    await child();
+    await incoming("early-redelivery", childTs, "Early private reply", testSecret, pastRoot);
+    await flush();
+    assert.equal((await replies(root.id)).length, 1);
+    assert.equal(stand.slackPosts.length, 1, "neither incoming post echoed to Slack");
+    await call("chat.message.send", { conversation: room.id, thread: root.id, text: "Native reply to Slack root" }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.at(-1)?.channel, "G0BOARD01");
+    assert.equal(stand.slackPosts.at(-1)?.thread_ts, pastRoot);
+    const nativeRoot = await call("chat.message.send", { conversation: room.id, text: "Parent from native Chat" }, reader);
+    await flush();
+    const posted = stand.slackPosts.at(-1)!;
+    assert.ok(posted.text.includes("Parent from native Chat"));
+    assert.equal(posted.thread_ts, undefined);
+    const replyTs = Math.floor(Date.now() / 1000 + 1) + ".000020";
+    await incoming("reply-to-accepted-native-root", replyTs, "Slack reply to native root", testSecret, posted.ts);
+    await flush();
+    assert.deepEqual((await replies(nativeRoot.id)).map(item => item.text), ["Slack reply to native root"]);
+    assert.equal(stand.slackPosts.length, 3);
+    assert.ok(!(await history()).messages.some((item: { text: string }) => ["Early private reply", "Slack reply to native root"].includes(item.text)));
+    const pause = await call("chat.forwardrule.pause", { rule: rule.rule.id, expectedVersion: rule.version });
+    await incoming("during-pause", stamp(), "Private reply during pause", testSecret, pastRoot);
+    await flush();
+    const resumed = await call("chat.forwardrule.resume", { rule: rule.rule.id, expectedVersion: pause.version });
+    assert.equal(resumed.rule.state, "active");
+    stand.limitNextPost();
+    for (const word of ["First after resume", "Second after resume"])
+      await call("chat.message.send", { conversation: room.id, thread: root.id, text: word }, reader);
+    await flush();
+    assert.equal(stand.slackPosts.length, 3, "the later reply cannot overtake the rate-limited one");
+    const deadline = Date.now() + 10_000;
+    while (stand.slackPosts.length < 5 && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 100)); await flush(); }
+    assert.deepEqual(stand.slackPosts.slice(3).map(item => [item.thread_ts, item.text.split("\n").at(-1)]),
+      [[pastRoot, "First after resume"], [pastRoot, "Second after resume"]]);
+    assert.ok(!(await replies(root.id)).some(item => item.text === "Private reply during pause"));
     assert.equal(await incoming("shared-before-release", stamp(), "Private after rescope"), 200);
     stand.setSharedRoster(true);
     await flush();
@@ -293,16 +360,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const earlier = stamp();
     assert.equal(await incoming("profile-withdrawn", earlier, "Withdrawn"), 200);
     await call(installations.update.id, { id, privateChannelMessages: false });
-    const renewed = await call(installations.update.id, { id, privateChannelMessages: true });
-    assert.equal(await incoming("install-consent-boundary", (renewed.updatedAt / 1000).toFixed(6), "Ambiguous profile consent"), 200);
+    await call(installations.update.id, { id, privateChannelMessages: true });
+    const since = (await ws.database.chatPlatforms.installation("default", id))?.privateChannelSince;
+    assert.ok(since, "the installation recorded the new consent time");
+    assert.equal(await incoming("install-consent-boundary", (since / 1000).toFixed(6), "Ambiguous profile consent"), 200);
     assert.equal(await incoming("late-before-consent", earlier, "Authored under old consent"), 200);
     await flush();
     assert.ok(!(await history()).messages.some((item: { text: string }) => ["Withdrawn", "Authored under old consent", "Ambiguous profile consent"].includes(item.text)));
-    assert.equal(await incoming("member-removed", stamp(), "No longer in the private channel"), 200);
+    assert.equal(await incoming("member-removed", stamp(), "No longer in the private channel", testSecret, pastRoot), 200);
     const authorReads = stand.removeBoardAuthorBeforeMatrixPost();
     await flush();
     assert.equal(authorReads(), 2, "withdraw during the final Matrix-facing authorization");
-    assert.ok(!(await history()).messages.some((item: { text: string }) => item.text === "No longer in the private channel"));
+    assert.ok(!(await replies(root.id)).some(item => item.text === "No longer in the private channel"));
+    const beforeRemoval = stand.slackPosts.length;
+    await call("chat.message.send", { conversation: room.id, thread: nativeRoot.id, text: "Blocked if the root disappears" }, reader);
+    const reads = stand.duringSecondChannelRead(async () => { await call("chat.message.remove", { conversation: room.id, message: nativeRoot.id }, reader); });
+    await flush();
+    assert.equal(reads(), 2, "remove the native root during Slack authorization immediately before the post");
+    assert.equal(stand.slackPosts.length, beforeRemoval, "no bytes leave for the removed native thread");
     const logs = await ws.database.work.outbox.list({ workspace: "default", type: chatPlatformEvents.privateMessage.type, limit: 100 });
     assert.ok(logs.length >= 2);
     for (const logged of logs) assert.deepEqual(Object.keys(logged.data as object).sort(), ["delivery", "installation"]);

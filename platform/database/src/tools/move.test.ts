@@ -154,6 +154,10 @@ async function seeded() {
   await config.putSecret(tokenId, "sealed-token-fixture", 1, now);
   await platforms.create({ ...disabled, reason: undefined, revokedAt: undefined, verifiedAt: now, id: "active", installation: "team", state: "active", botUserId: "bot",
     credentials: { signingSecret: { ref: "secret:" + signingId }, botToken: { ref: "secret:" + tokenId } } });
+  await platforms.addPair({ installation: "active", conversation: "paired-channel", rule: "rule", outside: "100.000001", native: "native-root" });
+  await platforms.claim({ installationId: "active", deliveryId: "early-reply", receivedAt: now, outcome: "private_message", state: "handed",
+    privateMessage: { rule: "rule", version: 1, installationRevision: now, message: { installation: "team", conversation: "paired-channel",
+      message: "101.000001", thread: "100.000001", speaker, text: "A reply", sentAt: now } } });
   // Chat targets (BR2): a webhook whose address and signing secret are references into the secrets, and a channel the
   // active installation reaches.
   const addressId = "00000000-0000-4000-8000-000000000004", signingSecretId = "00000000-0000-4000-8000-000000000005";
@@ -350,7 +354,7 @@ function expectedTables() {
     { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
-    { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_deliveries", rows: 1 },
+    { table: "chat_platform_installations", rows: 2 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
     { table: "chat_platform_links", rows: 1 }, { table: "chat_platform_link_addresses", rows: 1 }, { table: "chat_platform_connections", rows: 1 },
     { table: "chat_platform_signatures", rows: 1 }, { table: "chat_platform_link_grants", rows: 1 },
     { table: "chat_platform_schedules", rows: 1 }, { table: "chat_targets", rows: 2 },
@@ -408,6 +412,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal(await platforms.takeLinkAddress("default", address.speaker, hash, now), false);
   assert.deepEqual(await platforms.installations("default"), await sqliteChatPlatforms(source).installations("default"));
   assert.deepEqual(await platforms.connection("active"), await sqliteChatPlatforms(source).connection("active"));
+  assert.equal(await platforms.pairByNative("active", "paired-channel", "rule", "native-root"), "100.000001");
+  assert.equal(await platforms.pairByOutside("active", "paired-channel", "other-rule", "100.000001"), undefined);
+  assert.deepEqual(await platforms.privateReplies("active", JSON.stringify(["rule", "paired-channel", "100.000001"]), ""), ["early-reply"]);
   const delivery = await sqliteChatPlatforms(source).delivery("active", "event");
   assert.ok(delivery);
   assert.deepEqual(await platforms.delivery("active", "event"), delivery);

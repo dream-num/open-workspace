@@ -98,6 +98,14 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
   async function plan(row: StoredForwardRule, actor: ExecutionContext, message: string) {
     return forward.plan(actor, { conversation: row.rule.source.conversation, message, recipients: [{ recipient: row.rule.recipients[0] }] }, false, "rule");
   }
+  async function allowsThreadParent(row: StoredForwardRule, message: StoredMessage) {
+    if (!row.incoming || !message.thread) return true;
+    const parent = await repo.message(row.workspace, message.thread);
+    if (!parent || parent.conversation !== message.conversation || parent.removedAt || parent.thread || parent.notice) return false;
+    if (parent.app?.requester && parent.sender.startsWith("rule:") && parent.sender !== "rule:" + row.rule.id) return false;
+    if (parent.sentAt > row.activeSince) return true;
+    return Boolean(await targets()?.pairedParent?.(row.workspace, row.incoming, row.rule.id, parent.id));
+  }
   async function resolve(context: ExecutionContext, target: string, review: ChatForwardReview) {
     const row = await verified(context, target, review);
     if (!row) return;
@@ -107,7 +115,16 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
     const entry = checked.destinations[0];
     if (entry.shown.refusal || entry.place.target?.id !== target || checked.preview !== review.fingerprint) return;
     if (!await verified(context, target, review)) return;
-    return { text: entry.shown.text };
+    if (!row.incoming) return { text: entry.shown.text };
+    const message = await repo.message(row.workspace, review.message);
+    if (!message || message.conversation !== review.conversation || message.removedAt || !row.routingVersion) return;
+    const address = await targets()?.privateChannel?.(allowed.actor, target, row.routingVersion, async () => {
+      if (!await verified(context, target, review) || !(await admission(row)).actor)
+        throw new WorkspaceError("forbidden", "The paired channel no longer permits delivery.");
+    });
+    if (address?.installation !== row.incoming.installation || address.conversation !== row.incoming.conversation ||
+        !await allowsThreadParent(row, message)) return;
+    return { text: entry.shown.text, pair: { ...row.incoming, ...(message.thread && { root: message.thread }) } };
   }
   async function finished(context: ExecutionContext, target: string, review: ChatForwardReview, result: { sent: true } | { sent: false; why: string }) {
     const row = await verified(context, target, review);
@@ -218,6 +235,7 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (message.notice || message.removedAt || message.id.startsWith("rule-flow-") || message.sentAt < row.activeSince || message.app?.requester && message.sender.startsWith("rule:")) {
         await progress(row, message.position); return;
       }
+      if (!await allowsThreadParent(row, message)) { await progress(row, message.position); return; }
       if (row.flow && row.flowAfter !== undefined && message.position > row.flowAfter) {
         if (!await creator(row)) { await stop(row, "policy"); return; }
         await offerToFlow(row, message);

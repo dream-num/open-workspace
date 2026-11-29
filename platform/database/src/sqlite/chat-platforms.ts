@@ -1,6 +1,6 @@
 import { addressRow, linkRow, linkStatements, speakerKey, type AddressRow, type LinkRow } from "../chat-platform-links.ts";
 import type { ChatPlatformRepository } from "@open-workspace/identity-server/chat-platform-repository";
-import { connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
+import { messagePairStatements, connectionRow, deliveryRow, deliveryValues, holdConnectionStatement, holdConnectionValues, installationRow, installationValues, setConnectionStatement, setConnectionValues, signatureStatements,
   updateValues, type ConnectionRow, type DeliveryRow, type InstallationRow } from "../chat-platforms.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -11,7 +11,10 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
   const create = database.prepare("INSERT INTO chat_platform_installations (id, workspace_id, platform, installation, bot_user_id, credentials, state, created_by, created_at, updated_at, app_name, verified_at, reason, revoked_at, tenant, private_channel_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (platform, installation) DO NOTHING");
   const update = database.prepare("UPDATE chat_platform_installations SET installation = ?, bot_user_id = ?, credentials = ?, state = ?, updated_at = ?, verified_at = ?, reason = ?, revoked_at = ?, tenant = ?, private_channel_since = ? WHERE workspace_id = ? AND id = ?");
   const remove = database.prepare("DELETE FROM chat_platform_installations WHERE workspace_id = ? AND id = ?");
-  const claim = database.prepare("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state, private_message) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, delivery_id) DO NOTHING");
+  const pairs = messagePairStatements(() => "?");
+  const readOutside = database.prepare(pairs.outside), readNative = database.prepare(pairs.native);
+  const addPair = database.prepare(pairs.add), replies = database.prepare(pairs.replies);
+  const claim = database.prepare("INSERT INTO chat_platform_deliveries (installation_id, delivery_id, received_at, outcome, mention, state, private_message, private_parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, delivery_id) DO NOTHING");
   const delivery = database.prepare("SELECT * FROM chat_platform_deliveries WHERE installation_id = ? AND delivery_id = ?");
   const signatures = signatureStatements(() => "?");
   const takeSignature = database.prepare(signatures.take);
@@ -74,6 +77,10 @@ export function sqliteChatPlatforms(database: SqliteDatabase): ChatPlatformRepos
       return took ? connectionRow(connection.get(id) as ConnectionRow) : undefined;
     },
     setConnection: row => setConnection.run(...setConnectionValues(row)).changes === 1,
+    pairByOutside: (id, channel, rule, outside) => (readOutside.get(id, channel, rule, outside) as { native_message: string } | undefined)?.native_message,
+    pairByNative: (id, channel, rule, native) => (readNative.get(id, channel, rule, native) as { outside_message: string } | undefined)?.outside_message,
+    addPair: pair => addPair.run(pair.installation, pair.conversation, pair.rule, pair.outside, pair.native).changes === 1,
+    privateReplies: (id, parent, after) => (replies.all(id, parent, after) as { delivery_id: string }[]).map(row => row.delivery_id),
     claim: row => claim.run(...deliveryValues(row)).changes === 1,
     takeSignature: (installation, hash, at) => takeSignature.run(installation, hash, at).changes === 1,
     delivery(installation, id) {

@@ -42,6 +42,21 @@ function harness(tracks: Partial<CallTracks> | undefined, settings: Record<strin
   return { recordings, repository, recorder, exits, asked };
 }
 
+test("an accepted automatic request is no longer advertised when the recorder never opens", async t => {
+  for (const stopped of [false, true]) {
+    const { recordings, repository, recorder } = harness({}, { "recording.transcription": "ready" }, {
+      schedule: async () => ({ organizer: ada.actor.id, invitees: [] }),
+    });
+    recordings.automatic.onStart(async () => {});
+    if (!stopped) t.mock.method(recorder, "call", async () => { throw new RecorderError("not_found", "This session is unavailable."); });
+    await recordings.start(ada, { call: "c1" });
+    await recordings.idle();
+    if (stopped) await recordings.stop(ada, "c1");
+    const [row] = await repository.ofCalls(ada.workspace, ["c1"], 1);
+    assert.deepEqual([row.state, row.transcription], ["failed", undefined]);
+  }
+});
+
 test("a call whose media is end-to-end encrypted is not recorded by a server, and says so (RAT-18, RTC-035)", async () => {
   const { recordings, repository, asked } = harness({ encryption: "end-to-end" });
   await assert.rejects(recordings.start(ada, { call: "c1" }), (error: unknown) => error instanceof WorkspaceError && error.code === "unsupported" && /end-to-end encrypted/.test(error.message));

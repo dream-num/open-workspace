@@ -42,6 +42,8 @@ jobs:
       parity_only: ${{ steps.decide.outputs.parity_only }}
       native_mail: ${{ steps.decide.outputs.native_mail }}
       booking_mail: ${{ steps.decide.outputs.booking_mail }}
+      mail_recovery: ${{ steps.decide.outputs.mail_recovery }}
+      native_recording: ${{ steps.decide.outputs.native_recording }}
       # Only repository branches can use machines with a persistent dependency store.
       local_unit: ${{ (vars.OW_CI_LOCAL == 'true' || inputs.local) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
     steps:
@@ -75,15 +77,17 @@ jobs:
             fi
           fi
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; echo "booking_mail=true" >> "$GITHUB_OUTPUT"; exit 0
+            echo "code=true" >> "$GITHUB_OUTPUT"; echo "image=true" >> "$GITHUB_OUTPUT"; echo "native_mail=true" >> "$GITHUB_OUTPUT"; echo "booking_mail=true" >> "$GITHUB_OUTPUT"; echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; echo "native_recording=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed=$(git diff --name-only "$BASE" "$GITHUB_SHA")
           code=false; image=false
           echo "$changed" | grep -Ev '(\.md$|^docs/|^\.github/ISSUE_TEMPLATE/|^\.github/pull_request_template\.md$|^\.github/labels\.yml$)' | grep -q . && code=true
           echo "$changed" | grep -Eq '^(compose(\.chat)?\.yaml|Dockerfile|\.dockerignore|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/)' && image=true
           if [ "$code" = false ] && echo "$changed" | grep -Fxq docs/parity/business-plus.md; then echo "parity_only=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|shared|signature|vacation)\.ts$|tests/support/(deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
-          if grep -Eq '^(modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/outbound/|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/workspace-mail-stalwart\.test\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(services/mail-import/|modules/mail/|apps/server/(bin/mail\.mjs|mail\.test\.ts)$|apps/api/src/testing-mail-(import|inbox|shared|signature|vacation|writing)\.ts$|tests/support/(connected-imap-native|deferred-mail|mail-vacation-native)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(modules/calendar/(contracts/booking|server/(index|booking-[^/]+|public-booking|visitor-booking))\.ts$|modules/meet/server/(index|service)\.ts$|modules/notifications/server/outbound/|modules/mail/server/providers/stalwart\.ts$|apps/(api/src/(workspace-mail-stalwart\.test|testing-mail-inbox)\.ts|server/bin/mail\.mjs)$|platform/(server-core/src/outbound-mail|database/src/(sqlite|postgres|schema)/calendar)\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "booking_mail=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(apps/server/bin/mail\.mjs|apps/cli/src/operations\.ts|platform/(server-core/src/operations/(backup|restore)|database/src/operations)\.ts|tests/support/mail-recovery-native\.ts|\.github/(scripts/postgres-recovery-client\.sh|workflows/ci\.yml))$' <<< "$changed"; then echo "mail_recovery=true" >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(services/(media|recorder)/|modules/(meet|rtc|recording|transcription)/|platform/(core|server-core)/src/(call|record|transcrib|media-service)|apps/server/build-service\.mjs$|tests/meeting-organizer-transcript\.spec\.ts$|\.github/workflows/ci\.yml$)' <<< "$changed"; then echo "native_recording=true" >> "$GITHUB_OUTPUT"; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
@@ -234,7 +238,7 @@ jobs:
 
       - name: Prepare native mail archives
         id: mail_archives
-        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && (needs.changes.outputs.native_mail == 'true' || needs.changes.outputs.booking_mail == 'true') }}
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && matrix.shard == 1 && (needs.changes.outputs.native_mail == 'true' || needs.changes.outputs.booking_mail == 'true' || needs.changes.outputs.mail_recovery == 'true') }}
         env:
           NEED_VANDELAY: ${{ needs.changes.outputs.native_mail }}
         run: |
@@ -269,6 +273,23 @@ jobs:
         run: |
           pnpm --dir services/mail-import install --ignore-workspace --frozen-lockfile --prefer-offline
           node --test --test-concurrency=1 apps/server/mail.test.ts services/mail-import/*.test.ts tests/support/mail-vacation-native.ts
+
+      - name: Restore encrypted managed Mail on SQLite and PostgreSQL
+        if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.mail_recovery == 'true' }}
+        shell: bash
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+          WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
+          WORKSPACE_TEST_STALWART_ARCHIVE: ${{ steps.mail_archives.outputs.stalwart }}
+        run: |
+          clients=$(mktemp -d "$RUNNER_TEMP/mail-recovery-clients.XXXXXX")
+          printf '%s\n' "$POSTGRES" > "$clients/service"
+          for tool in pg_dump pg_restore psql; do install -m 0755 .github/scripts/postgres-recovery-client.sh "$clients/$tool"; done
+          export PATH="$clients:$PATH"
+          pg_dump --version
+          node --test --test-reporter=tap --test-concurrency=1 tests/support/mail-recovery-native.ts | tee "$RUNNER_TEMP/mail-recovery.tap"
+          grep -Fx '# pass 6' "$RUNNER_TEMP/mail-recovery.tap"
+          grep -Fx '# skipped 0' "$RUNNER_TEMP/mail-recovery.tap"
 
       - name: Deliver a guest booking to its real Stalwart recipient
         if: ${{ !cancelled() && steps.mail_archives.outcome == 'success' && needs.changes.outputs.booking_mail == 'true' }}
@@ -336,7 +357,7 @@ jobs:
   # Each runner has its own workspace servers and databases. SQLite runs on every code change; PostgreSQL
   # runs at night and by hand.
   e2e-shard:
-    needs: e2e-build
+    needs: [changes, e2e-build]
     runs-on: ${{ matrix.shard == 4 && fromJSON('["self-hosted", "macOS", "ARM64", "ow-mac"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -401,6 +422,7 @@ jobs:
           # Keep the single worker’s TCP/UDP listener below the Linux ephemeral client-port range.
           WORKSPACE_RTC_PORTS: "24110"
           WORKSPACE_TEST_EXPECT_MEDIA: ready
+          NATIVE_RECORDING: ${{ needs.changes.outputs.native_recording }}
         run: |
           # The service and the workspace share a secret, and the workspace signs join grants with a key: both made here.
           export WORKSPACE_RTC_MEDIA_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_GRANT_KEY="$(openssl rand -hex 32)"
@@ -414,7 +436,26 @@ jobs:
             sleep 1
           done
           curl -fsS "$WORKSPACE_RTC_MEDIA_URL/health/ready"
-          pnpm test:e2e tests/meet-media.spec.ts tests/meet-noise.spec.ts
+          specs=(tests/meet-media.spec.ts tests/meet-noise.spec.ts)
+          if [ "$NATIVE_RECORDING" = true ]; then
+            if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends ffmpeg
+            fi
+            node apps/server/build-service.mjs recorder
+            export WORKSPACE_RECORDING_SECRET="$(openssl rand -hex 32)" WORKSPACE_TEST_EXPECT_RECORDER=ready
+            export WORKSPACE_RECORDING_URL=http://127.0.0.1:3040 WORKSPACE_RECORDING_DIRECTORY="$RUNNER_TEMP/meeting-recordings"
+            PORT=3040 node services/recorder/dist/recorder.mjs &
+            recorder_pid=$!
+            trap 'kill "$media_pid" "$recorder_pid" 2>/dev/null || true' EXIT
+            for attempt in $(seq 1 30); do
+              curl -fsS "$WORKSPACE_RECORDING_URL/health/ready" && break
+              sleep 1
+            done
+            curl -fsS "$WORKSPACE_RECORDING_URL/health/ready"
+            specs+=(tests/meeting-organizer-transcript.spec.ts)
+          fi
+          pnpm test:e2e "${specs[@]}"
       - if: matrix.storage == 's3'
         run: |
           .github/scripts/start-seaweedfs.sh

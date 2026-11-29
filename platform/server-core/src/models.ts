@@ -199,7 +199,7 @@ export interface TranscriptResult {
   text: string;
   language?: string;
   /** Provider anchors in seconds relative to the start of this audio object. */
-  segments?: { start: number; end: number; text: string }[];
+  segments?: { start: number; end: number; text: string; language?: string; speaker?: number }[];
   /** The seconds of audio heard, which is how speech is counted as usage. */
   seconds?: number;
 }
@@ -282,9 +282,10 @@ export interface ModelService {
   /**
    * Whether a call for the use would be made now for the caller, and if not why: turned off, no model chosen, not
    * supported yet. A capability built on a use answers it as its own availability, so that it is not offered when
-   * the use cannot serve it (AI-03).
+   * the use cannot serve it (AI-03). A durable-task admission can be made on a separate API process; the
+   * worker still checks the use and its current policy when it actually makes the call.
    */
-  available(use: string, context: ExecutionContext): Promise<Availability>;
+  available(use: string, context: ExecutionContext, execution?: "durable-task"): Promise<Availability>;
 }
 
 export const MODELS = token<ModelService>("workspace.models", "the models, called by use");

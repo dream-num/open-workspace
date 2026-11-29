@@ -11,6 +11,8 @@ import { revisionOf } from "./revisions.ts";
 import type { TranscriptRecord, TranscriptRepository } from "./repository.ts";
 
 export const speechUse = "transcription.speech";
+export const followKind = "transcription.recording.follow";
+export const followId = (workspace: string, recording: string) => `recording-follow:${encodeURIComponent(workspace)}:${recording}`;
 export const processKind = "transcription.transcript.process";
 const transcriptResource = (workspace: string, id: string) => ({ workspace, id, type: "transcription.transcript" });
 const recordingResource = (workspace: string, id: string) => ({ workspace, id, type: "recording.recording" });
@@ -26,8 +28,8 @@ export function anchoredSpeech(track: RecordedMicrophone, result: TranscriptResu
         Math.round(segment.end * 1000) > track.durationMs || Math.round(segment.start * 1000) >= Math.round(segment.end * 1000)) {
       throw new WorkspaceError("unsupported", "The speech model returned a timestamp outside the recorded track.");
     }
-    return { segmentId: track.track + ":" + index, sourceTrack: track.track, speaker: { endpointId: track.endpoint },
-      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language };
+    return { segmentId: track.track + ":" + index, sourceTrack: track.track, speaker: { endpointId: track.endpoint, ...(segment.speaker !== undefined && { label: String(segment.speaker) }) },
+      startMs: track.offsetMs + Math.round(segment.start * 1000), endMs: track.offsetMs + Math.round(segment.end * 1000), text: segment.text, language: segment.language ?? language };
   });
 }
 
@@ -76,7 +78,13 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
     return row ? { transcript: row.id } : {};
   }
   async function create(context: ExecutionContext, recording: string) {
+    const automatic = context.taskId === followId(context.workspace, recording);
+    if (automatic && context.taskId) {
+      const follow = await tasks.ownedTask(context.taskId, context, "write");
+      if (follow?.kind !== followKind || follow.state !== "running") throw new WorkspaceError("forbidden", "The request that started automatic transcription is no longer authorized.");
+    }
     const meeting = await source.describe(context, recording);
+    if (automatic && await source.automatic?.revision(context, recording) !== meeting.revision) throw changed();
     const owner = context.actor.id, workspace = context.workspace, id = randomUUID();
     const row: TranscriptRecord = { workspace, id, call: meeting.call, owner, task: id, recordingRef: recordingResource(workspace, recording),
       ...(meeting.clock && { clock: meeting.clock }), sourceRevision: meeting.revision, revision: 1, language: "und", state: "queued", segments: [], completedTracks: [] };
@@ -86,12 +94,12 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
         if (!found) throw changed();
         return { transcript: found.id };
       }
-      await tasks.enqueue(processKind, { transcript: id }, context, { id, priority: "batch" });
+      await tasks.enqueue(processKind, { transcript: id, ...(automatic && { automatic: true }) }, context, { id, priority: "batch" });
       await publish(context, row);
       return { transcript: id };
     });
   }
-  async function process(id: string, run: TaskRun) {
+  async function process(id: string, run: TaskRun, automatic = false) {
     const { context, signal, task } = run;
     let row = await repository.get(context.workspace, id);
     if (!row || task.kind !== processKind || row.task !== task.id || row.owner !== context.actor.id) throw unavailable();
@@ -102,6 +110,7 @@ export function meetingTranscripts(repository: TranscriptRepository, source: Rec
       signal.throwIfAborted();
       const owned = await tasks.ownedTask(task.id, context, "write");
       if (owned?.state !== "running" || owned.kind !== processKind) throw new WorkspaceError("forbidden", "The speech task no longer has access to this recording.");
+      if (automatic && await source.automatic?.revision(context, recordingRef.id) !== sourceRevision) throw changed();
       await source.authorize(serviceContext, recordingRef.id, sourceRevision);
     }
     const meeting = await source.describe(context, recordingRef.id);

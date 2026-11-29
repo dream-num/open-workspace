@@ -88,14 +88,29 @@ export async function sample(only?: number) {
   }));
 }
 
-/** Verify the actual path in the private multi-host profile. Never retain the receiver's local address in the report. */
-export async function mediaPaths() {
+const measuredPairs = new Map<number, string>();
+
+/** Keep candidate IDs and addresses inside each browser. Consent checks can temporarily report the selected pair as in progress. */
+export async function mediaPaths(expectedAddress: string, boundary?: "before" | "after") {
+  const deadline = performance.now() + 8_000;
   return Promise.all([...listeners].map(async ([person, { transport }]) => {
-    const stats = await transport.getStats();
-    const selected = [...stats.values()].find(row => row.type === "transport" && row.selectedCandidatePairId);
-    const pair = selected && stats.get(selected.selectedCandidatePairId);
-    const remote = pair && stats.get(pair.remoteCandidateId);
-    return { person, connected: pair?.state === "succeeded", address: remote?.address, protocol: remote?.protocol };
+    let initialPair = measuredPairs.get(person);
+    for (;;) {
+      const stats = await transport.getStats();
+      const selected = [...stats.values()].find(row => row.type === "transport" && row.selectedCandidatePairId);
+      const pair = selected && stats.get(selected.selectedCandidatePairId);
+      const remote = pair && stats.get(pair.remoteCandidateId);
+      if (boundary === "before" && !initialPair && pair) {
+        initialPair = pair.id;
+        measuredPairs.set(person, pair.id);
+      }
+      const path = { person, pairState: pair?.state ?? "unavailable", protocol: remote?.protocol ?? "unavailable",
+        matchesAddress: Boolean(remote && remote.address === expectedAddress), port: remote?.port,
+        samePair: Boolean(pair && initialPair === pair.id), connection: transport.connectionState };
+      if (!boundary || performance.now() >= deadline || (initialPair && pair && !path.samePair)
+        || (path.samePair && path.pairState === "succeeded" && path.connection === "connected")) return path;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
   }));
 }
 

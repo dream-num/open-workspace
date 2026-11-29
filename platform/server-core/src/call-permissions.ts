@@ -1,5 +1,5 @@
 import type { AdmissionState, ArtifactAction, CallAction, CallPolicy, JoinGrantClaims, MediaObjectBinding, ParticipantRole } from "@open-workspace/core/call";
-import type { MeetingSummary, MinutesDocumentRequest, Transcript } from "@open-workspace/core/call-artifacts";
+import type { MinutesDocumentRequest, Transcript } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { IdempotencyRepository } from "./idempotency.ts";
@@ -99,6 +99,14 @@ export interface RecordedMeeting {
   microphones: RecordedMicrophone[];
 }
 export interface RecordingSpeechSource {
+  /** Optional recording lifecycle for personal automatic transcription. Media always uses the ordinary source checks. */
+  automatic?: {
+    onStart(park: (context: ExecutionContext, recording: string) => Promise<void>): void;
+    /** A Drive installation publishes a second terminal revision after filing. */
+    waitsForFiling: boolean;
+    /** Returns only the revision currently eligible for this person's organization setting and meeting. */
+    revision(context: ExecutionContext, recording: string): Promise<number | undefined>;
+  };
   /** A person's current right to derive from the exact recording; no audio or private storage keys are returned. */
   describe(context: ExecutionContext, recording: string): Promise<RecordedMeeting>;
   /** Revalidates the worker's exact delegation and the revision before any model transfer. */
@@ -115,8 +123,8 @@ export interface MeetingTranscriptSource {
 export const MEETING_TRANSCRIPT_SOURCE = token<MeetingTranscriptSource>("transcription.source", "readable transcript with original recording timestamps");
 
 
-/** Resolves an exact exportable draft through current artifact and original-recording authorization. */
+/** Reads the literal Markdown export of an exact authorized draft for the Office editor. */
 export interface MeetingMinutesSource {
-  read(context: ExecutionContext, request: MinutesDocumentRequest): Promise<MeetingSummary>;
+  read(context: ExecutionContext, request: MinutesDocumentRequest): Promise<string>;
 }
 export const MEETING_MINUTES_SOURCE = token<MeetingMinutesSource>("minutes.source", "exact, authorized meeting minutes for a native document");

@@ -21,6 +21,13 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     models: async (on, connectionId) => (connectionId
       ? await on.query<ModelRow>("SELECT * FROM models_models WHERE connection_id = $1 ORDER BY model", [connectionId])
       : await on.query<ModelRow>("SELECT * FROM models_models ORDER BY connection_id, model")).rows.map(modelRow),
+    async rest(on, ref, until) {
+      await on.query("UPDATE models_models SET retry_at = GREATEST(retry_at, $3) WHERE connection_id = $1 AND model = $2", [ref.connection, ref.model, until]);
+    },
+    async resting(on, ref) {
+      const row = (await on.query<{ retry_at: string | null }>("SELECT retry_at FROM models_models WHERE connection_id = $1 AND model = $2", [ref.connection, ref.model])).rows[0];
+      return row?.retry_at == null ? undefined : Number(row.retry_at);
+    },
     async putModel(on, entry) {
       await on.query(`INSERT INTO models_models (connection_id, model, name, capabilities, corrected, context_length, price, enabled) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (connection_id, model) DO UPDATE SET name = excluded.name, capabilities = excluded.capabilities, corrected = excluded.corrected,

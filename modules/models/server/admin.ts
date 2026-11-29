@@ -187,8 +187,9 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     const connections = new Map((await repository.connections()).map((entry) => [entry.id, entry]));
     return (await repository.models(connection)).map((model) => {
       const owner = connections.get(model.connection);
-      const until = calls.resting(model.connection, model.model);
-      return { ...model, connectionName: owner?.name ?? model.connection, private: owner?.private ?? false, ...(until ? { restingUntil: until } : {}) };
+      const until = calls.resting(model);
+      const { restingUntil: _previous, ...catalog } = model;
+      return { ...catalog, connectionName: owner?.name ?? model.connection, private: owner?.private ?? false, ...(until ? { restingUntil: until } : {}) };
     });
   }
   async function modelOf(ref: ModelRef) {

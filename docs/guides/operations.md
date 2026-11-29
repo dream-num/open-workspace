@@ -46,6 +46,8 @@ A deployment without a journal can still be restored; it is told that revocation
    - `manifest.json`, written last: each part's size and SHA-256. A directory without it is a backup that did not finish.
 
    With `--key-file`, every part is encrypted with AES-256-GCM under a key derived from yours, and the manifest is sealed. Without it the set is not encrypted and holds no secret key: then keep the secret key apart, and give it to the restore.
+   A workspace with `open-workspace add mail --test` requires `--key-file`. The set seals the local mail credentials and the installed executable, and includes a consistent SQLite snapshot of the running mail server on either workspace database. Incoming mail, attachments and mailbox accounts live in this snapshot. To capture the workspace permissions and mail at the same cut, pause mail traffic and administrative changes during the backup. A keyless set that contains managed Mail is refused during restore. Take a new encrypted set from the running installation. An independently operated mail server needs its own provider backup.
+
 3. Check the set, here or wherever you copied it:
 
    ```sh
@@ -73,7 +75,7 @@ Restore into an empty data directory and, for PostgreSQL, an empty database, so 
    - An unencrypted set needs the secret key: `WORKSPACE_SECRET_KEY`, or `--secret-key-file <file>`.
 
    It prints its report: the backup it came from, the journal's entries newer than the backup that it applied again (each with what it did), those it passed over and why (what the backup does not hold, or what the restore takes away from everyone anyway), problems found in the journal, and how many sessions, sign-ins under way, apps' codes and tokens, embedded editors' sessions, browsers' approvals for protected files and credentials bound to browsers' keys it invalidated. It refuses a directory or database that is not empty, a key that does not open the set, and a set of the other database (restore it into its own kind, then use `pnpm db:move`).
-4. Start the server. It says in its log that it is held. While it is held:
+4. The managed Mail package supports Linux x86-64 and macOS arm64. Reuse its archived executable only on the same OS and architecture. The encrypted set authenticates the bytes captured on the source host. The upstream release checksum is verified when the launcher originally installs the package. The restored launcher opens its store under the new `WORKSPACE_DATA`. When rehearsing on the same host, stop the original before starting the copy because they use the same saved loopback port. Start the server. It says in its log that it is held. While it is held:
    - everyone's session is gone and only the deployment's administrators can sign in again;
    - no browser is approved for protected files any more: each asks again from the file, with its security key, and an approver approves it again, so that a browser revoked after the backup stays out;
    - nothing changes: every command but the release is refused with "held";
@@ -95,6 +97,8 @@ A drill restores the latest backup into a separate environment, under another ad
 
 3. Start the server. Besides being held, a copy restored apart pauses every outside subscription (their owners would have to resume each one), and never writes the production journal, even with `WORKSPACE_JOURNAL` set.
 4. Check what you came to check: people and their files, shares, shared drives. Release the hold to let people of the drill sign in; outside subscriptions stay paused.
+
+   For an installation using the SQLite Office store, open a known sheet in the restored copy and check a saved value and its history. Reopen a comment and a draft worktree and download an existing attachment. A release test runs these commands against an encrypted set and compares native revisions, sheet blocks, comment generations, worktree membership and attachment bytes with the source at backup time. Later source edits stay in the original installation.
 
 ## 5. Why someone can or cannot open a file
 

@@ -185,7 +185,7 @@ export type SlideAction = typeof slideActions[number];
 export const sheetActions = ["summarizeSheet", "explainSelection"] as const;
 export type SheetAction = typeof sheetActions[number];
 
-export const docActions = ["summarizePassage", "suggestRewrite"] as const;
+export const docActions = ["summarizePassage", "suggestRewrite", "summarizeDriveDocument"] as const;
 export type DocAction = typeof docActions[number];
 
 const surfaceActions = { slideAction: slideActions, docAction: docActions, chatAction: chatActions, mailAction: mailActions, sheetAction: sheetActions };
@@ -196,6 +196,17 @@ export function surfaceAction(key: string) {
     const action = actions.find(value => value === key);
     if (action) return { field, action };
   }
+}
+
+/** A single native document selected in Drive, after the server resolved its kind and the reader's access. */
+export function driveDocument(context?: ResolvedContext | null) {
+  if (context?.providerId !== "drive.document" || context.moduleId !== "drive" || context.surfaceId !== "drive:selection" ||
+      context.resources.length !== 1 || context.refused.length || context.contentRefs.length !== 1) return;
+  const [{ ref, kind }] = context.resources;
+  const [source] = context.contentRefs;
+  if ((kind === "doc" || kind === "smartdoc") && ref.type === "drive.file" && source.capability === "office.doc.read" &&
+      source.resource.workspace === ref.workspace && source.resource.type === ref.type && source.resource.id === ref.id &&
+      source.input.id === ref.id && Object.keys(source.input).length === 1) return ref;
 }
 
 export interface DocumentPassage {

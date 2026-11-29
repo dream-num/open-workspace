@@ -1,3 +1,4 @@
+import { personalMentionEvent } from "@open-workspace/automation-contracts/chat";
 import { randomUUID } from "node:crypto";
 import type { FlowDocument, FlowFinding } from "@open-workspace/automation-contracts";
 import {
@@ -209,7 +210,7 @@ export function startJudgments(options: JudgmentOptions) {
 
   const watching = async (event: EventEnvelope) => {
     // What the agent starter itself says, and the agents' own work, are not changes the agent watches.
-    if (event.type === judgmentEvents.judged.type || event.type.startsWith("copilot.")) return [];
+    if (personalMentionEvent(event.type) || event.type === judgmentEvents.judged.type || event.type.startsWith("copilot.")) return [];
     return (await repository.agentWatches(event.workspace)).filter((watch) => watch.filters.some((filter) => matchesFilter(filter, event)));
   };
   events.subscribe({

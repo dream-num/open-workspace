@@ -76,7 +76,7 @@ The contract is [`platform/core/src/recorder-service.ts`](../../platform/core/sr
 node --experimental-strip-types --test recorder.test.ts
 ```
 
-It sends three seconds of Opus over RTP with a second FFmpeg to the ports the recorder answered, and checks the segments, the joined file, its digest and the signed read. It is skipped where FFmpeg with libopus is not installed. No media service and no browser take part. The workspace's own tests of recording run against a stand-in, [`tests/support/recorder.ts`](../../tests/support/recorder.ts), which speaks the same protocol and writes no media.
+It sends three seconds of Opus over RTP, lets the sender go quiet, then stops the recording. Both one-second segments and the default ten-minute segment must preserve all three seconds in the signed file. Repeated start and stop requests share one capture, and its ports become available after FFmpeg finishes writing. The test requires FFmpeg with libopus. The workspace's API tests use [a recorder fixture](../../tests/support/recorder.ts).
 
 ## Not here yet
 

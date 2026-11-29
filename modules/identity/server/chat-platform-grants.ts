@@ -119,17 +119,25 @@ export async function revokePlatformLinkGrants(chat: ChatPlatformServices, as: E
 /** Called in the claim transaction. Only the executing capability consumes a single-use item. */
 export async function resolvePlatformMentionLink(chat: Pick<ChatPlatformServices, "apps" | "grants" | "identity">, store: ChatPlatformRepository, installation: StoredInstallation,
   mention: PlatformMention, now: number): Promise<(PlatformLinkGrant & { item: string }) | undefined> {
+  const link = await currentMentionLink(chat, installation, mention.speaker, now, true);
+  if (link) await store.useLink(installation.workspace, mention.speaker, now);
+  return link;
+}
+
+/** Reading a saved Flow source must not record a new use of the outside account. */
+export async function currentMentionLink(chat: Pick<ChatPlatformServices, "apps" | "grants" | "identity">, installation: StoredInstallation,
+  speaker: PlatformSpeaker, now: number, inClaim = false): Promise<(PlatformLinkGrant & { item: string }) | undefined> {
   const { delegation } = chat.identity;
-  if (installation.state !== "active" || !delegation) return;
+  if (!chat.grants || !chat.apps || installation.state !== "active" || !delegation) return;
   const { grants, apps } = stores(chat);
-  const link = await grants.linkedGrant(installation.workspace, mention.speaker, installation.id);
+  const link = await grants.linkedGrant(installation.workspace, speaker, installation.id);
   if (!link) return;
   const items = await apps.grantItems(link.grant);
   const item = items.find(item => item.id === link.item && holdsReply(item, installation.id, now));
   if (!item) return;
-  const principal = await grants.withTransactionReads(() => delegation(link.grant, { id: link.account, name: link.account }));
+  const resolve = () => delegation(link.grant, { id: link.account, name: link.account });
+  const principal = await (inClaim ? grants.withTransactionReads(resolve) : resolve());
   if (principal?.workspace?.id === installation.workspace && principal.via?.client === installation.id) {
-    await store.useLink(installation.workspace, mention.speaker, now);
     return { account: link.account, delegation: principal.via, item: item.id };
   }
 }

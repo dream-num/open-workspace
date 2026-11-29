@@ -226,7 +226,7 @@ export interface FlowPlan {
   name: string;
   starter:
     | { kind: "manual"; values?: { name: string; type?: "string" | "number" | "boolean"; description?: string; required?: boolean }[] }
-    | { kind: "event"; event: string; where?: Record<string, string | number | boolean> }
+    | { kind: "event"; event: string; onlyRunnerEvents?: boolean; where?: Record<string, string | number | boolean> }
     | { kind: "schedule"; cron: string; timeZone?: string };
   steps: FlowPlanStep[];
 }
@@ -255,7 +255,7 @@ export const flowPlanSchema = {
         },
         {
           type: "object", required: ["kind", "event"], additionalProperties: false,
-          properties: { kind: { const: "event" }, event: { ...text, description: "The type of an event of the list given." }, where: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] } } },
+          properties: { kind: { const: "event" }, onlyRunnerEvents: { type: "boolean" }, event: { ...text, description: "The type of an event of the list given." }, where: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] } } },
         },
         {
           type: "object", required: ["kind", "cron"], additionalProperties: false,

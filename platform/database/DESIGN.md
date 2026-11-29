@@ -50,6 +50,20 @@ In the workspace database, in both of its forms, every row with its workspace.
 - The steps of the schema run in one transaction under a lock of their own, so two servers starting on one database at once run them once.
 - A deployment's database is chosen once. Moving from SQLite to PostgreSQL is `tools/move.ts`: the workspace's tables, in one transaction, into an empty database, and the rows counted on both sides. Uploaded bytes stay in the data directory, which a server on PostgreSQL keeps using.
 
+### Native Office data during database conversion
+
+The five [SQLite adapters](src/sqlite/collaboration.ts) share `collaboration.sqlite`. They and their [PostgreSQL counterparts](src/postgres/collaboration.ts) are pinned at Univer 1.6.0 and expose application operations on individual records. Converting a populated store requires a consistent inventory across all five and a restore operation that preserves these identities and relationships.
+
+| Store | What the public SDK can read or write | What a cross-engine transfer still needs |
+| --- | --- | --- |
+| Units, mutations and sheet blocks | `getUnit`, revision-bounded snapshots, ranges of changesets and referenced blocks for a known unit. `createUnit` starts at revision 1. | Enumerate all unit identities including deletion markers, snapshots, blocks and original changeset metadata as one consistent set. |
+| History | `listRecords` pages history boundaries for a known unit through a chosen revision. `appendRecord` takes the expected previous boundary. | The complete unit inventory and original revision boundaries, creators and times alongside the same trunk. |
+| Comments | `listThreads` requires a unit and thread IDs. Create and edit operate on individual comments. | Enumerate every thread and preserve its original creation/update times and generation used for conditional deletion. Creating the same root on PostgreSQL assigned a different timestamp and generation in a private two-engine test. |
+| Worktrees | Look up an individual worktree, its units, seeds, draft changes and merge artifacts. | Enumerate every worktree, including an empty draft, and preserve its ready/merged revisions, removed units and per-unit merge results with the original trunk. |
+| Files | Page file metadata by source and open bytes by blob key. The database metadata and the local or S3 object store are separate. | Match every file ID, owner, source, metadata and original bytes against the same backup point. The public file service expires old HTTP transfers under its retention policy; an outstanding upload still belongs to its caller. |
+
+The same-engine migration helpers upgrade the SDK's own schema versions. The Exchange service exports document content. Neither supplies the missing whole-store inventory and restore. A future transfer must verify original revisions, deletion markers, comment generations, worktree state and file hashes after restore. Until the SDK supplies that path, the two conversion commands examine tables for the presence of data in a read-only SQLite snapshot. Only SQLite internals and the SDK schema-version bookkeeping are excluded. The existing same-engine backup restores the complete file with its object data.
+
 ## Settled
 
 By [decision 0010](../../docs/decisions/0010-postgresql-in-practice.md):

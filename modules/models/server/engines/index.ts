@@ -86,7 +86,7 @@ function passageEvidence(part: Record<string, unknown>, model: string): PassageE
   // The SDK validates the numeric-id Whisper verbose segment separately from diarized segments.
   const whisper: NonNullable<PassageEvidence["whisper"]> = {};
   if (typeof part.id === "number") {
-    if (typeof part.avg_logprob === "number" && Number.isFinite(part.avg_logprob)) whisper.avg_logprob = part.avg_logprob;
+    if (typeof part.avg_logprob === "number" && Number.isFinite(part.avg_logprob) && part.avg_logprob <= 0) whisper.avg_logprob = part.avg_logprob;
     if (typeof part.no_speech_prob === "number" && part.no_speech_prob >= 0 && part.no_speech_prob <= 1) whisper.no_speech_prob = part.no_speech_prob;
   }
   if (!marks.length && !Object.keys(whisper).length) return;

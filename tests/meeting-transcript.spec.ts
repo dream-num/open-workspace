@@ -150,6 +150,20 @@ test("a recording owner requests a private transcript and jumps to the recorded 
     await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.009);
     expect(await player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeLessThan(0.2);
     await test.info().attach("late-recording-segment", { body: await panel.screenshot(), contentType: "image/png" });
+
+    const marked = await finishedRecording(db, server.data, principal.user.id, principal.workspace.id);
+    const silentCue = { text: "", language: "en", duration: 0.12, segments: [
+      { type: "transcript.text.segment", id: "0", start: 0.02, end: 0.09, text: "", speaker: "unknown", marks: ["inaudible"] },
+    ] };
+    expect((await page.request.post(`http://127.0.0.1:${stub.port}/stub/script`, { data: { model: "whisper-1", responses: [{ transcript: silentCue }] } })).ok()).toBe(true);
+    await page.goto("about:blank");
+    await page.goto(server.origin + "/#/file/" + marked.id);
+    await panel.getByRole("button", { name: "Generate transcript" }).click();
+    await expect(panel.getByText("Inaudible passage", { exact: true })).toBeVisible();
+    await expect(panel.getByText("No speech was recognized.")).toHaveCount(0);
+    await expect(panel.getByText(/Estimated voice|Uncertain speaker attribution|Whisper probability/)).toHaveCount(0);
+    await panel.getByRole("button", { name: "0:01", exact: true }).click();
+    await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.currentTime)).toBeGreaterThanOrEqual(0.019);
   } finally { await db.close(); await stub.close(); await server.stop(); }
 });
 

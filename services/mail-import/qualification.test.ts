@@ -16,6 +16,7 @@ import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } fro
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
 import { createImportWorker } from "./server.ts";
 import { copyMailbox } from "./copy.ts";
+import { startImportProcess } from "./testing-import-process.ts";
 import { populateSearchHistory } from "./testing-search-history.ts";
 
 const execute = promisify(execFile);
@@ -23,6 +24,7 @@ const archivePath = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
 const dovecotFile = process.env.WORKSPACE_TEST_DOVECOT_FIXTURE;
 const measureRate = process.env.WORKSPACE_TEST_MAIL_IMPORT_RATE === "1";
+const restartWorker = process.env.WORKSPACE_TEST_MAIL_IMPORT_RESTART === "1";
 const measureSearch = process.env.WORKSPACE_TEST_MAIL_SEARCH_SCALE === "1";
 const domain = "openworkspace.test";
 const alice = `alice@${domain}`, bob = `bob@${domain}`;
@@ -51,11 +53,11 @@ function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = 
 }
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
-  skip: !dovecotFile && !measureRate && !measureSearch && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false,
+  skip: !dovecotFile && !measureRate && !measureSearch && !restartWorker && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false,
   timeout: measureSearch ? 30 * 60_000 : 120_000,
 }, async (t) => {
   if (measureRate) assert.ok(dovecotFile, "MAIL-095 requires the separate Dovecot fixture.");
-  if (dovecotFile || measureSearch) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
+  if (dovecotFile || measureSearch || restartWorker) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
     "Native migration qualification requires both archives and the test PostgreSQL URL.");
   const dovecot: { port: number; passwords: Record<string, string> } | undefined =
     dovecotFile ? JSON.parse(await readFile(dovecotFile, "utf8")) : undefined;
@@ -211,19 +213,23 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
           expected.push({ hash: hash(bytes), flags: read ? ["$answered", "$seen"] : ["$flagged"] });
         }
         await add("shared-message-id");
+        async function countTarget() {
+          const { found } = await jmap(to.address, [["Email/query", { accountId: to.account, calculateTotal: true, limit: 1 }, "found"]]);
+          assert.equal(typeof found.total, "number");
+          return found.total;
+        }
         const load = measureRate && "appendBatch" in from ? {
           async seed(prefix: string, count: number) {
             const messages = Array.from({ length: count }, (_, index) => message(prefix + index, from.address, to.address));
             await from.appendBatch(messages, false);
             expected.push(...messages.map(bytes => ({ hash: hash(bytes), flags: ["$flagged"] })));
           },
-          async count() {
-            const { found } = await jmap(to.address, [["Email/query", { accountId: to.account, calculateTotal: true, limit: 1 }, "found"]]);
-            assert.equal(typeof found.total, "number");
-            return found.total;
-          },
+          count: countTarget,
         } : undefined;
         people.push({ owner, source: from.address, target: to.address, password: from.password, port: from.port, load,
+          ...(restartWorker && { burst: { count: countTarget, async seed(n: number) {
+            for (let i = 0; i < n; i++) await add("restart-" + i);
+          } } }),
           addLater: () => add("late-" + owner),
           async verify(copied: number) {
             const originals = await from.snapshot(), received = await snapshot(to.address, to.account);
@@ -461,13 +467,19 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const sender = `archive-${engine}@${domain}`, shared = `support-${engine}@${domain}`;
         const privateBytes = message(marker, sender);
         const workerDirectory = join(directory, "native-worker-" + engine), token = randomUUID();
-        const worker = await createImportWorker({ directory: workerDirectory, token, binary });
-        worker.server.listen(0, "127.0.0.1");
-        await once(worker.server, "listening");
-        sub.after(() => worker.close());
-        const socket = worker.server.address();
-        assert.ok(socket && typeof socket === "object");
-        await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl: "http://127.0.0.1:" + socket.port, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
+        const native = restartWorker ? await startImportProcess({ directory: workerDirectory, token, binary, port: await unusedPort() }) : undefined;
+        async function embeddedWorker() {
+          const worker = await createImportWorker({ directory: workerDirectory, token, binary });
+          worker.server.listen(0, "127.0.0.1");
+          await once(worker.server, "listening");
+          sub.after(() => worker.close());
+          const socket = worker.server.address();
+          assert.ok(socket && typeof socket === "object");
+          return "http://127.0.0.1:" + socket.port;
+        }
+        if (native) sub.after(() => native.close());
+        const workerUrl = native?.url ?? await embeddedWorker();
+        await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl, restartWorker: native, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
           serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine), teamProvider: dovecot ? "Dovecot" : "Stalwart",
           ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && { webRoot: process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT, webPort: await unusedPort(),
             personalBrowser: async (options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }) =>

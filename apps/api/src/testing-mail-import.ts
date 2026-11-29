@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { mailPersonalImportPrivateSourceRoute, mailImportPrivateSourceRoute, type MailImportView } from "@open-workspace/core/mail-import";
@@ -21,6 +22,7 @@ function latch() {
 interface TeamMailbox {
   owner: string; source: string; target: string; password: string; port: number;
   addLater(): Promise<void>; verify(copied: number): Promise<void>;
+  burst?: { seed(count: number): Promise<void>; count(): Promise<number> };
   load?: { seed(prefix: string, count: number): Promise<void>; count(): Promise<number> };
 }
 
@@ -30,6 +32,7 @@ export async function qualifyMigration(t: TestContext, options: {
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
   search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>; measureSearch?: boolean;
     browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
+  restartWorker?: { crash(): Promise<void>; start(): Promise<void> };
   teamProvider: "Dovecot" | "Stalwart"; teamMailboxes(): Promise<TeamMailbox[]>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
@@ -502,6 +505,48 @@ export async function qualifyMigration(t: TestContext, options: {
       const resumed = await copy(second.id, batch * 2 + 2 - retained);
       await second.person.verify(batch * 2 + 2);
       revision = resumed.revision;
+    }
+    if (options.restartWorker) {
+      const worker = options.restartWorker, burst = second.person.burst;
+      assert.ok(burst, "The native restart qualification needs a real source and target");
+      const initial = await burst.count(), additional = 64;
+      await burst.seed(additional);
+      const launch = await tool("mail_import_run", { id: second.id, revision });
+      assert.ok(!launch.isError, launch.content[0]?.text);
+      const until = performance.now() + 20_000;
+      while (await burst.count() === initial) {
+        assert.ok(performance.now() < until, "The real target must receive a new message before the worker is killed");
+        await wait(10);
+      }
+      await worker.crash();
+      const partial = await burst.count();
+      assert.ok(partial > initial && partial < initial + additional, "The process must stop after a partial native delivery");
+      const enrollment = await database.mail.importRecord("default", second.id);
+      assert.ok(enrollment);
+      const jobDirectory = join(directory, enrollment.archive);
+      const abandoned = (await readdir(jobDirectory)).filter(name => name.startsWith(".mail-export-"));
+      assert.ok(abandoned.length, "The hard process exit must leave its in-use export snapshot behind");
+      await worker.start();
+      const restarted = await readdir(jobDirectory);
+      assert.ok(abandoned.every(name => !restarted.includes(name)), "Restart must discard the interrupted export snapshot");
+      assert.ok(restarted.includes("account.sqlite") && restarted.includes("receipts.sqlite"), "Keep the IMAP checkpoint and delivery receipts");
+      let recovered = await terminal(second.id);
+      if (recovered.state === "stopped") {
+        assert.equal(recovered.reason, "interrupted");
+        await ok("mail.import.run", { id: second.id, revision: recovered.revision });
+        recovered = await terminal(second.id);
+      }
+      assert.equal(recovered.state, "complete");
+      assert.deepEqual(recovered.failures, []);
+      assert.equal(recovered.folders.reduce((sum, folder) => sum + folder.source, 0), initial + additional);
+      for (const folder of recovered.folders) {
+        assert.equal(folder.copied + folder.skipped + folder.failed, folder.source);
+        assert.equal(folder.target, folder.source);
+      }
+      assert.equal(await burst.count(), initial + additional);
+      await second.person.verify(initial + additional);
+      t.diagnostic(engine + ": replaced the native worker process with " + (partial - initial) + "/" + additional + " new messages delivered");
+      revision = (await copy(second.id, 0)).revision;
     }
     await ok("mail.import.end", { id: second.id, revision });
     assert.equal((await terminal(second.id)).state, "ended");

@@ -393,7 +393,9 @@ jobs:
           name=meet-receiver-"$GITHUB_RUN_ID"-"$GITHUB_RUN_ATTEMPT"
           token="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           test "$(uname -m)" = x86_64
-          docker image inspect "$image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$image" >/dev/null
+          expected=sha256:35524db2ea7f14c0c4a6a5639fb8b6996144e873b1b9ac0ccbba3577c382a40d
+          if ! timeout 20 docker image inspect "$image" >/dev/null 2>&1; then image=$expected; fi
+          test "$(timeout 20 docker image inspect --format '{{.Id}}' "$image")" = "$expected"
           docker run --detach --rm --name "$name" --label "ows-meet-window=$token" --user 1000:1000 --read-only --cap-drop=ALL --security-opt=no-new-privileges --shm-size=2g --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=2g --pids-limit=2500 --memory=12g --network host -e HOME=/tmp/meet-home "$image" bash -ec '
             mkdir -m 700 /tmp/meet-home /tmp/meet-profile
             shopt -s nullglob

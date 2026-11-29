@@ -15,12 +15,32 @@ function microphones(recording: RecordingRecord): RecordedMicrophone[] {
   const microphones: RecordedMicrophone[] = [];
   for (const track of recording.tracks) {
     if (track.source !== "microphone" || track.kind !== "audio") continue;
-    const object = recording.objects.find(item => item.name === track.object && item.track === track.id);
+    if (!track.endpoint) continue;
+    const objects = new Map(recording.objects.filter(item => item.track === track.id).map(item => [item.name, item]));
+    if (track.segments.some(segment => segment.object)) {
+      const seen = new Set<number>();
+      let end = 0;
+      for (const segment of track.segments) {
+        if (!Number.isSafeInteger(segment.index) || segment.index < 0 || seen.has(segment.index)) throw new WorkspaceError("unsupported", "This microphone has ambiguous segment indices.");
+        seen.add(segment.index);
+        if (segment.state !== "valid" || !segment.object) continue;
+        const part = objects.get(segment.object);
+        if (!part || part.mediaType !== "audio/ogg" || part.size <= 0 || part.size > FILE_LIMIT ||
+            !Number.isSafeInteger(segment.startMs) || segment.startMs < end || !Number.isSafeInteger(segment.endMs) ||
+            segment.endMs <= segment.startMs || segment.endMs - segment.startMs !== part.durationMs) {
+          throw new WorkspaceError("unsupported", "A stored microphone segment has unusable timing or audio.");
+        }
+        end = segment.endMs;
+        microphones.push({ track: track.id, endpoint: track.endpoint, segment: segment.index, object: part.name, offsetMs: segment.startMs, durationMs: part.durationMs });
+      }
+      continue;
+    }
+    const object = track.object && objects.get(track.object);
     // Silence before this track starts or after it stops is outside its object. A gap inside concatenated audio is not.
     const [first] = track.segments;
     const continuous = track.segments.every((segment, index, all) => segment.state === "valid" && segment.endMs > segment.startMs &&
       (index === 0 || segment.startMs === all[index - 1].endMs));
-    if (!object || object.mediaType !== "audio/ogg" || !track.endpoint || !first || !continuous ||
+    if (!object || object.mediaType !== "audio/ogg" || !first || !continuous ||
         object.durationMs <= 0 || !Number.isSafeInteger(object.durationMs) || object.size <= 0 || object.size > FILE_LIMIT) {
       if (partial) continue;
       throw new WorkspaceError("unsupported", "This microphone needs a complete, continuous Ogg track of at most 25 MB to bind words to the recording timeline.");
@@ -55,9 +75,9 @@ export function recordingSpeechSource(repository: RecordingRepository, permissio
       return { recording: id, call: record.call, revision: record.revision, microphones: microphones(record), ...(clock && { clock }) };
     },
     async authorize(context, id, revision) { await jobRecording(context, id, revision); },
-    async read(context, id, revision, track, signal) {
+    async read(context, id, revision, track, signal, segment) {
       const record = await jobRecording(context, id, revision);
-      const microphone = microphones(record).find(item => item.track === track);
+      const microphone = microphones(record).find(item => item.track === track && item.segment === segment);
       const object = microphone && record.objects.find(item => item.track === track && item.name === microphone.object);
       if (!object || !blobs) throw missing();
       signal.throwIfAborted();

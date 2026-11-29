@@ -464,10 +464,17 @@ export function createRecordings(options: RecordingServiceOptions) {
     if (refused) return conclude(recording, undefined, [], `Your organization's residency policy no longer allows keeping it here: ${refused.message}`);
     const kept: StoredObject[] = [];
     for (const track of final.manifest.tracks) {
-      const objects = track.output ? [track.output] : track.segments.filter((segment) => segment.state === "valid" && segment.object).map((segment) => segment.object!);
+      const microphone = recording.tracks.some(source => source.id === track.trackId && source.source === "microphone" && source.kind === "audio");
+      const objects = track.output ? [track.output] : [];
+      // One joined file plays the whole capture. Segmented microphones also need the actual independently timed originals.
+      if (!track.output || (microphone && track.segments.length > 1)) {
+        for (const part of track.segments) {
+          if (part.state === "valid" && part.object?.playable && part.object.name !== track.output?.name) objects.push(part.object);
+        }
+      }
       for (const object of objects) {
         signal.throwIfAborted();
-        const stored = await keep(client, recording, object, track.trackId, kept.length).catch((error: unknown) => {
+        const stored = await keep(client, recording, object, track.trackId).catch((error: unknown) => {
           log(error, "Keeping a recorded object failed");
           return undefined;
         });
@@ -511,10 +518,10 @@ export function createRecordings(options: RecordingServiceOptions) {
   }
 
   /** Copies one object of the recorder into this workspace's store, believing its bytes only when their digest is the signed one (RTC-040). */
-  async function keep(client: RecorderClient, recording: RecordingRecord, object: RecorderObject, track: string, index: number): Promise<StoredObject | undefined> {
+  async function keep(client: RecorderClient, recording: RecordingRecord, object: RecorderObject, track: string): Promise<StoredObject | undefined> {
     if (!blobs) throw new WorkspaceError("not_configured", "This workspace has no store of bytes.");
     const extension = /\.([A-Za-z0-9]{1,8})$/.exec(object.name)?.[1] ?? "bin";
-    const key = `${recording.id}-${index}.${extension}`;
+    const key = `${stableId(recording.id, track, object.name, object.sha256)}.${extension}`;
     const view: StoredObject = { name: object.name, track, mediaType: object.mediaType, size: object.size, sha256: object.sha256, durationMs: object.durationMs, key };
     const there = await blobs.stat(key);
     if (there && there.size === object.size) return view;
@@ -542,7 +549,16 @@ export function createRecordings(options: RecordingServiceOptions) {
     const tracks: TrackRecord[] = recording.tracks.map((track) => {
       const result: RecorderTrackResult | undefined = results.get(track.id);
       const object = kept.find((stored) => stored.track === track.id);
-      const segments = (result?.segments ?? []).map((segment) => ({ index: segment.index, startMs: segment.startMs, endMs: segment.endMs, state: segment.state, ...(segment.reason ? { reason: segment.reason } : {}) }));
+      const storedNames = new Set(kept.filter(stored => stored.track === track.id).map(stored => stored.name));
+      const segmented = !result?.output || (track.source === "microphone" && track.kind === "audio" && result.segments.length > 1);
+      const segments = (result?.segments ?? []).map(segment => {
+        const { index, startMs, endMs, state, reason } = segment;
+        if (segmented && state === "valid") {
+          if (segment.object?.playable && storedNames.has(segment.object.name)) return { index, startMs, endMs, state, object: segment.object.name };
+          return { index, startMs, endMs, state: "invalid" as const, reason: "The original segment could not be verified in storage." };
+        }
+        return { index, startMs, endMs, state, ...(reason && { reason }) };
+      });
       const valid = segments.filter((segment) => segment.state === "valid");
       const start = result?.firstPacketMs ?? track.offsetMs ?? 0, finish = track.endMs ?? duration;
       // A track is whole when its one object was kept and checked, and none of its segments was lost.

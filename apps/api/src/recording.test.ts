@@ -272,6 +272,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: a finishe
   assert.equal(muxFailed.state, "partial", "the segments were uploaded and are valid, but no track was joined: not ready");
   assert.equal(muxFailed.transcription, "not_for_partial");
   assert.ok(muxFailed.objects.length >= 1, "the valid segments are kept and delivered");
+  assert.equal(muxFailed.tracks[0].segments[0].object, muxFailed.objects[0].name);
   assert.match(muxFailed.tracks[0].reason!, /could not be joined/);
 
   const lostSegment = await round("lose-segment");
@@ -341,6 +342,62 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an opted-
   await eventually(delivery, task => task?.state === "done", "the terminal notice is redelivered");
   const sent = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string; digest?: string }[];
   assert.deepEqual(sent.filter(request => request.path === "/v1/audio/transcriptions").map(request => request.digest), [finished.objects[0].sha256]);
+});
+
+for (const engine of ["sqlite", "postgres"] as const) test(engine + ": segmented microphone speech resumes after the saved part and keeps the real gap (RAT-24)", async t => {
+  const { app, recorder, who, start, enter, capability, eventually, reaches, repository } = await recording(t, engine, {
+    WORKSPACE_RECORDING_TRANSCRIPTION: "ready-or-partial", WORKSPACE_MODULES: "organization,authorization,admin,rtc,recording,recfixture,models,transcription",
+  }, true);
+  const { startModelStub } = await import(new URL("../../../tests/support/model-stub.mjs", import.meta.url).href);
+  const model = await startModelStub();
+  t.after(() => model.close());
+  const admin = await app.person("admin", "owner");
+  await app.database.accounts.addAdministrator("admin@example.com", Date.now());
+  await app.database.accounts.claimAdministrator("admin@example.com", "admin");
+  await configureSpeech((id, args) => capability(id, args, admin), model);
+  const answer = (text: string) => ({ transcript: { task: "transcribe", language: "en", text, duration: 0.12,
+    segments: [{ id: 0, seek: 0, start: 0.01, end: 0.05, text, tokens: [1], temperature: 0, avg_logprob: -0.3, compression_ratio: 1, no_speech_prob: 0 }] } });
+  const responses = [answer("Earlier."), { status: 429, retryAfter: 1 }, answer("Later.")];
+  assert.ok((await fetch(`http://127.0.0.1:${model.port}/stub/script`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "whisper-1", responses }) })).ok);
+  await recorder.fault("segmented-gap");
+  const call = await start(["ada", "bob"]);
+  const ada = await enter(who.ada, call.id);
+  await ada.publish("microphone");
+  const made = await capability("recording.recording.start", { call: call.id }, who.ada);
+  assert.equal(made.status, 200);
+  const id = made.body.recording.id;
+  await eventually(() => repository.get("default", id), row => row?.tracks.some(track => track.state === "receiving") === true, "the microphone reaches the recorder");
+  assert.equal((await capability("recording.recording.stop", { call: call.id }, who.ada)).status, 200);
+  const finished = await reaches(id, who.ada, ["ready", "partial", "failed"]);
+  assert.equal(finished.state, "partial");
+  const [track] = finished.tracks;
+  assert.deepEqual(track.segments.map(s => s.object), [track.id + ".0.ogg", undefined, track.id + ".2.ogg"]);
+  assert.ok(track.object && track.object !== track.segments[0].object);
+  for (const part of [track.segments[0], track.segments[2]]) {
+    const url = `/workspace-api/recording/recordings/${id}/objects/${part.object}`;
+    assert.equal((await app.call("GET", url, undefined, who.ada)).status, 200);
+    assert.notEqual((await app.call("GET", url, undefined, who.bob)).status, 200);
+  }
+  const args = { recording: id, sourceRevision: finished.revision };
+  const found = await eventually(() => capability("transcription.transcript.find", args, who.ada), r => Boolean(r.body.transcript), "the partial recording starts speech");
+  const transcript = found.body.transcript;
+  const result = await eventually(() => capability("transcription.transcript.get", { transcript }, who.ada), r => ["ready", "failed"].includes(r.body.state), "the retried transcript finishes");
+  const expected = [
+    [track.id, 0, ada.endpoint, track.segments[0].startMs + 10, "Earlier."],
+    [track.id, 2, ada.endpoint, 2_400_010, "Later."],
+  ];
+  assert.deepEqual(result.body.segments.map((s: { sourceTrack: string; sourceSegment: number; speaker: { endpointId: string }; startMs: number; text: string }) =>
+    [s.sourceTrack, s.sourceSegment, s.speaker.endpointId, s.startMs, s.text]), expected);
+  assert.equal(new Set(result.body.segments.map((s: { segmentId: string }) => s.segmentId)).size, 2);
+  const reader = await app.app("Segment reader", who.ada, "read");
+  const response = await app.mcp("tools/call", { name: toolName("transcription.transcript.get"), arguments: { transcript } }, reader.headers);
+  assert.deepEqual(JSON.parse(response.body.result.content[0].text).segments, result.body.segments);
+  assert.notEqual((await capability("transcription.transcript.get", { transcript }, who.bob)).status, 200);
+  assert.equal((await capability("transcription.transcript.create", { recording: id }, who.ada)).body.transcript, transcript);
+  const requests = await (await fetch(`http://127.0.0.1:${model.port}/stub/requests`)).json() as { path: string; digest?: string }[];
+  assert.equal(requests.filter(r => r.path === "/v1/audio/transcriptions").length, 3);
+  assert.equal((await app.database.transcripts.get("default", transcript))?.completedTracks.length, 2);
 });
 
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": automatic speech respects the original grant, meeting organizer and model choice after Drive filing (RTC-048)", async t => {

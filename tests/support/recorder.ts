@@ -47,7 +47,7 @@ const sessionOf = (id: unknown) => { const session = sessions.get(String(id)); i
 const trackOf = (session: Session, id: unknown) => { const track = session.tracks.get(String(id)); if (!track) throw new Refusal("not_found", "There is no such track."); return track; };
 
 function finish(session: Session) {
-  const stopped = session.stoppedMs ?? elapsed(session);
+  const stopped = fault === "segmented-gap" ? 2_400_120 : session.stoppedMs ?? elapsed(session);
   const object = (name: string, kind: "audio" | "video", durationMs: number) => {
     const bytes = kind === "audio" && sample ? sample : Buffer.from(`${kind === "audio" ? "OggS" : "\x1aE\xdf\xa3"} ${session.recordingId} ${name} `.repeat(8));
     session.objects.set(name, bytes);
@@ -59,6 +59,14 @@ function finish(session: Session) {
       const start = track.firstPacketMs!, end = sample && track.kind === "audio" ? start + 120 : track.endMs ?? stopped, middle = Math.round((start + end) / 2);
       const extension = track.kind === "audio" ? "ogg" : "webm";
       const codec = track.kind === "audio" ? { mimeType: "audio/opus", clockRate: 48000, channels: 2 } : { mimeType: "video/VP8", clockRate: 90000 };
+      if (fault === "segmented-gap") {
+        const ms = 120;
+        return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments: [
+          { index: 0, startMs: start, endMs: start + ms, state: "valid", object: object(track.trackId + ".0.ogg", track.kind, ms) },
+          { index: 1, startMs: start + ms, endMs: 2_400_000, state: "interrupted", reason: "The microphone was unavailable." },
+          { index: 2, startMs: 2_400_000, endMs: stopped, state: "valid", object: object(track.trackId + ".2.ogg", track.kind, ms) },
+        ], output: object(track.trackId + ".ogg", track.kind, 2 * ms) };
+      }
       if (fault === "no-media") return { trackId: track.trackId, kind: track.kind, codec, firstPacketMs: start, segments: [{ index: 0, startMs: start, endMs: end, state: "invalid", reason: "Nothing in it plays." }] };
       const segments = fault === "lose-segment"
         ? [{ index: 0, startMs: start, endMs: middle, state: "valid", object: object(`${track.trackId}.0.${extension}`, track.kind, middle - start) },

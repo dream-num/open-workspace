@@ -133,7 +133,8 @@ async function joinWith(input: JoinInput, exchange: (request: JoinRequest) => Pr
   return { node: body.node, cluster: body.cluster, given };
 }
 
-type LocalRole = "recorder" | "media";
+const localRoles = ["recorder", "media", "speech"] as const;
+type LocalRole = typeof localRoles[number];
 
 /** Each optional service beside a one-machine workspace joins under its own one-use token. */
 export async function enrollLocalService(config: Config, role: LocalRole, port: number) {
@@ -151,9 +152,10 @@ export async function enrollLocalService(config: Config, role: LocalRole, port: 
     const lease = await store.takeLease(lock, holder, at, at + UNREACHABLE_MS);
     if (lease.holder !== holder) throw new Usage("Another operator is installing a local service. Retry when it finishes.");
     const address = `127.0.0.1:${port}`;
-    const other = role === "recorder" ? "media" : "recorder";
-    if (readNodeFile(join(config.data, "services", other))?.address === address) {
-      throw new Usage("The local " + other + " already uses this port.");
+    for (const other of localRoles) {
+      if (other !== role && readNodeFile(join(config.data, "services", other))?.address === address) {
+        throw new Usage("The local " + other + " already uses this port.");
+      }
     }
     const member = readNodeFile(directory);
     if (member && member.address !== address) throw new Usage("This " + role + " service is already enrolled at " + member.address + ".");

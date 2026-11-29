@@ -58,6 +58,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(readNodeFile(media)?.roles, ["media"]);
     assert.deepEqual(readNodeFile(media)?.environment, {});
     assert.notEqual(readNodeFile(media)?.node, recovered.file.node);
+    await mkdir(join(data, "services", "speech"), { recursive: true });
+    await assert.rejects(enrollLocalService(config, "speech", 3030), /media already uses this port/);
+    await enrollLocalService(config, "speech", 3050);
+    const speech = await localServiceMembership(config, "speech");
+    assert.ok(speech);
+    try {
+      assert.deepEqual(speech.file.roles, ["speech"]);
+      assert.deepEqual(speech.file.environment, {});
+      await assert.rejects(enrollLocalService(config, "media", 3050), /speech already uses this port/);
+      assert.equal(await runCluster(["node", "remove", speech.file.node], env, terminal), 0);
+      assert.equal(await speech.heartbeat(), false);
+    } finally { await speech.close(); }
     const mediaMember = await localServiceMembership(config, "media");
     assert.ok(mediaMember);
     try {

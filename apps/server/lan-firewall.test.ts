@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -110,9 +110,12 @@ test("a PF lease whose expiration won cannot readmit the LAN during a delayed pu
       assert.match(options!.input, /from <ows_lan>/);
       assert.ok(!options!.input.includes(lan.subnet));
       rules = true;
-    } else if (path.endsWith("launchctl") && args[0] === "submit") {
+    } else if (path.endsWith("launchctl") && args[0] === "bootstrap") {
       assert.ok(rules);
-      assert.match(args[6], /-F rules/);
+      assert.equal(args[1], "system");
+      const job = await readFile(args[2], "utf8");
+      assert.match(job, /-F rules/);
+      assert.match(job, /<key>UserName<\/key><string>root<\/string>/);
       captured = true;
     } else if (args.includes("add")) {
       assert.ok(captured);

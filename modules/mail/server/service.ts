@@ -728,10 +728,9 @@ export function createMail(deps: {
       const answer = await deps.models.generate({ use: MAIL_WRITING_USE, authorize, signal, messages: [
         { role: "system", content: "Write only the plain-text body of a new email in the writer's language, following their instructions. Leave out addresses, subject and signature." },
         { role: "user", content: prompt.trim() },
-      ] }, context);
+      ] }, context).finally(authorize);
       const text = answer.text.trim();
       if (!text || answer.finish !== "stop" || answer.toolCalls.length) throw new WorkspaceError("unavailable", "The model did not return a complete email. Try again.");
-      await authorize();
       return { text, notices: answer.notices ?? [] };
     },
 

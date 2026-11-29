@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { processingStates, transcriptSchema } from "@open-workspace/core/call-artifacts";
+import { processingStates, searchTranscript, transcriptSchema, type TranscriptPassageSearch } from "@open-workspace/core/call-artifacts";
 import { ARTIFACT_PERMISSIONS, MEETING_TRANSCRIPT_SOURCE, RECORDING_SPEECH_SOURCE } from "@open-workspace/server-core/call-permissions";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -9,6 +9,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { matchingPassages } from "./passage-search.ts";
 import { editPassage } from "./revisions.ts";
 import { subtitles } from "./subtitles.ts";
 import { TRANSCRIPTS } from "./repository.ts";
@@ -63,6 +64,12 @@ export const transcription: ServerModule = {
         return { ...result, you: { export: !allowed.refusal && result.revision === result.latestRevision, edit: Boolean(writable && !writable.refusal) } };
       },
     };
+    const search: Capability<TranscriptPassageSearch> = {
+      definition: { ...read, ...searchTranscript, acts: [{ act: "read", resource: "transcription.transcript", target: "transcript" }],
+        description: "Find passages in one finished transcript revision in timeline order. Search words in the recognized language. Matching passages preserve their words, segment IDs and microphone time anchors. Each page requires current access to this transcript and the recording." },
+      retainResult: false,
+      async run(input, context) { return matchingPassages(await service.get(context, input.transcript, input.revision), input); },
+    };
     const authorizeExport = (context: ExecutionContext, transcript: string) =>
       permissions.artifact(context, { workspace: context.workspace, type: "transcription.transcript", id: transcript }, "transcript.export");
     const exportText: Capability<{ transcript: string; expectedRevision: number }> = {
@@ -94,6 +101,6 @@ export const transcription: ServerModule = {
         input: object({ recording: id, sourceRevision: revision }), output: object({ transcript: id }, []) },
       run: ({ recording, sourceRevision }, context) => service.find(context, recording, sourceRevision),
     };
-    return { capabilities: [create, get, find, exportText, edit], status: () => ({ timestamps: true }) };
+    return { capabilities: [create, get, find, exportText, edit, search], status: () => ({ timestamps: true }) };
   },
 };

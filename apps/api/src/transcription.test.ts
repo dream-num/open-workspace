@@ -89,10 +89,28 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   const middle = JSON.parse((await historical(first.revision)).body.result.content[0].text);
   assert.deepEqual(middle.edited, first.edited); assert.deepEqual(middle.segments, first.segments);
   assert.equal((await historical(expectedRevision - 1)).body.result.isError, true);
+  const lookup = (query: string, revision = expectedRevision, cursor?: string) =>
+    app.capability("transcription.transcript.search", { transcript, revision, query, limit: 1, cursor }, ada);
+  const hits = await lookup("a");
+  assert.equal(hits.status, 200, JSON.stringify(hits.body));
+  assert.deepEqual(hits.body.segments, [originalSegment]);
+  assert.equal(typeof hits.body.nextCursor, "string");
+  const moreInput = { transcript, revision: expectedRevision, query: "a", cursor: hits.body.nextCursor, limit: 1 };
+  const more = await app.mcp("tools/call", { name: toolName("transcription.transcript.search"), arguments: moreInput }, program.headers);
+  assert.deepEqual(JSON.parse(more.body.result.content[0].text), { revision: expectedRevision, segments: [overlapping] });
+  assert.equal((await lookup("a", last.revision, hits.body.nextCursor)).status, 412);
+  assert.equal((await lookup("meeting", expectedRevision, hits.body.nextCursor)).status, 412);
+  assert.equal((await lookup(" ")).status, 400);
+  assert.deepEqual((await lookup("meeting", last.revision)).body.segments, []);
+  assert.deepEqual((await lookup("meeting")).body.segments, [originalSegment]);
+  const named = await lookup(winner, first.revision);
+  assert.deepEqual(named.body.segments[0], first.segments[0]);
   const requests = await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json() as { path: string; digest: string }[];
   assert.deepEqual(requests.filter(entry => entry.path === "/v1/audio/transcriptions").map(entry => entry.digest), [digest]);
   await app.capability("recording.recording.delete", { recording }, ada);
   assert.equal((await historical(expectedRevision)).body.result.isError, true);
+  assert.equal((await app.mcp("tools/call", { name: toolName("transcription.transcript.search"), arguments: moreInput }, program.headers)).body.result.isError, true);
+  assert.notEqual((await lookup("a")).status, 200);
   assert.notEqual((await correct({ expectedRevision: last.revision, text: "Revoked edit" })).status, 200);
   assert.notEqual((await app.capability("transcription.transcript.export", args, ada)).status, 200);
   assert.notEqual((await app.capability("transcription.transcript.get", { transcript }, ada)).status, 200, "losing the source also removes the derivative read");

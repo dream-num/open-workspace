@@ -16,6 +16,20 @@ import type { Migration } from "./migration.ts";
  * databases, so the two answer alike.
  */
 
+/** Summarize only scheduling columns, one row per active organization, for the queue position snapshot. */
+export function taskPositionCountsSql(at: string, id: string) {
+  return `WITH target AS (
+    SELECT queue, priority, created_at, id, CAST(${at} AS BIGINT) AS at FROM tasks WHERE id = ${id}
+  ), entries AS (
+    SELECT t.workspace_id, CASE WHEN t.state = 'running' AND t.lease_until >= target.at THEN 1 ELSE 0 END AS live,
+      CASE WHEN (t.priority, t.created_at, t.id) < (target.priority, target.created_at, target.id) THEN 1 ELSE 0 END AS earlier
+    FROM target JOIN tasks t ON t.queue = target.queue
+    WHERE (t.state IN ('queued', 'waiting', 'retrying') AND t.run_after <= target.at)
+      OR (t.state = 'running' AND t.lease_until IS NOT NULL)
+  ) SELECT workspace_id AS workspace, CAST(SUM(live) AS INTEGER) AS live, CAST(COUNT(*) - SUM(live) AS INTEGER) AS pending,
+    CAST(SUM((1 - live) * earlier) AS INTEGER) AS earlier FROM entries GROUP BY workspace_id`;
+}
+
 const tables = (big: string, serial: string) => `
   CREATE TABLE tasks (
     id TEXT PRIMARY KEY,

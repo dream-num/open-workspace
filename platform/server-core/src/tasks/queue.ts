@@ -267,7 +267,9 @@ export function createTasks(options: TaskOptions): Tasks {
   }
 
   async function view(task: TaskRecord) {
-    return viewOf(task, task.state === "queued" ? await repository.ahead(task) : undefined);
+    if (task.state !== "queued") return viewOf(task);
+    const share = queues.get(task.queue)?.organizationShare ?? Number.MAX_SAFE_INTEGER;
+    return viewOf(task, await repository.ahead(task, Math.max(now(), task.runAfter), share));
   }
 
   function breaker(queue: string) {

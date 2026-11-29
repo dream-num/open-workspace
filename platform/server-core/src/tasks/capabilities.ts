@@ -19,7 +19,7 @@ export const taskSchema: JsonSchema = {
   properties: {
     id: { type: "string" }, kind: { type: "string" }, queue: { type: "string" }, workspace: { type: "string" },
     state: { enum: [...taskStates] }, priority: { enum: ["interactive", "batch"] },
-    position: { type: "integer", description: "While queued: how many tasks of its queue go before it." },
+    position: { type: "integer", description: "While queued, its zero-based position among eligible work, by organization share, priority and age. The position changes as work and leases change." },
     attempts: { type: "integer" }, maxAttempts: { type: "integer" }, createdAt: { type: "number" }, startedAt: { type: "number" }, endedAt: { type: "number" },
     runAfter: { type: "number", description: "While waiting or retrying: when it is tried next." },
     waitingFor: { type: "string" }, cancelRequested: { type: "boolean" },

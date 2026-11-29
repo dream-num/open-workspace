@@ -1,5 +1,5 @@
 import type { TaskState } from "@open-workspace/core/task";
-import type { TaskRecord, TaskRepository } from "./repository.ts";
+import { positionFromCounts, type TaskPositionCounts, type TaskRecord, type TaskRepository } from "./repository.ts";
 
 /* Tasks kept in memory: the repository's second implementation, for tests and for trying the server without a database. */
 export function memoryTasks(): TaskRepository {
@@ -28,8 +28,22 @@ export function memoryTasks(): TaskRepository {
     async waiting(queue, workspace) {
       return [...tasks.values()].filter((task) => task.queue === queue && waitingStates.includes(task.state) && (!workspace || task.workspace === workspace)).length;
     },
-    async ahead(task) {
-      return [...tasks.values()].filter((entry) => entry.queue === task.queue && entry.state === "queued" && entry.runAfter <= task.runAfter && order(entry, task) < 0).length;
+    async ahead(task, at, share) {
+      const counts = new Map<string, TaskPositionCounts>();
+      for (const entry of tasks.values()) {
+        if (entry.queue !== task.queue) continue;
+        const live = entry.state === "running" && (entry.leaseUntil ?? 0) >= at;
+        const due = entry.state === "running" ? !live : waitingStates.includes(entry.state) && entry.runAfter <= at;
+        if (!live && !due) continue;
+        const group = counts.get(entry.workspace) ?? { workspace: entry.workspace, live: 0, pending: 0, earlier: 0 };
+        if (live) group.live++;
+        else {
+          group.pending++;
+          if (order(entry, task) < 0) group.earlier++;
+        }
+        counts.set(entry.workspace, group);
+      }
+      return positionFromCounts(task.workspace, share, [...counts.values()]);
     },
     async due(queue, now, limit, saturated = []) {
       const excluded = new Set(saturated);

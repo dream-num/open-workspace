@@ -17,7 +17,9 @@ export function WritingHelp({ mailbox, body, availability, insert, replace }: {
   const [problem, setProblem] = useState("");
   const currentRequest = useRef(0);
   const reason = availability?.state === "ready" ? undefined : availability?.reason || t("mail.writing.unavailable");
-  const tooLong = body.length > MAIL_PROOFREAD_BODY_LIMIT;
+  // JSON Schema counts Unicode code points. Two UTF-16 units per point bound the only scan needed.
+  const tooLong = body.length > 2 * MAIL_PROOFREAD_BODY_LIMIT ||
+    (body.length > MAIL_PROOFREAD_BODY_LIMIT && Array.from(body).length > MAIL_PROOFREAD_BODY_LIMIT);
 
   function close() {
     currentRequest.current++;

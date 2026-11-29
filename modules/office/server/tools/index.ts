@@ -118,9 +118,9 @@ export const office: ServerModule = {
     };
     const kit: ToolKit = {
       fileOf,
-      read: async (context, file, kind, work) => (await onUnit(context, file, kind, undefined, work)).result,
-      async change(context, capability, file, kind, work) {
-        const { result } = await onUnit(context, file, kind, capability, work, (entry) => changed(context, capability, entry, contentRevision(entry)));
+      read: async (context, file, kind, work, expectedRevision) => (await onUnit(context, file, kind, undefined, work, undefined, expectedRevision)).result,
+      async change(context, capability, file, kind, work, expectedRevision) {
+        const { result } = await onUnit(context, file, kind, capability, work, (entry) => changed(context, capability, entry, contentRevision(entry)), expectedRevision);
         return result;
       },
     };

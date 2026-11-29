@@ -172,6 +172,8 @@ try {
     const connection = await invoke("models.connection.create", { preset: "self-hosted", address: modelAddress + "/v1", key: modelKey });
     assert.equal(connection.private, true);
     assert.ok(!JSON.stringify(connection).includes(modelKey));
+    const tested = await invoke("models.connection.test", { id: connection.id });
+    assert.deepEqual([tested.ok, tested.models], [true, 2]);
     const listing = await model("models");
     assert.ok(listing.ok);
     assert.deepEqual((await listing.json()).data.map(model => model.id).sort(), ["nomic-embed-text-v1.5", "qwen2.5-0.5b-instruct"]);

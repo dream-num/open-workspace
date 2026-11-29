@@ -11,6 +11,7 @@ import { connect as secureConnect } from "node:tls";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
+import { emptyDovecotMailbox } from "@open-workspace/mail-server/testing/dovecot";
 import { addMailTest, releaseUrl, startMailTest, STALWART, waitForMailTest } from "../../apps/server/bin/mail.mjs";
 import { qualifyMigration } from "../../apps/api/src/testing-mail-import.ts";
 import { createImportWorker } from "./server.ts";
@@ -19,6 +20,7 @@ import { copyMailbox } from "./copy.ts";
 const execute = promisify(execFile);
 const archivePath = process.env.WORKSPACE_TEST_STALWART_ARCHIVE;
 const vandelayPath = process.env.WORKSPACE_TEST_VANDELAY_ARCHIVE;
+const dovecotFile = process.env.WORKSPACE_TEST_DOVECOT_FIXTURE;
 const domain = "openworkspace.test";
 const alice = `alice@${domain}`, bob = `bob@${domain}`;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -46,8 +48,12 @@ function message(id: string, sender = alice, recipient = `Bob <${bob}>`, body = 
 }
 
 test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all folders across interrupted and incremental exports", {
-  skip: !archivePath || !vandelayPath ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
+  skip: !dovecotFile && (!archivePath || !vandelayPath) ? "set the Stalwart and Vandelay archive paths for this machine" : false, timeout: 120_000,
 }, async (t) => {
+  if (dovecotFile) assert.ok(archivePath && vandelayPath && process.env.WORKSPACE_TEST_DATABASE_URL,
+    "Independent IMAP qualification requires both native archives and the test PostgreSQL URL.");
+  const dovecot: { port: number; passwords: Record<string, string> } | undefined =
+    dovecotFile ? JSON.parse(await readFile(dovecotFile, "utf8")) : undefined;
   const platform = `${process.platform}-${process.arch}`;
   assert.ok(platform === "darwin-arm64" || platform === "linux-x64", "Run the pinned native qualification on macOS ARM64 or Linux x86-64.");
   const native = platform === "darwin-arm64"
@@ -162,30 +168,40 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         assert.ok(account);
         return { address, password, account };
       }
-      const people = [];
-      // Both sources will have a first message with the same Message-ID in an identically named folder.
-      for (const owner of ["ada", "grace"]) {
-        const from = await mailbox(engine + "-old-" + owner), to = await mailbox(engine + "-new-" + owner);
+      async function source(name: string) {
+        if (dovecot) {
+          const address = name + "@legacy.example.test";
+          return emptyDovecotMailbox(dovecot.port, address, dovecot.passwords[address]);
+        }
+        const from = await mailbox(name);
         const { boxes } = await jmap(from.address, [["Mailbox/set", { accountId: from.account, create: {
           parent: { name: "Migration" }, archive: { name: "Archive", parentId: "#parent" },
         } }, "boxes"]]);
         const folder = boxes.created.archive.id;
-        const expected: string[] = [];
+        return { ...from, port, append: (bytes: Buffer, read: boolean) => seed("", [folder], read, bytes, from.address, from.account),
+          snapshot: () => snapshot(from.address, from.account) };
+      }
+      const people = [];
+      // Both sources will have a first message with the same Message-ID in an identically named folder.
+      for (const owner of ["ada", "grace"]) {
+        const from = await source(engine + "-old-" + owner), to = await mailbox(engine + "-new-" + owner);
+        const expected: { hash: string; flags: string[] }[] = [];
         async function add(id: string) {
           const bytes = message(id, from.address, to.address, owner + " private " + id);
-          await seed(id, [folder], true, bytes, from.address, from.account);
-          expected.push(hash(bytes));
+          const read = expected.length === 0;
+          await from.append(bytes, read);
+          expected.push({ hash: hash(bytes), flags: read ? ["$answered", "$seen"] : ["$flagged"] });
         }
         await add("shared-message-id");
-        people.push({ owner, source: from.address, target: to.address, password: from.password,
+        people.push({ owner, source: from.address, target: to.address, password: from.password, port: from.port,
           addLater: () => add("late-" + owner),
           async verify(copied: number) {
-            const originals = await snapshot(from.address, from.account), received = await snapshot(to.address, to.account);
-            assert.deepEqual(originals.map(row => row.hash).sort(), [...expected].sort());
-            assert.deepEqual(received.map(row => row.hash).sort(), expected.slice(0, copied).sort());
+            const originals = await from.snapshot(), received = await snapshot(to.address, to.account);
+            assert.deepEqual(originals.map(row => row.hash).sort(), expected.map(row => row.hash).sort());
+            assert.deepEqual(received.map(row => row.hash).sort(), expected.slice(0, copied).map(row => row.hash).sort());
             for (const row of [...originals, ...received]) {
               assert.deepEqual(row.folders, ["Archive"]);
-              assert.deepEqual(row.flags, ["$answered", "$seen"]);
+              assert.deepEqual(row.flags, expected.find(item => item.hash === row.hash)?.flags);
               assert.equal(row.arrival, arrival);
             }
           } });
@@ -411,7 +427,7 @@ test("MAT-11 to MAT-13: real IMAP mail keeps its bytes, time, marks and all fold
         const socket = worker.server.address();
         assert.ok(socket && typeof socket === "object");
         await qualifyMigration(sub, { engine, directory: workerDirectory, workerUrl: "http://127.0.0.1:" + socket.port, token, base, port, source: alice, target: bob, password: connection.passwords.alice,
-          serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine),
+          serverSecret: connection.secret, teamMailboxes: () => teamMailboxes(engine), teamProvider: dovecot ? "Dovecot" : "Stalwart",
           ...(process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT && { webRoot: process.env.WORKSPACE_TEST_MAIL_IMPORT_WEB_ROOT, webPort: await unusedPort(),
             personalBrowser: async (options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }) =>
               (await import("../../tests/support/personal-mail-import-browser.ts")).personalMigrationPage({

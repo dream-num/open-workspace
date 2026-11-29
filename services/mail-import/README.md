@@ -39,6 +39,12 @@ The native qualification uses a temporary workspace to call HTTP and MCP, tests 
 
 The two-member qualification uses four native accounts. Its sources use the same Message-ID and folder name for different MIME bytes. The administrator runs and ends the two mappings independently. Each member sees their own two messages, including a late arrival. A repeat of the second copy adds zero messages after the first enrollment ends. The native mail server independently verifies bytes, marks, folders and timestamps using each mailbox's own login.
 
+### Independent IMAP source
+
+The two-member scenario also runs with Dovecot as the old server. On 2026-11-29 it read four separate Dovecot 2.3.19.1 Maildir accounts on a Debian 12 machine and delivered to four Stalwart 1.2.0 accounts. SQLite and PostgreSQL each ran the same public administrator HTTP enrollment, private sign-in, MCP copy and scoped search. Readback on both servers verified the original MIME bytes and attachments, nested folder, 2021 arrival times, answered and read marks on the first mail, and starred and unread marks on the later arrival. An unchanged pass reported zero copies.
+
+To repeat this case, provision four empty, disposable Dovecot accounts named `{engine}-old-{member}@legacy.example.test`, with engines `sqlite` and `postgres` and members `ada` and `grace`. Use a slash-delimited inbox namespace. Bind the IMAP listener to loopback, or forward the remote loopback port over SSH. Alongside the two pinned archive paths and `WORKSPACE_TEST_DATABASE_URL`, set `WORKSPACE_TEST_DOVECOT_FIXTURE` to a private JSON file readable only by its owner. Its `port` is the local forwarded port, and its `passwords` object maps the four full addresses to their own disposable IMAP passwords. Use the qualification command above. The fixture verifies the server's IMAP ID and empty inbox before creating its nested folders. Destroy the four fixture accounts and private file afterward. The default qualification continues to use fresh Stalwart accounts for both ends.
+
 ## Remaining acceptance
 
 Administrators can use an existing personal connection or an import-only sign-in. With personal imports enabled, members can enter their own source in Web Mail settings. The [cutover guide](../../docs/guides/mail-cutover.md) and Admin’s “Switch incoming mail to this server” steps describe a public MX change. Independent inbound and outbound delivery require a deployment-owned domain and internet mail service under E5.

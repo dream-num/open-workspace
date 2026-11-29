@@ -19,7 +19,7 @@ function latch() {
 }
 
 interface TeamMailbox {
-  owner: string; source: string; target: string; password: string;
+  owner: string; source: string; target: string; password: string; port: number;
   addLater(): Promise<void>; verify(copied: number): Promise<void>;
 }
 
@@ -29,7 +29,7 @@ export async function qualifyMigration(t: TestContext, options: {
   webRoot?: string; webPort?: number; browser?(options: { origin: string; cookie: string }): Promise<void>;
   search: { sender: string; shared: string; privateSubject: string; sharedSubject: string; arrival: string; seedShared(): Promise<void>;
     browser?(options: { origin: string; cookie: string; revoke(): Promise<void> }): Promise<void> };
-  teamMailboxes(): Promise<TeamMailbox[]>;
+  teamProvider: "Dovecot" | "Stalwart"; teamMailboxes(): Promise<TeamMailbox[]>;
   personalBrowser?(options: { origin: string; cookie: string; allowImport(value: boolean): Promise<unknown> }): Promise<void>;
   password: string; serverSecret: string; beforeCopy(): Promise<void>; checkTarget(): Promise<void>; beforePersonal(): Promise<void>; checkPersonal(count?: number): Promise<void>; allowSourceLogin(allowed: boolean): Promise<void>;
 }) {
@@ -371,12 +371,12 @@ export async function qualifyMigration(t: TestContext, options: {
     await options.checkPersonal();
     if (options.personalBrowser && origin) await options.personalBrowser({ origin, cookie: recipient.cookie, allowImport });
   });
-  await t.test("two member mappings keep separate target mail and independent incremental copies", async () => {
+  await t.test("two " + options.teamProvider + " members keep separate target mail and independent incremental copies", async () => {
     const people = await options.teamMailboxes();
     assert.equal(people.length, 2);
     const enrollments: { id: string; person: TeamMailbox }[] = [];
     for (const person of people) {
-      const id = randomUUID(), pair = { id, sourceOwner: person.owner, source: person.source, target: person.target, sourceServer: serverInput };
+      const id = randomUUID(), pair = { id, sourceOwner: person.owner, source: person.source, target: person.target, sourceServer: { ...serverInput, port: person.port } };
       const created = await ok<MailImportView>("mail.import.create", pair);
       assert.equal(created.state, "awaiting_source");
       const connected = await call("POST", mailImportPrivateSourceRoute, { id, revision: created.revision, login: person.source,
@@ -395,7 +395,7 @@ export async function qualifyMigration(t: TestContext, options: {
       .map(row => [row.id, row.source, row.target]).sort(), expected.sort());
     // An enrollment ID cannot be reassigned to the other member's destination.
     const swapped = await capability("mail.import.create", { id: first.id, sourceOwner: first.person.owner, source: first.person.source,
-      target: second.person.target, sourceServer: serverInput }, admin);
+      target: second.person.target, sourceServer: { ...serverInput, port: first.person.port } }, admin);
     assert.equal(swapped.status, 409);
 
     async function copy(id: string, expectedCopies: number) {

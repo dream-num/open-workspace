@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { configureMinutes } from "../apps/api/src/minutes.testing.ts";
 import type { RecordingView } from "../platform/core/src/call-artifacts.ts";
@@ -9,10 +10,13 @@ test.skip(process.env.WORKSPACE_TEST_EXPECT_MEDIA !== "ready" || process.env.WOR
   "Needs a running media service and recorder to capture the browser microphone.");
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
-test("RTC-040 and RTC-048: a co-host admission starts recording and only the organizer receives the cited Smart Doc", async ({ page: organizer, browser }, info) => {
+// The explicit-request case is qualified with the native recorder on demand, alongside the existing CI case.
+const requested = process.env.WORKSPACE_TEST_RECORDING_NOTES === "requested";
+test(requested ? "RTC-048: an organizer requests private cited notes in a live recording and leaves before filing"
+  : "RTC-040 and RTC-048: a co-host admission starts recording and only the organizer receives the cited Smart Doc", async ({ page: organizer, browser }, info) => {
   test.setTimeout(180_000);
   const server = await freshServer(CORE + ",files,drive,rtc,meet,recording,transcription,models,minutes,office", "embedded", {
-    WORKSPACE_RECORDING_ALLOWED: "true", WORKSPACE_RECORDING_TRANSCRIPTION: "ready",
+    WORKSPACE_RECORDING_ALLOWED: "true", WORKSPACE_RECORDING_TRANSCRIPTION: requested ? "off" : "ready",
   });
   const speech = await startModelStub();
   const starter = await browser.newPage(), stopper = await browser.newPage();
@@ -33,7 +37,7 @@ test("RTC-040 and RTC-048: a co-host admission starts recording and only the org
     await expect.poll(async () => (await session(organizer))?.workspace?.id).toBe("default");
     const owner = (await session(organizer)).user.id;
     await configureMinutes(asOrganizer, speech);
-    for (const key of ["recording.autoStart", "minutes.automatic"]) await asOrganizer("admin.setting.change", { key, value: true, expectedVersion: 0 });
+    if (!requested) for (const key of ["recording.autoStart", "minutes.automatic"]) await asOrganizer("admin.setting.change", { key, value: true, expectedVersion: 0 });
     const cohosts: string[] = [];
     for (const [member, name, email] of [[starter, "Bob Partner", "bob@example.test"], [stopper, "Grace Partner", "grace@example.test"]] as const) {
       const { body } = await asOrganizer("organization.invitation.create", { email, link: true });
@@ -64,10 +68,33 @@ test("RTC-040 and RTC-048: a co-host admission starts recording and only the org
       await participant.getByRole("button", { name: "Join now" }).click();
       await expect(participant.getByRole("button", { name: "Leave call" })).toBeVisible();
     }
+    const recordingPanel = (member: Page) => member.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true });
+    if (requested) {
+      await recordingPanel(starter).click();
+      await starter.getByRole("button", { name: "Start recording" }).click();
+      await starter.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click();
+    }
     await organizer.getByRole("button", { name: "Turn on microphone", exact: true }).click();
     await expect.poll(async () => (await made(organizer)).map(track => track.source)).toContain("microphone");
     await expect(stopper.locator(".mr-pill")).toBeVisible();
     await expect.poll(async () => (await recordings(starter))[0]?.tracks.some(track => track.source === "microphone" && track.state === "receiving"), { timeout: 30_000 }).toBe(true);
+    if (requested) {
+      await recordingPanel(organizer).click();
+      const panel = organizer.getByRole("complementary", { name: "Recording" });
+      const request = panel.getByRole("button", { name: "Request private notes" });
+      await expect(request).toBeVisible();
+      await expect(starter.getByRole("button", { name: "Request private notes" })).toHaveCount(0);
+      const screenshot = info.outputPath("request-private-notes.png"), layout = info.outputPath("request-layout.json");
+      await panel.screenshot({ path: screenshot });
+      await writeFile(layout, JSON.stringify({ viewport: organizer.viewportSize(), panel: await panel.boundingBox(), button: await request.boundingBox() }));
+      await info.attach("request-private-notes", { path: screenshot, contentType: "image/png" });
+      await info.attach("request-layout", { path: layout, contentType: "application/json" });
+      await request.click();
+      await expect(panel.getByText("Private notes requested for this recording.")).toBeVisible();
+      await recordingPanel(organizer).click();
+      await recordingPanel(organizer).click();
+      await expect(panel.getByText("Private notes requested for this recording.")).toBeVisible();
+    }
     const track = (await recordings(starter))[0].tracks.find(track => track.source === "microphone")!;
     const citation = track.id + ":0";
     const item = { kind: "topic", text: "A short meeting.", segments: [citation], due: null };
@@ -77,7 +104,11 @@ test("RTC-040 and RTC-048: a co-host admission starts recording and only the org
     expect(script.ok()).toBe(true);
     // Leave the microphone running long enough for FFmpeg to receive and mux real Opus packets.
     await organizer.waitForTimeout(4_000);
-    await stopper.locator(".mc-bar-end").getByRole("button", { name: "Recording", exact: true }).click();
+    if (requested) {
+      await organizer.getByRole("button", { name: "Leave call" }).click();
+      await expect(organizer.getByRole("button", { name: "Leave call" })).toBeHidden();
+    }
+    await recordingPanel(stopper).click();
     await stopper.getByRole("button", { name: "Stop recording", exact: true }).click();
     await stopper.getByRole("dialog").getByRole("button", { name: "Stop recording", exact: true }).click();
     await expect.poll(async () => (await recordings(starter))[0]?.state, { timeout: 60_000 }).toMatch(/^(ready|partial|failed)$/);

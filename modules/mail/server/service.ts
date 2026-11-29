@@ -184,7 +184,9 @@ export function createMail(deps: {
   };
   const abilitiesOf = (kind: MailProviderKind, features?: ImapFeatures): MailAbilityState[] => kind === "stalwart" ? abilities(true) : mailAbilities.map((ability) => {
     const found = deps.providers?.[kind];
-    const supported = features && (ability === "push" || ability === "drafts" || ability === "archive" || ability === "trash") ? features[ability] : found?.abilities[ability];
+    const discover = kind === "imap" && (ability === "push" || ability === "drafts" || ability === "archive" || ability === "trash");
+    if (discover && !features) return { ability, available: false, reason: "Use Add another mailbox, choose Other mail (IMAP) and reconnect this address to check its server features." };
+    const supported = discover ? features?.[ability] : found?.abilities[ability];
     return supported ? { ability, available: true } : { ability, available: false, reason: REASONS[kind]?.[ability] ?? "This provider does not offer it." };
   });
 
@@ -425,7 +427,8 @@ export function createMail(deps: {
   function able<K extends "folders" | "createLabel" | "renameLabel" | "deleteLabel" | "label" | "move" | "saveDraft" | "discardDraft">(mailbox: Mailbox, ability: MailAbility, method: K): NonNullable<MailProvider[K]> {
     const found = providerFor(mailbox.provider);
     const run = found[method];
-    if (!found.abilities[ability] || mailbox.abilities?.some(entry => entry.ability === ability && !entry.available) || !run) throw new WorkspaceError("unsupported", `${mailbox.address}: ${reasonOf(mailbox.provider, ability)}`);
+    const unavailable = mailbox.abilities?.find(entry => entry.ability === ability && !entry.available);
+    if (!found.abilities[ability] || unavailable || !run) throw new WorkspaceError("unsupported", `${mailbox.address}: ${unavailable?.reason ?? reasonOf(mailbox.provider, ability)}`);
     return (run as (...args: unknown[]) => unknown).bind(found) as NonNullable<MailProvider[K]>;
   }
   /** A send given an id that already went answers its outcome again, before anything it names is read (MAIL-021). */

@@ -140,6 +140,33 @@ test("IMAP keeps drafts and their files in the provider and counts its folders",
   assert.equal((await mail.search(grace, { mailbox: GRACE, folder: "drafts" })).total, 0);
 });
 
+test("an existing IMAP binding polls until its server features have been discovered", async t => {
+  const stand = await launch(t);
+  const { mail, accounts, repository } = setUp(stand);
+  const grace = as("grace");
+  const connect = () => accounts.addImap(grace, { address: GRACE, password: PASSWORD, ...imapServer(stand) });
+  await connect();
+  const [old] = await repository.bindings("default", grace.actor.id);
+  assert.ok(old.server);
+  const { features: _unprobed, ...server } = old.server;
+  await repository.putBinding({ ...old, server });
+  const abilities = (await mail.mailboxes(grace))[0].abilities!;
+  for (const name of ["push", "drafts", "archive", "trash"]) {
+    assert.equal(abilities.find(a => a.ability === name)?.available, false);
+    assert.match(abilities.find(a => a.ability === name)?.reason ?? "", /Add another mailbox/);
+  }
+  assert.equal(abilities.find(a => a.ability === "counts")?.available, true);
+  await assert.rejects(mail.draftSave(grace, { mailbox: GRACE, subject: "Before discovery" }), /Add another mailbox/);
+  t.after(() => mail.stopWatching());
+  await mail.watch(grace, { mailbox: GRACE });
+  const probe = await control(stand, "imap-idle", { enabled: false });
+  assert.equal(((await probe.json()) as { listening: number }).listening, 0);
+  await connect();
+  const discovered = (await mail.mailboxes(grace))[0].abilities!;
+  assert.equal(discovered.find(a => a.ability === "push")?.available, false);
+  assert.equal(discovered.find(a => a.ability === "drafts")?.available, true);
+});
+
 for (const push of [true, false]) test(`IMAP publishes incoming mail with ${push ? "IDLE" : "polling when IDLE is unavailable"}`, async t => {
   const stand = await launch(t);
   await control(stand, "imap-idle", { enabled: push });
